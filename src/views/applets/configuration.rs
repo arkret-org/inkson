@@ -1,8 +1,7 @@
 //! Administrator intent goes through the authenticated account Station.
 
 use arkret_models_applet::{
-    AppletConfigurationAdmissionStatus, AppletConfigurationCommand, AppletConfigurationIntent,
-    AppletConfigurationSelection,
+    AppletConfigurationAdmissionStatus, AppletConfigurationCommand, AppletConfigurationSelection,
 };
 
 use super::*;
@@ -15,21 +14,14 @@ async fn submit(
     original: ConfigurationRecord,
     command: AppletConfigurationCommand,
     signatures: String,
-) -> anyhow::Result<ConfigurationRecord> {
+) -> Result<ConfigurationRecord, ApiCallError> {
     with_event_submitter(base, token, |submitter| async move {
         anyhow::ensure!(
             submitter.authority()? == &original.authority,
             "active Account changed before Applet configuration"
         );
-        let mut request = original.request(command);
-        if !signatures.trim().is_empty() {
-            original.approval_material()?;
-            request.approval_signatures = Some(serde_json::from_str(signatures.trim())?);
-        }
-        request.validate()?;
-        let outcome = submitter
-            .http()
-            .applet_configuration_submit(&original.applet_id, &request)
+        let outcome = original
+            .submit(submitter.http(), command, &signatures)
             .await?;
         let store = InksonOutboundStore::open(&original.authority, OutboundLane::Standard)?;
         Ok(store
@@ -37,7 +29,6 @@ async fn submit(
             .await?)
     })
     .await
-    .map_err(|error| anyhow::anyhow!(error.display()))
 }
 
 fn outcome_label(record: &ConfigurationRecord) -> String {
@@ -67,200 +58,125 @@ struct ConfigurationState {
     signatures: Cage<String>,
     busy: Cage<bool>,
     ready: Cage<bool>,
+    retry: Cage<RetryWindow>,
     pending: Cage<Option<ConfigurationRecord>>,
     feedback: Cage<String>,
 }
 impl ConfigurationState {
-    fn create(self) {
-        self.signatures.revise(String::clear);
-        let owner = self.owner.clone();
-        let context = self.context.clone();
-        let active_account = context.active_account;
-        let token = context.token;
-        let base = context.base_url.get_untracked();
-        let realm_id = self.realm_id.clone();
-        let applet_id = self.applet_id.clone();
-        let service_id = self.service_id.clone();
-        let name = self.name;
-        let busy = self.busy;
-        let _ready = self.ready;
-        let pending = self.pending;
-        let feedback = self.feedback;
-        let handler = {
-            let base = base.clone();
-            move |_| {
-                let Some(account) = active_account.get().map(|account| account.authority) else {
-                    return;
-                };
-                let intent = (|| -> anyhow::Result<_> {
-                    let scope = applet_effective_scope(&realm_id).map_err(anyhow::Error::msg)?;
-                    let label = name.get().trim().to_owned();
-                    let selection = if self.existing.get() {
-                        AppletConfigurationSelection::ExistingRealmActor {
-                            actor_id: arkret_sdk::ActorId::realm(arkret_wire::RealmActorId::new(
-                                scope.require_realm_id()?.clone(),
-                                self.actor.get().trim().parse()?,
-                            )?),
-                        }
-                    } else {
-                        AppletConfigurationSelection::NewBot {
-                            display_name: (!label.is_empty()).then_some(label),
-                        }
-                    };
-                    Ok(ConfigurationRecord {
-                        authority: account,
-                        applet_id: applet_id.parse()?,
-                        intent: AppletConfigurationIntent {
-                            request_id: arkret_wire::new_prefixed_uuid7("ak:request:").parse()?,
-                            service_id: service_id.parse()?,
-                            effective_scope: scope,
-                            selection,
-                        },
-                        outcome: None,
-                    })
-                })();
-                let record = match intent {
-                    Ok(record) => record,
-                    Err(error) => {
-                        feedback.revise(|value| {
-                            *value = error.to_string();
-                        });
-                        return;
-                    }
-                };
-                let base = base.clone();
-                let credential = token.get();
-                busy.revise(|value| {
-                    *value = true;
-                });
-                {
-                    let task_owner = context.clone();
-                    let _ = task_owner.spawn(async move {
-                        let expected_account = record.authority.clone();
-                        let result = async {
-                            let store = InksonOutboundStore::open(
-                                &record.authority,
-                                OutboundLane::Standard,
-                            )?;
-                            let original = store.freeze_applet_configuration(record).await?;
-                            if active_account
-                                .get()
-                                .map(|account| account.authority)
-                                .as_ref()
-                                != Some(&expected_account)
-                            {
-                                anyhow::bail!(
-                                    "active Account changed before configuration delivery"
-                                );
-                            }
-                            if owner.upgrade().is_some() {
-                                pending.revise(|value| *value = Some(original.clone()));
-                            }
-                            submit(
-                                &base,
-                                credential,
-                                original,
-                                AppletConfigurationCommand::Configure,
-                                String::new(),
-                            )
-                            .await
-                        }
-                        .await;
-                        if owner.upgrade().is_none()
-                            || active_account
-                                .get()
-                                .map(|account| account.authority)
-                                .as_ref()
-                                != Some(&expected_account)
-                        {
-                            return;
-                        }
-                        match result {
-                            Ok(record) => {
-                                feedback.revise(|value| {
-                                    *value = outcome_label(&record);
-                                });
-                                pending.revise(|value| {
-                                    *value = record.pending().then_some(record);
-                                });
-                            }
-                            Err(error) => feedback.revise(|value| {
-                                *value = error.to_string();
-                            }),
-                        }
-                        busy.revise(|value| {
-                            *value = false;
-                        });
-                    });
-                };
+    fn candidate(&self, account: arkret_sdk::AccountId) -> anyhow::Result<ConfigurationRecord> {
+        let scope = applet_effective_scope(&self.realm_id).map_err(anyhow::Error::msg)?;
+        let label = self.name.get();
+        let selection = if self.existing.get() {
+            AppletConfigurationSelection::ExistingRealmActor {
+                actor_id: arkret_sdk::ActorId::realm(arkret_wire::RealmActorId::new(
+                    scope.require_realm_id()?.clone(),
+                    self.actor.get().trim().parse()?,
+                )?),
+            }
+        } else {
+            AppletConfigurationSelection::NewBot {
+                display_name: (!label.is_empty()).then_some(label),
             }
         };
-        handler(());
+
+        Ok(ConfigurationRecord::new(
+            account,
+            self.applet_id.parse()?,
+            self.service_id.parse()?,
+            scope,
+            selection,
+        )?)
+    }
+    fn create(self) {
+        let Some(account) = self.context.active_account.get() else {
+            return;
+        };
+        match self.candidate(account.authority) {
+            Ok(record) => self.deliver(record, AppletConfigurationCommand::Configure, true),
+            Err(error) => self.feedback.revise(|value| *value = error.to_string()),
+        }
     }
     fn command(self, original: ConfigurationRecord, command: AppletConfigurationCommand) {
-        let owner = self.owner.clone();
+        self.deliver(original, command, false);
+    }
+    fn deliver(
+        self,
+        record: ConfigurationRecord,
+        command: AppletConfigurationCommand,
+        freeze: bool,
+    ) {
+        if self.busy.get() || !self.ready.get() {
+            return;
+        }
+        if let Some(seconds) = self.retry.get().remaining(now_ms()) {
+            self.feedback.revise(|v| *v = wait_label(seconds, false));
+            return;
+        }
         let context = self.context.clone();
-        let active_account = context.active_account;
-        let token = context.token;
+        let account = context.active_account.get();
+        if account.as_ref().map(|a| &a.authority) != Some(&record.authority) {
+            return;
+        }
+        let generation = context.session_generation.get();
         let base = context.base_url.get_untracked();
-        let _realm_id = self.realm_id.clone();
-        let _applet_id = self.applet_id.clone();
-        let _service_id = self.service_id.clone();
-        let _name = self.name;
-        let busy = self.busy;
-        let _ready = self.ready;
-        let pending = self.pending;
-        let feedback = self.feedback;
-        let handler = {
-            let base = base.clone();
-            let original = original.clone();
-            move |_| {
-                let base = base.clone();
-                let original = original.clone();
-                let signatures = if command == AppletConfigurationCommand::Configure {
-                    self.signatures.get()
-                } else {
-                    String::new()
-                };
-                let credential = token.get();
-                busy.revise(|value| {
-                    *value = true;
-                });
-                {
-                    let task_owner = context.clone();
-                    let _ = task_owner.spawn(async move {
-                        let expected_account = original.authority.clone();
-                        let result = submit(&base, credential, original, command, signatures).await;
-                        if owner.upgrade().is_none()
-                            || active_account
-                                .get()
-                                .map(|account| account.authority)
-                                .as_ref()
-                                != Some(&expected_account)
-                        {
-                            return;
-                        }
-                        match result {
-                            Ok(record) => {
-                                feedback.revise(|value| {
-                                    *value = outcome_label(&record);
-                                });
-                                pending.revise(|value| {
-                                    *value = record.pending().then_some(record);
-                                });
-                            }
-                            Err(error) => feedback.revise(|value| {
-                                *value = error.to_string();
-                            }),
-                        }
-                        busy.revise(|value| {
-                            *value = false;
-                        });
-                    });
-                };
-            }
+        let credential = context.token.get();
+        let signatures = if !freeze && ConfigurationRecord::accepts_approval(command) {
+            self.signatures.get()
+        } else {
+            String::new()
         };
-        handler(());
+        self.busy.revise(|v| *v = true);
+        let _ = context.spawn(async move {
+            let current = || {
+                self.owner.upgrade().is_some()
+                    && self.context.session_matches(generation, &account)
+                    && self.context.base_url.get_untracked() == base
+            };
+            if !current() {
+                return;
+            }
+            let original = if freeze {
+                let result = async {
+                    let store =
+                        InksonOutboundStore::open(&record.authority, OutboundLane::Standard)?;
+                    Ok::<_, anyhow::Error>(store.freeze_applet_configuration(record).await?)
+                }
+                .await;
+                if !current() {
+                    return;
+                }
+                match result {
+                    Ok(original) => {
+                        self.pending.revise(|v| *v = Some(original.clone()));
+                        original
+                    }
+                    Err(error) => {
+                        self.feedback.revise(|v| *v = error.to_string());
+                        self.busy.revise(|v| *v = false);
+                        return;
+                    }
+                }
+            } else {
+                record
+            };
+            let result = submit(&base, credential, original, command, signatures).await;
+            if !current() {
+                return;
+            }
+            match result {
+                Ok(record) => {
+                    self.signatures.revise(String::clear);
+                    self.feedback.revise(|v| *v = outcome_label(&record));
+                    self.pending
+                        .revise(|v| *v = record.pending().then_some(record));
+                }
+                Err(error) => {
+                    self.retry.revise(|w| w.observe(now_ms(), failure(&error)));
+                    self.feedback.revise(|v| *v = failure_label(&error, false));
+                }
+            }
+            self.busy.revise(|v| *v = false);
+        });
     }
 }
 pub(super) fn page(
@@ -282,6 +198,7 @@ pub(super) fn page(
         signatures: scope.cage(String::new()),
         busy: scope.cage(false),
         ready: scope.cage(false),
+        retry: scope.cage(RetryWindow::default()),
         pending: scope.cage(None),
         feedback: scope.cage(String::new()),
     };
@@ -294,14 +211,21 @@ pub(super) fn page(
     let pending = state.pending;
     let feedback = state.feedback;
     let active_account = context.active_account;
-    let _token = context.token;
+    let retry = state.retry;
     let load_applet = applet_id.clone();
     let load_service = service_id.clone();
     let load_realm = crate::operation::trim_realm_id(&realm_id);
     let load_context = context.clone();
     let row_owner = scope.downgrade();
     scope.effect(move || {
-        let account = active_account.get().map(|account| account.authority);
+        let generation = load_context.session_generation.get();
+        let base = load_context.base_url.get();
+        let session = active_account.get();
+        let account = session.as_ref().map(|account| account.authority.clone());
+        signatures.revise(String::clear);
+        actor.revise(String::clear);
+        existing.revise(|v| *v = false);
+        retry.revise(|w| *w = RetryWindow::default());
         let applet = load_applet.clone();
         let service = load_service.clone();
         let realm = load_realm.clone();
@@ -323,8 +247,8 @@ pub(super) fn page(
         {
             let owner = row_owner.clone();
             let task_owner = load_context.clone();
+            let check = load_context.clone();
             let _ = task_owner.spawn(async move {
-                let expected_account = account.clone();
                 let result = async {
                     let account =
                         account.ok_or_else(|| anyhow::anyhow!("active Account unavailable"))?;
@@ -342,7 +266,8 @@ pub(super) fn page(
                 }
                 .await;
                 if owner.upgrade().is_none()
-                    || active_account.get().map(|account| account.authority) != expected_account
+                    || !check.session_matches(generation, &session)
+                    || check.base_url.get_untracked() != base
                 {
                     return;
                 }

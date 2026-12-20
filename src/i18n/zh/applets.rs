@@ -1,6 +1,15 @@
 use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
+    dict.set("applets.feedback.configure_forbidden", "你无权配置此应用。");
+    dict.set(
+        "applets.feedback.configure_rate_limited",
+        "配置请求已限流，请 {seconds} 秒后重试。",
+    );
+    dict.set(
+        "applets.feedback.configure_conflict",
+        "配置状态已变更，请先恢复原请求。",
+    );
     dict.set("applets.region", "小程序注册表与桥接错误");
     dict.set("applets.registry", "小程序注册表");
     dict.set("applets.registry_help", "规范 extensions/applet-integration.md 第 2 节：注册来自已验证签名的小程序包。注册表列出本地操作日志已观察到的每条 ak.applet.registration。");

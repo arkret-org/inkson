@@ -571,7 +571,13 @@ fn joined_member_signature_lists_only_joined_members_sorted() {
 
 #[test]
 fn joined_member_signature_reads_raw_member_state_join() {
-    let realm_id = "ak:realm:AKOOF3y2qB7XA-na-H-ZVZqMxf852TBtYhWuYm5iO_yw";
+    let realm = fixture::realm_id("ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI");
+    let realm_id = realm.as_str();
+    let member = arkret_sdk::ActorId::account(fixture::authority_at_station(
+        "ak:did_core:web:bob.example",
+        "ak:did_core:web:principal.example",
+    ));
+    let payload = arkret_sdk::MembershipPayload::join(realm.clone(), member, "join");
     let mut store = temp_store("raw-member-state-join");
     store.append_raw_operation(
         "ak:event:Abfy0xl2jA1EqH9YZREVJu5uCrWp1osFkVmBnxuB1U88".to_owned(),
@@ -579,10 +585,7 @@ fn joined_member_signature_reads_raw_member_state_join() {
         serde_json::json!({
             "kind": "ak.member.state",
             "write_state": "synced",
-            "payload": {
-                "member_actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
-                "membership": "join"
-            }
+            "payload": payload,
         }),
     );
     assert_eq!(

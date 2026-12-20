@@ -5,16 +5,15 @@ use std::rc::Rc;
 
 use arkret_models_applet::{
     AppletActorPolicy, AppletApprovalRequest, AppletGhostActorMode,
-    AppletInstallAuthoringRequestBasis, AppletInstallIntent, AppletInstallPlan,
-    AppletInstallPrepareRequestBody, AppletInstallPrepareResponseBody, AppletInstallRequestBody,
-    AppletPackage, AppletRegistrationEpochEvidence, AppletRevokeRequestBody,
-    InstallCapabilityGrantIntent,
+    AppletInstallAuthoringRequestBasis, AppletInstallIntent, AppletInstallPrepareRequestBody,
+    AppletInstallPrepareResponseBody, AppletInstallRequestBody, AppletPackage,
+    AppletRegistrationEpochEvidence, AppletRevokeRequestBody, InstallCapabilityGrantIntent,
 };
 use arkret_wire::{AppletRevokeMode, DidCoreId, ScopeRef, event_kind_str};
 use glory::{Cage, Scope};
 use serde_json::Value;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::{with_authed_sdk_client, with_event_submitter};
 use crate::views::helpers::short_protocol_id;
@@ -109,45 +108,6 @@ fn applet_action_label(action: &str) -> String {
     })
 }
 
-fn approved_actions_from_plan(
-    plan: &AppletInstallPlan,
-    package: &AppletPackage,
-) -> anyhow::Result<Vec<String>> {
-    if plan.schema != AppletInstallPlan::SCHEMA {
-        anyhow::bail!("preview returned unsupported schema {}", plan.schema);
-    }
-    if plan.compute_plan_digest()? != plan.plan_digest {
-        anyhow::bail!("preview plan_digest does not cover the returned plan");
-    }
-    if plan.applet_id != package.applet_id
-        || plan.service_id != package.service_id
-        || Some(&plan.package_digest) != package.package_digest.as_ref()
-        || plan.registration_epoch != package.registration_epoch
-    {
-        anyhow::bail!("preview identity does not match the Applet package");
-    }
-    let requested = package
-        .requested_scopes
-        .iter()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
-    let mut approved = BTreeSet::new();
-    for scope in &plan.approved_scopes {
-        for action in &scope.actions {
-            if !requested.contains(action.as_str()) {
-                anyhow::bail!("preview approved an action the Applet did not request: {action}");
-            }
-            if !approved.insert(action.clone()) {
-                anyhow::bail!("preview approved the same action more than once: {action}");
-            }
-        }
-    }
-    if approved.is_empty() {
-        anyhow::bail!("preview approved no Applet capability actions");
-    }
-    Ok(approved.into_iter().collect())
-}
-
 fn operation_builder_for_scope<K: arkret_sdk::EventSpec>(
     scope: &ScopeRef,
     actor_id: &str,
@@ -204,16 +164,55 @@ pub enum ManifestInputKind {
     Invalid,
 }
 
-/// Canonical `0307` / `0958` preview error precedence for Applet/Bot preview.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PreviewErrorPriority {
-    AuthOrPermission,
-    RateLimited { retry_after_secs: u64 },
-    Conflict,
-    Validation,
-    Other,
-}
+use garth::applet_configuration::{AppletFailure, RetryWindow};
 
+use crate::transport::auth::ApiCallError;
+
+fn now_ms() -> i64 {
+    crate::clock::now_utc_millis().as_millisecond()
+}
+fn failure(error: &ApiCallError) -> AppletFailure {
+    let status = crate::api_error::api_error_status_and_envelope(error.inner())
+        .map(|(status, _)| status.as_u16());
+    AppletFailure::classify(
+        if error.is_auth_expired() {
+            Some(401)
+        } else {
+            status
+        },
+        crate::api_error::retry_hint(error.inner()),
+    )
+}
+fn wait_label(seconds: u64, preview: bool) -> String {
+    tr_args(
+        if preview {
+            "applets.feedback.preview_rate_limited"
+        } else {
+            "applets.feedback.configure_rate_limited"
+        },
+        &[("seconds", seconds.to_string())],
+    )
+}
+fn failure_label(error: &ApiCallError, preview: bool) -> String {
+    match failure(error) {
+        AppletFailure::Permission if !error.is_auth_expired() => tr(if preview {
+            "applets.feedback.preview_forbidden"
+        } else {
+            "applets.feedback.configure_forbidden"
+        }),
+        AppletFailure::RateLimited(seconds) => wait_label(seconds, preview),
+        AppletFailure::Conflict => tr(if preview {
+            "applets.feedback.preview_conflict"
+        } else {
+            "applets.feedback.configure_conflict"
+        }),
+        _ if preview => tr_args(
+            "applets.feedback.preview_failed",
+            &[("error", error.display())],
+        ),
+        _ => error.display(),
+    }
+}
 /// Transient presentation state; retained errors are rendered with the current locale.
 /// This type is neither an installation authority nor a protocol/persistence model.
 #[derive(Clone, Debug)]
@@ -231,6 +230,7 @@ enum AppletInstallFeedback {
     },
     ScopeMismatch,
     InvalidPreview(String),
+    Waiting(u64),
     PreviewFailed(std::sync::Arc<crate::transport::auth::ApiCallError>),
     PreviewRequired,
     Installing,
@@ -250,7 +250,6 @@ impl AppletInstallFeedback {
     fn render(&self) -> String {
         use AppletInstallFeedback::*;
 
-        use crate::i18n::tr_args;
         match self {
             InvalidManifest => tr("applets.feedback.invalid_manifest"),
             PreviewAccountUnavailable => tr("applets.feedback.preview_account_unavailable"),
@@ -279,22 +278,8 @@ impl AppletInstallFeedback {
                 "applets.feedback.invalid_preview",
                 &[("error", error.clone())],
             ),
-            PreviewFailed(error) => {
-                let raw = error.display();
-                match classify_preview_error_priority(&raw) {
-                    PreviewErrorPriority::AuthOrPermission => {
-                        tr("applets.feedback.preview_forbidden")
-                    }
-                    PreviewErrorPriority::RateLimited { retry_after_secs } => tr_args(
-                        "applets.feedback.preview_rate_limited",
-                        &[("seconds", retry_after_secs.to_string())],
-                    ),
-                    PreviewErrorPriority::Conflict => tr("applets.feedback.preview_conflict"),
-                    PreviewErrorPriority::Validation | PreviewErrorPriority::Other => {
-                        tr_args("applets.feedback.preview_failed", &[("error", raw)])
-                    }
-                }
-            }
+            PreviewFailed(error) => failure_label(error, true),
+            Waiting(seconds) => wait_label(*seconds, true),
             PreviewRequired => tr("applets.feedback.preview_required"),
             Installing => tr("applets.feedback.installing"),
             Installed(applet_id) => tr_args(
@@ -341,10 +326,21 @@ struct AppletPage {
     e2ee: Cage<bool>,
     widget: Cage<bool>,
     revision: Cage<u64>,
+    retry: Cage<RetryWindow>,
     trace_open_for: Cage<Option<(String, String)>>,
 }
 impl AppletPage {
     fn preview(self) {
+        let retry = self.retry;
+        if let Some(seconds) = retry.get().remaining(now_ms()) {
+            self.install_status
+                .revise(|v| *v = Some(AppletInstallFeedback::Waiting(seconds)));
+            return;
+        }
+        let generation = self.context.session_generation.get();
+        let session = self.context.active_account.get();
+        let check = self.context.clone();
+
         let context = self.context.clone();
         let token = context.token;
         let active_account = context.active_account;
@@ -517,9 +513,9 @@ impl AppletPage {
                                                    Ok((preview, body.install_intent, issuer_authority_basis, registration_epoch_evidence))
                                                })
                                                .await;
-                                               if revision.get_untracked() != started { return; }
+                                               if !check.session_matches(generation,&session) || !revision.is_alive() || revision.get_untracked() != started { return; }
                                                match result {
-                                                   Ok((preview, intent, issuer, epoch_evidence)) => match approved_actions_from_plan(&preview.plan, &package) {
+                                                   Ok((preview, intent, issuer, epoch_evidence)) => match garth::applet_configuration::approved_actions_from_plan(&preview.plan, &package) {
                                                        Ok(actions)
                                                            if preview.plan.effective_scope == effective_scope && actions == intent.approval_request.approve_actions
     =>
@@ -548,6 +544,7 @@ impl AppletPage {
                                                    },
                                                    Err(err) => {
                                                        install_preview.revise(|value|{*value=None;});
+                                                       retry.revise(|w|w.observe(now_ms(),failure(&err)));
                                                        install_status.revise(|value|{*value=Some(AppletInstallFeedback::PreviewFailed(std::sync::Arc::new(err)));});
                                                    }
                                                }
@@ -866,6 +863,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route_realm: Option<Strin
             e2ee: scope.cage(false),
             widget: scope.cage(false),
             revision: scope.cage(0),
+            retry: scope.cage(RetryWindow::default()),
             trace_open_for: scope.cage(None),
         };
         let actor = arkret_wire::ActorId::account(account);
@@ -1220,25 +1218,19 @@ mod tests {
     }
 
     #[test]
-    fn preview_error_priority_follows_0307_0958_precedence_and_backoff() {
-        use super::{PreviewErrorPriority, classify_preview_error_priority};
+
+    fn preview_decision_uses_status_instead_of_localized_text() {
+        use super::{ApiCallError, AppletFailure, failure};
+        let detail = "403 forbidden retry_after=12";
+        let error =
+            ApiCallError::Failed(anyhow::Error::new(crate::api_error::TransportClientError {
+                status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+                error: arkret_sdk::Problem::new("rate_limited", 429, detail),
+            }));
+        assert_eq!(failure(&error), AppletFailure::RateLimited(5));
         assert_eq!(
-            classify_preview_error_priority("403 forbidden: permission_denied; retry_after=10"),
-            PreviewErrorPriority::AuthOrPermission
-        );
-        assert_eq!(
-            classify_preview_error_priority("429 rate_limited retry_after=12"),
-            PreviewErrorPriority::RateLimited {
-                retry_after_secs: 12
-            }
-        );
-        assert_eq!(
-            classify_preview_error_priority("409 cas_conflict: stale revision"),
-            PreviewErrorPriority::Conflict
-        );
-        assert_eq!(
-            classify_preview_error_priority("400 schema_violation"),
-            PreviewErrorPriority::Validation
+            failure(&ApiCallError::Failed(anyhow::anyhow!(detail))),
+            AppletFailure::Other
         );
     }
 }
@@ -1253,6 +1245,6 @@ mod service_contracts;
 pub use service_contracts::classify_manifest_input;
 use service_contracts::{
     applet_install_feedback, applet_registered_count, applet_value_label,
-    build_formal_applet_install_events, classify_preview_error_priority, observed_applet_body,
-    observed_applet_event, registration_namespace_label,
+    build_formal_applet_install_events, observed_applet_body, observed_applet_event,
+    registration_namespace_label,
 };

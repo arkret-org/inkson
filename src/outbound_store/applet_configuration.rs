@@ -1,23 +1,17 @@
 //! Account-private Applet intents share the existing durable outbound vault.
 
-use arkret_models_applet::{
-    AppletConfigurationAdmissionStatus as Status, AppletConfigurationCommand,
-    AppletConfigurationIntent, AppletConfigurationRequestBody, AppletConfigurationResponseBody,
-};
+use arkret_models_applet::AppletConfigurationResponseBody;
+use garth::applet_configuration as journal;
+pub(crate) use journal::ConfigurationRecord;
 
 use super::*;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ConfigurationRecord {
-    pub authority: arkret_sdk::AccountId,
-    pub applet_id: arkret_sdk::AppletId,
-    pub intent: AppletConfigurationIntent,
-    pub outcome: Option<AppletConfigurationResponseBody>,
-}
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use arkret_models_applet::{
+        AppletConfigurationAdmissionStatus as Status, AppletConfigurationIntent,
+    };
+
     use super::*;
 
     fn original() -> ConfigurationRecord {
@@ -106,89 +100,6 @@ mod tests {
     }
 }
 
-impl ConfigurationRecord {
-    pub fn pending(&self) -> bool {
-        self.outcome.as_ref().is_none_or(|outcome| {
-            matches!(
-                outcome.admission_status,
-                Status::NotStarted | Status::Pending
-            )
-        })
-    }
-
-    pub fn request(&self, command: AppletConfigurationCommand) -> AppletConfigurationRequestBody {
-        AppletConfigurationRequestBody {
-            command,
-            intent: self.intent.clone(),
-            approval_signatures: None,
-        }
-    }
-
-    /// The signed source response travels with the Station outcome. Retain
-    /// the exact candidate Event and frozen intent digest for the approver.
-    pub(crate) fn approval_material(&self) -> anyhow::Result<&AppletConfigurationResponseBody> {
-        self.validate()?;
-        let outcome = self
-            .outcome
-            .as_ref()
-            .filter(|outcome| outcome.admission_status == Status::Pending)
-            .ok_or_else(|| anyhow::anyhow!("no pending configuration"))?;
-        let source = outcome
-            .source_response_body
-            .as_ref()
-            .filter(|source| {
-                source.status == arkret_models_applet::AppletConfigurationExecutionStatus::Candidate
-            })
-            .ok_or_else(|| anyhow::anyhow!("missing candidate response"))?;
-        let event = source
-            .create_event
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("missing signed candidate"))?;
-        let suite = event.event_id.digest_suite_code().digest_suite();
-        event.verify_event_id_matches_content_with_digest_suite(suite)?;
-        event.verify_producer_proof_self_consistency(suite)?;
-        let candidate: arkret_models_applet::RealmActorCreatePayload =
-            serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        candidate.validate()?;
-        anyhow::ensure!(
-            event.kind == arkret_sdk::EventKind::RealmActorCreate
-                && event.actor_id == arkret_sdk::ActorId::service(self.intent.service_id.clone())
-                && event.applet_id.as_ref() == Some(&self.applet_id)
-                && matches!(&event.scope_ref, arkret_sdk::ScopeRef::RealmControl { realm_id }
-                if self.intent.effective_scope.realm_id() == Some(realm_id))
-                && matches!(
-                    self.intent.selection,
-                    arkret_models_applet::AppletConfigurationSelection::NewBot { .. }
-                )
-                && candidate.applet_id == self.applet_id
-                && candidate.creation_scope == self.intent.effective_scope
-                && candidate.actor_role
-                    == arkret_models_applet::RealmActorCreatePayloadActorRole::Bot,
-            "candidate differs from frozen Applet configuration"
-        );
-        Ok(outcome)
-    }
-
-    pub(super) fn validate(&self) -> garth::Result<()> {
-        self.request(AppletConfigurationCommand::Configure)
-            .validate()
-            .map_err(|error| garth::Error::Storage(error.to_string()))?;
-        if let Some(outcome) = &self.outcome
-            && (outcome.request_id != self.intent.request_id
-                || outcome.source_response_body.as_ref().is_some_and(|source| {
-                    source.request_id != self.intent.request_id
-                        || source.service_id != self.intent.service_id
-                        || source.intent_digest != outcome.intent_digest
-                }))
-        {
-            return Err(garth::Error::Storage(
-                "Applet result differs from its frozen intent".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
 impl InksonOutboundStore {
     fn check_configuration_owner(&self, authority: &arkret_sdk::AccountId) -> garth::Result<()> {
         if self.account_id().is_some_and(|owner| owner != authority) {
@@ -204,24 +115,8 @@ impl InksonOutboundStore {
         authority: &arkret_sdk::AccountId,
     ) -> garth::Result<Vec<ConfigurationRecord>> {
         self.check_configuration_owner(authority)?;
-        self.mutate_state(|state| {
-            if state
-                .applet_configurations
-                .iter()
-                .any(|record| &record.authority != authority)
-            {
-                return Err(garth::Error::Storage(
-                    "Applet intent belongs to another Account vault".into(),
-                ));
-            }
-            Ok(state
-                .applet_configurations
-                .iter()
-                .filter(|record| record.pending())
-                .cloned()
-                .collect())
-        })
-        .await
+        self.mutate_state(|state| journal::pending_for(&state.applet_configurations, authority))
+            .await
     }
 
     pub(crate) async fn freeze_applet_configuration(
@@ -229,38 +124,8 @@ impl InksonOutboundStore {
         candidate: ConfigurationRecord,
     ) -> garth::Result<ConfigurationRecord> {
         self.check_configuration_owner(&candidate.authority)?;
-        candidate.validate()?;
-        self.mutate_state(|state| {
-            if let Some(original) = state.applet_configurations.iter().find(|record| {
-                record.authority == candidate.authority
-                    && record.applet_id == candidate.applet_id
-                    && record.intent.service_id == candidate.intent.service_id
-                    && record.intent.effective_scope.authority_scope()
-                        == candidate.intent.effective_scope.authority_scope()
-                    && record.pending()
-            }) {
-                if original.intent.effective_scope != candidate.intent.effective_scope
-                    || original.intent.selection != candidate.intent.selection
-                {
-                    return Err(garth::Error::Storage(
-                        "resolve the existing Applet intent before starting another".into(),
-                    ));
-                }
-                return Ok(original.clone());
-            }
-            if state
-                .applet_configurations
-                .iter()
-                .any(|record| record.intent.request_id == candidate.intent.request_id)
-            {
-                return Err(garth::Error::Storage(
-                    "Applet request id already has an original".into(),
-                ));
-            }
-            state.applet_configurations.push(candidate.clone());
-            Ok(candidate)
-        })
-        .await
+        self.mutate_state(|state| journal::freeze(&mut state.applet_configurations, candidate))
+            .await
     }
 
     pub(crate) async fn retain_applet_configuration_outcome(
@@ -269,40 +134,8 @@ impl InksonOutboundStore {
         outcome: AppletConfigurationResponseBody,
     ) -> garth::Result<ConfigurationRecord> {
         self.check_configuration_owner(&original.authority)?;
-        let mut next = original.clone();
-        next.outcome = Some(outcome);
-        next.validate()?;
         self.mutate_state(|state| {
-            let saved = state
-                .applet_configurations
-                .iter_mut()
-                .find(|record| record.intent.request_id == original.intent.request_id)
-                .ok_or_else(|| {
-                    garth::Error::Storage("Applet intent original is unavailable".into())
-                })?;
-            if saved.authority != original.authority
-                || saved.applet_id != original.applet_id
-                || saved.intent != original.intent
-            {
-                return Err(garth::Error::Storage(
-                    "Applet intent changed before result persistence".into(),
-                ));
-            }
-            if !saved.pending() {
-                return Ok(saved.clone());
-            }
-            if let Some(previous) = &saved.outcome
-                && next
-                    .outcome
-                    .as_ref()
-                    .is_some_and(|outcome| outcome.intent_digest != previous.intent_digest)
-            {
-                return Err(garth::Error::Storage(
-                    "Applet execution intent changed across retries".into(),
-                ));
-            }
-            *saved = next.clone();
-            Ok(next)
+            journal::retain(&mut state.applet_configurations, original, outcome)
         })
         .await
     }

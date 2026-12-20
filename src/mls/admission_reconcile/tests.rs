@@ -19,7 +19,7 @@ fn self_authored_membership_join_selects_its_exact_device() {
     let device = crate::test_support::device_id("ak:device:01964137-0000-7000-8000-000000000001");
     let payload: arkret_models_kernel::governance::membership_invite::MembershipPayload =
         serde_json::from_value(json!({
-            "member_actor_id": actor, "membership": "join",
+            "member_actor_id": actor, "membership": "join", "realm_id": realm,
         }))
         .unwrap();
     let event = arkret_wire::test_support::raw_event_for_actor_at(

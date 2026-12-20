@@ -29,18 +29,7 @@ pub(super) fn build_formal_applet_install_events(
     .created_at(created_at)
     .build_sdk_event("inkson")?;
 
-    let requested = package
-        .requested_scopes
-        .iter()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
-    let actions = approved_actions
-        .iter()
-        .map(String::as_str)
-        .collect::<BTreeSet<_>>();
-    if actions.is_empty() || !actions.iter().all(|action| requested.contains(action)) {
-        anyhow::bail!("approved Applet actions must be a non-empty subset of requested_scopes");
-    }
+    let actions = garth::applet_configuration::approved_actions(package, approved_actions)?;
     let constraint = arkret_sdk::GrantConstraint::applet_authority(
         package.applet_id.clone(),
         arkret_sdk::ActorId::service(package.service_id.clone()),
@@ -133,63 +122,6 @@ pub(super) fn applet_registered_count(count: usize) -> String {
 /// Substitute one presentation value once; raw identifiers are never dictionary keys.
 pub(super) fn applet_value_label(key: &'static str, value: &str) -> String {
     crate::i18n::tr_args(key, &[("value", value.to_owned())])
-}
-
-pub(super) fn parse_retry_after_secs(text: &str) -> u64 {
-    let lower = text.to_ascii_lowercase();
-    for marker in [
-        "retry_after=",
-        "retry-after:",
-        "retry_after:",
-        "retry after ",
-    ] {
-        if let Some(pos) = lower.find(marker) {
-            let digits: String = lower[pos + marker.len()..]
-                .trim_start()
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if let Ok(secs) = digits.parse::<u64>()
-                && secs > 0
-            {
-                return secs;
-            }
-        }
-    }
-    5
-}
-
-pub(super) fn classify_preview_error_priority(error_text: &str) -> PreviewErrorPriority {
-    let lower = error_text.to_ascii_lowercase();
-    if lower.contains("unauthorized")
-        || lower.contains("forbidden")
-        || lower.contains("permission_denied")
-        || lower.contains("revoked")
-        || lower.contains("401")
-        || lower.contains("403")
-    {
-        PreviewErrorPriority::AuthOrPermission
-    } else if lower.contains("rate_limited")
-        || lower.contains("too_many_requests")
-        || lower.contains("429")
-    {
-        PreviewErrorPriority::RateLimited {
-            retry_after_secs: parse_retry_after_secs(error_text),
-        }
-    } else if lower.contains("cas_conflict")
-        || lower.contains("conflict")
-        || lower.contains("precondition")
-        || lower.contains("409")
-    {
-        PreviewErrorPriority::Conflict
-    } else if lower.contains("schema_violation")
-        || lower.contains("invalid")
-        || lower.contains("400")
-    {
-        PreviewErrorPriority::Validation
-    } else {
-        PreviewErrorPriority::Other
-    }
 }
 
 pub(super) fn applet_install_feedback(status: Option<&AppletInstallFeedback>) -> View {

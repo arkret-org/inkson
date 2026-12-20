@@ -207,17 +207,7 @@ impl DurableOutboundState {
                 ));
             }
         }
-        for (index, record) in self.applet_configurations.iter().enumerate() {
-            record.validate()?;
-            if self.applet_configurations[..index]
-                .iter()
-                .any(|other| other.intent.request_id == record.intent.request_id)
-            {
-                return Err(garth::Error::Storage(
-                    "duplicate Applet request identity".into(),
-                ));
-            }
-        }
+        garth::applet_configuration::validate_records(&self.applet_configurations)?;
         for (index, object) in self.attachments.iter().enumerate() {
             object
                 .validate()

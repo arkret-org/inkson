@@ -1,6 +1,18 @@
 use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
+    dict.set(
+        "applets.feedback.configure_forbidden",
+        "You do not have permission to configure this applet.",
+    );
+    dict.set(
+        "applets.feedback.configure_rate_limited",
+        "Configuration rate limited. Try again in {seconds}s.",
+    );
+    dict.set(
+        "applets.feedback.configure_conflict",
+        "Configuration changed. Recover the original request first.",
+    );
     dict.set("applets.region", "Applet registry and bridge errors");
     dict.set("applets.registry", "Applet registry");
     dict.set("applets.registry_help", "Spec extensions/applet-integration.md §2 — registrations are emitted from a verified, signed Applet Package. The registry lists every ak.applet.registration the local raw-operation log has observed.");
