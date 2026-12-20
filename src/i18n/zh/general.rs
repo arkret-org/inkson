@@ -639,12 +639,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.received", "接收时间");
     dict.set("diagnostics.payload", "记录数据");
     dict.set("diagnostics.no_signer", "未配置");
-    dict.set("mls.private.delegate", "签署并导出作者的补偿委托");
-    dict.set("mls.private.custody", "接收执行者私有委托并生成确认");
+    dict.set("mls.private.sign_compensation", "签署入群超时补偿");
+    dict.set("mls.private.publish", "凭已签回执提交成员事件");
+    dict.set("mls.private.escrow", "我确认治理站已完成私有托管");
+    dict.set("mls.private.escrowed", "治理站已接纳超时补偿");
     dict.set(
-        "mls.private.publish",
-        "凭 Station 和执行者的确认提交成员事件",
+        "mls.private.input_join",
+        "治理站私有托管命令成功后返回的原入群提交",
     );
+    dict.set("mls.private.export_claim", "导出已签领取证明与候选树");
     dict.set("mls.private.accepted", "成员事件已接纳");
     dict.set("mls.private.settings", "导出我的提交设备和已验证群状态");
     dict.set("mls.private.realm", "Realm 标识");
@@ -657,7 +660,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("mls.private.sign_leaf", "签署首叶或替换叶授权");
     dict.set("mls.private.endpoint", "导出本设备的授权端点");
     dict.set("mls.private.successor", "接手设备端点（留空使用提交设备）");
-    dict.set("mls.private.executor", "补偿执行者端点（留空使用提交设备）");
+    dict.set(
+        "mls.private.compensation_input",
+        "提交设备导出的已签领取证明与候选树（JSON）",
+    );
     dict.set("mls.private.end", "结束本设备上的入群准备");
     dict.set(
         "mls.private.end_original",
@@ -671,9 +677,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("mls.private.replaced", "要替换的原叶（分配首叶时留空）");
     dict.set("mls.private.input_reservation", "目标设备已签预约");
     dict.set("mls.private.input_receipt", "Station 已签入群回执");
-    dict.set("mls.private.input_delegation", "原作者的私有委托文件");
-    dict.set("mls.private.station_ack", "从签发 Station 收到的保管确认");
-    dict.set("mls.private.executor_ack", "从指定执行者收到的保管确认");
+    dict.set("mls.private.input_submission", "已签名的入群提交文件");
     dict.set("mls.private.input_leaf", "首叶或替换叶授权");
     dict.set("mls.private.renew", "向签发 Station 申请在零分配终局后重试");
     dict.set("mls.private.title", "MLS 私有准入");

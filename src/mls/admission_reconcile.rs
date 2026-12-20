@@ -261,6 +261,24 @@ async fn submit_mls_admission_for_invitee(
     )
     .map_err(|err| anyhow::anyhow!(err))?;
     let next_epoch = admission.staged_checkpoint.epoch;
+    if let Some(super::private_admission::ClaimAuthority::Join(receipt)) =
+        private_claim.as_ref().map(|entry| &entry.authority)
+        && receipt.reservation.post_join_claim_max_count == Some(1)
+    {
+        super::private_admission::custody::require_escrow(
+            &device_scope,
+            receipt,
+            &membership_source
+                .as_ref()
+                .context("missing join")?
+                .commit_id,
+            &claim.claim_attestation,
+            &admission.public_material,
+            next_epoch,
+        )
+        .await?;
+        session.check_session_identity()?;
+    }
     let invitee_device_id = claim.device_id.clone();
     let authored_commit = admission_submitter
         .author_for_direct_submission(&admission.commit)

@@ -830,16 +830,28 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.payload", "Recorded data");
     dict.set("diagnostics.no_signer", "Not configured");
     dict.set(
-        "mls.private.delegate",
-        "Sign author compensation delegation",
-    );
-    dict.set(
-        "mls.private.custody",
-        "Take executor custody and prepare acknowledgement",
+        "mls.private.sign_compensation",
+        "Sign join timeout compensation",
     );
     dict.set(
         "mls.private.publish",
-        "Publish membership with Station and executor acknowledgements",
+        "Submit membership with signed receipt",
+    );
+    dict.set(
+        "mls.private.escrow",
+        "I confirm the governance Station completed private escrow",
+    );
+    dict.set(
+        "mls.private.escrowed",
+        "Governance Station accepted the timeout compensation",
+    );
+    dict.set(
+        "mls.private.input_join",
+        "Original join commit returned by the successful private escrow command",
+    );
+    dict.set(
+        "mls.private.export_claim",
+        "Export the signed claim and candidate tree",
     );
     dict.set("mls.private.accepted", "Membership accepted");
     dict.set(
@@ -869,8 +881,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Successor device endpoint (optional, defaults to the committer)",
     );
     dict.set(
-        "mls.private.executor",
-        "Compensation executor endpoint (optional, defaults to the committer)",
+        "mls.private.compensation_input",
+        "Signed claim and candidate tree from the committer (JSON)",
     );
     dict.set("mls.private.end", "End local preparation");
     dict.set(
@@ -901,16 +913,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Admission receipt signed by the Station",
     );
     dict.set(
-        "mls.private.input_delegation",
-        "Private delegation file from the original author",
-    );
-    dict.set(
-        "mls.private.station_ack",
-        "Custody acknowledgement received from the issuing Station",
-    );
-    dict.set(
-        "mls.private.executor_ack",
-        "Custody acknowledgement received from the designated executor",
+        "mls.private.input_submission",
+        "Signed membership submission",
     );
     dict.set(
         "mls.private.input_leaf",

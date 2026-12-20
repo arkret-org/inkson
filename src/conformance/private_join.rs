@@ -1,5 +1,7 @@
 pub use crate::components::platform_io::write_private_json;
-pub use crate::mls::private_admission::custody::{accept, delegate, publish};
+pub use crate::mls::private_admission::custody::{
+    confirm_escrow, export_claim, publish, sign_compensation,
+};
 pub use crate::mls::private_admission::{
     capture_prepared_original, end_preparation, export_endpoint, export_original, issue,
     prepare_original, prepare_settings, sign_reservation,
