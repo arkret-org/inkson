@@ -49,7 +49,6 @@ use crate::config::MultiProfileConfig;
 pub use crate::runtime::effects::{EffectKey, EffectOwner, EffectRegistry};
 pub use crate::runtime::input::{StateStoreHandle, ValueCell, ValueReader};
 pub use crate::state::LocalStateStore;
-pub use crate::transport::websocket::WebSocketTransportSelector;
 pub use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
 
 /// Cancellation checks while the bounded subscription waits for a live hint.
@@ -115,10 +114,7 @@ pub(crate) fn accepted_direct_message_final<'a>(
     digest_suite: arkret_sdk::DigestSuite,
     store: &crate::state::LocalStateStore,
 ) -> Option<(&'a arkret_sdk::Event, arkret_sdk::SignalSequenceEndpoint)> {
-    let ClientEvent::Message(message) = client_event else {
-        return None;
-    };
-    let event = &message.event;
+    let event = client_event.reducer_input()?;
     if event.kind != arkret_sdk::EventKind::MessageCreate
         || event
             .validate_proof_bindings_with_digest_suite(digest_suite)

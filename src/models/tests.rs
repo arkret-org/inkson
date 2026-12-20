@@ -1,10 +1,12 @@
 use arkret_sdk::contact_operations::ContactScope;
 use arkret_wire::SchemaId;
+use garth::projection::{
+    MEMBER_ROSTER_CURRENT_CHANGES, merge_member_roster_current_changes,
+    project_member_roster_from_sdk_entry,
+};
 
 use super::{
-    AccountSyncStep, MEMBER_ROSTER_CURRENT_CHANGES, RealmSyncEntry,
-    merge_member_roster_current_changes, project_member_roster_from_sdk_entry,
-    projection_realm_id_for_known_node, service_supports_operation,
+    AccountSyncStep, RealmSyncEntry, projection_realm_id_for_known_node, service_supports_operation,
 };
 
 #[test]

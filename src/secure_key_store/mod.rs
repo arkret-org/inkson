@@ -12,7 +12,7 @@
 //! | Target          | Default backend         | Notes |
 //! |-----------------|-------------------------|-------|
 //! | macOS / Linux / Windows | [`KeyringSecureKeyStore`] | Uses the SDK-selected Keychain / Secret Service / Credential Manager backend. |
-//! | wasm32          | [`LocalStorageSecureKeyStore`] for low-value first-paint secrets, then [`IndexedDbSecureKeyStore`] after async initialization | Ed25519 signing seeds, account MLS secrets, and session credentials require the IndexedDB + non-extractable SubtleCrypto tier and fail closed before initialization. |
+//! | wasm32          | IndexedDB + non-extractable SubtleCrypto after initialization |
 //! | iOS / Android   | [`HostBridgeSecureKeyStore`] when the host installs a bridge; otherwise unavailable | Mobile artifacts are outside the local 1.0 milestone. |
 use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]
@@ -24,7 +24,7 @@ use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 
 /// The browser `localStorage` handle, mapped into the secure-store error
-/// type. Every wasm fallback backend in this module funnels through the one
+/// type. The browser fixture backend funnels through the one
 /// [`crate::browser_storage`] accessor so "storage unreachable" is reported
 /// identically wherever it happens.
 #[cfg(target_arch = "wasm32")]
@@ -34,7 +34,6 @@ fn browser_storage() -> Result<web_sys::Storage, SecureKeyStoreError> {
     ))
 }
 
-mod fallback;
 mod host_bridge;
 mod identity_store;
 mod indexed_db;
@@ -46,8 +45,6 @@ mod signing_seed;
 #[cfg(test)]
 mod tests;
 
-#[cfg(target_arch = "wasm32")]
-use fallback::FallbackSecureKeyStore;
 // F-11: the authoritative client `SecureKeyStore` trait, its error type, and the
 // in-memory backend all live in garth now (the bytes-superset trait relaxed to
 // `MaybeSendSync + 'static` so wasm `!Send` backends can implement it directly).
@@ -67,8 +64,8 @@ pub(crate) use indexed_db::current_index_backend::Backend as CurrentIndexBackend
 pub use indexed_db::{IndexedDbSecureKeyStore, initialize_wasm_secure_key_store_async};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub use keyring::KeyringSecureKeyStore;
-#[cfg(target_arch = "wasm32")]
-pub use local_storage::LocalStorageSecureKeyStore;
+#[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+use local_storage::LocalStorageSecureKeyStore;
 #[cfg(any(feature = "mobile-android", target_os = "android"))]
 pub use platform::AndroidKeystoreSecureKeyStore;
 #[cfg(any(feature = "mobile-ios", target_os = "ios"))]
@@ -115,7 +112,7 @@ const WASM_ED25519_SEED_INDEXEDDB_REQUIRED: &str = "wasm Ed25519 signing seeds r
      SubtleCrypto AES-GCM wrapping key; portable WebCrypto Ed25519 signing is not used, so \
      localStorage seed read/write is disabled";
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
 const WASM_SENSITIVE_SECRET_INDEXEDDB_REQUIRED: &str = "wasm account secrets and session credentials require IndexedDbSecureKeyStore with a \
      non-extractable SubtleCrypto AES-GCM wrapping key; localStorage read/write is disabled";
 
@@ -197,52 +194,6 @@ pub(crate) use garth::{account_id_storage_digest, device_storage_digest};
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) const ACCOUNT_LOCAL_STATE_KEY_PREFIX: &str = "inkson.local_state.v1.account.";
 
-// The durable outbound send-queue prefix
-// (`crate::outbound_store::OUTBOUND_QUEUE_KEY_PREFIX`) is classified
-// IndexedDB-only for two reasons at once. A queue snapshot carries signed,
-// not-yet-accepted Events, so a localStorage mirror would leave authored
-// content at rest under the weaker tier; and one queue routinely exceeds the
-// whole ~5 MB localStorage per-origin budget, so the mirror would also spend
-// that budget against every other key on the origin.
-
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn is_wasm_indexeddb_required_secret_key(key: &str) -> bool {
-    let scoped_prefix = |logical_prefix: &str| {
-        key.starts_with(logical_prefix) || key.contains(&format!(".{logical_prefix}"))
-    };
-    is_wasm_ed25519_seed_key(key)
-        || garth::mls::content_roots::is_content_root_vault_key(key)
-        || garth::mls::content_history::is_history_exchange_vault_key(key)
-        || scoped_prefix(crate::agent_identity::MANAGED_AGENT_DID_KEYS)
-        || key.starts_with(PENDING_LOGOUT_SECRET_KEY_PREFIX)
-        || key.contains(&format!(".{PENDING_LOGOUT_SECRET_KEY_PREFIX}"))
-        || scoped_prefix(crate::identity::account_auth::ACCOUNT_HANDOFF_GRANT_SECRET_KEY_PREFIX)
-        || scoped_prefix(crate::transport::CONTACT_PENDING_COMMIT_SECRET_KEY)
-        || scoped_prefix("pending-device-pairing-verification.v1")
-        || scoped_prefix("recovery-policy.")
-        || scoped_prefix("endpoint-authority/v1/")
-        || scoped_prefix("endpoint-reconfirmation.")
-        || scoped_prefix("inkson.hlc.")
-        || scoped_prefix(
-            crate::identity::account_auth::PREPARED_IDENTITY_CREATION_REQUEST_SECRET_KEY_PREFIX,
-        )
-        || scoped_prefix(
-            crate::identity::account_auth::PENDING_IDENTITY_CREATION_RECOVERY_KEY_PREFIX,
-        )
-        || key.starts_with("inkson.mls_snapshot.account_secret.")
-        || key.starts_with("inkson.mls_key_package.identity_state.")
-        || key.starts_with("inkson.mls_key_package.consume_request.")
-        || key.starts_with("coauth.session_credential.")
-        || key == "auth.dpop.device_key.v1"
-        || key.ends_with(".auth.dpop.device_key.v1")
-        || key == "auth.session_grant.v1"
-        || key.ends_with(".auth.session_grant.v1")
-        || key.starts_with("inkson.device_hpke_x25519.private.")
-        || key.starts_with(E2EE_PLAINTEXT_CACHE_KEY_PREFIX)
-        || key.starts_with(ACCOUNT_LOCAL_STATE_KEY_PREFIX)
-        || key.starts_with(crate::outbound_store::OUTBOUND_QUEUE_KEY_PREFIX)
-}
-
 pub(crate) fn e2ee_plaintext_cache_store_key(authority_namespace: &str) -> String {
     format!(
         "{E2EE_PLAINTEXT_CACHE_KEY_PREFIX}{}",
@@ -278,7 +229,7 @@ pub(crate) fn require_wasm_indexeddb_ed25519_seed_store(
 /// secret encrypts to a different ciphertext each time. Use
 /// [`unwrap_secret`] to round-trip. Both helpers are platform-
 /// agnostic — they live here so the at-rest crypto used by the
-/// wasm32 [`LocalStorageSecureKeyStore`] (and any future IndexedDB
+/// Browser test fixtures and the
 /// store) is testable on native too.
 pub fn wrap_secret(secret: &str, wrapping_key: &[u8; 32]) -> Result<String, SecureKeyStoreError> {
     let cipher = ChaCha20Poly1305::new(wrapping_key.into());
@@ -362,7 +313,7 @@ impl Drop for DefaultSecureKeyStoreTestGuard {
 /// | macOS / Linux / Windows | [`KeyringSecureKeyStore`] (SDK platform backend) |
 /// | Android         | [`AndroidKeystoreSecureKeyStore`] when a host bridge is installed; otherwise unavailable |
 /// | iOS             | [`IosKeychainSecureKeyStore`] when a host bridge is installed; otherwise unavailable |
-/// | wasm32          | [`LocalStorageSecureKeyStore`] for non-signing sync fallback; [`IndexedDbSecureKeyStore`] after async initialization |
+/// | wasm32          | IndexedDB + non-extractable SubtleCrypto after initialization |
 ///
 /// The returned trait object is `Arc`-shared so one selection can be
 /// installed process-wide. **Mobile app artifacts are not shipped in
@@ -370,12 +321,7 @@ impl Drop for DefaultSecureKeyStoreTestGuard {
 /// future host runtime which must install the bridge before startup.
 /// Missing bridges reject secret operations.
 ///
-/// **wasm32 callers**: this returns the synchronous
-/// [`LocalStorageSecureKeyStore`] fallback until async initialization, but
-/// that backend refuses Ed25519 signing seed keys. Call
-/// [`initialize_wasm_secure_key_store_async`] to initialize the process
-/// default to the IndexedDB + SubtleCrypto-non-extractable tier before
-/// signer bootstrap.
+/// Browser callers must await IndexedDB initialization before accessing credentials.
 pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + Send + Sync> {
     #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
     if crate::conformance::workspace_login::enabled() {
@@ -391,40 +337,14 @@ pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + 
     #[cfg(target_arch = "wasm32")]
     {
         if let Some(store) = WASM_INDEXEDDB_SECURE_KEY_STORE.get() {
-            return match LocalStorageSecureKeyStore::new(service_name) {
-                Ok(fallback) => Arc::new(FallbackSecureKeyStore::new(
-                    store.clone(),
-                    Arc::new(fallback),
-                )),
-                Err(err) => {
-                    tracing::warn!(
-                        ?err,
-                        "LocalStorageSecureKeyStore fallback init failed after IndexedDB initialization"
-                    );
-                    store.clone()
-                }
-            };
+            return store.clone();
         }
-        // The wasm32 build persists AEAD-wrapped secrets to `localStorage`
-        // rather than dropping them on a memory-only fallback. See
-        // `LocalStorageSecureKeyStore` doc-comment for the wrapping-key
-        // bootstrap details.
-        //
-        // The LocalStorage store remains the sync first-paint fallback;
-        // the app initializes `IndexedDbSecureKeyStore` via
-        // `initialize_wasm_secure_key_store_async` once async init can run.
-        // Both stores share the same `SecureKeyStore` interface. Ed25519
-        // seed callers still require the IndexedDB tier explicitly.
-        match LocalStorageSecureKeyStore::new(service_name) {
-            Ok(store) => Arc::new(store),
-            Err(err) => {
-                tracing::warn!(
-                    ?err,
-                    "LocalStorageSecureKeyStore init failed; falling back to in-memory store"
-                );
-                Arc::new(MemorySecureKeyStore::new())
-            }
+        #[cfg(feature = "wasm-localstorage-secrets-test")]
+        if let Ok(store) = LocalStorageSecureKeyStore::new(service_name) {
+            return Arc::new(store);
         }
+        let _ = service_name;
+        Arc::new(host_bridge::UnavailableStore)
     }
     #[cfg(all(
         not(target_arch = "wasm32"),
@@ -438,14 +358,14 @@ pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + 
         if let Some(store) = AndroidKeystoreSecureKeyStore::from_installed(service_name) {
             return Arc::new(store);
         }
-        Arc::new(host_bridge::UnavailableMobileStore)
+        Arc::new(host_bridge::UnavailableStore)
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
     {
         if let Some(store) = IosKeychainSecureKeyStore::from_installed(service_name) {
             return Arc::new(store);
         }
-        Arc::new(host_bridge::UnavailableMobileStore)
+        Arc::new(host_bridge::UnavailableStore)
     }
     #[cfg(not(any(
         target_arch = "wasm32",
@@ -456,10 +376,8 @@ pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + 
         target_os = "ios",
     )))]
     {
-        // Unknown targets land on the in-memory fallback. wasm32 is
-        // handled above by `LocalStorageSecureKeyStore`.
         let _ = service_name;
-        Arc::new(MemorySecureKeyStore::new())
+        Arc::new(host_bridge::UnavailableStore)
     }
 }
 

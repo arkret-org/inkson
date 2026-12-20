@@ -62,18 +62,20 @@ fn completed_recovery(
 /// A durable completed transaction proves the identity replacement only.
 /// Resume grant issuance directly; its consumed recovery session is not a
 /// credential for the replacement Device's separate content recovery.
-pub(crate) fn load_completed_pending_pcr_policy_recovery(
+pub(crate) async fn load_completed_pending_pcr_policy_recovery(
     account_id: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
 ) -> anyhow::Result<Option<CompletedFreshDeviceRecovery>> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let Some(transaction_id) =
-        crate::security_transaction::pending_fresh_device_recovery(secure_store.as_ref())?
+        crate::security_transaction::pending_fresh_device_recovery(secure_store.as_ref()).await?
     else {
         return Ok(None);
     };
     let store = crate::security_transaction::InksonSecurityTransactionStore::new(secure_store);
-    let Some(local) = garth::SecurityTransactionStore::load(&store, &transaction_id)? else {
+    let Some(local) =
+        garth::SecurityTransactionStore::load_committed(&store, &transaction_id).await?
+    else {
         return Ok(None);
     };
     let Some(resource) = &local.last_observed_resource else {
@@ -99,17 +101,18 @@ pub(crate) fn load_completed_pending_pcr_policy_recovery(
 
 /// Exact signed R, including both full EAS slots, is enough for the AA to
 /// resolve response loss. This local read asserts no native acceptance.
-pub(crate) fn load_signed_pending_pcr_policy_recovery(
+pub(crate) async fn load_signed_pending_pcr_policy_recovery(
     account_id: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
 ) -> anyhow::Result<Option<RecoveryReceipt>> {
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
-    let Some(id) = crate::security_transaction::pending_fresh_device_recovery(secure.as_ref())?
+    let Some(id) =
+        crate::security_transaction::pending_fresh_device_recovery(secure.as_ref()).await?
     else {
         return Ok(None);
     };
     let store = crate::security_transaction::InksonSecurityTransactionStore::new(secure);
-    let Some(local) = garth::SecurityTransactionStore::load(&store, &id)? else {
+    let Some(local) = garth::SecurityTransactionStore::load_committed(&store, &id).await? else {
         return Ok(None);
     };
     let request: SecurityTransactionCreateRequestBody =
@@ -516,13 +519,15 @@ pub(crate) async fn resume_pending_pcr_policy_recovery(
 ) -> anyhow::Result<Option<CompletedFreshDeviceRecovery>> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let Some(transaction_id) =
-        crate::security_transaction::pending_fresh_device_recovery(secure_store.as_ref())?
+        crate::security_transaction::pending_fresh_device_recovery(secure_store.as_ref()).await?
     else {
         return Ok(None);
     };
     let transaction_store =
         crate::security_transaction::InksonSecurityTransactionStore::new(secure_store.clone());
-    let Some(local) = garth::SecurityTransactionStore::load(&transaction_store, &transaction_id)?
+    let Some(local) =
+        garth::SecurityTransactionStore::load_committed(&transaction_store, &transaction_id)
+            .await?
     else {
         // First intent bytes precede the active-pointer CAS. Missing bytes
         // are unresolved local state, never authority to discard or replace R.

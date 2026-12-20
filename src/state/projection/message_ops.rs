@@ -124,13 +124,8 @@ pub(crate) fn message_operations_from_client_events(
 ) -> Vec<RawOperationRecord> {
     events
         .iter()
-        .filter_map(|event| match event {
-            garth::ClientEvent::Message(message) => {
-                typed_message_raw_operation(realm_id, &message.event)
-            }
-            garth::ClientEvent::Event(event) => typed_message_raw_operation(realm_id, event),
-            _ => None,
-        })
+        .filter_map(garth::ClientEvent::reducer_input)
+        .filter_map(|event| typed_message_raw_operation(realm_id, event))
         .collect()
 }
 

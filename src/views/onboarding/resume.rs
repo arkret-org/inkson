@@ -38,7 +38,8 @@ pub(super) async fn recover_bound_principal_device(
         crate::mls::account_recovery::load_completed_pending_pcr_policy_recovery(
             &account_id,
             &expected_device,
-        )?
+        )
+        .await?
     {
         let account = issue_recovery_completion_grant(
             handoff,
@@ -52,7 +53,9 @@ pub(super) async fn recover_bound_principal_device(
     if let Some(receipt) = crate::mls::account_recovery::load_signed_pending_pcr_policy_recovery(
         &account_id,
         &expected_device,
-    )? {
+    )
+    .await?
+    {
         let pending = crate::security_transaction::PendingFreshDeviceRecovery::capture(
             &receipt.transaction_id,
         )?;
@@ -372,7 +375,7 @@ pub(super) async fn issue_recovery_completion_grant(
         audience_id: handoff.audience_id.clone(),
     };
     initial_session.validate()?;
-    let receipt = workflow.receipt_for_completion(transaction_id)?;
+    let receipt = workflow.receipt_for_completion(transaction_id).await?;
     let signer = crate::event_signer::active_signer()
         .context("replacement identity signer is unavailable")?;
     anyhow::ensure!(

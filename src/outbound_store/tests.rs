@@ -2982,23 +2982,6 @@ async fn a_native_queue_file_is_replaced_atomically_and_reloads() {
 }
 
 #[test]
-fn outbound_queue_keys_are_classified_indexeddb_only() {
-    // The whole point of the move off localStorage: if this prefix were
-    // not classified, the secure fallback tier would mirror every queue
-    // back into localStorage and spend the same ~5 MB origin quota the
-    // move was made to escape — and leave signed Events under the weaker
-    // tier while doing it.
-    let authority =
-        fixture::authority_at_station("ak:did_core:webvh:zPrincipal", "ak:did_core:webvh:zServerA");
-    let scope = outbound_storage_scope(&authority, OutboundLane::Standard).unwrap();
-    assert!(
-        crate::secure_key_store::is_wasm_indexeddb_required_secret_key(&format!(
-            "{OUTBOUND_QUEUE_KEY_PREFIX}{scope}"
-        ))
-    );
-}
-
-#[test]
 fn mls_and_standard_lanes_are_distinct_within_one_authority() {
     let authority =
         fixture::authority_at_station("ak:did_core:webvh:zPrincipal", "ak:did_core:webvh:zServerA");

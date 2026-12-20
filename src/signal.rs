@@ -18,44 +18,40 @@ use serde_json::Value;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod nonce_tests;
 
-/// Sender-side sequence within one `(sender_actor_id, sender_device_id, scope_ref)` stream.
-///
-/// The receiver dedupes on `(sender_actor_id, sender_device_id, scope_ref, payload_sequence)`
-/// (`signal.md` §2). The sequence is inside the ciphertext, so a service can
-/// only suppress replays by whole-envelope digest.
-const SIGNAL_SEQUENCE_RESERVATION_BLOCK: u64 = 256;
+#[cfg(test)]
+use garth::signal_counters::signal_sequence_domain;
+use garth::signal_counters::{Reservation, SignalCounterStore, SignalCounters};
 
-#[derive(Clone, Copy, Debug)]
-struct SignalSequenceReservation {
-    next: u64,
-    end_exclusive: u64,
-}
-
-fn signal_sequence_reservations()
--> &'static std::sync::Mutex<std::collections::BTreeMap<String, SignalSequenceReservation>> {
-    static RESERVATIONS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::BTreeMap<String, SignalSequenceReservation>>,
-    > = std::sync::OnceLock::new();
-    RESERVATIONS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
-}
-
-fn signal_sequence_domain(
-    sender_actor_id: &arkret_sdk::ActorId,
-    sender_device_id: &arkret_sdk::DeviceId,
-    scope_ref: &arkret_sdk::ScopeRef,
-) -> anyhow::Result<String> {
-    use sha2::Digest as _;
-
-    let mut transcript = Vec::new();
-    transcript.extend_from_slice(b"ak.signal-sequence-domain-v1\0");
-    transcript.extend_from_slice(&arkret_sdk::canonical::canonical_json_bytes(
-        sender_actor_id,
-    )?);
-    transcript.push(0);
-    transcript.extend_from_slice(sender_device_id.as_str().as_bytes());
-    transcript.push(0);
-    transcript.extend_from_slice(&arkret_sdk::canonical::canonical_json_bytes(scope_ref)?);
-    Ok(hex::encode(sha2::Sha256::digest(transcript)))
+impl SignalCounterStore for crate::state::SignalSequenceStoreContext {
+    fn namespace(&self) -> &str {
+        &self.namespace
+    }
+    async fn reserve(&self, request: Reservation) -> garth::Result<u64> {
+        let Reservation {
+            domain,
+            size,
+            minimum,
+            allow_missing,
+        } = request;
+        #[cfg(not(target_arch = "wasm32"))]
+        let result = {
+            let path = self.path.clone();
+            tokio::task::spawn_blocking(move || {
+                reserve_signal_counter_block_in_file(&path, &domain, size, minimum, allow_missing)
+            })
+            .await
+            .map_err(|err| garth::Error::Storage(err.to_string()))?
+        };
+        #[cfg(target_arch = "wasm32")]
+        let result = reserve_signal_counter_block_in_browser(
+            &format!("inkson.signal_sequence.v1.{}.{domain}", self.namespace),
+            size,
+            minimum,
+            allow_missing,
+        )
+        .await;
+        result.map_err(|error| garth::Error::Storage(error.to_string()))
+    }
 }
 
 /// Consume a sequence from a durably reserved per-actor/per-device/per-scope block.
@@ -69,61 +65,12 @@ pub async fn next_signal_sequence(
     sender_device_id: &arkret_sdk::DeviceId,
     scope_ref: &arkret_sdk::ScopeRef,
 ) -> anyhow::Result<SignalSequence> {
-    let domain = signal_sequence_domain(sender_actor_id, sender_device_id, scope_ref)?;
+    static COUNTERS: std::sync::OnceLock<SignalCounters> = std::sync::OnceLock::new();
     let context = state_store.read(|store| store.signal_sequence_store_context(sender_actor_id))?;
-    let cached_domain = format!("{}\0{domain}", context.namespace);
-    {
-        let mut reservations = signal_sequence_reservations()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(reservation) = reservations.get_mut(&cached_domain)
-            && reservation.next < reservation.end_exclusive
-        {
-            let value = reservation.next;
-            reservation.next += 1;
-            return Ok(SignalSequence::new(value));
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let first = reserve_signal_sequence_block_in_file(
-        &context.path,
-        &domain,
-        SIGNAL_SEQUENCE_RESERVATION_BLOCK,
-    )?;
-
-    #[cfg(target_arch = "wasm32")]
-    let first = reserve_signal_sequence_block_in_browser(
-        &format!("inkson.signal_sequence.v1.{}.{domain}", context.namespace),
-        SIGNAL_SEQUENCE_RESERVATION_BLOCK,
-    )
-    .await?;
-
-    let end_exclusive = first
-        .checked_add(SIGNAL_SEQUENCE_RESERVATION_BLOCK)
-        .ok_or_else(|| anyhow::anyhow!("Signal payload_sequence exhausted"))?;
-    let mut reservations = signal_sequence_reservations()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // Another task may have installed a block while this task was reserving.
-    // Consume that installed block in lock-acquisition order and burn this
-    // redundant block; returning `first` here could emit a lower block after a
-    // higher one and manufacture a receiver-visible rollback.
-    if let Some(reservation) = reservations.get_mut(&cached_domain)
-        && reservation.next < reservation.end_exclusive
-    {
-        let value = reservation.next;
-        reservation.next += 1;
-        return Ok(SignalSequence::new(value));
-    }
-    reservations.insert(
-        cached_domain,
-        SignalSequenceReservation {
-            next: first + 1,
-            end_exclusive,
-        },
-    );
-    Ok(SignalSequence::new(first))
+    Ok(COUNTERS
+        .get_or_init(SignalCounters::default)
+        .sequence(&context, sender_actor_id, sender_device_id, scope_ref)
+        .await?)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -134,7 +81,7 @@ struct SignalSequenceReservationRecord {
     next_unreserved: u64,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn reserve_signal_sequence_block_in_file(
     path: &std::path::Path,
     domain: &str,
@@ -263,14 +210,6 @@ extern "C" {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn reserve_signal_sequence_block_in_browser(
-    key: &str,
-    block_size: u64,
-) -> anyhow::Result<u64> {
-    reserve_signal_counter_block_in_browser(key, block_size, 1, true).await
-}
-
-#[cfg(target_arch = "wasm32")]
 async fn reserve_signal_counter_block_in_browser(
     key: &str,
     block_size: u64,
@@ -287,19 +226,6 @@ async fn reserve_signal_counter_block_in_browser(
         .map_err(|error| anyhow::anyhow!("invalid Signal sequence reservation: {error}"))
 }
 
-fn signal_nonce_reservation_domain(
-    context: &arkret_sdk::AeadNonceContext,
-) -> anyhow::Result<String> {
-    use sha2::Digest as _;
-    let bytes = arkret_sdk::canonical::canonical_json_bytes(context)?;
-    // Distinct records in the existing v1 reservation store, not a new storage
-    // prefix or a replacement for the business payload_sequence domain.
-    Ok(format!(
-        "nonce:{}",
-        hex::encode(sha2::Sha256::digest(bytes))
-    ))
-}
-
 async fn reserve_signal_nonce(
     state_store: &crate::runtime::input::StateStoreHandle,
     actor: &arkret_sdk::ActorId,
@@ -307,19 +233,7 @@ async fn reserve_signal_nonce(
     minimum: u64,
 ) -> anyhow::Result<u64> {
     let context = state_store.read(|store| store.signal_sequence_store_context(actor))?;
-    let domain = signal_nonce_reservation_domain(nonce_context)?;
-    #[cfg(not(target_arch = "wasm32"))]
-    let counter =
-        reserve_signal_counter_block_in_file(&context.path, &domain, 1, minimum, minimum == 0)?;
-    #[cfg(target_arch = "wasm32")]
-    let counter = reserve_signal_counter_block_in_browser(
-        &format!("inkson.signal_sequence.v1.{}.{domain}", context.namespace),
-        1,
-        minimum,
-        minimum == 0,
-    )
-    .await?;
-    Ok(counter)
+    Ok(SignalCounters::nonce(&context, nonce_context, minimum).await?)
 }
 
 /// Product payload carried inside a Signal's ciphertext.

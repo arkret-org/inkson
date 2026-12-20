@@ -289,7 +289,7 @@ pub(super) fn apply_account_frame_payload(
             object.remove("baseline");
         }
         let existing = store.realm_tree_projection(id);
-        crate::models::merge_member_roster_current_changes(existing.as_ref(), &mut body)?;
+        garth::projection::merge_member_roster_current_changes(existing.as_ref(), &mut body)?;
         let frame = RealmProjectionFrame::Incremental(&body);
         let projection = reconcile_realm_projection(existing.as_ref(), frame);
         store.save_realm_tree_projection(id.to_owned(), projection.clone());

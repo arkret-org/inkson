@@ -221,13 +221,14 @@ where
 
     /// The AA fetches C itself. The client supplies its exact persisted R even
     /// when the original successful Station response was lost.
-    pub fn receipt_for_completion(
+    pub async fn receipt_for_completion(
         &self,
         transaction_id: &TransactionId,
     ) -> anyhow::Result<RecoveryReceipt> {
         let local = self
             .engine
-            .local_state(transaction_id)?
+            .local_state(transaction_id)
+            .await?
             .ok_or_else(|| anyhow::anyhow!("Recovery has no durable signed request"))?;
         let request: SecurityTransactionCreateRequestBody =
             serde_json::from_slice(&local.canonical_create_request)?;
@@ -259,7 +260,7 @@ where
         initial_session: arkret_sdk::InitialSessionGrantIntent,
         accepted_device_possession_proof: arkret_wire::AcceptedDeviceIssuePossessionProof,
     ) -> anyhow::Result<RecoveryCompletionGrantRequestBody> {
-        let receipt = self.receipt_for_completion(transaction_id)?;
+        let receipt = self.receipt_for_completion(transaction_id).await?;
         let request = RecoveryCompletionGrantRequestBody::new(
             receipt.transaction_id.clone(),
             receipt.receipt_digest()?,
@@ -285,11 +286,11 @@ where
             .map_err(Into::into)
     }
 
-    pub fn local_state(
+    pub async fn local_state(
         &self,
         transaction_id: &TransactionId,
     ) -> garth::Result<Option<garth::DurableSecurityTransaction>> {
-        self.engine.local_state(transaction_id)
+        self.engine.local_state(transaction_id).await
     }
 }
 

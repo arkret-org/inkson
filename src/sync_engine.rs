@@ -158,6 +158,11 @@ impl AccountClientEventProjector {
             ClientEvent::Committed(delta) => {
                 report.committed_events += 1;
                 if let Some(event) = delta.event() {
+                    if garth::InboundDecoder::is_message(&event.kind) {
+                        report.decoded_messages += 1;
+                    } else {
+                        report.decoded_events += 1;
+                    }
                     report
                         .committed_event_kinds
                         .push(event.kind.as_str().to_owned());

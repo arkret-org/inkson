@@ -261,75 +261,9 @@ fn root_vault_keys_require_strong_storage_and_never_enter_the_test_downgrade() {
             format!("{prefix}digest"),
             format!("account.device.{prefix}digest"),
         ] {
-            assert!(is_wasm_indexeddb_required_secret_key(&key), "{key}");
             assert!(!is_wasm_test_downgrade_fixture_key(&key), "{key}");
         }
     }
-}
-
-#[test]
-fn wasm_indexeddb_required_key_classifier_covers_high_value_secrets() {
-    for key in [
-        "endpoint-authority/v1/account-digest",
-        "endpoint-reconfirmation.subject-digest",
-        "recovery-policy.account-digest",
-        "pending-device-pairing-verification.v1",
-    ] {
-        assert!(is_wasm_indexeddb_required_secret_key(key));
-        assert!(is_wasm_indexeddb_required_secret_key(&format!(
-            "inkson.account.device.{key}"
-        )));
-    }
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "agent.did.keys.fixture"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.account.device.agent.did.keys.fixture"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(SIGNING_SEED_KEY));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        GRANT_BINDING_SEED_KEY
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "identity.local.primary.v1"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.mls_snapshot.account_secret.v1.did:example:alice"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "coauth.session_credential.did:example:alice"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.pending.01964137-0000-7000-8000-000000000001.auth.dpop.device_key.v1"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.web:alice.example.auth.session_grant.v1"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.device_hpke_x25519.private.ak:device:01964137-0000-7000-8000-000000000001"
-    ));
-    // The hard-logout journal embeds a grant-binding seed and is IndexedDB-only.
-    assert!(is_wasm_indexeddb_required_secret_key(&format!(
-        "{PENDING_LOGOUT_SECRET_KEY_PREFIX}authority.device"
-    )));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.e2ee_plaintext_cache.v1.account-digest"
-    ));
-    // The per-account main state blob moved into the IndexedDB entries store;
-    // both a real DID key and the anonymous namespace must be IndexedDB-only.
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.local_state.v1.account.ak:did_core:example:alice"
-    ));
-    assert!(is_wasm_indexeddb_required_secret_key(
-        "inkson.local_state.v1.account.anonymous"
-    ));
-
-    assert!(!is_wasm_indexeddb_required_secret_key(
-        "push.fcm.registration_token.device-a"
-    ));
-    assert!(!is_wasm_indexeddb_required_secret_key(
-        "oidc.nonce.scaffold"
-    ));
 }
 
 #[test]
@@ -702,7 +636,6 @@ fn e2ee_plaintext_cache_key_is_account_scoped_and_indexeddb_only() {
     let alice = e2ee_plaintext_cache_store_key(&authority_a_namespace);
     let bob = e2ee_plaintext_cache_store_key(&authority_b_namespace);
     assert!(alice.starts_with(E2EE_PLAINTEXT_CACHE_KEY_PREFIX));
-    assert!(is_wasm_indexeddb_required_secret_key(&alice));
     assert_ne!(alice, bob);
     assert_eq!(
         alice,

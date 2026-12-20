@@ -357,10 +357,7 @@ async fn cold_pending_refresh_uses_real_http_and_the_exact_expired_predecessor_b
         .put_secret(
             &user.secret_key(LocalStateStore::SECURE_SESSION_GRANT_KEY),
             &serde_json::to_vec(&grant).unwrap(),
-            PutSecretOptions {
-                durability: SecretDurability::DurableBeforeReturn,
-                class: SecretClass::SessionCredential,
-            },
+            SecretClass::SessionCredential,
         )
         .await
         .unwrap();
@@ -476,6 +473,7 @@ async fn cold_pending_refresh_uses_real_http_and_the_exact_expired_predecessor_b
         SessionRefreshOptions::default(),
         store,
     )
+    .await
     .unwrap();
     let restored = provider.session().current_state().unwrap();
     assert!(

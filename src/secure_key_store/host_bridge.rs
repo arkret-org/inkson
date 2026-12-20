@@ -127,8 +127,7 @@ pub fn host_secret_bridge_installed() -> bool {
 /// [`SecureKeyStore`] implementation that delegates every operation
 /// through the installed [`HostSecretBridge`]. Constructed by
 /// [`super::default_secure_key_store`] on `target_os = "android"` and
-/// `"ios"` when a bridge is registered; falls back to
-/// [`super::MemorySecureKeyStore`] otherwise.
+/// `"ios"` when a bridge is registered.
 #[derive(Clone)]
 pub struct HostBridgeSecureKeyStore {
     service_name: String,
@@ -229,33 +228,25 @@ impl SecureKeyStore for HostBridgeSecureKeyStore {
     }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) struct UnavailableMobileStore;
-#[cfg(any(target_os = "android", target_os = "ios"))]
-impl SecureKeyStore for UnavailableMobileStore {
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(super) struct UnavailableStore;
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+impl SecureKeyStore for UnavailableStore {
     fn store_secret_bytes(&self, _: &str, _: &[u8]) -> Result<(), SecureKeyStoreError> {
-        Err(SecureKeyStoreError::Unsupported(
-            "mobile secret bridge unavailable",
-        ))
+        Err(SecureKeyStoreError::Unavailable)
     }
     fn get_secret_bytes(&self, _: &str) -> Result<Option<KeyBytes>, SecureKeyStoreError> {
-        Err(SecureKeyStoreError::Unsupported(
-            "mobile secret bridge unavailable",
-        ))
+        Err(SecureKeyStoreError::Unavailable)
     }
     fn delete_secret(&self, _: &str) -> Result<(), SecureKeyStoreError> {
-        Err(SecureKeyStoreError::Unsupported(
-            "mobile secret bridge unavailable",
-        ))
+        Err(SecureKeyStoreError::Unavailable)
     }
     fn list_secret_keys(&self, _: Option<&str>) -> Result<Vec<String>, SecureKeyStoreError> {
-        Err(SecureKeyStoreError::Unsupported(
-            "mobile secret bridge unavailable",
-        ))
+        Err(SecureKeyStoreError::Unavailable)
     }
     fn backend_info(&self) -> SecureKeyStoreBackendInfo {
         SecureKeyStoreBackendInfo {
-            name: "mobile-unavailable",
+            name: "unavailable",
             hardware_backed: false,
             exportable: false,
         }

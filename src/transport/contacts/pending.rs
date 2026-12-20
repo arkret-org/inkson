@@ -334,11 +334,6 @@ mod tests {
                 )
                 .is_err()
         );
-        assert!(
-            crate::secure_key_store::is_wasm_indexeddb_required_secret_key(
-                &journal.scope.secret_key(SECRET_KEY)
-            )
-        );
         assert_ne!(
             journal.scope.secret_key(SECRET_KEY),
             other_scope.secret_key(SECRET_KEY)

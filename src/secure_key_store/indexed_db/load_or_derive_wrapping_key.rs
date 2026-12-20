@@ -60,7 +60,7 @@ impl IndexedDbSecureKeyStore {
         ))?;
         let subtle = window
             .crypto()
-            .map_err(|err| SecureKeyStoreError::Backend(format!("crypto: {err:?}")))?
+            .map_err(|err| browser_store_error("crypto", err))?
             .subtle();
         // Step 1: import the service_name bytes as a PBKDF2 base key.
         let base_material = Uint8Array::new_with_length(service_name.len() as u32);
@@ -134,7 +134,7 @@ impl IndexedDbSecureKeyStore {
                 false,
                 &JsValue::from(aes_usages),
             )
-            .map_err(|err| SecureKeyStoreError::Backend(format!("subtle.deriveKey: {err:?}")))?;
+            .map_err(|err| browser_store_error("subtle.deriveKey", err))?;
         let derived =
             Self::await_web_crypto_promise(derive_promise, "subtle.deriveKey PBKDF2").await?;
         Ok(derived)
@@ -224,13 +224,13 @@ impl IndexedDbSecureKeyStore {
         use wasm_bindgen::JsValue;
         let tx = db
             .transaction_with_str(store)
-            .map_err(|err| SecureKeyStoreError::Backend(format!("tx open: {err:?}")))?;
+            .map_err(|err| browser_store_error("tx open", err))?;
         let obj_store = tx
             .object_store(store)
-            .map_err(|err| SecureKeyStoreError::Backend(format!("objectStore: {err:?}")))?;
+            .map_err(|err| browser_store_error("objectStore", err))?;
         let request = obj_store
             .get(&JsValue::from_str(key))
-            .map_err(|err| SecureKeyStoreError::Backend(format!("get: {err:?}")))?;
+            .map_err(|err| browser_store_error("get", err))?;
         let value = Self::idb_request_result(&request)
             .await
             .map_err(|err| SecureKeyStoreError::Backend(format!("get awaited: {err:?}")))?;
@@ -415,7 +415,7 @@ impl IndexedDbSecureKeyStore {
         let committed = tokio::select! {
             result = receiver => result.map_err(|_| SecureKeyStoreError::Backend("secret compare exchange channel closed".into()))?,
             _ = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(12)) =>
-                Err(SecureKeyStoreError::Backend("secret compare exchange completion timeout".into())),
+                Err(SecureKeyStoreError::Unavailable),
         }?;
         if committed && Self::mutation_is_current(&self.mutations, key, revision)? {
             let mut cache = self
@@ -432,5 +432,20 @@ impl IndexedDbSecureKeyStore {
             }
         }
         Ok(committed)
+    }
+}
+
+fn browser_store_error(
+    operation: &'static str,
+    error: wasm_bindgen::JsValue,
+) -> SecureKeyStoreError {
+    let name = js_sys::Reflect::get(&error, &wasm_bindgen::JsValue::from_str("name"))
+        .ok()
+        .and_then(|name| name.as_string());
+    match name.as_deref() {
+        Some("SecurityError" | "NotAllowedError") => SecureKeyStoreError::AccessDenied,
+        Some("AbortError" | "TimeoutError") => SecureKeyStoreError::Unavailable,
+        Some("InvalidAccessError" | "DataError") => SecureKeyStoreError::InvalidKey,
+        _ => SecureKeyStoreError::Backend(operation.to_owned()),
     }
 }

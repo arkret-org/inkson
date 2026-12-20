@@ -109,20 +109,12 @@ error rather than leaking the marker to floria.
 On native targets, `crate::secure_key_store::KeyringSecureKeyStore`
 routes signing-key persistence through macOS Keychain Services /
 freedesktop Secret Service / Windows Credential Manager via the
-`keyring 3.6.x` `Entry` API. The wasm32 build falls back to
-`LocalStorageSecureKeyStore` for first paint, then upgrades to
-`IndexedDbSecureKeyStore` once IndexedDB and SubtleCrypto are available.
-The first-paint localStorage tier stores the AEAD wrapping seed and
-ciphertext under the same origin, so an XSS, extension, or browser profile
-dump during that window can decrypt secrets offline. After the async upgrade succeeds,
-the seed and migrated ciphertext are removed from localStorage and
-new reads use IndexedDB plus a non-extractable SubtleCrypto key. Browsers
-that deny IndexedDB/SubtleCrypto keep the weaker localStorage fallback only
-for low-value first-paint secrets; signing seeds, account MLS secrets, and
-session credentials fail closed unless a test build explicitly enables the
-`wasm-localstorage-secrets-test` feature. There is no runtime localStorage
-switch that can opt production builds into sensitive localStorage writes, and
-no code path writes signing material to a plain-text file on disk.
+`keyring 3.6.x` `Entry` API. Browser credentials require IndexedDB with a non-extractable
+SubtleCrypto wrapping key. Before initialization, or when the browser
+denies access, credential operations fail closed. Public interface preferences
+remain separate. Only the explicit wasm-localstorage-secrets-test build
+can inject a test signing seed through localStorage before initialization.
+Production builds must keep that feature disabled.
 
 ### Device revocation boundary
 

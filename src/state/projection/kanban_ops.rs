@@ -203,11 +203,8 @@ pub(crate) fn kanban_operations_from_client_events(
 ) -> Vec<RawOperationRecord> {
     events
         .iter()
-        .filter_map(|event| match event {
-            garth::ClientEvent::Message(message) => kanban_operation_from_typed(&message.event),
-            garth::ClientEvent::Event(event) => kanban_operation_from_typed(event),
-            _ => None,
-        })
+        .filter_map(garth::ClientEvent::reducer_input)
+        .filter_map(kanban_operation_from_typed)
         .collect()
 }
 

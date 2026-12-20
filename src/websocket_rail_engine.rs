@@ -19,15 +19,13 @@
 use std::time::Duration;
 
 use arkret_models_collaboration::sync_frames::websocket::{
-    WebSocketClientFrame, WebSocketServerFrame,
+    WebSocketClientFrame, WebSocketServerFrame, WebSocketTransportAction, WebSocketUpgradeFailure,
 };
 use arkret_wire::websocket_binding::WebSocketCloseCode;
 use garth::websocket::{AuthProofRequest, WebSocketConnector, WebSocketInbound, WebSocketSocket};
 
 use crate::config::MultiProfileConfig;
-use crate::transport::websocket::{
-    InksonWebSocketConnector, WebSocketHandshakeFailure, WebSocketTransportDecision,
-};
+use crate::transport::websocket::InksonWebSocketConnector;
 use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
 
 /// Runtime inputs of the rail engine.
@@ -94,7 +92,7 @@ pub async fn run_websocket_rail_engine(
                 // upgrade. §8.1 gives none of these a WebSocket retry.
                 tracing::debug!(%error, "WebSocket upgrade failed; staying on HTTP");
                 ctx.rail.on_handshake_failure(
-                    WebSocketHandshakeFailure::UpgradeStatusNotSwitchingProtocols,
+                    WebSocketUpgradeFailure::UpgradeStatusNotSwitchingProtocols,
                 );
                 break;
             }
@@ -121,7 +119,7 @@ pub async fn run_websocket_rail_engine(
             return;
         }
         match ctx.rail.on_close(code, drain_reconnect_after_ms) {
-            WebSocketTransportDecision::RetryWebSocket { after_ms } => {
+            WebSocketTransportAction::RetryWebSocket { after_ms } => {
                 if code == WebSocketCloseCode::PolicyViolation
                     && crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(&ctx.base_url.get()).await.is_err() {
                     break;
@@ -131,7 +129,7 @@ pub async fn run_websocket_rail_engine(
                     break;
                 }
             }
-            WebSocketTransportDecision::FallbackHttp => break,
+            WebSocketTransportAction::FallbackHttp => break,
         }
     }
     // Whatever ended the loop, the rail must not keep advertising a connection

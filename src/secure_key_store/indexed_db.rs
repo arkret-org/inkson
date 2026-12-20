@@ -44,16 +44,7 @@ impl Drop for IdbRequestGuard {
 /// tier from the `localStorage` byte seed to a SubtleCrypto-derived
 /// **non-extractable** AES-GCM key.
 ///
-/// ## Threat model improvement over [`LocalStorageSecureKeyStore`]
-///
-/// LocalStorageSecureKeyStore (H2) keeps both the wrapping seed (32
-/// random bytes) AND every wrapped secret in `localStorage` under the
-/// same origin. An attacker who can read the localStorage blob — via
-/// a backup dump, a misconfigured browser extension, a developer-tools
-/// clipboard, or a same-origin XSS — gets the seed alongside the
-/// ciphertext and decrypts everything offline.
-///
-/// IndexedDbSecureKeyStore (H6) splits the layers:
+/// Persisted wrapping keys and encrypted entries:
 ///
 ///   1. The wrapping key is derived once via `SubtleCrypto.deriveKey` with `extractable: false`.
 ///      The derived `CryptoKey` lives in the browser's SubtleCrypto subsystem; even
@@ -66,10 +57,7 @@ impl Drop for IdbRequestGuard {
 ///
 /// A disk dump now yields ciphertext + an unusable key handle.
 /// Recovering plaintext requires running JS in the same origin and
-/// calling `crypto.subtle.decrypt(...)`. The
-/// `LocalStorageSecureKeyStore` floor stays available as a fallback
-/// for browsers / contexts where IndexedDB is denied (private-mode
-/// Firefox, file:// URLs, etc.).
+/// calling `crypto.subtle.decrypt(...)`.
 ///
 /// ## Sync trait surface against async storage
 ///
@@ -352,25 +340,8 @@ impl SecureKeyStore for IndexedDbSecureKeyStore {
 
 /// wasm32-only async IndexedDB initialization path.
 ///
-/// The boot sequence on wasm32 looks like:
-///
-///   1. App `main` calls [`super::default_secure_key_store`] synchronously and receives a
-///      [`LocalStorageSecureKeyStore`]. This unblocks first paint without waiting on
-///      IndexedDB/SubtleCrypto.
-///   2. App `main` then `spawn_local`s an async task that calls
-///      `initialize_wasm_secure_key_store_async(service_name).await`, which returns either:
-///        * `Ok(Some(store))` — a fully-initialised [`IndexedDbSecureKeyStore`] installed as the
-///          process-wide default returned by [`super::default_secure_key_store`].
-///        * `Ok(None)` — IndexedDB or SubtleCrypto were unavailable (private-mode Firefox, file://
-///          origin, Tor Browser hardened). Keep the LocalStorage store only for non-signing
-///          secrets; signer bootstrap remains fail-closed.
-///        * `Err(...)` — backend failure during init. Caller should log and keep the LocalStorage
-///          store only for non-signing secrets.
-///
-/// Returning `Option<Arc<...>>` rather than panicking on
-/// "browser doesn't support this" mirrors the rest of the secure
-/// key store contract (sync `default_secure_key_store` also falls
-/// back to `MemorySecureKeyStore` rather than crashing).
+/// A host must await readiness before restoring credentials or starting sync.
+/// When browser storage is denied the client withholds readiness.
 pub async fn initialize_wasm_secure_key_store_async(
     service_name: &str,
 ) -> Result<Option<Arc<dyn SecureKeyStore + Send + Sync>>, SecureKeyStoreError> {
@@ -400,9 +371,9 @@ pub async fn initialize_wasm_secure_key_store_async(
     // Probe for SubtleCrypto first — older browsers / file:// origins
     // expose `crypto` but not `crypto.subtle`. We can't reasonably
     // recover from a missing SubtleCrypto, so return `Ok(None)` and
-    // let the caller keep the LocalStorage fallback.
+    // leave secret storage unavailable.
     if !indexeddb_and_subtle_available() {
-        tracing::info!("IndexedDB or SubtleCrypto unavailable; keeping LocalStorage store");
+        tracing::info!("IndexedDB or SubtleCrypto unavailable; secret storage unavailable");
         return Ok(None);
     }
     let store = IndexedDbSecureKeyStore::new_async(service_name).await?;

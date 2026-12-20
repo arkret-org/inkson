@@ -183,7 +183,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             .connected_station_description(&base)
             .filter(|_| authenticated)
             .map(|description| {
-                crate::transport::websocket::WebSocketTransportSelector::from_describe(&description)
+                garth::websocket::WebSocketTransportSelector::from_describe(&description)
             });
         let key = selector.as_ref().and_then(|selector| {
             Some((

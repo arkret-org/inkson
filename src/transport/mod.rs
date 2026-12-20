@@ -5,8 +5,6 @@ pub mod auth;
 mod blob;
 mod contacts;
 pub(crate) use contacts::DEFAULT_CONTACT_SCOPE_NAMES;
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) use contacts::pending::SECRET_KEY as CONTACT_PENDING_COMMIT_SECRET_KEY;
 pub(crate) use contacts::pending::resume_pending_contact;
 mod context;
 pub(crate) mod delivery_status;

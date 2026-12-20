@@ -201,11 +201,7 @@ pub(super) fn membership_operation_from_event(
 pub(super) fn membership_operation_from_client_event(
     client_event: &garth::ClientEvent,
 ) -> Option<RawOperationRecord> {
-    let event = match client_event {
-        garth::ClientEvent::Message(message) => &message.event,
-        garth::ClientEvent::Event(event) => event,
-        _ => return None,
-    };
+    let event = client_event.reducer_input()?;
     membership_operation_from_event(event)
 }
 

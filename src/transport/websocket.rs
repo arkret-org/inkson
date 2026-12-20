@@ -2,171 +2,19 @@
 //!
 //! The protocol lives in the SDK and the connection lives in garth; this module
 //! only supplies what neither can own: the platform socket, the holder-key
-//! signature, and the decision of *whether to use the binding at all*.
-//!
-//! That decision is the important half. §2 makes an unknown, incomplete or
-//! non-canonical descriptor a fallback condition, not an error, and §10 forbids
-//! a service from advertising the profile before its conformance suite passes.
-//! So the WebSocket binding is never a precondition here: every stream keeps
-//! working on canonical HTTP/JSON + bounded NDJSON, and the socket is an
-//! optimisation the client takes only when the service says it may.
+//! signature and the handoff to the Garth binding selector.
 
+#[cfg(test)]
+use arkret_models_collaboration::sync_frames::websocket::WebSocketTransportAction;
 #[cfg(not(target_arch = "wasm32"))]
 use arkret_wire::websocket_binding::WEBSOCKET_HARD_MAX_FRAME_BYTES;
 use arkret_wire::websocket_binding::WebSocketCloseCode;
+use garth::websocket::CLIENT_MAX_FRAME_BYTES;
+#[cfg(test)]
+use garth::websocket::WebSocketTransportSelector;
 use garth::websocket::socket::{
     AuthProofRequest, BoxSocketFuture, WebSocketConnector, WebSocketInbound, WebSocketSocket,
 };
-
-/// What the client does after one WebSocket connection ended.
-///
-/// Garth owns the raw socket only; the retry budget and the fallback decision
-/// are host policy, so they live here. `FallbackHttp` is not an error path:
-/// every stream keeps working on the mandatory HTTP binding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WebSocketTransportDecision {
-    RetryWebSocket { after_ms: u32 },
-    FallbackHttp,
-}
-
-/// An upgrade that never became an Arkret WebSocket.
-///
-/// §8.1 gives none of these a WebSocket retry: the descriptor is dropped until
-/// discovery changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WebSocketHandshakeFailure {
-    /// The response was not `101 Switching Protocols`.
-    UpgradeStatusNotSwitchingProtocols,
-    /// The service did not select the `arkret.v1` subprotocol.
-    SubprotocolNotSelected,
-    /// An intermediary refused or stripped the upgrade.
-    ProxyRefused,
-}
-
-/// §8.1 retry budgets.
-///
-/// Two independent counters: connections that never reached a usable state, and
-/// connection-level authorization failures. Either budget running out ends the
-/// WebSocket attempt for this session; a connection that reached `welcome`
-/// resets both.
-#[derive(Clone, Debug, Default)]
-pub struct WebSocketFallbackPolicy {
-    policy: arkret_models_collaboration::sync_frames::websocket::WebSocketReconnectPolicy,
-}
-impl WebSocketFallbackPolicy {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn welcomed(&mut self) {
-        self.policy.welcomed();
-    }
-    pub fn on_close(
-        &mut self,
-        code: WebSocketCloseCode,
-        delay: Option<u32>,
-    ) -> WebSocketTransportDecision {
-        use arkret_models_collaboration::sync_frames::websocket::WebSocketTransportAction;
-        match self.policy.on_close(code, delay) {
-            WebSocketTransportAction::RetryWebSocket { after_ms } => {
-                WebSocketTransportDecision::RetryWebSocket { after_ms }
-            }
-            WebSocketTransportAction::FallbackHttp => WebSocketTransportDecision::FallbackHttp,
-        }
-    }
-    pub fn on_handshake_failure(
-        &mut self,
-        _: WebSocketHandshakeFailure,
-    ) -> WebSocketTransportDecision {
-        WebSocketTransportDecision::FallbackHttp
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WebSocketEndpoint {
-    pub base_url: String,
-    pub max_frame_bytes: u32,
-    pub max_channel_count: u32,
-}
-
-/// The largest reassembled frame this client will buffer, independent of what
-/// a service advertises. §4 caps the effective limit at the minimum of
-/// discovery, `welcome` and the 1 MiB hard ceiling; this is the client's own
-/// term in that minimum.
-pub const CLIENT_MAX_FRAME_BYTES: u32 = 262_144;
-
-/// Which transport the stream engines should use right now.
-///
-/// `None` means the mandatory HTTP binding, and it is the answer for every
-/// condition §2 and §8.1 list: no descriptor, an unusable descriptor, a
-/// handshake that never reached `101`, a protocol or oversize close, a second
-/// policy failure, or a third restart without a `welcome`.
-#[derive(Debug)]
-pub struct WebSocketTransportSelector {
-    descriptor: Option<WebSocketEndpoint>,
-    policy: WebSocketFallbackPolicy,
-}
-
-impl WebSocketTransportSelector {
-    /// Read the service description once. An entry this build cannot honour is
-    /// skipped silently — §2 says to ignore the binding and stay on HTTP, never
-    /// to guess an endpoint.
-    pub fn from_describe(describe: &arkret_sdk::ServiceDescribe) -> Self {
-        let descriptor =
-            arkret_models_discovery::select_websocket_binding(describe, CLIENT_MAX_FRAME_BYTES)
-                .and_then(|binding| match binding {
-                    arkret_models_discovery::TransportBinding::Websocket {
-                        base_url,
-                        max_frame_bytes,
-                        max_channel_count,
-                        ..
-                    } => Some(WebSocketEndpoint {
-                        base_url: base_url.clone(),
-                        max_frame_bytes: max_frame_bytes.to_owned(),
-                        max_channel_count: max_channel_count.to_owned(),
-                    }),
-                    _ => None,
-                });
-        Self {
-            descriptor,
-            policy: WebSocketFallbackPolicy::new(),
-        }
-    }
-
-    /// The binding to connect to, or `None` to stay on HTTP.
-    pub fn descriptor(&self) -> Option<&WebSocketEndpoint> {
-        self.descriptor.as_ref()
-    }
-
-    /// A connection reached `welcome`: both §8.1 retry budgets reset.
-    pub fn welcomed(&mut self) {
-        self.policy.welcomed();
-    }
-
-    /// Decide what to do after a connection ended.
-    pub fn on_close(
-        &mut self,
-        code: WebSocketCloseCode,
-        drain_reconnect_after_ms: Option<u32>,
-    ) -> WebSocketTransportDecision {
-        let decision = self.policy.on_close(code, drain_reconnect_after_ms);
-        if matches!(decision, WebSocketTransportDecision::FallbackHttp) {
-            // §8.1 — `1002` / `1009` mean this binding is incompatible with the
-            // client, so the descriptor is dropped until discovery changes.
-            if code.forces_http_fallback() {
-                self.descriptor = None;
-            }
-        }
-        decision
-    }
-
-    /// An upgrade, subprotocol or proxy failure. §8.1 gives these no retry.
-    pub fn on_handshake_failure(
-        &mut self,
-        failure: WebSocketHandshakeFailure,
-    ) -> WebSocketTransportDecision {
-        self.descriptor = None;
-        self.policy.on_handshake_failure(failure)
-    }
-}
 
 /// Signs `challenge_dpop_session_v1` with the session's holder key and opens
 /// the platform socket.
@@ -612,7 +460,7 @@ pub(crate) mod tests {
         selector.welcomed();
         assert_eq!(
             selector.on_close(WebSocketCloseCode::ProtocolError, None),
-            WebSocketTransportDecision::FallbackHttp
+            WebSocketTransportAction::FallbackHttp
         );
         assert!(selector.descriptor().is_none());
     }
@@ -626,12 +474,12 @@ pub(crate) mod tests {
         selector.welcomed();
         assert!(matches!(
             selector.on_close(WebSocketCloseCode::PolicyViolation, None),
-            WebSocketTransportDecision::RetryWebSocket { .. }
+            WebSocketTransportAction::RetryWebSocket { .. }
         ));
         assert!(selector.descriptor().is_some());
         assert_eq!(
             selector.on_close(WebSocketCloseCode::PolicyViolation, None),
-            WebSocketTransportDecision::FallbackHttp
+            WebSocketTransportAction::FallbackHttp
         );
         // §8.1 only bans the binding outright for 1002 / 1009; a policy failure
         // may succeed again once the grant is refreshed.

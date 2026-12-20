@@ -8,11 +8,7 @@ use arkret_models_collaboration::sync_frames::account_subscribe::{
 };
 use arkret_models_collaboration::sync_frames::websocket::*;
 use arkret_wire::websocket_binding::WebSocketOperationId;
-use garth::websocket::{BoxSocketFuture, WebSocketPacer};
-
-use super::websocket::{
-    WebSocketHandshakeFailure, WebSocketTransportDecision, WebSocketTransportSelector,
-};
+use garth::websocket::{BoxSocketFuture, WebSocketPacer, WebSocketTransportSelector};
 
 const CHANNEL_FRAMES: usize = 32;
 const CHANNEL_BYTES: usize = 8 * 1024 * 1024;
@@ -556,25 +552,25 @@ impl WebSocketRail {
         &self,
         code: arkret_wire::websocket_binding::WebSocketCloseCode,
         delay: Option<u32>,
-    ) -> WebSocketTransportDecision {
+    ) -> WebSocketTransportAction {
         self.detach();
         self.with(|s| {
             s.selector
                 .as_mut()
-                .map_or(WebSocketTransportDecision::FallbackHttp, |v| {
+                .map_or(WebSocketTransportAction::FallbackHttp, |v| {
                     v.on_close(code, delay)
                 })
         })
     }
     pub fn on_handshake_failure(
         &self,
-        failure: WebSocketHandshakeFailure,
-    ) -> WebSocketTransportDecision {
+        failure: WebSocketUpgradeFailure,
+    ) -> WebSocketTransportAction {
         self.detach();
         self.with(|s| {
             s.selector
                 .as_mut()
-                .map_or(WebSocketTransportDecision::FallbackHttp, |v| {
+                .map_or(WebSocketTransportAction::FallbackHttp, |v| {
                     v.on_handshake_failure(failure)
                 })
         })

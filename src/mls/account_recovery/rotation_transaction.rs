@@ -7,7 +7,7 @@ use arkret_wire::{BackupSeriesId, Base64UrlString, Did, Hash, TransactionId};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use garth::mls::backup_series::fresh_backup_id;
-use garth::{PutSecretOptions, SecretClass, SecretDurability, SecureKeyStore};
+use garth::{SecretClass, SecureKeyStore};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -417,7 +417,8 @@ async fn resume_device_revoke_security_rotation(
     let workflow = crate::fresh_device_recovery::DeviceRevokeSecurityRotation::new(engine);
     let store =
         crate::security_transaction::InksonSecurityTransactionStore::new(secure_store.clone());
-    let local = garth::SecurityTransactionStore::load(&store, &transaction_id)?
+    let local = garth::SecurityTransactionStore::load_committed(&store, &transaction_id)
+        .await?
         .ok_or_else(|| anyhow!("missing frozen security rotation request"))?;
     let mut transaction = if local.last_observed_resource.is_none() {
         let arkret_models_crypto::SecurityTransactionCreateRequestBody::SecurityRotation(create) =
@@ -677,10 +678,7 @@ async fn save_pending_rotation(
         .put_secret(
             &pending_rotation_key(target_device_id)?,
             &bytes,
-            PutSecretOptions {
-                durability: SecretDurability::DurableBeforeReturn,
-                class: SecretClass::General,
-            },
+            SecretClass::General,
         )
         .await?;
     Ok(())

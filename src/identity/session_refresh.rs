@@ -30,9 +30,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 pub use garth::POLL_INTERVAL_SECS;
 use garth::session::BoxSessionFuture;
 use garth::{
-    AuthenticatedTransportFactory, PutSecretOptions, SecretClass, SecretDurability, SecureKeyStore,
-    SessionEngine, SessionGrantState, SessionGrantStore, SessionGrantTransport,
-    SessionRefreshOptions, SessionTransportProvider, TransportProvider,
+    AuthenticatedTransportFactory, SecretClass, SecureKeyStore, SessionEngine, SessionGrantState,
+    SessionGrantStore, SessionGrantTransport, SessionRefreshOptions, SessionTransportProvider,
+    TransportProvider,
 };
 use url::Url;
 
@@ -60,6 +60,10 @@ impl ReplaceableSessionTransport {
 }
 
 impl SessionGrantTransport for ReplaceableSessionTransport {
+    fn observe_lifecycle(&self, event: garth::run::EngineEvent) {
+        tracing::trace!(target: "session", ?event, "client runtime transition");
+    }
+
     fn issue_session_grant<'a>(
         &'a self,
         request: arkret_sdk::SessionGrantRequestBody,
@@ -254,21 +258,24 @@ pub(crate) fn session_credential_mutation_lock()
 }
 
 impl SessionGrantStore for PersistedSessionGrantStore {
-    fn load(&self) -> garth::Result<Option<SessionGrantState>> {
-        crate::state::load_session_grant_from_user_secure_store(
-            &self.user_store,
-            self.secure_store.as_ref(),
-        )
-        .map_err(|error| garth::Error::Protocol(error.to_string()))?
-        .map(|grant| {
-            session_grant_state_from_persisted(
-                &grant,
-                &self.device_handle,
-                arkret_canonical::Timestamp::now(),
-            )
-        })
-        .transpose()
-        .map_err(|error| garth::Error::Protocol(error.to_string()))
+    async fn load(&self) -> garth::Result<Option<SessionGrantState>> {
+        self.ensure_current()?;
+        let key = self
+            .user_store
+            .secret_key(LocalStateStore::SECURE_SESSION_GRANT_KEY);
+        let bytes = self.secure_store.read_secret_bytes_durable(&key).await?;
+        self.ensure_current()?;
+        bytes
+            .map(|bytes| {
+                let grant: PersistedSessionGrant = serde_json::from_slice(&bytes)?;
+                session_grant_state_from_persisted(
+                    &grant,
+                    &self.device_handle,
+                    arkret_canonical::Timestamp::now(),
+                )
+                .map_err(|error| garth::Error::Protocol(error.to_string()))
+            })
+            .transpose()
     }
 
     fn save<'a>(
@@ -289,13 +296,10 @@ impl SessionGrantStore for PersistedSessionGrantStore {
                         .user_store
                         .secret_key(LocalStateStore::SECURE_SESSION_GRANT_KEY),
                     &encoded,
-                    PutSecretOptions {
-                        durability: SecretDurability::DurableBeforeReturn,
-                        class: SecretClass::SessionCredential,
-                    },
+                    SecretClass::SessionCredential,
                 )
                 .await
-                .map_err(|error| garth::Error::Protocol(error.to_string()))
+                .map_err(garth::Error::from)
         }
     }
 
@@ -313,7 +317,7 @@ impl SessionGrantStore for PersistedSessionGrantStore {
             .secure_store
             .read_secret_bytes_durable(&key)
             .await
-            .map_err(|error| garth::Error::Storage(error.to_string()))?;
+            .map_err(garth::Error::from)?;
         let Some(previous) = previous else {
             session_grant_runtime().reset();
             return Err(garth::Error::OwnStationSessionChanged);
@@ -345,7 +349,7 @@ impl SessionGrantStore for PersistedSessionGrantStore {
             Ok(replaced) => replaced,
             Err(error) => {
                 session_grant_runtime().reset();
-                return Err(garth::Error::Storage(error.to_string()));
+                return Err(error.into());
             }
         };
         if !replaced {
@@ -358,11 +362,16 @@ impl SessionGrantStore for PersistedSessionGrantStore {
         Ok(true)
     }
 
-    fn clear(&self) -> garth::Result<()> {
+    async fn clear(&self) -> garth::Result<()> {
+        let _write = session_credential_mutation_lock().lock().await;
         self.ensure_current()?;
-        Err(garth::Error::Storage(
-            "session removal requires the async captured-account cleanup".into(),
-        ))
+        let key = self
+            .user_store
+            .secret_key(LocalStateStore::SECURE_SESSION_GRANT_KEY);
+        match self.secure_store.delete_secret_durable(&key).await {
+            Ok(()) | Err(garth::SecureKeyStoreError::NotFound) => self.ensure_current(),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -933,7 +942,9 @@ async fn session_transport_provider(
         factory.clone(),
         refresh_options.clone(),
         state_store.clone(),
-    )? {
+    )
+    .await?
+    {
         restored if restored.session().current_state().is_some() => restored,
         _ => {
             SessionTransportProvider::with_store(

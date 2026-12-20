@@ -96,11 +96,7 @@ pub(crate) fn moderation_operations_from_client_events(
 ) -> Vec<RawOperationRecord> {
     events
         .iter()
-        .filter_map(|client_event| match client_event {
-            garth::ClientEvent::Message(message) => Some(&message.event),
-            garth::ClientEvent::Event(event) => Some(event.as_ref()),
-            _ => None,
-        })
+        .filter_map(garth::ClientEvent::reducer_input)
         .filter_map(moderation_operation_from_event)
         .collect()
 }

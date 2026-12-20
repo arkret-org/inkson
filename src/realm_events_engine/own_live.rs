@@ -808,8 +808,18 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
                 .map_err(|e| protocol(e.to_string()))?;
         }
     }
-    if changed > 0 || installed.current_changed || installed.material_changed || evidence || batch.iter().any(|e| matches!(e, ClientEvent::Event(e) if e.kind == arkret_sdk::EventKind::AgentInteractionSet)) {
-        projector.realm_live_epoch.update(|v| *v = v.wrapping_add(1));
+    if changed > 0
+        || installed.current_changed
+        || installed.material_changed
+        || evidence
+        || batch.iter().any(|e| {
+            e.reducer_input()
+                .is_some_and(|event| event.kind == arkret_sdk::EventKind::AgentInteractionSet)
+        })
+    {
+        projector
+            .realm_live_epoch
+            .update(|v| *v = v.wrapping_add(1));
     }
     // Adopt only the candidate whose history and current pointer committed.
     // Cloning preserves independently admitted heads for every other stream.

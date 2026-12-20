@@ -1,6 +1,6 @@
 //! wasm32-only AEAD-wrapped `localStorage` [`SecureKeyStore`].
 
-#![cfg(target_arch = "wasm32")]
+#![cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
 
 use arkret_sdk::KeyBytes;
 use base64::Engine as _;
@@ -10,27 +10,10 @@ use garth::SecureKeyStoreBackendInfo;
 use super::{
     SecureKeyStore, SecureKeyStoreError, WASM_ED25519_SEED_INDEXEDDB_REQUIRED,
     WASM_SENSITIVE_SECRET_INDEXEDDB_REQUIRED, is_wasm_ed25519_seed_key,
-    is_wasm_indexeddb_required_secret_key, is_wasm_test_downgrade_fixture_key, unwrap_secret,
-    wasm_localstorage_secret_downgrade_enabled, wrap_secret,
+    is_wasm_test_downgrade_fixture_key, unwrap_secret, wrap_secret,
 };
 
-/// wasm32-only persistence-backed store
-/// that wraps secrets with ChaCha20-Poly1305 before stashing them in
-/// `localStorage`. The wrapping key is a per-installation random
-/// 32-byte seed that itself lives in `localStorage` under a separate
-/// key — this is the same trust posture as
-/// `MemorySecureKeyStore` against a fully-compromised DOM, but it
-/// keeps secrets out of plaintext if a backup / disk-dump only sees
-/// the localStorage blob.
-///
-/// This backend is only for non-sensitive first-paint secrets. Ed25519
-/// signing seeds, local identity seeds, account MLS secrets, and session
-/// credentials are refused so they cannot land in localStorage. Callers hand
-/// this backend an already-scoped physical key (for example
-/// `inkson.<did-core-tail>.<logical-key>` or
-/// `inkson.pending.<device-id-tail>.<logical-key>`). The backend MUST preserve
-/// that key verbatim; adding another service/secret prefix here would defeat
-/// the typed store's single namespace boundary.
+/// Synchronous seed injection for browser fixtures only.
 pub struct LocalStorageSecureKeyStore {
     wrapping_key: [u8; 32],
 }
@@ -97,11 +80,17 @@ impl std::fmt::Debug for LocalStorageSecureKeyStore {
 }
 
 impl SecureKeyStore for LocalStorageSecureKeyStore {
+    fn put_secret<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [u8],
+        _: garth::SecretClass,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), SecureKeyStoreError>> + 'a>>
+    {
+        Box::pin(async { Err(SecureKeyStoreError::AccessDenied) })
+    }
     fn store_secret_bytes(&self, key: &str, value: &[u8]) -> Result<(), SecureKeyStoreError> {
-        if is_wasm_indexeddb_required_secret_key(key)
-            && !(wasm_localstorage_secret_downgrade_enabled()
-                && is_wasm_test_downgrade_fixture_key(key))
-        {
+        if !is_wasm_test_downgrade_fixture_key(key) {
             return Err(SecureKeyStoreError::Unsupported(
                 if is_wasm_ed25519_seed_key(key) {
                     WASM_ED25519_SEED_INDEXEDDB_REQUIRED
@@ -125,10 +114,7 @@ impl SecureKeyStore for LocalStorageSecureKeyStore {
     }
 
     fn get_secret_bytes(&self, key: &str) -> Result<Option<KeyBytes>, SecureKeyStoreError> {
-        if is_wasm_indexeddb_required_secret_key(key)
-            && !(wasm_localstorage_secret_downgrade_enabled()
-                && is_wasm_test_downgrade_fixture_key(key))
-        {
+        if !is_wasm_test_downgrade_fixture_key(key) {
             return Err(SecureKeyStoreError::Unsupported(
                 if is_wasm_ed25519_seed_key(key) {
                     WASM_ED25519_SEED_INDEXEDDB_REQUIRED
@@ -149,6 +135,9 @@ impl SecureKeyStore for LocalStorageSecureKeyStore {
     }
 
     fn delete_secret(&self, key: &str) -> Result<(), SecureKeyStoreError> {
+        if !is_wasm_test_downgrade_fixture_key(key) {
+            return Err(SecureKeyStoreError::AccessDenied);
+        }
         let storage = Self::storage()?;
         storage
             .remove_item(key)
@@ -170,7 +159,6 @@ impl SecureKeyStore for LocalStorageSecureKeyStore {
 
     fn backend_info(&self) -> SecureKeyStoreBackendInfo {
         SecureKeyStoreBackendInfo {
-            // Preserved verbatim (`FallbackSecureKeyStore` / diagnostics key off it).
             name: "local_storage_aead",
             // ChaCha20-Poly1305 wrap over a localStorage-resident random seed:
             // software-only and recoverable from a same-origin disk dump.

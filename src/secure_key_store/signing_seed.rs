@@ -13,7 +13,6 @@
 //! portable enough across the target browsers this client supports. The
 //! at-rest seed boundary is therefore:
 //!
-//!   * [`super::LocalStorageSecureKeyStore`] refuses Ed25519 seed keys.
 //!   * [`load_signing_seed`] / [`store_signing_seed`] require [`super::IndexedDbSecureKeyStore`] on
 //!     wasm32. Before the async IndexedDB/SubtleCrypto upgrade completes, browser signer bootstrap
 //!     fails closed and ProofMode remains Production.

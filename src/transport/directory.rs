@@ -39,9 +39,8 @@ fn public_directory_client(base_url: &str) -> anyhow::Result<arkret_sdk::http_cl
     // Only the existing explicit joint-fixture feature permits method-native
     // reads in this development namespace. A remote DID cannot widen it.
     #[cfg(feature = "wasm-localstorage-secrets-test")]
-    let builder = if let Some(namespace) = ["localhost", "local.host"]
-        .into_iter()
-        .find(|namespace| {
+    let builder = if let Some(namespace) =
+        ["localhost", "local.host"].into_iter().find(|namespace| {
             let host = base_url.host_str().unwrap_or_default();
             host == *namespace
                 || host
@@ -135,10 +134,9 @@ pub async fn verified_directory_client(
     .await?;
     let authenticated_candidate =
         garth::authenticate_fetched_resolution(authenticated_resolution, current_document, now)?;
-    let mut source = PrefetchedRouteSource::new(Some(authenticated_candidate));
-    source.insert_describe(describe_binding);
-
-    let route_base = {
+    let evaluate = move || -> anyhow::Result<String> {
+        let mut source = PrefetchedRouteSource::new(Some(authenticated_candidate));
+        source.insert_describe(describe_binding);
         let mut cache = directory_route_cache()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -194,8 +192,14 @@ pub async fn verified_directory_client(
         {
             cache.remove(oldest);
         }
-        route_base
+        Ok(route_base)
     };
+    // Authentication happens above without holding the cache lock. Keep
+    // synchronous file locking and the ledger CAS off the native executor.
+    #[cfg(not(target_arch = "wasm32"))]
+    let route_base = tokio::task::spawn_blocking(evaluate).await??;
+    #[cfg(target_arch = "wasm32")]
+    let route_base = evaluate()?;
     public_directory_client(&route_base)
 }
 

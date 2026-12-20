@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use garth::{
-    DurableSecurityTransaction, PutSecretOptions, SecretClass, SecretDurability, SecureKeyStore,
-    SecureKeyStoreError, SecurityTransactionStore,
+    DurableSecurityTransaction, SecretClass, SecureKeyStore, SecureKeyStoreError,
+    SecurityTransactionStore,
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -82,13 +82,10 @@ impl InksonSecurityTransactionStore {
             .put_secret(
                 &Self::staged_secret_key(transaction_id)?,
                 material.as_slice(),
-                PutSecretOptions {
-                    durability: SecretDurability::DurableBeforeReturn,
-                    class: SecretClass::Seed,
-                },
+                SecretClass::Seed,
             )
             .await
-            .map_err(|error| garth::Error::Protocol(error.to_string()))?;
+            .map_err(garth::Error::from)?;
         Ok(Self::staged_secret_reference(transaction_id))
     }
 
@@ -128,7 +125,7 @@ impl PendingFreshDeviceRecovery {
             let current = secure_store
                 .read_secret_bytes_durable(&self.storage_key)
                 .await
-                .map_err(|e| garth::Error::Protocol(e.to_string()))?;
+                .map_err(garth::Error::from)?;
             let Some(current) = current else {
                 return Ok(());
             };
@@ -147,7 +144,7 @@ impl PendingFreshDeviceRecovery {
                     cleared,
                 )
                 .await
-                .map_err(|e| garth::Error::Protocol(e.to_string()))?
+                .map_err(garth::Error::from)?
             {
                 return Ok(());
             }
@@ -171,10 +168,7 @@ pub(crate) async fn store_pending_fresh_device_recovery(
     let bytes = pending_fresh_device_recovery_bytes(transaction_id)?;
     let key = pending_fresh_device_recovery_storage_key()?;
     loop {
-        let current = secure_store
-            .read_secret_bytes_durable(&key)
-            .await
-            .map_err(|e| garth::Error::Protocol(e.to_string()))?;
+        let current = secure_store.read_secret_bytes_durable(&key).await?;
         if let Some(current) = current.as_ref() {
             if current.as_slice() == bytes {
                 return Ok(());
@@ -192,19 +186,19 @@ pub(crate) async fn store_pending_fresh_device_recovery(
                 &bytes,
             )
             .await
-            .map_err(|e| garth::Error::Protocol(e.to_string()))?
+            .map_err(garth::Error::from)?
         {
             return Ok(());
         }
     }
 }
 
-pub(crate) fn pending_fresh_device_recovery(
+pub(crate) async fn pending_fresh_device_recovery(
     secure_store: &(dyn SecureKeyStore + Send + Sync),
 ) -> garth::Result<Option<arkret_sdk::TransactionId>> {
     let Some(bytes) = secure_store
-        .get_secret_bytes(&pending_fresh_device_recovery_storage_key()?)
-        .map_err(|error| garth::Error::Protocol(error.to_string()))?
+        .read_secret_bytes_durable(&pending_fresh_device_recovery_storage_key()?)
+        .await?
     else {
         return Ok(None);
     };
@@ -290,23 +284,6 @@ fn audit_public_json_value(path: &str, value: &Value) -> garth::Result<()> {
 }
 
 impl SecurityTransactionStore for InksonSecurityTransactionStore {
-    fn load(
-        &self,
-        transaction_id: &arkret_sdk::TransactionId,
-    ) -> garth::Result<Option<DurableSecurityTransaction>> {
-        self.secure_store
-            .get_secret_bytes(&Self::storage_key(transaction_id)?)
-            .map_err(|error| garth::Error::Protocol(error.to_string()))?
-            .map(|bytes| {
-                serde_json::from_slice(&bytes).map_err(|error| {
-                    garth::Error::Protocol(format!(
-                        "decode durable security transaction state: {error}"
-                    ))
-                })
-            })
-            .transpose()
-    }
-
     fn save<'a>(
         &'a self,
         state: &'a DurableSecurityTransaction,
@@ -323,13 +300,10 @@ impl SecurityTransactionStore for InksonSecurityTransactionStore {
                 .put_secret(
                     &Self::storage_key(&state.transaction_id)?,
                     &encoded?,
-                    PutSecretOptions {
-                        durability: SecretDurability::DurableBeforeReturn,
-                        class: SecretClass::General,
-                    },
+                    SecretClass::General,
                 )
                 .await
-                .map_err(|error| garth::Error::Protocol(error.to_string()))
+                .map_err(garth::Error::from)
         }
     }
 
@@ -340,8 +314,7 @@ impl SecurityTransactionStore for InksonSecurityTransactionStore {
         let key = Self::storage_key(id)?;
         self.secure_store
             .read_secret_bytes_durable(&key)
-            .await
-            .map_err(|e| garth::Error::Protocol(e.to_string()))?
+            .await?
             .map(|bytes| {
                 serde_json::from_slice(&bytes).map_err(|e| garth::Error::Protocol(e.to_string()))
             })
@@ -367,36 +340,33 @@ impl SecurityTransactionStore for InksonSecurityTransactionStore {
         self.secure_store
             .compare_exchange_secret_bytes_durable(&key, old.as_deref(), &bytes)
             .await
-            .map_err(|e| garth::Error::Protocol(e.to_string()))
+            .map_err(garth::Error::from)
     }
 
-    fn clear_staged_secret(&self, reference: &str) -> garth::Result<()> {
-        let transaction_id = Self::transaction_id_from_staged_secret_reference(reference)?;
+    async fn clear_staged_secret(&self, reference: &str) -> garth::Result<()> {
+        let id = Self::transaction_id_from_staged_secret_reference(reference)?;
         match self
             .secure_store
-            .delete_secret(&Self::staged_secret_key(&transaction_id)?)
+            .delete_secret_durable(&Self::staged_secret_key(&id)?)
+            .await
         {
             Ok(()) | Err(SecureKeyStoreError::NotFound) => Ok(()),
-            Err(error) => Err(garth::Error::Protocol(error.to_string())),
+            Err(error) => Err(error.into()),
         }
     }
 
-    fn remove(&self, transaction_id: &arkret_sdk::TransactionId) -> garth::Result<()> {
-        let state_result = match self
+    async fn remove(&self, transaction_id: &arkret_sdk::TransactionId) -> garth::Result<()> {
+        // Keep the recovery record until its staged secret has been erased.
+        self.clear_staged_secret(&Self::staged_secret_reference(transaction_id))
+            .await?;
+        match self
             .secure_store
-            .delete_secret(&Self::storage_key(transaction_id)?)
+            .delete_secret_durable(&Self::storage_key(transaction_id)?)
+            .await
         {
             Ok(()) | Err(SecureKeyStoreError::NotFound) => Ok(()),
-            Err(error) => Err(garth::Error::Protocol(error.to_string())),
-        };
-        let staged_result = match self
-            .secure_store
-            .delete_secret(&Self::staged_secret_key(transaction_id)?)
-        {
-            Ok(()) | Err(SecureKeyStoreError::NotFound) => Ok(()),
-            Err(error) => Err(garth::Error::Protocol(error.to_string())),
-        };
-        state_result.and(staged_result)
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -493,6 +463,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             pending_fresh_device_recovery(&secure_store)
+                .await
                 .unwrap()
                 .as_ref(),
             Some(&transaction_id)
@@ -509,6 +480,7 @@ mod tests {
             .unwrap();
         assert!(
             pending_fresh_device_recovery(&secure_store)
+                .await
                 .unwrap()
                 .is_none()
         );
@@ -539,7 +511,7 @@ mod tests {
             .unwrap();
         assert!(cleanup.clear(&secure).await.is_err());
         assert_eq!(
-            pending_fresh_device_recovery(&secure).unwrap(),
+            pending_fresh_device_recovery(&secure).await.unwrap(),
             Some(replacement.clone())
         );
 
@@ -560,7 +532,7 @@ mod tests {
         cleanup.clear(&secure).await.unwrap();
         cleanup.clear(&secure).await.unwrap();
         assert_eq!(
-            pending_fresh_device_recovery(&secure).unwrap(),
+            pending_fresh_device_recovery(&secure).await.unwrap(),
             Some(replacement)
         );
         assert!(
@@ -590,14 +562,24 @@ mod tests {
             last_observed_resource: None,
         };
         store.save(&state).await.unwrap();
-        let loaded = store.load(&transaction_id).unwrap().unwrap();
+        let loaded = store
+            .load_committed(&transaction_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             loaded.canonical_create_request,
             state.canonical_create_request
         );
         assert_eq!(loaded.staged_secret_ref, state.staged_secret_ref);
-        store.remove(&transaction_id).unwrap();
-        assert!(store.load(&transaction_id).unwrap().is_none());
+        store.remove(&transaction_id).await.unwrap();
+        assert!(
+            store
+                .load_committed(&transaction_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -630,7 +612,11 @@ mod tests {
         .unwrap();
 
         store.save(&state).await.unwrap();
-        let restored = store.load(&transaction_id).unwrap().unwrap();
+        let restored = store
+            .load_committed(&transaction_id)
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
             serde_json::to_value(restored.completed_recovery_receipt().unwrap().unwrap()).unwrap(),
@@ -675,8 +661,8 @@ mod tests {
             b"staged key material"
         );
 
-        store.clear_staged_secret(&reference).unwrap();
-        store.clear_staged_secret(&reference).unwrap();
+        store.clear_staged_secret(&reference).await.unwrap();
+        store.clear_staged_secret(&reference).await.unwrap();
         assert!(
             secure_store
                 .get_secret_bytes(
@@ -712,7 +698,13 @@ mod tests {
         assert!(error.contains("forbidden secret field"), "{error}");
         assert!(error.contains("plaintext_keybag"), "{error}");
         assert!(!error.contains("synthetic-sensitive-material"), "{error}");
-        assert!(store.load(&transaction_id).unwrap().is_none());
+        assert!(
+            store
+                .load_committed(&transaction_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -778,7 +770,13 @@ mod tests {
 
         assert!(error.contains("recovery mnemonic"), "{error}");
         assert!(!error.contains(&mnemonic), "{error}");
-        assert!(store.load(&transaction_id).unwrap().is_none());
+        assert!(
+            store
+                .load_committed(&transaction_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -808,6 +806,12 @@ mod tests {
 
         store.save(&state).await.unwrap();
 
-        assert!(store.load(&transaction_id).unwrap().is_some());
+        assert!(
+            store
+                .load_committed(&transaction_id)
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 }
