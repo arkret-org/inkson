@@ -1525,47 +1525,12 @@ pub(super) fn share_kanban_strand_link(app: Rc<InksonContext>, path: &str) {
     let path = path.to_owned();
     let root = app.clone();
     spawn_write(root, async move {
-        #[cfg(target_arch = "wasm32")]
-        let base = web_sys::window()
-            .and_then(|window| window.location().href().ok())
-            .unwrap_or_else(|| app.base_url.get_untracked());
-        #[cfg(not(target_arch = "wasm32"))]
-        let base = app.base_url.get_untracked();
+        let base = crate::components::platform_io::link_base(|| app.base_url.get_untracked());
         let url = url::Url::parse(&base)
             .and_then(|base| base.join(&path))
             .map(|url| url.to_string())
             .unwrap_or(path);
-        #[cfg(target_arch = "wasm32")]
-        {
-            use wasm_bindgen::JsCast;
-            if let Some(window) = web_sys::window() {
-                let navigator = window.navigator();
-                if let Ok(share) = js_sys::Reflect::get(
-                    navigator.as_ref(),
-                    &wasm_bindgen::JsValue::from_str("share"),
-                ) && let Ok(share) = share.dyn_into::<js_sys::Function>()
-                {
-                    let data = js_sys::Object::new();
-                    let _ = js_sys::Reflect::set(
-                        &data,
-                        &wasm_bindgen::JsValue::from_str("url"),
-                        &wasm_bindgen::JsValue::from_str(&url),
-                    );
-                    match share.call1(navigator.as_ref(), &data) {
-                        Ok(result) => {
-                            if let Ok(promise) = result.dyn_into::<js_sys::Promise>() {
-                                let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-                                return;
-                            }
-                        }
-                        Err(_) => return,
-                    }
-                }
-            }
-        }
-        if let Err(error) = crate::components::platform_io::copy_text(&url).await {
-            tracing::warn!(%error,"card link copy failed");
-        }
+        crate::components::platform_io::share_link(url).await;
     });
 }
 

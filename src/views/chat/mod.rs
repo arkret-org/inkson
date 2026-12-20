@@ -667,7 +667,8 @@ async fn ensure_owned_sidecar(
             if !attached {
                 let operation = crate::operation::LocalOperation::new(
                     garth::sidecar_founding::context_attachment(
-                        &view, &owner, &source_realm, context_ref.clone(), std::iter::empty(), arkret_canonical::Timestamp::now(),
+                        &view, &owner, &source_realm, context_ref.clone(),
+                        std::iter::empty(), arkret_canonical::Timestamp::now(),
                     )?,
                 );
                 let outcome = submitter.submit_sdk_event(&operation).await?;

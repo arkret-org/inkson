@@ -188,7 +188,7 @@ fn move_submission_state_label_and_badge_class_distinct_per_state() {
         MoveSubmissionState::PendingMlsBinding,
     ] {
         assert!(!state.slug().is_empty());
-        assert!(!state.label_zh().is_empty());
+        assert!(!state.label_key().is_empty());
         assert!(state.badge_class().starts_with("badge"));
     }
     assert!(!MoveSubmissionState::PendingCommit.is_failed());

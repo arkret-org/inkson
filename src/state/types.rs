@@ -461,14 +461,13 @@ impl MoveSubmissionState {
         }
     }
 
-    /// Human-readable label (Chinese where the spec / codmin already
-    /// uses Chinese copy). Surfaces in message status pills / banners.
-    pub fn label_zh(self) -> &'static str {
+    /// Translation key for message status pills and banners.
+    pub fn label_key(self) -> &'static str {
         match self {
-            Self::PendingCommit => "待提交",
-            Self::Effective => "已生效",
-            Self::Rejected => "治理方拒绝",
-            Self::PendingMlsBinding => "MLS 绑定待覆盖",
+            Self::PendingCommit => "owned.move.pending",
+            Self::Effective => "owned.move.active",
+            Self::Rejected => "owned.move.rejected_move",
+            Self::PendingMlsBinding => "owned.move.binding",
         }
     }
 

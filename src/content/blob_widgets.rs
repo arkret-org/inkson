@@ -452,7 +452,8 @@ async fn save_bytes(
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let result = match rfd::FileDialog::new().set_file_name(filename).save_file() {
-            Some(path) => std::fs::write(path, bytes).map_err(|error| error.to_string()),
+            Some(path) => crate::components::platform_io::write_private_file(&path, &bytes)
+                .map_err(|error| error.to_string()),
             None => Ok(()),
         };
         let _ = sender.send(result);

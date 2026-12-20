@@ -37,11 +37,7 @@ pub(super) type HostStoreFuture<'a, T> =
 /// implementation lives in the host runtime where it has access to
 /// `JNIEnv` / Security.framework.
 ///
-/// Hosts that don't install a bridge get
-/// [`super::MemorySecureKeyStore`] as the fallback (matches existing
-/// "secrets in plaintext heap" caveat), so the API is forwards-
-/// safe by default: a binary that never wires a bridge keeps working,
-/// it just loses the OS-keychain tier.
+/// Missing mobile bridges fail closed.
 ///
 /// The host implementation contract:
 ///
@@ -64,18 +60,22 @@ pub trait HostSecretBridge: Send + Sync {
     /// Persist `value` under `(service_name, key)` in the platform
     /// secure store. Overwrites silently when the alias already
     /// exists.
-    fn put(&self, service_name: &str, key: &str, value: &str) -> Result<(), SecureKeyStoreError>;
+    fn put(&self, service_name: &str, key: &str, value: &[u8]) -> Result<(), SecureKeyStoreError>;
 
     /// Load the secret under `(service_name, key)`. Returns `Ok(None)`
     /// when the alias is absent. Read the committed host store on every call;
     /// returning an instance cache cannot implement durable coordination.
-    fn get(&self, service_name: &str, key: &str) -> Result<Option<String>, SecureKeyStoreError>;
+    fn get(
+        &self,
+        service_name: &str,
+        key: &str,
+    ) -> Result<Option<arkret_sdk::KeyBytes>, SecureKeyStoreError>;
 
     /// Remove the secret. Idempotent — deleting an absent alias
     /// returns `Ok(())`.
     fn delete(&self, service_name: &str, key: &str) -> Result<(), SecureKeyStoreError>;
 
-    /// Compare the exact committed UTF-8 bytes and durably replace them.
+    /// Compare the exact committed bytes and durably replace them.
     /// `None` expects absence. Every host put/delete/CAS must share a real
     /// cross-process OS lock or native transaction. A process mutex or a get
     /// followed by put does not implement this port. No fallback is allowed.
@@ -83,8 +83,8 @@ pub trait HostSecretBridge: Send + Sync {
         &self,
         service_name: &str,
         key: &str,
-        expected: Option<&str>,
-        replacement: &str,
+        expected: Option<&[u8]>,
+        replacement: &[u8],
     ) -> Result<bool, SecureKeyStoreError>;
 
     /// Optional human-readable label surfaced via
@@ -95,39 +95,10 @@ pub trait HostSecretBridge: Send + Sync {
         "host-bridge"
     }
 
-    /// True when the bridge has been asked (typically by the user via a
-    /// host-side setting toggle) to require a biometric / device-credential
-    /// challenge before [`HostBridgeSecureKeyStore::store_secret`] and
-    /// [`HostBridgeSecureKeyStore::get_secret`] succeed. The default is
-    /// `false` so existing bridges compile unchanged — they retain the
-    /// no-prompt behaviour that matches the pre-biometric contract.
-    ///
-    /// On Android the bridge typically maps this to
-    /// `setUserAuthenticationRequired(true)` on the AndroidKeystore alias;
-    /// on iOS it maps to a `SecAccessControl` with the
-    /// `kSecAccessControlBiometryCurrentSet` / `kSecAccessControlUserPresence`
-    /// flag. Both surfaces translate a failed prompt to
-    /// [`SecureKeyStoreError::Backend`] with a "biometric" substring so
-    /// the UI can detect "user cancelled" vs a real backend failure.
-    fn biometric_challenge_required(&self) -> bool {
-        false
-    }
-
-    /// Prompt the host runtime to perform a biometric (or device-credential
-    /// fallback) authentication challenge. Returns `Ok(true)` when the user
-    /// satisfied the prompt, `Ok(false)` when the user declined or cancelled,
-    /// and `Err(...)` when the prompt could not be displayed (e.g. no
-    /// enrolled biometrics, hardware unavailable). `reason` is a short
-    /// human-readable string the host shows in the system biometric sheet.
-    ///
-    /// The default implementation returns `Ok(true)` so non-biometric
-    /// bridges (desktop test stubs, the in-process unit-test bridge) keep
-    /// compiling and behave as if the challenge always succeeds. Real
-    /// Android / iOS bridges override this method to invoke
-    /// `BiometricPrompt` / `LAContext.evaluatePolicy` respectively.
-    fn biometric_authenticate(&self, _reason: &str) -> Result<bool, SecureKeyStoreError> {
-        Ok(true)
-    }
+    /// Check the native unlock session. Serialize concurrent unlocks,
+    /// prompt only on expiry, revoke on device lock or backgrounding,
+    /// and fail on cancellation. Enforce policy again inside native operations.
+    fn ensure_unlocked(&self, service_name: &str) -> Result<(), SecureKeyStoreError>;
 }
 
 static HOST_SECRET_BRIDGE: std::sync::OnceLock<Arc<dyn HostSecretBridge>> =
@@ -200,45 +171,16 @@ impl std::fmt::Debug for HostBridgeSecureKeyStore {
     }
 }
 
-impl HostBridgeSecureKeyStore {
-    /// If the bridge has biometric protection enabled, prompt the user
-    /// for a biometric/device-credential challenge and require an
-    /// affirmative response. Returns `Err(Backend("biometric..."))` on
-    /// user cancel so callers can distinguish "user declined" from a
-    /// hardware failure via the `biometric` substring.
-    fn require_biometric(&self, reason: &str) -> Result<(), SecureKeyStoreError> {
-        if !self.bridge.biometric_challenge_required() {
-            return Ok(());
-        }
-        match self.bridge.biometric_authenticate(reason)? {
-            true => Ok(()),
-            false => Err(SecureKeyStoreError::Backend(
-                "biometric challenge declined or cancelled".to_owned(),
-            )),
-        }
-    }
-}
-
 impl SecureKeyStore for HostBridgeSecureKeyStore {
     fn store_secret_bytes(&self, key: &str, value: &[u8]) -> Result<(), SecureKeyStoreError> {
-        // The host bridge FFI (Android Keystore / iOS Keychain) exchanges string
-        // secrets; every inkson caller stores UTF-8 and garth's default
-        // `store_secret(&str)` routes here as valid UTF-8.
-        let value = std::str::from_utf8(value).map_err(|err| {
-            SecureKeyStoreError::Backend(format!("host-bridge secret not utf8: {err}"))
-        })?;
-        self.require_biometric("Authenticate to store secret")?;
+        self.bridge.ensure_unlocked(&self.service_name)?;
         self.bridge.put(&self.service_name, key, value)
     }
 
     fn get_secret_bytes(&self, key: &str) -> Result<Option<KeyBytes>, SecureKeyStoreError> {
-        self.require_biometric("Authenticate to access secret")?;
-        Ok(self
-            .bridge
-            .get(&self.service_name, key)?
-            .map(|value| KeyBytes::new(value.into_bytes())))
+        self.bridge.ensure_unlocked(&self.service_name)?;
+        self.bridge.get(&self.service_name, key)
     }
-
     fn read_secret_bytes_durable<'a>(
         &'a self,
         key: &'a str,
@@ -253,14 +195,7 @@ impl SecureKeyStore for HostBridgeSecureKeyStore {
         replacement: &'a [u8],
     ) -> HostStoreFuture<'a, Result<bool, SecureKeyStoreError>> {
         Box::pin(async move {
-            let invalid =
-                |_| SecureKeyStoreError::Backend("host-bridge CAS secret not utf8".to_owned());
-            let expected = expected
-                .map(std::str::from_utf8)
-                .transpose()
-                .map_err(invalid)?;
-            let replacement = std::str::from_utf8(replacement).map_err(invalid)?;
-            self.require_biometric("Authenticate to update secret")?;
+            self.bridge.ensure_unlocked(&self.service_name)?;
             self.bridge
                 .compare_exchange(&self.service_name, key, expected, replacement)
         })
@@ -289,6 +224,39 @@ impl SecureKeyStore for HostBridgeSecureKeyStore {
             name: self.bridge.backend_label(),
             // Android Keystore / iOS Keychain are hardware-backed, non-exportable.
             hardware_backed: true,
+            exportable: false,
+        }
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(super) struct UnavailableMobileStore;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl SecureKeyStore for UnavailableMobileStore {
+    fn store_secret_bytes(&self, _: &str, _: &[u8]) -> Result<(), SecureKeyStoreError> {
+        Err(SecureKeyStoreError::Unsupported(
+            "mobile secret bridge unavailable",
+        ))
+    }
+    fn get_secret_bytes(&self, _: &str) -> Result<Option<KeyBytes>, SecureKeyStoreError> {
+        Err(SecureKeyStoreError::Unsupported(
+            "mobile secret bridge unavailable",
+        ))
+    }
+    fn delete_secret(&self, _: &str) -> Result<(), SecureKeyStoreError> {
+        Err(SecureKeyStoreError::Unsupported(
+            "mobile secret bridge unavailable",
+        ))
+    }
+    fn list_secret_keys(&self, _: Option<&str>) -> Result<Vec<String>, SecureKeyStoreError> {
+        Err(SecureKeyStoreError::Unsupported(
+            "mobile secret bridge unavailable",
+        ))
+    }
+    fn backend_info(&self) -> SecureKeyStoreBackendInfo {
+        SecureKeyStoreBackendInfo {
+            name: "mobile-unavailable",
+            hardware_backed: false,
             exportable: false,
         }
     }

@@ -735,8 +735,8 @@ fn local_remarks_do_not_leak_into_event_push_search_log_or_directory_surfaces() 
     assert_no_secret("event", &common::author(event), secret);
 
     let blind_push = json!({
-        "type": "ak.push.blind_wakeup.v1",
-        "reason": "background_sync_needed"
+        "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
+        "wakeup_kind": "message"
     });
     validate_blind_wakeup_payload(&blind_push).unwrap();
     validate_blind_wakeup_payload(&json!({"local_name": secret}))

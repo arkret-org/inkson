@@ -4,7 +4,6 @@ mod binding;
 mod gateway;
 mod request;
 mod token_provider;
-mod token_source;
 
 // Expose the push API as the module's public surface.
 // Imports kept at the module root so the (glob-importing) `tests`
@@ -24,6 +23,19 @@ use crate::secure_key_store::SecureKeyStore;
 
 /// Application identifier stamped into every register-device request.
 pub(crate) const APP_ID: &str = "inkson";
+
+fn current_platform() -> chime::PushPlatform {
+    if cfg!(target_arch = "wasm32") {
+        chime::PushPlatform::Web
+    } else if cfg!(target_os = "android") {
+        chime::PushPlatform::Android
+    } else if cfg!(target_os = "ios") {
+        chime::PushPlatform::Ios
+    } else {
+        chime::PushPlatform::Desktop
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)] // inner gateway field needs a separate type literal.
 mod tests;

@@ -151,10 +151,10 @@ struct AuthorityView {
     management_rules: Vec<String>,
 }
 
-fn decision_label(matched: &Option<Vec<arkret_wire::GrantId>>) -> &'static str {
+fn decision_label(matched: &Option<Vec<arkret_wire::GrantId>>) -> String {
     match matched {
-        Some(_) => "本地授权预判允许",
-        None => "本地授权预判未知",
+        Some(_) => crate::i18n::tr("owned.allowed"),
+        None => crate::i18n::tr("owned.unknown"),
     }
 }
 
@@ -453,8 +453,10 @@ async fn withdraw_owned_grant(
             .await?;
         anyhow::ensure!(
             accepted.is_committed(),
-            "撤回未接纳：{:?}",
-            accepted.rejection_reason_code
+            crate::i18n::tr_args(
+                "owned.withdraw_rejected",
+                &[("reason", format!("{:?}", accepted.rejection_reason_code))]
+            )
         );
         Ok(())
     })
@@ -491,9 +493,11 @@ async fn withdraw_owned_grant(
         .map_err(ApiCallError::Failed)?;
     match revoked {
         Ok(true) => Ok(()),
-        Ok(false) => {
-            submitted.and_then(|()| Err(ApiCallError::Failed(anyhow::anyhow!("撤回结果尚未确认"))))
-        }
+        Ok(false) => submitted.and_then(|()| {
+            Err(ApiCallError::Failed(anyhow::anyhow!(crate::i18n::tr(
+                "owned.pending"
+            ))))
+        }),
         Err(error) => Err(error),
     }
 }
@@ -525,7 +529,7 @@ async fn load(
     )
     .await;
     let (basis, join_status) = match basis {
-        Ok(b) => (Some(b), "当前成员绑定已核对".into()),
+        Ok(b) => (Some(b), crate::i18n::tr("owned.verified").into()),
         Err(e) => (None, e.to_string()),
     };
     let mut grants = Vec::new();
@@ -548,17 +552,23 @@ async fn load(
         if policy.policy_kind != arkret_sdk::PolicyKind::Agent {
             continue;
         }
-        management_rules.push(format!(
-            "规则记录 {}；scope {}；默认 {:?}；生效 {:?}；到期 {:?}；接纳版本 {}",
-            policy.id,
-            serde_json::to_string(&arkret_sdk::StreamRef::Realm {
-                realm_id: realm.clone(),
-            })?,
-            policy.default_effect,
-            policy.not_before,
-            policy.expires_at,
-            revision.commit_id
+        management_rules.push(crate::i18n::tr_args(
+            "owned.policy",
+            &[
+                ("id", policy.id.to_string()),
+                (
+                    "scope",
+                    serde_json::to_string(&arkret_sdk::StreamRef::Realm {
+                        realm_id: realm.clone(),
+                    })?,
+                ),
+                ("effect", format!("{:?}", policy.default_effect)),
+                ("start", format!("{:?}", policy.not_before)),
+                ("end", format!("{:?}", policy.expires_at)),
+                ("revision", revision.commit_id.to_string()),
+            ],
         ));
+
         for rule in policy.rules {
             let applicable_target = match &rule.agent_target {
                 Some(arkret_sdk::AgentPolicyTarget::All {}) => true,
@@ -573,13 +583,15 @@ async fn load(
             if !applicable_target {
                 continue;
             }
-            management_rules.push(format!(
-                "{}：{:?}；操作 {:?}；动作 {:?}；范围 {}",
-                rule.rule_id,
-                rule.effect,
-                rule.agent_operations,
-                rule.actions,
-                serde_json::to_string(&rule.resources)?
+            management_rules.push(crate::i18n::tr_args(
+                "owned.rule",
+                &[
+                    ("id", rule.rule_id.to_string()),
+                    ("effect", format!("{:?}", rule.effect)),
+                    ("ops", format!("{:?}", rule.agent_operations)),
+                    ("actions", format!("{:?}", rule.actions)),
+                    ("scope", serde_json::to_string(&rule.resources)?),
+                ],
             ));
         }
     }
@@ -619,15 +631,20 @@ async fn load(
                 let used = outcome
                     .as_ref()
                     .is_some_and(|matched| matched.contains(&row.value.id));
-                decisions.push(format!(
-                    "{}：{}；此记录{}",
-                    action,
-                    decision_label(&outcome),
-                    if used {
-                        "被本次判定采用"
-                    } else {
-                        "未被本次判定采用"
-                    }
+                decisions.push(crate::i18n::tr_args(
+                    "owned.decision",
+                    &[
+                        ("action", action.to_string()),
+                        ("result", decision_label(&outcome)),
+                        (
+                            "used",
+                            if used {
+                                crate::i18n::tr("owned.used")
+                            } else {
+                                crate::i18n::tr("owned.unused")
+                            },
+                        ),
+                    ],
                 ));
             }
         }
@@ -716,7 +733,7 @@ impl AuthorityEditor {
             *value = true;
         });
         message.revise(|value| {
-            *value = "正在核对成员关系并签发新授权…".into();
+            *value = crate::i18n::tr("owned.verifying").into();
         });
         let fence = crate::transport::auth::AuthoringSessionFence::capture();
         spawn(&owner, async move {
@@ -734,14 +751,11 @@ impl AuthorityEditor {
                     let basis = fresh
                         .basis
                         .ok_or_else(|| anyhow::anyhow!(fresh.join_status))?;
-                    anyhow::ensure!(
-                        basis == visible_basis,
-                        "成员绑定已变化；请刷新并重新明确确认，旧选择不会用于新的 join generation"
-                    );
+                    anyhow::ensure!(basis == visible_basis, crate::i18n::tr("owned.changed"));
                     let scope = arkret_sdk::StrandId::new(scope)?;
                     anyhow::ensure!(
                         fresh.strands.iter().any(|row| row.strand_id == scope),
-                        "所选 Strand 已不可达"
+                        crate::i18n::tr("owned.unreachable")
                     );
                     session_matches(&task_context, &account)?;
                     let resource = arkret_sdk::WireResourceSelector::strand(realm.clone(), scope);
@@ -763,8 +777,10 @@ impl AuthorityEditor {
                     fence.check()?;
                     anyhow::ensure!(
                         accepted.is_committed(),
-                        "授权未接纳：{:?}",
-                        accepted.rejection_reason_code
+                        crate::i18n::tr_args(
+                            "owned.rejected",
+                            &[("reason", format!("{:?}", accepted.rejection_reason_code))]
+                        )
                     );
                     retain_accepted_grant_locator(
                         task_context.clone(),
@@ -781,7 +797,7 @@ impl AuthorityEditor {
                         row.value.owned_agent_issuer() == Some(&account)
                             && matches!(&row.value.subject,
      arkret_sdk::CapabilitySubject::Actor(actor)if actor==&arkret_sdk::ActorId::account(agent)),
-                        "接纳授权绑定不一致"
+                        crate::i18n::tr("owned.mismatch")
                     );
                     Ok(id)
                 })
@@ -789,7 +805,7 @@ impl AuthorityEditor {
             match result {
                 Ok(id) => {
                     message.revise(|value| {
-                        *value = format!("已接纳新授权 {id}；正在重读当前有效性");
+                        *value = crate::i18n::tr_args("owned.accepted", &[("id", id.to_string())]);
                     });
                     refresh.revise(|value| *value += 1);
                 }
@@ -804,31 +820,40 @@ impl AuthorityEditor {
     }
 }
 const ACTIONS: &[(&str, &str)] = &[
-    (arkret_wire::CapabilityActionId::MESSAGE_CREATE, "发送消息"),
-    (arkret_wire::CapabilityActionId::REACTION_ADD, "添加回应"),
-    (arkret_wire::CapabilityActionId::REACTION_REMOVE, "移除回应"),
+    (
+        arkret_wire::CapabilityActionId::MESSAGE_CREATE,
+        "owned.create",
+    ),
+    (arkret_wire::CapabilityActionId::REACTION_ADD, "owned.add"),
+    (
+        arkret_wire::CapabilityActionId::REACTION_REMOVE,
+        "owned.remove",
+    ),
     (
         arkret_wire::CapabilityActionId::MESSAGE_REVISE_OWN,
-        "修改自己消息",
+        "owned.edit",
     ),
     (
         arkret_wire::CapabilityActionId::MESSAGE_REDACT_OWN,
-        "撤回自己消息",
+        "owned.withdraw_message",
     ),
-    (arkret_wire::CapabilityActionId::STRAND_READ, "读取 Strand"),
-    (arkret_wire::CapabilityActionId::EVENT_READ, "读取事件"),
-    (arkret_wire::CapabilityActionId::OBJECT_READ, "读取对象"),
+    (arkret_wire::CapabilityActionId::STRAND_READ, "owned.strand"),
+    (arkret_wire::CapabilityActionId::EVENT_READ, "owned.events"),
+    (
+        arkret_wire::CapabilityActionId::OBJECT_READ,
+        "owned.objects",
+    ),
     (
         arkret_wire::CapabilityActionId::OBJECT_READ_METADATA,
-        "读取对象信息",
+        "owned.info",
     ),
     (
         arkret_wire::CapabilityActionId::OBJECT_READ_CONTENT,
-        "读取对象内容",
+        "owned.content",
     ),
     (
         arkret_wire::CapabilityActionId::OBJECT_READ_HISTORY,
-        "读取对象历史",
+        "owned.history",
     ),
 ];
 pub(super) fn authority(
@@ -871,7 +896,7 @@ pub(super) fn authority(
         let realm = load_realm.clone();
         let agent = load_agent.clone();
         async move {
-            let account = account.ok_or_else(|| "账号未连接".to_string())?;
+            let account = account.ok_or_else(|| crate::i18n::tr("owned.offline").to_string())?;
             crate::transport::auth::with_authed_sdk_client(&base, token, |http| async move {
                 let realm = arkret_sdk::RealmId::new(realm)?;
                 let agent = arkret_sdk::AccountId::new(
@@ -920,7 +945,7 @@ pub(super) fn authority(
         let mut children = vec![card(
             scope,
             context.clone(),
-            "当前返回的 Agent 治理规则",
+            "owned.rules",
             current
                 .management_rules
                 .into_iter()
@@ -947,7 +972,7 @@ pub(super) fn authority(
                 scope,
                 context.clone(),
                 "owned-agent-scope",
-                "实际范围：仅所选 Strand",
+                "owned.scope",
                 strand,
                 options,
                 enabled,
@@ -988,12 +1013,12 @@ pub(super) fn authority(
                 selected,
             ));
             let grant = state.clone();
-            children.push(paragraph("muted","此次确认只签发上述动作和范围；群模式与参与偏好分别设置。当前管理限制及主人的权限在接纳和后续执行时重新检查。"));
+            children.push(paragraph("muted", crate::i18n::tr("owned.hint")));
             children.push(action(
                 scope,
                 context.clone(),
                 "owned-agent-confirm-authority",
-                "确认签发新的授权",
+                "owned.confirm",
                 "primary",
                 scope.bond(move || {
                     !pending.get() && !selected.get().is_empty() && !strand.get().is_empty()
@@ -1005,17 +1030,38 @@ pub(super) fn authority(
             let mut details = vec![
                 paragraph(
                     "",
-                    format!("已接纳：{}；状态：{:?}", row.value.id, row.value.status),
-                ),
-                paragraph("", format!("原签动作：{}", row.value.actions.join("、"))),
-                paragraph(
-                    "",
-                    format!(
-                        "原签范围：{}",
-                        serde_json::to_string(&row.value.resources).unwrap_or_default()
+                    crate::i18n::tr_args(
+                        "owned.status",
+                        &[
+                            ("id", row.value.id.to_string()),
+                            ("status", format!("{:?}", row.value.status)),
+                        ],
                     ),
                 ),
-                paragraph("", format!("当前权限与管理预检：{effective}")),
+                paragraph(
+                    "",
+                    crate::i18n::tr_args(
+                        "owned.actions",
+                        &[("actions", row.value.actions.join(", "))],
+                    ),
+                ),
+                paragraph(
+                    "",
+                    crate::i18n::tr_args(
+                        "owned.resources",
+                        &[(
+                            "scope",
+                            serde_json::to_string(&row.value.resources).unwrap_or_default(),
+                        )],
+                    ),
+                ),
+                paragraph(
+                    "",
+                    crate::i18n::tr_args(
+                        "owned.effective",
+                        &[("effective", effective.to_string())],
+                    ),
+                ),
             ];
             if row.value.status == arkret_sdk::CapabilityGrantStatus::Active
                 && let Some(account) = row.value.owned_agent_issuer().cloned()
@@ -1039,7 +1085,7 @@ pub(super) fn authority(
     card(
         scope,
         context.clone(),
-        "明确授权自有 Agent",
+        "owned.grant",
         vec![
             paragraph("mono", agent),
             status(message),
@@ -1047,7 +1093,7 @@ pub(super) fn authority(
                 scope,
                 context.clone(),
                 "owned-agent-authority-refresh",
-                "刷新当前权限与管理限制",
+                "owned.refresh",
                 "secondary",
                 scope.bond(move || !pending.get()),
                 move || refresh.revise(|value| *value += 1),
@@ -1073,7 +1119,7 @@ fn withdraw_button(
         scope,
         context,
         key,
-        "撤回此授权",
+        "owned.withdraw",
         "destructive",
         scope.bond(move || !pending.get()),
         move || {
@@ -1105,7 +1151,7 @@ fn withdraw_button(
                 match result {
                     Ok(()) => {
                         let _ = message.try_revise(|value| {
-                            *value = "已撤回；再次授权需要重新确认并签发新记录".into();
+                            *value = crate::i18n::tr("owned.withdrawn").into();
                         });
                         let _ = refresh.try_revise(|value| *value += 1);
                     }
@@ -1189,9 +1235,12 @@ pub(super) fn withdrawal(
                     paragraph("", format!("{}；{:?}", row.value.id, row.value.status)),
                     paragraph(
                         "",
-                        format!(
-                            "Agent 完整身份：{}",
-                            serde_json::to_string(&row.value.subject).unwrap_or_default()
+                        crate::i18n::tr_args(
+                            "owned.subject",
+                            &[(
+                                "identity",
+                                serde_json::to_string(&row.value.subject).unwrap_or_default(),
+                            )],
                         ),
                     ),
                 ];
@@ -1218,13 +1267,13 @@ pub(super) fn withdrawal(
     card(
         scope,
         context.clone(),
-        "我签发的自有 Agent 授权（离群或停用后仍可撤回）",
+        "owned.records",
         vec![
             action(
                 scope,
                 context.clone(),
                 "owned-agent-withdrawal-refresh",
-                "重读原授权记录",
+                "owned.reload",
                 "secondary",
                 scope.bond(move || !pending.get()),
                 move || refresh.revise(|value| *value += 1),
@@ -1277,11 +1326,13 @@ fn scope_preview(
                         let controller =
                             store.local_authorization_preview(&controller, &action, &target);
                         let agent = store.local_authorization_preview(&agent, &action, &target);
-                        format!(
-                            "{}：主人{}；Agent{}",
-                            action,
-                            decision_label(&controller),
-                            decision_label(&agent)
+                        crate::i18n::tr_args(
+                            "owned.preview",
+                            &[
+                                ("action", action.to_string()),
+                                ("owner", decision_label(&controller)),
+                                ("agent", decision_label(&agent)),
+                            ],
                         )
                     })
                     .collect::<Vec<_>>()
@@ -1299,227 +1350,4 @@ fn scope_preview(
 }
 
 #[cfg(test)]
-mod input_lifetime_tests {
-    use std::cell::RefCell;
-
-    use super::*;
-
-    fn nodes(app: &glory::App, class: &str) -> Vec<glory::render::NodeId> {
-        let tree = app.tree();
-        let mut pending = tree.roots().to_vec();
-        let mut found = Vec::new();
-        while let Some(id) = pending.pop() {
-            let node = tree.node(id).unwrap();
-            if node
-                .descriptor
-                .view()
-                .classes
-                .iter()
-                .any(|value| value == class)
-            {
-                found.push(id);
-            }
-            pending.extend(node.children.iter().rev().copied());
-        }
-        found
-    }
-
-    #[test]
-    fn withdrawal_feedback_survives_ledger_replacement_and_is_separate_per_holder() {
-        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
-            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::default()),
-        );
-        let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
-        let account = crate::test_support::AccountFixture::new("did:web:alice.example").build();
-        context
-            .active_account
-            .revise(|value| *value = Some(account));
-        let pool = AuthorityInputPool::new(app.scope());
-        let repaint = app.scope().cage(0_u64);
-        let observed = Rc::new(RefCell::new(None::<WithdrawalInputs>));
-        app.mount(reactive(repaint, {
-            let pool = pool.clone();
-            let context = context.clone();
-            let observed = observed.clone();
-            move |_, _| {
-                *observed.borrow_mut() = pool.withdrawal_inputs(&context, "ledger-realm");
-                paragraph("withdrawal-input-fixture", "ledger")
-            }
-        }))
-        .unwrap();
-        app.flush().unwrap();
-        let first_node = nodes(&app, "withdrawal-input-fixture")[0];
-        let command = observed.borrow().unwrap();
-        command.pending.revise(|value| *value = true);
-        repaint.revise(|value| *value += 1);
-        app.flush().unwrap();
-        assert_ne!(first_node, nodes(&app, "withdrawal-input-fixture")[0]);
-        let current = observed.borrow().unwrap();
-        assert!(current.pending.get_untracked());
-        // The old command continuation updates the replacement ledger's read
-        // dependency; it cannot be lost with the row that initiated the write.
-        command
-            .message
-            .revise(|value| *value = "confirmed by exact current".into());
-        command.refresh.revise(|value| *value += 1);
-        command.pending.revise(|value| *value = false);
-        assert_eq!(current.refresh.get_untracked(), 1);
-        assert_eq!(
-            current.message.get_untracked(),
-            "confirmed by exact current"
-        );
-        assert!(!current.pending.get_untracked());
-        context.session_generation.revise(|value| *value += 1);
-        let replacement = pool.withdrawal_inputs(&context, "ledger-realm").unwrap();
-        assert_eq!(replacement.refresh.get_untracked(), 0);
-        assert!(replacement.message.get_untracked().is_empty());
-        context.active_account.revise(|value| {
-            value.as_mut().unwrap().authority.station_id =
-                crate::test_support::core_id("did:web:other.example");
-        });
-        let foreign = pool.withdrawal_inputs(&context, "ledger-realm").unwrap();
-        replacement.pending.revise(|value| *value = true);
-        assert!(!foreign.pending.get_untracked());
-    }
-
-    #[test]
-    fn authority_inputs_survive_parent_replacement_and_fence_join_and_holder_changes() {
-        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
-            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::default()),
-        );
-        let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
-        let account = crate::test_support::AccountFixture::new("did:web:alice.example").build();
-        context
-            .active_account
-            .revise(|value| *value = Some(account.clone()));
-        let event =
-            |byte| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [byte; 32]);
-        let realm = arkret_sdk::RealmId::from_event_id(&event(81)).to_string();
-        let target = arkret_sdk::StrandId::from_event_id(&event(82)).to_string();
-        let agent = arkret_sdk::DidCoreId::new("ak:did_core:web:agent.example").unwrap();
-        // These values bind form inputs only, never admission or authorization.
-        let basis = app.scope().cage(JoinBasis {
-            controller: account.authority.clone(),
-            agent: arkret_sdk::AccountId::new(agent.clone(), account.authority.station_id.clone()),
-            controller_join: event(83),
-            agent_join: event(84),
-        });
-        let pool = AuthorityInputPool::new(app.scope());
-        let repaint = app.scope().cage(0_u64);
-        let observed = Rc::new(RefCell::new(None::<AuthorityInputs>));
-        app.mount(reactive(repaint, {
-            let context = context.clone();
-            let observed = observed.clone();
-            let target = target.clone();
-            let pool = pool.clone();
-            move |scope, _| {
-                let inputs = pool.inputs(&context, &realm, agent.as_str()).unwrap();
-                inputs.bind_basis(Some(basis.get_untracked()));
-                *observed.borrow_mut() = Some(inputs);
-                choice(
-                    scope,
-                    context.clone(),
-                    "authority-input-fixture",
-                    "Scope",
-                    inputs.strand,
-                    vec![(target.clone(), "Target Chat".into())],
-                    scope.bond(move || !inputs.pending.get()),
-                    move |value| inputs.strand.revise(|selected| *selected = value),
-                )
-            }
-        }))
-        .unwrap();
-        app.flush().unwrap();
-        let first = nodes(&app, "native-choice-trigger")[0];
-        assert!(app.dispatch(first, glory::render::Event::Activate).unwrap());
-        app.flush().unwrap();
-        let option = nodes(&app, "sapid-select-option")[0];
-        assert!(
-            app.dispatch(option, glory::render::Event::Activate)
-                .unwrap()
-        );
-        app.flush().unwrap();
-        let inputs = observed.borrow().unwrap();
-        assert_eq!(inputs.strand.get_untracked(), target);
-        inputs.selected.revise(|values| {
-            values.insert("ak.message.create".into());
-        });
-        inputs.pending.revise(|value| *value = true);
-        inputs
-            .message
-            .revise(|value| *value = "publishing the original selection".into());
-        context.active_account.revise(|active| {
-            active.as_mut().unwrap().resolution.version_id = "fresh-resolution".into();
-        });
-        repaint.revise(|revision| *revision += 1);
-        app.flush().unwrap();
-        let second = nodes(&app, "native-choice-trigger")[0];
-        assert_ne!(
-            first, second,
-            "the parent actually replaced the input control"
-        );
-        let retained = observed.borrow().unwrap();
-        assert_eq!(
-            retained.strand.get_untracked(),
-            target,
-            "a same-holder roster refresh must keep the user's exact Strand"
-        );
-        assert!(
-            retained
-                .selected
-                .get_untracked()
-                .contains("ak.message.create")
-        );
-        assert!(retained.pending.get_untracked());
-        assert_eq!(
-            retained.message.get_untracked(),
-            "publishing the original selection"
-        );
-        {
-            let tree = app.tree();
-            let glory::render::Props::Button(button) =
-                &tree.node(second).unwrap().descriptor.view().props
-            else {
-                panic!("the Select trigger is a real button")
-            };
-            assert!(
-                !button.enabled,
-                "a replacement cannot admit a duplicate pending edit"
-            );
-        }
-        let sibling = pool
-            .inputs(
-                &context,
-                arkret_sdk::RealmId::from_event_id(&event(86)).as_ref(),
-                "ak:did_core:web:another-agent.example",
-            )
-            .unwrap();
-        assert!(sibling.strand.get_untracked().is_empty());
-        assert!(!sibling.pending.get_untracked());
-        basis.revise(|value| value.agent_join = event(85));
-        repaint.revise(|revision| *revision += 1);
-        app.flush().unwrap();
-        let replaced = observed.borrow().unwrap();
-        assert!(replaced.strand.get_untracked().is_empty());
-        assert!(replaced.selected.get_untracked().is_empty());
-        replaced.strand.revise(|value| *value = target.clone());
-        context.session_generation.revise(|value| *value += 1);
-        repaint.revise(|revision| *revision += 1);
-        app.flush().unwrap();
-        assert!(observed.borrow().unwrap().strand.get_untracked().is_empty());
-        assert!(!observed.borrow().unwrap().pending.get_untracked());
-        observed
-            .borrow()
-            .unwrap()
-            .strand
-            .revise(|value| *value = target.clone());
-        context.active_account.revise(|value| {
-            value.as_mut().unwrap().device_id = "ak:device:01964137-0000-7000-8000-000000000002"
-                .parse()
-                .unwrap();
-        });
-        repaint.revise(|revision| *revision += 1);
-        app.flush().unwrap();
-        assert!(observed.borrow().unwrap().strand.get_untracked().is_empty());
-    }
-}
+mod input_lifetime_tests;

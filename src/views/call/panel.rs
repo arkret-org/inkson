@@ -371,6 +371,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
             {
                 return;
             }
+            if mode == CallStartMode::P2p && !cfg!(target_arch = "wasm32") {
+                last_error.revise(|value| *value = crate::i18n::tr("call.direct_unavailable"));
+                return;
+            }
             let base = base.clone();
             let actor = actor.clone();
             let device = device.clone();
@@ -1540,6 +1544,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             return;
                         }
                     };
+                    if direct && !cfg!(target_arch = "wasm32") {
+                        last_error
+                            .revise(|value| *value = crate::i18n::tr("call.direct_unavailable"));
+                        stage.revise(|stage| *stage = CallStage::Ended);
+                        return;
+                    }
                     let verified_media_bindings = if direct {
                         Vec::new()
                     } else {

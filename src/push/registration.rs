@@ -42,9 +42,9 @@ use chime::{
 
 use crate::identity::account_auth::grant_dpop::DpopHandle;
 use crate::identity::session_refresh::grant_matches_station;
-use crate::push::token_source::current_platform;
 use crate::push::{
-    ensure_production_register_request, floria_gateway_url, registration_state_from_response,
+    current_platform, ensure_production_register_request, floria_gateway_url,
+    registration_state_from_response,
 };
 use crate::secure_key_store::{UserLocalStore, default_secure_key_store};
 use crate::state::PersistedSessionGrant;
@@ -159,8 +159,8 @@ pub async fn register_via_chime(
     request.request_id = Some(
         pending
             .route
-            .request_id
-            .clone()
+            .request_id()
+            .map(str::to_owned)
             .unwrap_or_else(|| format!("ak:request:{}", crate::operation::uuid_v7())),
     );
     let digest = request
@@ -183,7 +183,7 @@ pub async fn register_via_chime(
         .await
         .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
 
-    if pending.route.revision.checked_add(1) != Some(response.body.revision) {
+    if pending.route.revision().checked_add(1) != Some(response.body.revision) {
         return Err(PushRegistrationError::Other(anyhow::anyhow!(
             "unexpected push route revision"
         )));
@@ -219,7 +219,7 @@ pub async fn unregister_via_chime(
     let mut pending = PendingWrite::load(&grant_ctx, evidence.as_ref())
         .await
         .map_err(PushRegistrationError::Other)?;
-    if registration.as_ref().map(|state| state.revision) != Some(pending.route.revision) {
+    if registration.as_ref().map(|state| state.revision) != Some(pending.route.revision()) {
         return Err(PushRegistrationError::Other(anyhow::anyhow!(
             "registration revision no longer current"
         )));
@@ -244,24 +244,14 @@ pub async fn unregister_via_chime(
     Ok(response.body)
 }
 
-// Persist the signed Event before sending. An interrupted write must retry
-// the same timestamp, signature, request ID and CAS expectation. The provider
-// token stays outside this slot and outside the signed Event.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RouteState {
-    id: String,
-    revision: u64,
-    request_id: Option<String>,
-    event: Option<arkret_wire::Event>,
-}
+use chime::PushRouteState;
 
 #[derive(Clone)]
 struct PendingWrite {
     key: String,
     previous: Option<Vec<u8>>,
     realm: arkret_sdk::RealmId,
-    route: RouteState,
+    route: PushRouteState,
 }
 
 impl std::fmt::Debug for PendingWrite {
@@ -289,12 +279,7 @@ impl PendingWrite {
             .await?;
         let route = match previous.as_deref().filter(|v| !v.is_empty()) {
             Some(bytes) => serde_json::from_slice(bytes)?,
-            None => RouteState {
-                id: String::new(),
-                revision: 0,
-                request_id: None,
-                event: None,
-            },
+            None => PushRouteState::default(),
         };
         Ok(Self {
             key,
@@ -340,30 +325,16 @@ impl PendingWrite {
                 .ok_or_else(|| anyhow::anyhow!("missing approved INKSON_FLORIA_ID"))?;
             let id = arkret_sdk::DidCoreId::new(configured)?;
             let route = request.intent()?.push_route_id(&id)?;
-            anyhow::ensure!(
-                self.route.id.is_empty() || self.route.id == route,
-                "another gateway is bound to this registration"
-            );
-            self.route.id = route;
+            self.route.bind(route)?;
             Some(id)
         } else {
-            anyhow::ensure!(!self.route.id.is_empty(), "no persisted push route");
             None
         };
-        if let Some(event) = &self.route.event {
-            anyhow::ensure!(
-                self.route.request_id == request_id
-                    && event
-                        .payload
-                        .get("registration_intent_digest")
-                        .and_then(|v| v.as_str())
-                        == Some(digest.as_str()),
-                "another push route write is unresolved"
-            );
+        if let Some(event) = self.route.pending(request_id.as_deref(), &digest)? {
             return Ok(event.clone());
         }
-        let push_route = self.route.id.clone();
-        let expected_server_revision = self.route.revision;
+        let push_route = self.route.route_id()?.to_owned();
+        let expected_server_revision = self.route.revision();
         let payload = if let Some(push_gateway_id) = gateway_id {
             let (_, public) = crate::mls::runtime::load_or_create_device_hpke_keypair_durable(
                 default_secure_key_store("inkson").as_ref(),
@@ -419,20 +390,13 @@ impl PendingWrite {
         )
         .await
         .map_err(|e| anyhow::anyhow!(e.display()))?;
-        self.route.event = Some(event.clone());
-        self.route.request_id = request_id;
+        self.route.stage(event.clone(), request_id)?;
         self.save().await?;
         Ok(event)
     }
 
     async fn commit(&mut self) -> anyhow::Result<()> {
-        self.route.revision = self
-            .route
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("push revision exhausted"))?;
-        self.route.event = None;
-        self.route.request_id = None;
+        self.route.commit()?;
         self.save().await
     }
 }
@@ -452,10 +416,13 @@ fn chime_client(
     Ok(ArkretPushClient::new(station_url).with_dpop_session(
         session_grant.session_grant.clone(),
         move |url, grant| {
-            holder
-                .sdk_dpop_auth_for_access_token(grant)
-                .proof_for(&reqwest::Method::POST, url)
-                .map_err(|_| chime::PushRegistrationError::MissingField("dpop"))
+            let holder = holder.clone();
+            Box::pin(async move {
+                holder
+                    .sdk_dpop_auth_for_access_token(grant)
+                    .proof_for(&reqwest::Method::POST, url)
+                    .map_err(|_| chime::PushRegistrationError::MissingField("dpop"))
+            })
         },
     ))
 }
@@ -566,9 +533,11 @@ fn build_request(
     let config = PushDeviceConfig {
         account_id: ctx.account_id.clone(),
         device_id: ctx.device_id.as_str(),
-        push_key: Some(push_key),
-        platform: Some(platform),
-        app_id: Some("inkson"),
+        credential: chime::PlatformPushCredential {
+            token: push_key,
+            platform: Some(platform),
+        },
+        app_id: Some(super::APP_ID),
         domestic_app_id: None,
         display_name: Some("inkson"),
         visible_notification_opt_in: false,
@@ -674,7 +643,10 @@ mod tests {
             "https://push.example/_arkret/edge/push/notify"
         );
         assert_eq!(request.app_id.as_deref(), Some("inkson"));
-        assert_eq!(request.platform.as_deref(), Some(current_platform()));
+        assert_eq!(
+            request.platform.as_deref(),
+            Some(current_platform().as_str())
+        );
     }
 
     #[test]
