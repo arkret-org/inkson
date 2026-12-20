@@ -1129,8 +1129,14 @@ async fn account_response_projects_client_events_and_decodes_realm_payloads() {
     let report = projector.report();
     assert_eq!(report.account_updates, 1);
     assert_eq!(report.committed_events, 2);
+    // Both originals travel on their commit. A second standalone copy
+    // would count the message or the Space creation twice.
     assert_eq!(report.decoded_messages, 1);
-    assert_eq!(report.decoded_events, 0);
+    assert_eq!(report.decoded_events, 1);
+    assert_eq!(
+        report.decoded_messages + report.decoded_events,
+        report.committed_events
+    );
     assert_eq!(
         report.committed_event_kinds,
         vec![
