@@ -3125,7 +3125,9 @@ fn direct_message_event() -> ClientEvent {
         domain: None,
         audience: None,
         proof_purpose: None,
-        signature: Some("A".repeat(86)),
+        signature: Some(arkret_wire::test_support::structural_only_event_signature(
+            &event.event_id.event_digest(),
+        )),
         jws: None,
     });
     match garth::InboundDecoder::new()
