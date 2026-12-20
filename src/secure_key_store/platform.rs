@@ -55,8 +55,7 @@ pub struct AndroidKeystoreSecureKeyStore {
 impl AndroidKeystoreSecureKeyStore {
     /// Construct a store delegating to the installed
     /// [`HostSecretBridge`]. Returns `None` when no bridge has been
-    /// registered; callers should fall back to
-    /// [`super::MemorySecureKeyStore`] in that case.
+    /// registered. Hosts must install a bridge before startup.
     pub fn from_installed(service_name: impl Into<String>) -> Option<Self> {
         HostBridgeSecureKeyStore::from_installed(service_name).map(|inner| Self { inner })
     }

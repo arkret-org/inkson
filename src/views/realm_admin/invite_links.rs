@@ -631,32 +631,10 @@ pub(crate) fn landing(scope: &Scope, context: Rc<InksonContext>) -> View {
     })
 }
 
-#[cfg(target_arch = "wasm32")]
 fn take_browser_invite() -> Option<String> {
-    let window = web_sys::window()?;
-    let fragment = window.location().hash().ok()?;
-    if !fragment.starts_with("#realm/") || !fragment.contains("lt=invite") {
-        return None;
-    }
-    let path = window.location().pathname().ok()?;
-    let query = window.location().search().ok()?;
-    window
-        .history()
-        .ok()?
-        .replace_state_with_url(
-            &wasm_bindgen::JsValue::NULL,
-            "",
-            Some(&format!("{path}{query}")),
-        )
-        .ok()?;
-    let value = format!("web+arkret:{}", &fragment[1..]);
+    let value = crate::components::platform_io::take_browser_invite()?;
     parse_realm_invite_link(&value).ok()?;
     Some(value)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn take_browser_invite() -> Option<String> {
-    None
 }
 
 #[cfg(test)]

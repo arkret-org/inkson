@@ -16,11 +16,12 @@ fn alert_count(
     snapshot: &ClientLocalState,
     store: Option<&crate::state::LocalStateStore>,
 ) -> usize {
+    let now = arkret_canonical::Timestamp::now();
     snapshot
         .notification_projection
         .iter()
         .filter(|value| {
-            notification_unread(value, snapshot) && permits_alert(value, snapshot, store)
+            notification_unread(value, snapshot) && permits_alert(value, snapshot, store, now)
         })
         .count()
 }
@@ -77,6 +78,7 @@ fn permits_alert(
     value: &StoredNotification,
     state: &ClientLocalState,
     store: Option<&crate::state::LocalStateStore>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
     let realm_watch_level = value
         .realm_id()
@@ -106,6 +108,7 @@ fn permits_alert(
         })
     });
     let mut context = chime::NotificationEvalContext {
+        now: Some(now),
         realm_watch_level,
         notification_kind: crate::state::projection::notifications::notification_kind_wire(
             &notification.notification_kind,

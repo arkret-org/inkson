@@ -9,7 +9,6 @@
 //! never connects to the configured gateway directly.
 
 use chime::{ChimePushRegisterDeviceRequest, PushRegistrationState};
-use serde_json::Value;
 
 /// The previous hard-coded
 /// `https://push.example/_arkret/edge/push/notify` placeholder is gone.
@@ -88,71 +87,7 @@ pub fn ensure_production_register_request(
     Ok(())
 }
 
-const BLIND_WAKEUP_FORBIDDEN_KEYS: &[&str] = &[
-    "actor",
-    "actor_id",
-    "device_id",
-    "did",
-    "event_id",
-    "strand_id",
-    "local_name",
-    "message_id",
-    "note",
-    "petname",
-    "principal_did",
-    "principal_id",
-    "push_target_id",
-    "remark",
-    "realm_id",
-    "room_id",
-    "sender",
-    "sender_id",
-    "space_id",
-    "user_id",
-];
-
-/// Lint a push wakeup payload before it leaves the client / bridge tests.
-///
-/// Spec `discovery/push-notifications.md` requires blind wakeups: the payload
-/// must not carry stable identities or Realm/Space/Event/Strand ids. The delivery route
-/// already knows the push target; the app resolves the actual notification body
-/// locally after waking and syncing.
-pub fn validate_blind_wakeup_payload(payload: &Value) -> anyhow::Result<()> {
-    validate_blind_wakeup_payload_at(payload, "$")
-}
-
-fn validate_blind_wakeup_payload_at(payload: &Value, path: &str) -> anyhow::Result<()> {
-    match payload {
-        Value::Object(map) => {
-            for (key, value) in map {
-                let normalized = key.to_ascii_lowercase();
-                if BLIND_WAKEUP_FORBIDDEN_KEYS
-                    .iter()
-                    .any(|forbidden| normalized == *forbidden)
-                {
-                    anyhow::bail!("blind push payload leaks `{key}` at {path}");
-                }
-                validate_blind_wakeup_payload_at(value, &format!("{path}.{key}"))?;
-            }
-        }
-        Value::Array(items) => {
-            for (idx, value) in items.iter().enumerate() {
-                validate_blind_wakeup_payload_at(value, &format!("{path}[{idx}]"))?;
-            }
-        }
-        Value::String(value)
-            if value.starts_with("did:")
-                || value.starts_with("ak:space:")
-                || value.starts_with("ak:realm:")
-                || value.starts_with("ak:strand:")
-                || value.starts_with("ak:event:") =>
-        {
-            anyhow::bail!("blind push payload leaks stable id at {path}");
-        }
-        _ => {}
-    }
-    Ok(())
-}
+pub use chime::validate_blind_wakeup_payload;
 
 pub fn push_status_label(state: Option<&PushRegistrationState>) -> String {
     match state {

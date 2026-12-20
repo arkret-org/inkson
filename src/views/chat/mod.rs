@@ -657,8 +657,9 @@ async fn ensure_owned_sidecar(
                 } if sidecar_id == &id && source_context_ref == &context_ref));
             if !attached {
                 let operation = crate::operation::LocalOperation::new(
-                    garth::sidecar_founding::initial_context(
-                        &owner, id.clone(), context_ref.clone(), arkret_canonical::Timestamp::now(),
+                    garth::sidecar_founding::context_attachment(
+                        &view, &owner, &source_realm, context_ref.clone(),
+                        std::iter::empty(), arkret_canonical::Timestamp::now(),
                     )?,
                 );
                 let outcome = submitter.submit_sdk_event(&operation).await?;

@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use arkret_models_kernel::events_payloads::{DidMethod, JoinPolicyGate, JoinPolicyPayload};
 
 fn split_policy_list(raw: &str) -> Vec<String> {
     let mut values = Vec::new();
@@ -14,23 +14,19 @@ fn split_policy_list(raw: &str) -> Vec<String> {
     values
 }
 
-fn normalize_did_method_entry(value: &str) -> Result<String, String> {
+fn normalize_did_method_entry(value: &str) -> Result<DidMethod, String> {
     let trimmed = value.trim().to_ascii_lowercase();
     let method = trimmed.strip_prefix("did:").unwrap_or(trimmed.as_str());
-    if method.is_empty()
-        || !method
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-    {
-        return Err(format!("invalid DID method: {value}"));
-    }
-    Ok(format!("did:{method}"))
+    DidMethod::new(format!("did:{method}")).map_err(|err| err.to_string())
 }
 
-fn normalize_principal_id_list(raw: &str, label: &str) -> Result<Vec<String>, String> {
+fn normalize_principal_id_list(
+    raw: &str,
+    label: &str,
+) -> Result<Vec<arkret_sdk::DidCoreId>, String> {
     let mut values = Vec::new();
     for value in split_policy_list(raw) {
-        arkret_sdk::DidCoreId::new(value.clone()).map_err(|err| format!("{label}: {err}"))?;
+        let value = arkret_sdk::DidCoreId::new(value).map_err(|err| format!("{label}: {err}"))?;
         if !values.iter().any(|existing| existing == &value) {
             values.push(value);
         }
@@ -43,7 +39,7 @@ pub(crate) fn build_principal_admission_join_policy(
     methods_raw: &str,
     allowed_ids_raw: &str,
     denied_ids_raw: &str,
-) -> Result<Option<Value>, String> {
+) -> Result<Option<JoinPolicyPayload>, String> {
     if !enabled {
         return Ok(None);
     }
@@ -59,24 +55,21 @@ pub(crate) fn build_principal_admission_join_policy(
     if methods.is_empty() && allowed_ids.is_empty() && denied_ids.is_empty() {
         return Err("principal admission requires a method, allowlist id, or denylist id".into());
     }
-    let mut gate = json!({
-        "gate_id": "principal-admission",
-        "kind": "principal_admission",
-        "auto_resolve": true
-    });
-    if !methods.is_empty() {
-        gate["allowed_did_methods"] = json!(methods);
-    }
-    if !allowed_ids.is_empty() {
-        gate["allowed_principal_ids"] = json!(allowed_ids);
-    }
-    if !denied_ids.is_empty() {
-        gate["denied_principal_ids"] = json!(denied_ids);
-    }
-    Ok(Some(json!({
-        "gates": [gate],
-        "combinator": "all"
-    })))
+    Ok(Some(JoinPolicyPayload {
+        gates: vec![JoinPolicyGate::PrincipalAdmission {
+            gate_id: arkret_wire::JoinPolicyGateId::new("principal-admission")?,
+            auto_resolve: Some(true),
+            allowed_did_methods: (!methods.is_empty()).then_some(methods),
+            allowed_principal_ids: (!allowed_ids.is_empty()).then_some(allowed_ids),
+            denied_principal_ids: (!denied_ids.is_empty()).then_some(denied_ids),
+            allowed_account_ids: None,
+            denied_account_ids: None,
+            allowed_actor_ids: None,
+            denied_actor_ids: None,
+        }],
+        combinator: "all".into(),
+        directory_hint: None,
+    }))
 }
 
 #[cfg(test)]
@@ -88,9 +81,10 @@ mod principal_admission_policy_tests {
         let policy = build_principal_admission_join_policy(true, "webvh", "", "")
             .unwrap()
             .unwrap();
+        let policy = serde_json::to_value(policy).unwrap();
         assert_eq!(
             policy["gates"][0]["allowed_did_methods"],
-            json!(["did:webvh"])
+            serde_json::json!(["did:webvh"])
         );
         assert_eq!(policy["gates"][0]["kind"], "principal_admission");
     }

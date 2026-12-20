@@ -275,7 +275,8 @@ impl LocalStateStore {
             return Err("claim already has a different signed consume intent".into());
         }
         self.absorb_mls_receive_overlay();
-        let scope_key = mls_scope_checkpoint_key_for_group(effective_scope, &envelope.group_id)?;
+        validate_checkpoint_group(&envelope.group_id)?;
+        let scope_key = mls_scope_checkpoint_key(effective_scope)?;
         if self
             .cached
             .mls_local_checkpoints
@@ -419,7 +420,8 @@ impl LocalStateStore {
         self.ensure_cached_loaded();
         self.absorb_mls_receive_overlay();
         envelope.group_state_event_id = Some(accepted_event_id.clone());
-        let scope_key = mls_scope_checkpoint_key_for_group(effective_scope, &envelope.group_id)?;
+        validate_checkpoint_group(&envelope.group_id)?;
+        let scope_key = mls_scope_checkpoint_key(effective_scope)?;
         if let Some(current) = self.cached.mls_local_checkpoints.get(&scope_key) {
             if current.group_id == envelope.group_id && current.epoch > envelope.epoch {
                 return Err(format!(
@@ -612,7 +614,8 @@ impl LocalStateStore {
         // overlay can never shadow it (overlay snapshots always derive from
         // the state this caller just read via `mls_checkpoint_for`).
         self.absorb_mls_receive_overlay();
-        let key = mls_scope_checkpoint_key_for_group(effective_scope, &envelope.group_id)?;
+        validate_checkpoint_group(&envelope.group_id)?;
+        let key = mls_scope_checkpoint_key(effective_scope)?;
         if let Some(current) = self.cached.mls_local_checkpoints.get(&key)
             && current.group_id == envelope.group_id
         {
@@ -831,12 +834,14 @@ impl LocalStateStore {
         if self.roster_history_frozen(effective_scope, None) {
             return None;
         }
-        let key = mls_scope_checkpoint_key_for_group(effective_scope, group_id).ok()?;
+        validate_checkpoint_group(group_id).ok()?;
+        let key = mls_scope_checkpoint_key(effective_scope).ok()?;
         self.with_mls_receive_fields(|state, overlay| {
             overlay
                 .snapshots
                 .get(&key)
                 .or_else(|| state.mls_local_checkpoints.get(&key))
+                .filter(|snapshot| snapshot.group_id == group_id)
                 .cloned()
         })
     }
@@ -859,10 +864,15 @@ impl LocalStateStore {
         if self.roster_history_frozen(effective_scope, Some(epoch)) {
             return None;
         }
-        let scope_key = mls_scope_checkpoint_key_for_group(effective_scope, group_id).ok()?;
+        validate_checkpoint_group(group_id).ok()?;
+        let scope_key = mls_scope_checkpoint_key(effective_scope).ok()?;
         let history_key = historical_mls_state_key(&scope_key, group_id, epoch);
         self.with_unoverlaid_account_fields(|state| {
-            state.mls_historical_checkpoints.get(&history_key).cloned()
+            state
+                .mls_historical_checkpoints
+                .get(&history_key)
+                .filter(|snapshot| snapshot.group_id == group_id && snapshot.epoch == epoch)
+                .cloned()
         })
     }
 
@@ -1169,8 +1179,10 @@ impl LocalStateStore {
     ) {
         use base64::Engine as _;
         let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(plaintext);
-        let Ok(scope_key) = mls_scope_checkpoint_key_for_group(effective_scope, &envelope.group_id)
-        else {
+        if validate_checkpoint_group(&envelope.group_id).is_err() {
+            return;
+        }
+        let Ok(scope_key) = mls_scope_checkpoint_key(effective_scope) else {
             return;
         };
         let previous_snapshot =
@@ -1408,7 +1420,8 @@ impl LocalStateStore {
         group_id: &str,
         epoch: u64,
     ) -> Result<arkret_sdk::EventId, String> {
-        let key = mls_scope_checkpoint_key_for_group(effective_scope, group_id)?;
+        validate_checkpoint_group(group_id)?;
+        let key = mls_scope_checkpoint_key(effective_scope)?;
         let record = self.with_mls_receive_fields(|state, overlay| {
             state
                 .mls_group_state_refs
@@ -1545,7 +1558,7 @@ impl LocalStateStore {
                 };
                 let group = scope.canonical_mls_group_id().ok()?;
                 (group.as_str() == checkpoint.group_id
-                    && &mls_scope_checkpoint_key_for_group(&scope, group.as_str()).ok()? == key)
+                    && &mls_scope_checkpoint_key(&scope).ok()? == key)
                     .then_some(scope)
             })
             .collect()
@@ -1575,7 +1588,8 @@ impl LocalStateStore {
         event_id: arkret_sdk::EventId,
     ) -> Result<(), String> {
         self.ensure_cached_loaded();
-        let key = mls_scope_checkpoint_key_for_group(effective_scope, group_id)?;
+        validate_checkpoint_group(group_id)?;
+        let key = mls_scope_checkpoint_key(effective_scope)?;
         if let Some(current) = self.cached.mls_group_state_refs.get(&key) {
             if current.group_id != group_id {
                 return Err(format!(
@@ -1817,8 +1831,7 @@ pub(crate) fn mls_effective_scope_checkpoint_key(realm_id: &str) -> Result<Strin
 }
 
 pub(crate) use garth::mls::checkpoint_port::{
-    scope_checkpoint_key as mls_scope_checkpoint_key,
-    scope_checkpoint_key_for_group as mls_scope_checkpoint_key_for_group,
+    scope_checkpoint_key as mls_scope_checkpoint_key, validate_checkpoint_group,
 };
 
 fn mls_realm_scope(realm_id: &str) -> Result<arkret_sdk::ScopeRef, String> {

@@ -13,7 +13,7 @@
 //! |-----------------|-------------------------|-------|
 //! | macOS / Linux / Windows | [`KeyringSecureKeyStore`] | Uses the SDK-selected Keychain / Secret Service / Credential Manager backend. |
 //! | wasm32          | [`LocalStorageSecureKeyStore`] for low-value first-paint secrets, then [`IndexedDbSecureKeyStore`] after async initialization | Ed25519 signing seeds, account MLS secrets, and session credentials require the IndexedDB + non-extractable SubtleCrypto tier and fail closed before initialization. |
-//! | iOS / Android   | [`HostBridgeSecureKeyStore`] when the host installs a bridge; otherwise [`MemorySecureKeyStore`] | Mobile artifacts are outside the local 1.0 milestone. |
+//! | iOS / Android   | [`HostBridgeSecureKeyStore`] when the host installs a bridge; otherwise unavailable | Mobile artifacts are outside the local 1.0 milestone. |
 use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]
 use std::sync::OnceLock;
@@ -360,16 +360,15 @@ impl Drop for DefaultSecureKeyStoreTestGuard {
 /// | Target          | Backend |
 /// |-----------------|---------|
 /// | macOS / Linux / Windows | [`KeyringSecureKeyStore`] (SDK platform backend) |
-/// | Android         | [`AndroidKeystoreSecureKeyStore`] when a host bridge is installed; otherwise [`MemorySecureKeyStore`] |
-/// | iOS             | [`IosKeychainSecureKeyStore`] when a host bridge is installed; otherwise [`MemorySecureKeyStore`] |
+/// | Android         | [`AndroidKeystoreSecureKeyStore`] when a host bridge is installed; otherwise unavailable |
+/// | iOS             | [`IosKeychainSecureKeyStore`] when a host bridge is installed; otherwise unavailable |
 /// | wasm32          | [`LocalStorageSecureKeyStore`] for non-signing sync fallback; [`IndexedDbSecureKeyStore`] after async initialization |
 ///
 /// The returned trait object is `Arc`-shared so one selection can be
 /// installed process-wide. **Mobile app artifacts are not shipped in
 /// the local 1.0 milestone**; the Android/iOS branches remain for a
-/// future host runtime and never panic when no bridge is installed.
-/// They fall back to [`MemorySecureKeyStore`] with the usual "secrets
-/// in plaintext heap" UX warning.
+/// future host runtime which must install the bridge before startup.
+/// Missing bridges reject secret operations.
 ///
 /// **wasm32 callers**: this returns the synchronous
 /// [`LocalStorageSecureKeyStore`] fallback until async initialization, but
@@ -436,29 +435,17 @@ pub fn default_secure_key_store(service_name: &str) -> Arc<dyn SecureKeyStore + 
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "android"))]
     {
-        // If the host runtime has installed a HostSecretBridge, route
-        // through it; otherwise fall back to MemorySecureKeyStore with the
-        // documented "secrets in plaintext heap" caveat. The host typically
-        // calls install_host_secret_bridge() from its JNI init before
-        // mounting the Glory app.
-        if let Some(store) = AndroidKeystoreSecureKeyStore::from_installed(service_name.to_owned())
-        {
+        if let Some(store) = AndroidKeystoreSecureKeyStore::from_installed(service_name) {
             return Arc::new(store);
         }
-        tracing::warn!(
-            "no HostSecretBridge registered on Android; falling back to MemorySecureKeyStore"
-        );
-        Arc::new(MemorySecureKeyStore::new())
+        Arc::new(host_bridge::UnavailableMobileStore)
     }
     #[cfg(all(not(target_arch = "wasm32"), target_os = "ios"))]
     {
-        if let Some(store) = IosKeychainSecureKeyStore::from_installed(service_name.to_owned()) {
+        if let Some(store) = IosKeychainSecureKeyStore::from_installed(service_name) {
             return Arc::new(store);
         }
-        tracing::warn!(
-            "no HostSecretBridge registered on iOS; falling back to MemorySecureKeyStore"
-        );
-        Arc::new(MemorySecureKeyStore::new())
+        Arc::new(host_bridge::UnavailableMobileStore)
     }
     #[cfg(not(any(
         target_arch = "wasm32",

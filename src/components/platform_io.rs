@@ -95,13 +95,17 @@ pub(crate) fn try_download_text_as_file(filename: &str, value: &str) -> Result<b
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_private_json(path: &std::path::Path, value: &str) -> std::io::Result<()> {
+    write_private_file(path, value.as_bytes())
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_private_file(path: &std::path::Path, value: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let directory = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    file.write_all(value.as_bytes())?;
+    file.write_all(value)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
@@ -118,13 +122,9 @@ pub(crate) fn try_download_text_as_file(filename: &str, value: &str) -> Result<b
     let Some(path) = dialog.save_file() else {
         return Ok(false);
     };
-    if filename.ends_with(".json") {
-        write_private_json(&path, value)
-    } else {
-        std::fs::write(&path, value)
-    }
-    .map(|()| true)
-    .map_err(|error| error.to_string())
+    write_private_file(&path, value.as_bytes())
+        .map(|()| true)
+        .map_err(|error| error.to_string())
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn choose_image() -> Result<Option<(Vec<u8>, String, String)>, String> {
@@ -177,4 +177,123 @@ pub async fn choose_json() -> anyhow::Result<Option<String>> {
         js_sys::Uint8Array::new(&data).to_vec()
     };
     Ok(Some(String::from_utf8(bytes)?))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn download_artifact(url: &str, name: &str) -> anyhow::Result<()> {
+    use wasm_bindgen::JsCast;
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or_else(|| anyhow::anyhow!("download document unavailable"))?;
+    let anchor = document
+        .create_element("a")
+        .map_err(|error| anyhow::anyhow!("download anchor: {error:?}"))?
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .map_err(|_| anyhow::anyhow!("download anchor unavailable"))?;
+    anchor.set_href(url);
+    anchor.set_download(name);
+    let body = document
+        .body()
+        .ok_or_else(|| anyhow::anyhow!("download document body unavailable"))?;
+    body.append_child(&anchor)
+        .map_err(|error| anyhow::anyhow!("download anchor: {error:?}"))?;
+    anchor.click();
+    anchor.remove();
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn choose_destination(name: String) -> anyhow::Result<Option<std::path::PathBuf>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(rfd::FileDialog::new().set_file_name(&name).save_file());
+    });
+    Ok(receiver.await?)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pick_files() -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().pick_files().unwrap_or_default()
+}
+/// Read `navigator.onLine`. Defaults to `true` off-wasm and when the
+/// navigator is unavailable so non-browser builds never block sends.
+pub(crate) fn navigator_online() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .map(|window| window.navigator().on_line())
+            .unwrap_or(true)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
+    }
+}
+
+pub(crate) fn link_base(fallback: impl FnOnce() -> String) -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(url) = web_sys::window().and_then(|window| window.location().href().ok()) {
+        return url;
+    }
+    fallback()
+}
+
+pub(crate) async fn share_link(url: String) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        if let Some(window) = web_sys::window() {
+            let navigator = window.navigator();
+            if let Ok(share) = js_sys::Reflect::get(
+                navigator.as_ref(),
+                &wasm_bindgen::JsValue::from_str("share"),
+            ) && let Ok(share) = share.dyn_into::<js_sys::Function>()
+            {
+                let data = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(
+                    &data,
+                    &wasm_bindgen::JsValue::from_str("url"),
+                    &wasm_bindgen::JsValue::from_str(&url),
+                );
+                match share.call1(navigator.as_ref(), &data) {
+                    Ok(result) => {
+                        if let Ok(promise) = result.dyn_into::<js_sys::Promise>() {
+                            let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+                            return;
+                        }
+                    }
+                    Err(_) => return,
+                }
+            }
+        }
+    }
+    if let Err(error) = crate::components::platform_io::copy_text(&url).await {
+        tracing::warn!(%error,"card link copy failed");
+    }
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn take_browser_invite() -> Option<String> {
+    let window = web_sys::window()?;
+    let fragment = window.location().hash().ok()?;
+    if !fragment.starts_with("#realm/") || !fragment.contains("lt=invite") {
+        return None;
+    }
+    let path = window.location().pathname().ok()?;
+    let query = window.location().search().ok()?;
+    window
+        .history()
+        .ok()?
+        .replace_state_with_url(
+            &wasm_bindgen::JsValue::NULL,
+            "",
+            Some(&format!("{path}{query}")),
+        )
+        .ok()?;
+    let value = format!("web+arkret:{}", &fragment[1..]);
+    Some(value)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn take_browser_invite() -> Option<String> {
+    None
 }

@@ -173,7 +173,7 @@ impl RealmAdminController {
         actor_id: String,
         rule: String,
         tighten_access: bool,
-        join_policy: Option<Value>,
+        join_policy: Option<arkret_models_kernel::events_payloads::JoinPolicyPayload>,
     ) {
         let page_owner = self.owner.clone();
         if let Some(scope) = page_owner.upgrade() {

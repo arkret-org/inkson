@@ -576,9 +576,6 @@ fn host_bridge_biometric_allows_store_and_get_on_accept() {
 
 #[test]
 fn host_bridge_biometric_disabled_does_not_prompt() {
-    // biometric_challenge_required() defaults to false; the bridge
-    // never calls biometric_authenticate, so a bridge that would
-    // reject still permits store/get.
     let bridge = Arc::new(TestHostSecretBridge::new("no-biography"));
     bridge.set_biometric_required(false);
     bridge.set_biometric_accept(false);
@@ -597,7 +594,7 @@ fn host_bridge_biometric_disabled_does_not_prompt() {
 /// iOS implementation — production hosts wire JNI / Security.framework.
 struct TestHostSecretBridge {
     label: &'static str,
-    inner: std::sync::Mutex<std::collections::HashMap<(String, String), String>>,
+    inner: std::sync::Mutex<std::collections::HashMap<(String, String), Vec<u8>>>,
     biometric_required: std::sync::atomic::AtomicBool,
     biometric_accept: std::sync::atomic::AtomicBool,
 }
@@ -624,7 +621,7 @@ impl TestHostSecretBridge {
 }
 
 impl HostSecretBridge for TestHostSecretBridge {
-    fn put(&self, service_name: &str, key: &str, value: &str) -> Result<(), SecureKeyStoreError> {
+    fn put(&self, service_name: &str, key: &str, value: &[u8]) -> Result<(), SecureKeyStoreError> {
         let mut guard = self
             .inner
             .lock()
@@ -632,14 +629,19 @@ impl HostSecretBridge for TestHostSecretBridge {
         guard.insert((service_name.to_owned(), key.to_owned()), value.to_owned());
         Ok(())
     }
-    fn get(&self, service_name: &str, key: &str) -> Result<Option<String>, SecureKeyStoreError> {
+    fn get(
+        &self,
+        service_name: &str,
+        key: &str,
+    ) -> Result<Option<arkret_sdk::KeyBytes>, SecureKeyStoreError> {
         let guard = self
             .inner
             .lock()
             .map_err(|err| SecureKeyStoreError::Backend(format!("lock: {err}")))?;
         Ok(guard
             .get(&(service_name.to_owned(), key.to_owned()))
-            .cloned())
+            .cloned()
+            .map(arkret_sdk::KeyBytes::new))
     }
     fn delete(&self, service_name: &str, key: &str) -> Result<(), SecureKeyStoreError> {
         let mut guard = self
@@ -653,8 +655,8 @@ impl HostSecretBridge for TestHostSecretBridge {
         &self,
         service_name: &str,
         key: &str,
-        expected: Option<&str>,
-        replacement: &str,
+        expected: Option<&[u8]>,
+        replacement: &[u8],
     ) -> Result<bool, SecureKeyStoreError> {
         // Unit-test backend only. Real hosts must use a cross-process native primitive.
         let mut guard = self
@@ -662,7 +664,7 @@ impl HostSecretBridge for TestHostSecretBridge {
             .lock()
             .map_err(|err| SecureKeyStoreError::Backend(format!("lock: {err}")))?;
         let entry = (service_name.to_owned(), key.to_owned());
-        if guard.get(&entry).map(String::as_str) != expected {
+        if guard.get(&entry).map(Vec::as_slice) != expected {
             return Ok(false);
         }
         guard.insert(entry, replacement.to_owned());
@@ -671,14 +673,16 @@ impl HostSecretBridge for TestHostSecretBridge {
     fn backend_label(&self) -> &'static str {
         self.label
     }
-    fn biometric_challenge_required(&self) -> bool {
-        self.biometric_required
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-    fn biometric_authenticate(&self, _reason: &str) -> Result<bool, SecureKeyStoreError> {
-        Ok(self
-            .biometric_accept
-            .load(std::sync::atomic::Ordering::SeqCst))
+    fn ensure_unlocked(&self, _service_name: &str) -> Result<(), SecureKeyStoreError> {
+        use std::sync::atomic::Ordering;
+        if self.biometric_required.load(Ordering::SeqCst)
+            && !self.biometric_accept.load(Ordering::SeqCst)
+        {
+            return Err(SecureKeyStoreError::Backend(
+                "biometric access denied".into(),
+            ));
+        }
+        Ok(())
     }
 }
 

@@ -1,5 +1,4 @@
 use super::binding::push_token_entry_key;
-use super::token_source::current_platform;
 use super::*;
 
 fn build_register_request(
@@ -16,8 +15,10 @@ fn build_register_request_with_gateway(
     let config = chime::PushDeviceConfig {
         account_id: None,
         device_id,
-        push_key: Some(push_key),
-        platform: Some(current_platform()),
+        credential: chime::PlatformPushCredential {
+            token: push_key,
+            platform: Some(current_platform()),
+        },
         app_id: Some(APP_ID),
         domestic_app_id: None,
         display_name: Some("inkson"),
@@ -60,7 +61,10 @@ fn builds_chime_register_request() {
     let request = build_register_request("dev_inkson").unwrap();
     assert_eq!(request.device_id, "dev_inkson");
     assert_eq!(request.app_id.as_deref(), Some("inkson"));
-    assert_eq!(request.platform.as_deref(), Some(current_platform()));
+    assert_eq!(
+        request.platform.as_deref(),
+        Some(current_platform().as_str())
+    );
     assert!(!request.push_key.is_empty());
     assert_eq!(
         request.push_gateway,
@@ -147,8 +151,8 @@ fn ensure_production_register_accepts_real_keys() {
 #[test]
 fn blind_wakeup_payload_lint_rejects_stable_identifiers() {
     let ok = serde_json::json!({
-        "type": "ak.push.blind_wakeup.v1",
-        "reason": "background_sync_needed"
+        "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
+        "wakeup_kind": "message"
     });
     validate_blind_wakeup_payload(&ok).expect("redacted wakeup is allowed");
 

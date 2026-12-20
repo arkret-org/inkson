@@ -347,9 +347,7 @@ mod availability_tests {
 pub(super) async fn choose_files() -> anyhow::Result<Vec<AttachmentFile>> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
-        let result = rfd::FileDialog::new()
-            .pick_files()
-            .unwrap_or_default()
+        let result = crate::components::platform_io::pick_files()
             .into_iter()
             .map(|path| AttachmentFile::open(&path))
             .collect();
