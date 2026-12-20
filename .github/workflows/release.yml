@@ -55,7 +55,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-org/arkret-rust-sdk
-          ref: ${{ github.ref_type == 'tag' && '971d1ac268a3a6ddde7272fe14410558b2ca9aee' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && '23c702167583dfe7cbf22e4f33062e8f0df515d4' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout arkret
         uses: actions/checkout@v7
@@ -69,14 +69,14 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/garth
           path: arkret-org/garth
-          ref: ${{ github.ref_type == 'tag' && '69695595bdf7c382f932e1ba4f507c90fc6d8d68' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && '3c0302be9fa68eb525178ffb5bc6264b235717b7' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout chime
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/chime
           path: arkret-org/chime
-          ref: ${{ github.ref_type == 'tag' && '7207ea02372d62671dbb4fc20c98804b1fd58dbf' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && 'f2239e839ef206ee2d49cff052264d5bb3ab79e7' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/setup-python@v6
         with:
