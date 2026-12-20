@@ -399,10 +399,8 @@ pub fn operation(input: Value) -> Result<Value> {
             && proof.created_at <= accepted_at,
         "Contact producer method or time mismatch"
     );
-    arkret_signatures::proof::verify_ed25519_detached_jws_proof_with_digest_suite(
-        proof,
-        &arkret_sdk::canonical::canonical_json_bytes(&body.signed_event.digest_payload()?)?,
-        &body.signed_event.actor_id,
+    arkret_signatures::verify_event_producer_proof(
+        &body.signed_event,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: producer.public_key_bytes()?.to_vec(),
         },

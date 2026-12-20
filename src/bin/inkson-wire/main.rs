@@ -300,10 +300,8 @@ fn contact_request_commit(input: Value) -> Result<Value> {
             .clone(),
     };
     producer.validate_for_event(&event, &holder)?;
-    arkret_signatures::proof::verify_ed25519_detached_jws_proof_with_digest_suite(
-        proof,
-        &arkret_sdk::canonical::canonical_json_bytes(&event.digest_payload()?)?,
-        &event.actor_id,
+    arkret_signatures::verify_event_producer_proof(
+        &event,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: producer.public_key_bytes()?.to_vec(),
         },

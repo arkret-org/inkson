@@ -126,10 +126,8 @@ impl Builder {
             event: event.clone(),
         };
         fact.validate_commit_binding(&full, DigestSuite::Sha256)?;
-        arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
-            proof,
-            &arkret_sdk::canonical::canonical_json_bytes(&event.digest_payload()?)?,
-            &event.actor_id,
+        arkret_signatures::verify_event_producer_proof(
+            &event,
             &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
                 bytes: producer.signer.verifying_key().to_bytes().to_vec(),
             },

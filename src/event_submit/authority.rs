@@ -100,14 +100,12 @@ pub(crate) fn verify_creator_genesis_producer(
     )
     .ok_or_else(|| anyhow::anyhow!("pinned creator signing key is unavailable"))?;
     let event = &accepted.accepted().event;
-    let bytes = arkret_sdk::canonical::canonical_json_bytes(&event.digest_payload()?)?;
-    arkret_sdk::signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
-        event
-            .producer_proof
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("accepted Genesis proof missing"))?,
-        &bytes,
-        record.intent().owner_actor_id(),
+    anyhow::ensure!(
+        &event.actor_id == record.intent().owner_actor_id(),
+        "accepted Genesis differs from the frozen owner"
+    );
+    arkret_sdk::signatures::verify_event_producer_proof(
+        event,
         &key,
         queued.signed_genesis().digest_suite(),
     )?;

@@ -3,6 +3,19 @@ mod agent_tests {
     use super::super::*;
 
     #[test]
+    fn secure_messaging_explains_replacement_and_owner_only_retrieval() {
+        use super::super::model::PresetLabel;
+        use crate::i18n::{UiLocale, with_test_locale};
+
+        let help = || AgentServiceScopePreset::SecureMessaging.help();
+        let en = with_test_locale(UiLocale::En, help);
+        assert!(en.contains("authorized replacement") && en.contains("Only the owner"));
+        assert!(!en.contains("agent's backup series"));
+        let zh = with_test_locale(UiLocale::Zh, help);
+        assert!(zh.contains("恢复清单") && zh.contains("仅限主人领取"));
+    }
+
+    #[test]
     fn actor_kind_label_maps_canonical_variants() {
         assert_eq!(actor_kind_label(Some("user")), Some("User"));
         assert_eq!(actor_kind_label(Some("organization")), Some("Organization"));

@@ -2280,13 +2280,8 @@ fn accepted_metadata_survives_later_messages_without_opening_its_view() {
     // Native key selection is exercised by the real bound HTTP tests in Garth.
     // This local fixture composes that source contract with independent leaf/R.
     let verify_native = |original: &arkret_sdk::Event| {
-        let bytes = arkret_sdk::signatures::EventProofBuilder::new()
-            .envelope_bytes(original)
-            .unwrap();
-        arkret_sdk::signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
-            original.producer_proof.as_ref().unwrap(),
-            &bytes,
-            &original.actor_id,
+        arkret_sdk::signatures::verify_event_producer_proof(
+            original,
             &native_key,
             arkret_sdk::DigestSuite::Sha256,
         )
@@ -2573,13 +2568,8 @@ fn rsvp_original_survives_a_cold_empty_tail_and_rejects_header_rebinding() {
         bytes: native_public.as_bytes().to_vec(),
     };
     let verify_native = |original: &arkret_sdk::Event| {
-        let bytes = arkret_sdk::signatures::EventProofBuilder::new()
-            .envelope_bytes(original)
-            .unwrap();
-        arkret_sdk::signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
-            original.producer_proof.as_ref().unwrap(),
-            &bytes,
-            &original.actor_id,
+        arkret_sdk::signatures::verify_event_producer_proof(
+            original,
             &native_key,
             arkret_sdk::DigestSuite::Sha256,
         )

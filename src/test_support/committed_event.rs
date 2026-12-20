@@ -367,15 +367,10 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         bytes: event_signer.verifying_key().to_bytes().to_vec(),
     };
     for signed_event in std::iter::once(&genesis).chain(events.iter()) {
-        let transcript = arkret_sdk::canonical::canonical::canonical_json_bytes(
-            &signed_event.digest_payload().unwrap(),
-        )
-        .unwrap();
-        arkret_signatures::proof::verify_ed25519_detached_jws_proof(
-            signed_event.producer_proof.as_ref().unwrap(),
-            &transcript,
-            &signed_event.actor_id,
+        arkret_signatures::verify_event_producer_proof(
+            signed_event,
             &event_key,
+            arkret_sdk::DigestSuite::Sha256,
         )
         .unwrap();
     }

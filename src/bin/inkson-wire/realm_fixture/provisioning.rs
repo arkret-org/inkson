@@ -328,10 +328,8 @@ impl Builder {
             .producer_proof
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("managed source proof missing"))?;
-        arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
-            proof,
-            &canonical::canonical_json_bytes(&event.digest_payload()?)?,
-            &event.actor_id,
+        arkret_signatures::verify_event_producer_proof(
+            &event,
             &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
                 bytes: base64url_decode(self.key.public_key_base64url.as_str())?,
             },

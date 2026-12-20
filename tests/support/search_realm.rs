@@ -635,7 +635,7 @@ impl Fixture {
                 .sign_verifiable(&signer)
                 .unwrap()
                 .expect_verifiable();
-            arkret_signatures::proof::verify_ed25519_detached_jws_proof(
+            arkret_signatures::proof::verify_ed25519_event_proof(
                 event.producer_proof.as_ref().unwrap(),
                 &canonical::canonical_json_bytes(&event.digest_payload().unwrap()).unwrap(),
                 &actor,

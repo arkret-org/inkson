@@ -377,7 +377,7 @@ fn kid_bound_payload_signature_names_and_verifies_its_verification_method() {
 }
 
 #[test]
-fn sign_envelope_attaches_real_jws_proof() {
+fn sign_envelope_attaches_only_the_raw_ed25519_signature() {
     let _g = reset();
     let signer = build_ed25519_device_signer([3u8; 32], "did:web:bob.example", TEST_DEVICE_ID);
 
@@ -394,18 +394,9 @@ fn sign_envelope_attaches_real_jws_proof() {
     );
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    if let Some(jws) = proof.jws.as_deref() {
-        let parts: Vec<&str> = jws.split('.').collect();
-        assert_eq!(parts.len(), 3);
-        assert!(parts[1].is_empty()); // detached
-        assert!(!parts[2].is_empty());
-        let header = URL_SAFE_NO_PAD.decode(parts[0]).expect("header b64");
-        let header: serde_json::Value = serde_json::from_slice(&header).expect("header json");
-        assert_eq!(header, json!({"alg": "Ed25519"}));
-    } else {
-        let sig = proof.signature.as_deref().expect("bare signature");
-        assert_eq!(URL_SAFE_NO_PAD.decode(sig).expect("sig b64").len(), 64);
-    }
+    assert!(proof.jws.is_none());
+    let signature = proof.ed25519_signature().unwrap();
+    assert_eq!(URL_SAFE_NO_PAD.decode(signature).unwrap().len(), 64);
 
     assert!(signer.last_signed_at_snapshot().is_some());
 }
@@ -478,9 +469,7 @@ fn sign_delegated_event_roots_proof_in_executor_did() {
 
 #[test]
 fn sign_envelope_round_trips_through_sdk_verifier() {
-    use arkret_sdk::signatures::proof::{
-        Ed25519DetachedJwsSigner, Ed25519DetachedJwsVerifier, EventVerifier, PublicKeyMaterial,
-    };
+    use arkret_sdk::signatures::proof::{Ed25519DetachedJwsSigner, PublicKeyMaterial};
     let _g = reset();
     let seed = [5u8; 32];
     let signer = build_ed25519_device_signer(seed, "did:web:carol.example", TEST_DEVICE_ID);
@@ -498,10 +487,6 @@ fn sign_envelope_round_trips_through_sdk_verifier() {
 
     signer.sign_envelope(&mut event).expect("sign");
 
-    // Recompute the canonical event digest, then verify the JWS
-    // over the spec proof-binding object. Event proofs sign
-    // `{event_digest, actor_id, verification_method, created_at}`,
-    // not the full event bytes directly.
     let proof = producer_proof(&event);
     let event_digest = arkret_sdk::Hash::new(
         event
@@ -509,33 +494,29 @@ fn sign_envelope_round_trips_through_sdk_verifier() {
             .unwrap(),
     )
     .unwrap();
-    // The binding transcript is the SDK's authoritative `canonical_binding_bytes`
-    // (folds in the `context = "ak.event_proof.v1"` domain tag), matching the
-    // production signer.
-    let proof_binding_bytes = proof
+    arkret_sdk::signatures::verify_ed25519_event_binding(
+        proof,
+        &event_digest,
+        &event.actor_id,
+        &public_key,
+    )
+    .expect("SDK verifies the signed Event binding");
+    let binding = proof
         .canonical_binding_bytes(&event_digest, &event.actor_id)
         .unwrap();
-
-    use base64::Engine;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let sig_b64 = proof
-        .signature
-        .as_deref()
-        .or_else(|| proof.jws.as_deref().and_then(|jws| jws.split('.').nth(2)))
-        .expect("signature");
-    let signature = URL_SAFE_NO_PAD.decode(sig_b64).expect("signature b64");
-
-    let verifier = Ed25519DetachedJwsVerifier::new();
-    verifier
-        .verify(&proof_binding_bytes, &signature, &public_key)
-        .expect("SDK verifier accepts the proof");
+    let raw = arkret_sdk::canonical::base64url_decode(proof.ed25519_signature().unwrap()).unwrap();
+    sdk_signer
+        .verifying_key()
+        .verify_strict(
+            &binding,
+            &ed25519_dalek::Signature::from_slice(&raw).unwrap(),
+        )
+        .expect("Ed25519 covers the canonical binding bytes");
 }
 
 #[test]
 fn sign_envelope_with_context_binds_domain_and_audience() {
-    use arkret_sdk::signatures::proof::{
-        Ed25519DetachedJwsSigner, Ed25519DetachedJwsVerifier, EventVerifier, PublicKeyMaterial,
-    };
+    use arkret_sdk::signatures::proof::{Ed25519DetachedJwsSigner, PublicKeyMaterial};
     let _g = reset();
     let seed = [6u8; 32];
     let signer = build_ed25519_device_signer(seed, "did:web:carol.example", TEST_DEVICE_ID);
@@ -572,23 +553,24 @@ fn sign_envelope_with_context_binds_domain_and_audience() {
             .unwrap(),
     )
     .unwrap();
-    // Binding transcript via the SDK's authoritative `canonical_binding_bytes`
-    // (context tag + domain + audience folded in), matching the production signer.
-    let proof_binding_bytes = proof
+    arkret_sdk::signatures::verify_ed25519_event_binding(
+        proof,
+        &event_digest,
+        &event.actor_id,
+        &public_key,
+    )
+    .expect("SDK verifies the signed Event binding");
+    let binding = proof
         .canonical_binding_bytes(&event_digest, &event.actor_id)
         .unwrap();
-
-    use base64::Engine;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let sig_b64 = proof
-        .signature
-        .as_deref()
-        .or_else(|| proof.jws.as_deref().and_then(|jws| jws.split('.').nth(2)))
-        .expect("signature");
-    let signature = URL_SAFE_NO_PAD.decode(sig_b64).expect("signature b64");
-    Ed25519DetachedJwsVerifier::new()
-        .verify(&proof_binding_bytes, &signature, &public_key)
-        .expect("SDK verifier accepts domain/audience-bound proof");
+    let raw = arkret_sdk::canonical::base64url_decode(proof.ed25519_signature().unwrap()).unwrap();
+    sdk_signer
+        .verifying_key()
+        .verify_strict(
+            &binding,
+            &ed25519_dalek::Signature::from_slice(&raw).unwrap(),
+        )
+        .expect("Ed25519 covers the canonical binding bytes");
 }
 
 #[test]

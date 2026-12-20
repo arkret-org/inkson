@@ -49,7 +49,7 @@ pub fn actor_kind_badge_class(actor_kind: Option<&str>) -> &'static str {
 
 pub(super) trait PresetLabel {
     fn label(self) -> &'static str;
-    fn help(self) -> &'static str;
+    fn help(self) -> String;
 }
 
 impl PresetLabel for AgentGrantPreset {
@@ -63,7 +63,7 @@ impl PresetLabel for AgentGrantPreset {
         }
     }
 
-    fn help(self) -> &'static str {
+    fn help(self) -> String {
         match self {
             Self::Read => "Read payloads allowed by the Realm-scoped content grant.",
             Self::Draft => {
@@ -74,7 +74,7 @@ impl PresetLabel for AgentGrantPreset {
                 "Post as you (you stay the actor, the agent is recorded as executor). High risk; each action needs your approval."
             }
             Self::Organizer => "Create and update Strands and relations, plus limited posting.",
-        }
+        }.to_owned()
     }
 }
 
@@ -89,7 +89,7 @@ impl PresetLabel for AgentServiceScopePreset {
         }
     }
 
-    fn help(self) -> &'static str {
+    fn help(self) -> String {
         match self {
             Self::SubscribeEvents => {
                 "Discover the Realms this Agent has joined and subscribe to authorized events."
@@ -98,11 +98,10 @@ impl PresetLabel for AgentServiceScopePreset {
             Self::SubmitEvents => {
                 "Submit approved durable Events for governing Station acceptance."
             }
-            Self::SecureMessaging => {
-                "Read authorized conversation metadata and original encryption declarations, publish and consume MLS key packages, verify encrypted conversation membership, receive encrypted messages, and send encrypted live presence. Read the agent's backup series and authorized replacement recovery materials, and publish its signed encrypted Sidecar recovery data."
-            }
+            Self::SecureMessaging => return crate::i18n::tr("agents.secure_messaging.help"),
             Self::ResolveResources => "Fetch event resources referenced by allowed payloads.",
         }
+        .to_owned()
     }
 }
 

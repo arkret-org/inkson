@@ -10,7 +10,7 @@ pub(crate) async fn read_attachment_key(
     state: &crate::runtime::input::StateStoreHandle,
     account: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
-    original: &garth::own_station_results::OwnStationWindowDependency,
+    original: &garth::own_station_results::OwnStationAttachmentMessage,
     expected: &arkret_sdk::ContentBlock,
     descriptor: &EncryptedAttachment,
 ) -> anyhow::Result<(
@@ -18,33 +18,13 @@ pub(crate) async fn read_attachment_key(
     arkret_models_crypto::ContentRootContext,
     zeroize::Zeroizing<[u8; 32]>,
 )> {
-    anyhow::ensure!(
-        source.session()?.account_id() == account
-            && original.session()?.account_id() == account
-            && source.session()? == original.session()?,
-        "attachment original belongs to another reader session"
-    );
+    let message = original.full(source, account)?;
     ensure_reader(state, account)?;
-    let event = &original.full()?.event;
-    anyhow::ensure!(
-        matches!(
-            event.kind,
-            arkret_sdk::EventKind::MessageCreate | arkret_sdk::EventKind::MessageRevise
-        ),
-        "attachment source is not a message original"
-    );
     let key = crate::mls::history_exchange::read_attachment_key(
-        source,
-        state,
-        account,
-        device,
-        original.full()?,
-        expected,
-        descriptor,
+        source, state, account, device, message, expected, descriptor,
     )
     .await?;
-    original.full()?;
-    source.check_session()?;
+    original.full(source, account)?;
     ensure_reader(state, account)?;
     Ok(key)
 }

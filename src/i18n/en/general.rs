@@ -182,6 +182,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("agents.key.revoke", "Revoke");
     dict.set("agents.key.confirm_revoke", "Confirm revoke");
     dict.set(
+        "agents.secure_messaging.help",
+        "Read authorized conversation metadata and encryption settings, manage MLS key packages, verify members, receive encrypted messages and send encrypted presence. During authorized replacement, read the recovery inventory. Only the owner can retrieve signed, encrypted Sidecar recovery data sent by the agent.",
+    );
+    dict.set(
         "agents.key.choose_scope",
         "Select runtime services for this key. Previous permissions are not copied.",
     );

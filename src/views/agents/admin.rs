@@ -545,7 +545,7 @@ fn scope_choices(
 fn capability_row(
     key: String,
     title: &str,
-    help: &str,
+    help: String,
     checked: impl Into<glory::Vary<bool>>,
     enabled: impl Into<glory::Vary<bool>>,
     changed: Option<Rc<dyn Fn(bool)>>,
@@ -562,7 +562,7 @@ fn capability_row(
                 "agent-admin-preset-row"
             })
             .label(title.to_owned())
-            .description(help.to_owned())
+            .description(help)
             .enabled(enabled.clone())
             .control(move |field| {
                 let input = sapid::checkbox()

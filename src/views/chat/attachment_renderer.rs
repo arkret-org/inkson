@@ -234,11 +234,8 @@ async fn load_verified_attachment(
     let original =
         garth::own_station_results::read_window_dependency_by_event_id(&own, &source.source)
             .await
-            .map_err(ReadFailure::original)?;
-    anyhow::ensure!(
-        original.full()?.event.scope_ref == source.scope,
-        "attachment original scope differs"
-    );
+            .map_err(ReadFailure::original)?
+            .into_attachment_message(&own, &account.authority, &source.scope)?;
     let (context, root_context, key) = crate::attachments::read_attachment_key(
         &own,
         &store,
@@ -380,11 +377,8 @@ async fn load_verified_attachment(
     let current_original =
         garth::own_station_results::read_window_dependency_by_event_id(&own, &source.source)
             .await
-            .map_err(ReadFailure::original)?;
-    anyhow::ensure!(
-        current_original.full()?.event.scope_ref == source.scope,
-        "attachment original scope differs"
-    );
+            .map_err(ReadFailure::original)?
+            .into_attachment_message(&own, &account.authority, &source.scope)?;
     let (current_context, current_root, current_key) = crate::attachments::read_attachment_key(
         &own,
         &store,
@@ -411,7 +405,7 @@ async fn load_verified_attachment(
         .bind_authenticated_attachment(&context, descriptor.blob_ref())
         .await?;
     let artifact = builder.finish().await?;
-    current_original.full()?;
+    current_original.full(&own, &account.authority)?;
     anyhow::ensure!(active(), "attachment session changed");
     Ok(artifact)
 }

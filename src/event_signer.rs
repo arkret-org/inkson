@@ -15,7 +15,7 @@
 //!   UI surfaces want (`signer_did`, `verification_method`, last-sign timestamp).
 //! * [`build_ed25519_signer`] — bootstrap that takes a 32-byte Ed25519 seed (typically loaded via
 //!   `secure_key_store::ensure_signing_seed`) and returns a `InksonEventSigner` ready to attach
-//!   detached JWS proofs to event envelopes.
+//!   Ed25519 proofs to event envelopes.
 //! * [`install_active_signer`] / [`active_signer`] — a process-wide `OnceLock` that holds the
 //!   active signer; [`crate::transport::TransportClient::submit_sdk_event`] reaches into this to
 //!   lazily sign SDK events that were built unsigned.
@@ -80,7 +80,7 @@ pub enum EventSignerError {
     #[error("canonical encoding failed before signing: {0}")]
     Encoding(String),
     /// A caller needs a raw Ed25519 signature over canonical JSON bytes,
-    /// but this signer only exposes the detached-JWS event-signing path.
+    /// but this signer exposes only the protocol signing operations.
     #[error("raw canonical-byte signing is not available for this signer")]
     RawSigningUnavailable,
 }
@@ -246,6 +246,13 @@ impl SdkEventSigner for InksonPayloadSignerAdapter<'_> {
             .map_err(|error| arkret_sdk::signatures::proof::SignerError::Backend(error.to_string()))
     }
 
+    fn sign_event_binding(
+        &self,
+        bytes: &[u8],
+    ) -> std::result::Result<Vec<u8>, arkret_sdk::signatures::proof::SignerError> {
+        self.owner.inner.sign_event_binding(bytes)
+    }
+
     fn algorithm(&self) -> &str {
         self.owner.inner.algorithm()
     }
@@ -258,10 +265,6 @@ impl SdkEventSigner for InksonPayloadSignerAdapter<'_> {
 impl InksonPayloadSignerAdapter<'_> {
     /// Sign under the exact frozen verification method, binding it as the
     /// protected-header `kid`.
-    ///
-    /// The ordinary Event proof above uses an alg-only protected header; a
-    /// signature that has to be checked against one pinned method must
-    /// additionally name it, so the two headers stay distinct.
     #[cfg(test)]
     pub(crate) fn sign_payload_with_kid_and_digest_suite(
         &self,
@@ -575,14 +578,7 @@ impl InksonEventSigner {
         Ok(())
     }
 
-    /// Produce a detached JWS (`<b64u header>..<b64u signature>`) over `bytes`
-    /// using the active backend, matching the alg-only protected header
-    /// shape [`Self::sign_envelope_with_context`] uses. Control-plane
-    /// signatures that are NOT [`Event`] proofs — notably the
-    /// `ak.call.signal` ephemeral envelope `proof` (spec
-    /// `webrtc-signaling.md` §5: detached signature over canonical
-    /// envelope bytes excluding `proof`) — go through this helper instead
-    /// of re-deriving the JWS reassembly.
+    /// Sign a control-plane payload using an algorithm-only JWS header.
     pub fn detached_jws_over(&self, bytes: &[u8]) -> Result<String, EventSignerError> {
         let signature = self
             .inner

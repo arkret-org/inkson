@@ -363,6 +363,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("agents.key.revoke", "吊销");
     dict.set("agents.key.confirm_revoke", "确认吊销");
     dict.set(
+        "agents.secure_messaging.help",
+        "读取获授权的会话元数据和加密声明，发布和使用 MLS 密钥包，核验成员，接收加密消息并发送加密在线状态。获准更换运行端时可读取恢复清单。代理投递的已签名加密私聊恢复材料仅限主人领取。",
+    );
+    dict.set(
         "agents.key.choose_scope",
         "请为此密钥选择运行服务。原有权限不会自动沿用。",
     );

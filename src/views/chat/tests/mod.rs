@@ -183,7 +183,9 @@ fn sign_chat_fixture_collecting(value: &mut Value, remaps: &mut Vec<(String, Str
             let binding = proof
                 .canonical_binding_bytes(&event_digest, &actor_id)
                 .unwrap();
-            proof.jws = Some(signer.detached_jws_over(&binding).unwrap());
+            proof.signature = Some(arkret_canonical::base64url_encode(
+                signer.sign_raw(&binding).unwrap(),
+            ));
             let obj = value.as_object_mut().unwrap();
             obj.insert("event_id".to_owned(), json!(computed_event_id));
             obj.insert("producer_proof".to_owned(), json!(proof));
@@ -244,7 +246,8 @@ fn signed_chat_event_in_scope(
 ) -> Value {
     let actor_id = serde_json::from_value::<arkret_sdk::ActorId>(actor_id).unwrap();
     let signer_did = actor_id
-        .signing_principal_id().unwrap()
+        .signing_principal_id()
+        .unwrap()
         .as_str()
         .strip_prefix("ak:did_core:web:")
         .map(|suffix| format!("did:web:{suffix}"))
