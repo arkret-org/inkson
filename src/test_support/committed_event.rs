@@ -515,7 +515,7 @@ pub(crate) fn anchor_directory(
         "endpoint_auth_bundles":[entry],
         "device_keys":[{"account_id":f.account,"device_keys":{f.device_id.as_str():{
             "signer_evidence_id":"ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "endpoint_auth_bundle_id":entry.endpoint_auth_bundle_id,
+            "endpoint_bundle_id":entry.endpoint_bundle_id,
             "trust_algorithms":cert.anchor_algorithms,
             "device_projection":{
                 "device_signing_key_did":format!("did:key:{}",arkret_sdk::ed25519_pubkey_to_did_key_multibase(f.device_signing_key.verifying_key().as_bytes())),
@@ -563,6 +563,7 @@ pub(crate) fn agent_endpoint(
             )
             .unwrap(),
         },
+        candidate_issued_at: at - jiff::SignedDuration::from_mins(1),
         not_before: at - jiff::SignedDuration::from_mins(1),
         expires_at: at + jiff::SignedDuration::from_hours((1) * 24),
     };
@@ -581,7 +582,7 @@ pub(crate) fn agent_endpoint(
         .unwrap();
     bundle.capability_certificates.push(cert);
     arkret_wire::EndpointAuthBundleEntry {
-        endpoint_auth_bundle_id: bundle.content_id().unwrap(),
+        endpoint_bundle_id: bundle.content_id().unwrap(),
         bundle,
     }
 }

@@ -82,10 +82,15 @@ fn owned_issuer_revoke_uses_exact_current_even_without_effective_grant_list() {
     value["authority_root_ref"] = authority;
     value["authority_depth"] = json!(1);
     value["constraints"] = json!([{"constraint_kind":"authority_control","effect":"allow","max_authority_depth":0,"authority_regrant_allowed":false}]);
+    let selector = arkret_wire::CurrentSelector::CapabilityGrant {
+        grant_id: GRANT_ID.parse().unwrap(),
+    };
+    let compact = selector.compact_value_from_selector(&value).unwrap();
     let mut row: arkret_sdk::exact_current_state::CurrentCapabilityGrant =
         serde_json::from_value(json!({
-            "selector":{"kind":"capability_grant","grant_id":GRANT_ID},
-            "revision":effective.revision, "value":value
+            "selector": selector,
+            "revision": effective.revision,
+            "value": compact
         }))
         .unwrap();
     let build = |row: &arkret_sdk::exact_current_state::CurrentCapabilityGrant, actor: &str| {

@@ -143,7 +143,7 @@ impl DurableOutboundState {
                     })?;
                 let payload: arkret_sdk::RealmSetDefaultStrandPayload =
                     serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-                if event.kind != EventKind::RealmSetDefaultStrand
+                if event.kind != EventKind::RealmDefaultStrandSet
                     || event.realm_id().as_ref() != Some(realm)
                     || payload.strand_id != Some(StrandId::from_event_id(&create.event_id))
                     || payload.expected_default_strand_id.is_some()
@@ -266,8 +266,25 @@ impl InksonOutboundStore {
         realm: &RealmId,
         step: CreatorDiscussionStep,
     ) -> garth::Result<Option<garth::QueuedSubmission>> {
-        self.inspect_state(|state| state.discussion_submission(realm, step))
-            .await
+        self.inspect_state(|state| {
+            let Some(submission) = state.discussion_submission(realm, step)? else {
+                return Ok(None);
+            };
+            if let Some(item) = state
+                .items
+                .iter()
+                .find(|item| item.event_id() == &submission.event_id)
+                && (item.status == garth::SendQueueStatus::Rejected
+                    || (item.status == garth::SendQueueStatus::Failed
+                        && item.last_problem.is_some()))
+            {
+                return Err(garth::Error::Protocol(
+                    "default discussion step stopped after terminal protocol rejection".into(),
+                ));
+            }
+            Ok(Some(submission))
+        })
+        .await
     }
 
     pub(crate) async fn freeze_creator_discussion_step(

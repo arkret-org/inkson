@@ -13,6 +13,7 @@ fn relation_definition(
         to_ref,
         rank: None,
         fields: Default::default(),
+        encrypted_fields: None,
     };
     definition.validate()?;
     Ok(definition)
@@ -112,6 +113,7 @@ pub(crate) fn relation_tombstone_for_actor(
         expected_commit_id: revision.commit_id.clone(),
         relation_id: relation_id.clone(),
         reason: None,
+        encrypted_reason: None,
     };
     payload.validate()?;
     Ok(
@@ -151,6 +153,7 @@ pub(crate) fn replace_assignee(
         new_primary_conflict_domain: new_domain,
         relation: relation_definition("assigned_to", strand.into(), new.0.clone().into())?,
         reason: None,
+        encrypted_reason: None,
     };
     payload.validate()?;
     Ok(TypedOperationBuilder::new::<
@@ -239,6 +242,7 @@ pub(crate) fn relation_tombstone_for_object(
         expected_commit_id: revision.commit_id.clone(),
         relation_id: relation_id.clone(),
         reason: None,
+        encrypted_reason: None,
     };
     payload.validate()?;
     Ok(

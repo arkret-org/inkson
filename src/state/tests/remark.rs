@@ -245,7 +245,7 @@ fn cold_reload_restores_private_contact_labels_without_redelivering_the_cursor()
             "scope_ref": {"kind": "realm", "realm_id": realm},
             "actor_id": arkret_sdk::ActorId::account(authority.clone()),
             "created_at": "2026-10-02T00:00:00.000Z",
-            "payload": {"key": key, "expected_server_revision": 0, "encrypted_payload": body}
+            "payload": {"key": key, "expected_server_revision": "0", "encrypted_payload": body}
         }))
         .unwrap();
         match variant {

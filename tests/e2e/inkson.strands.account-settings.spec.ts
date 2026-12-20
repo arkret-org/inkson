@@ -821,7 +821,7 @@ test("agent deactivation submits controller-signed lifecycle without revoke bund
   await confirmAssistantDeactivation(page);
   const responsePromise = page.waitForResponse((response) =>
     response.request().method() === "POST" &&
-    new URL(response.url()).pathname === "/_arkret/self/events" && response.request().postDataJSON()?.event?.kind === "ak.self.agent.deactivate",
+    new URL(response.url()).pathname === "/_arkret/self/events" && response.request().postDataJSON()?.event?.kind === "ak.agent.deactivate",
   );
   await byClass(page, "agent-admin-deactivate-confirm-button").click();
   const response = await responsePromise;
@@ -879,7 +879,7 @@ for (const [binding, message] of [
     await confirmAssistantDeactivation(page);
     let deactivateRequests = 0;
     page.on("request", (request) => {
-      if (request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events" && request.postDataJSON()?.event?.kind === "ak.self.agent.deactivate") {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events" && request.postDataJSON()?.event?.kind === "ak.agent.deactivate") {
         deactivateRequests += 1;
       }
     });

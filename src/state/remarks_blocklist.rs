@@ -809,7 +809,7 @@ mod blocklist_freshness_tests {
             "scope_ref": {"kind": "realm", "realm_id": realm},
             "actor_id": arkret_sdk::ActorId::account(authority.clone()),
             "created_at": "2026-09-27T00:00:00.000Z",
-            "payload": {"key": "ak.account.blocklist", "expected_server_revision": 7, "encrypted_payload": {}}
+            "payload": {"key": "ak.account.blocklist", "expected_server_revision": "7", "encrypted_payload": {}}
         }))
         .unwrap();
         for repaired in [false, false, true] {

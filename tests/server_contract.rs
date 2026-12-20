@@ -91,7 +91,7 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": ["ak.profile.core_event_store.v1"],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_active.v1"
+            "ak.operation_bundle.station.core_base.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -149,7 +149,7 @@ fn inkson_accepts_server_contract_payloads() {
         "protocol_version": "1.0",
         "supported_profiles": ["ak.profile.minimal_client.v1"],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_active.v1"
+            "ak.operation_bundle.station.core_base.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -289,7 +289,7 @@ fn inkson_accepts_server_contract_payloads() {
     let push: inkson::models::PushRegisterDeviceResponseBody = serde_json::from_value(json!({
         "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
         "registration_id": "registration-test-inkson-alice",
-        "revision": 1,
+        "revision": "1",
         "accepted_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
     }))
     .unwrap();
@@ -473,7 +473,7 @@ fn server_description_gates_event_envelope_write_plane() {
             "ak.profile.station_events_api.v1"
         ],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_active.v1"
+            "ak.operation_bundle.station.core_base.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",
@@ -515,7 +515,7 @@ fn server_description_gates_event_envelope_write_plane() {
             "ak.profile.station_events_api.v1"
         ],
         "supported_operation_bundles": [
-            "ak.operation_bundle.station.http_core_active.v1"
+            "ak.operation_bundle.station.core_base.v1"
         ],
         "transport_bindings": [{
             "kind": "http_json",

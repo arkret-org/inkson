@@ -165,6 +165,57 @@ pub(crate) fn default_notification_title(kind: &str) -> &'static str {
     }
 }
 
+/// Determine whether a notification originates from a bridged `ActorId::Ghost`
+/// (`0807` §2.5). Verified local event provenance takes precedence over preview
+/// metadata so an untrusted preview cannot spoof or suppress Ghost attribution.
+pub(crate) fn notification_is_ghost_authored(
+    item: &StoredNotification,
+    state: Option<&crate::state::ClientLocalState>,
+) -> bool {
+    let StoredNotification::Event { notification } = item else {
+        return false;
+    };
+    let arkret_sdk::NotificationSource::Event(source) = &notification.source;
+    if let Some(state) = state {
+        let target_event = source.source_event_id.as_str();
+        for record in &state.raw_operations {
+            let matches_event = record.operation_id == target_event
+                || record
+                    .payload
+                    .get("event_id")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(target_event);
+            if !matches_event {
+                continue;
+            }
+            if let Some(actor_val) = record
+                .payload
+                .get("actor_id")
+                .or_else(|| record.payload.pointer("/event/actor_id"))
+                && let Ok(actor) = serde_json::from_value::<arkret_sdk::ActorId>(actor_val.clone())
+            {
+                return actor.as_realm_ghost_id().is_some();
+            }
+        }
+    }
+    let Some(preview) = notification.preview.as_ref() else {
+        return false;
+    };
+    for key in ["sender_actor_id", "author_actor_id", "actor_id"] {
+        if let Some(value) = preview.get(key)
+            && let Ok(actor) = serde_json::from_value::<arkret_sdk::ActorId>(value.clone())
+        {
+            return actor.as_realm_ghost_id().is_some();
+        }
+    }
+    if let Some(ghost_val) = preview.get("realm_ghost_id")
+        && serde_json::from_value::<arkret_sdk::RealmGhostId>(ghost_val.clone()).is_ok()
+    {
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 pub(crate) fn test_event_notification(
     ordinal: u64,
@@ -267,7 +318,6 @@ pub(crate) fn test_invite(ordinal: u64, realm_id: &str) -> Invite {
             b"test invitation introduction",
         ))
         .unwrap(),
-        capability_grant_refs: Default::default(),
         state: arkret_sdk::InviteState::Pending,
         expires_at: "2027-05-29T00:00:00.000Z"
             .parse::<arkret_canonical::Timestamp>()
@@ -277,5 +327,61 @@ pub(crate) fn test_invite(ordinal: u64, realm_id: &str) -> Invite {
             .expect("valid test timestamp"),
         updated_by: None,
         updated_at: None,
+    }
+}
+
+#[cfg(test)]
+mod ghost_attribution_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn notification_ghost_attribution_prefers_verified_event_and_falls_back_to_typed_preview() {
+        let realm = "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1";
+        let realm_id = arkret_sdk::RealmId::new(realm).unwrap();
+        let ghost_id = arkret_sdk::RealmGhostId::from_creation(
+            realm_id,
+            &arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [9; 32]),
+        );
+        let ghost_actor = arkret_sdk::ActorId::ghost(ghost_id);
+        let ghost_notice = test_event_notification(
+            1,
+            NotificationKind::Message,
+            realm,
+            None,
+            json!({
+                "body": "bridged external message",
+                "sender_actor_id": ghost_actor,
+            }),
+        );
+        assert!(notification_is_ghost_authored(&ghost_notice, None));
+
+        let human_actor = crate::mls_api_helpers::local_account_actor_id("did:web:bob.example")
+            .expect("valid human actor");
+        let human_notice = test_event_notification(
+            2,
+            NotificationKind::Message,
+            realm,
+            None,
+            json!({
+                "body": "native message",
+                "sender_actor_id": human_actor,
+            }),
+        );
+        assert!(!notification_is_ghost_authored(&human_notice, None));
+
+        // Verified local event provenance overrides any spoofed preview metadata.
+        let mut state = crate::state::ClientLocalState::default();
+        state.raw_operations.push(crate::state::RawOperationRecord {
+            operation_id: ghost_notice.source_event_id().unwrap().to_owned(),
+            realm_id: Some(realm.to_owned()),
+            received_at: arkret_canonical::Timestamp::now(),
+            payload: json!({
+                "event_id": ghost_notice.source_event_id().unwrap(),
+                "actor_id": human_actor,
+            }),
+        });
+        assert!(!notification_is_ghost_authored(&ghost_notice, Some(&state)));
     }
 }

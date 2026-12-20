@@ -506,7 +506,7 @@ impl EventSubmitter {
             },
         };
         invitation.proof.signature =
-            signer.detached_jws_over_payload(&invitation.signature_input()?)?;
+            arkret_sdk::base64url_encode(signer.sign_raw(&invitation.signature_input()?)?);
         Ok(arkret_sdk::CallInvitationSendRequestBody {
             invitation,
             envelope,

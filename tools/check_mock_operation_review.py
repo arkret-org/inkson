@@ -14,8 +14,6 @@ REVIEW = REPO / "tests/contract/mock-operation-review.json"
 # tests independently authenticate a device handover or an exact governor cut.
 NATIVE_AUTHORITY_REQUIRED = {
     "ak.gate.account.device_pairing.command.create.v1",
-    "ak.gate.account.device_pairing.command.propose.v1",
-    "ak.gate.account.device_pairing.command.confirm.v1",
     "ak.self.current_state.read.exact.v1",
     "ak.peer.current_state.read.exact.v1",
 }

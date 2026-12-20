@@ -88,7 +88,7 @@ impl InksonOutboundStore {
             Ok(state
                 .agent_provision_records
                 .iter()
-                .filter(|record| !record.is_complete())
+                .filter(|record| !record.is_settled())
                 .cloned()
                 .collect())
         })
@@ -107,7 +107,7 @@ impl InksonOutboundStore {
             if let Some(winner) = state
                 .agent_provision_records
                 .iter()
-                .find(|record| record.authority == candidate.authority && !record.is_complete())
+                .find(|record| record.authority == candidate.authority && !record.is_settled())
             {
                 if winner.device_id != candidate.device_id
                     || winner.slug != candidate.slug
@@ -318,7 +318,7 @@ mod tests {
             idempotency_key: arkret_sdk::IdempotencyKey::new(nonce).unwrap(), slug: "journal-agent".to_owned(),
             requested_scope: serde_json::from_value(serde_json::json!({"actions":["ak.self.agent.resource.get.v1"],"resources":[{"kind":"operation","operation":"ak.self.agent.resource.get.v1"}]})).unwrap(),
             avatar_blob_ref: None, inception, keys, authored: None, outcome: None,
-            profile_event: None, profile_commit: None,
+            profile_event: None, profile_commit: None, attempts: 0, terminal_failure: None,
         }
     }
 
@@ -358,7 +358,7 @@ mod tests {
         replacement
             .requested_scope
             .actions
-            .push("ak.self.agent.deactivate".to_owned());
+            .push("ak.agent.deactivate".to_owned());
         assert!(winner.check_successor(&replacement).is_err());
         assert!(
             store

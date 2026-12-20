@@ -484,7 +484,10 @@ mod tests {
                 &crate::mls_api_helpers::local_account_actor_id(actor_id.as_str()).unwrap(),
             )
             .expect("resolved");
-        assert_eq!(identity.subject_actor_id.signing_principal_id(), Some(&actor_id));
+        assert_eq!(
+            identity.subject_actor_id.signing_principal_id(),
+            Some(&actor_id)
+        );
         assert_eq!(identity.display_profile.display_name, "Alice v1");
         assert!(!store.is_decryption_pending(TEST_REALM, &identity.actor_id));
         crate::identity::device_directory::invalidate_actor(
@@ -539,7 +542,11 @@ mod tests {
             arkret_sdk::DidCoreId::new("ak:did_core:web:other-station.example").unwrap(),
         ));
         let signer = SigningKey::from_bytes(&[91u8; 32]);
-        seed_directory(first.signing_principal_id().unwrap().as_str(), TEST_DEVICE, &signer);
+        seed_directory(
+            first.signing_principal_id().unwrap().as_str(),
+            TEST_DEVICE,
+            &signer,
+        );
         let event = json!({
             "event_id": "ak:event:ATOz4l-vKJUCGZDmS_knGS9TjZ64pkOzx-HNGAgY5RGJ",
             "kind": "ak.member.identity.update",
@@ -559,7 +566,9 @@ mod tests {
                 .resolved_member_identity(TEST_REALM, &second)
                 .is_none()
         );
-        crate::identity::device_directory::invalidate_actor(first.signing_principal_id().unwrap().as_str());
+        crate::identity::device_directory::invalidate_actor(
+            first.signing_principal_id().unwrap().as_str(),
+        );
     }
 
     #[test]

@@ -163,6 +163,11 @@ pub mod telemetry;
 pub(crate) mod test_support;
 pub(crate) mod transport;
 mod watch_observation;
+pub use transport::account_security::{
+    AccountErasurePollOutcome, AccountErasureSlotLifecycle, DurableAccountErasureSlot,
+    initiate_account_erasure, load_account_erasure_slot, poll_or_recover_account_erasure,
+    sign_account_erasure_recover_proof,
+};
 pub use transport::realm_write::{
     relinquish_capability, reset_realm_authority, transfer_realm_owner,
 };

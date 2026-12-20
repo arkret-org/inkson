@@ -984,7 +984,7 @@ async fn creator_pin_failure_and_stale_holder_keep_the_single_durable_cut() {
     // These fixtures check atomic storage, not authenticated source evidence.
     let outcome: arkret_models_crypto::KeysQueryResponseBody = serde_json::from_value(serde_json::json!({
         "device_keys": [{"account_id": intent.owner_actor_id().as_account_id().unwrap(), "device_keys": {
-            CREATOR_DEVICE: {"endpoint_auth_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id, "signer_evidence_id": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            CREATOR_DEVICE: {"endpoint_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_id, "signer_evidence_id": "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "trust_algorithms": [], "device_projection": {
                     "device_signing_key_did": format!("did:key:{}", arkret_sdk::ed25519_pubkey_to_did_key_multibase(ed25519_dalek::SigningKey::from_bytes(&[11; 32]).verifying_key().as_bytes())),
                     "hpke_key": "hpke-test", "device_authorize_event_id": intent.scope_create_event_id(),
@@ -2478,7 +2478,8 @@ fn fixture_submission(nth: usize) -> garth::QueuedSubmission {
             recovery_policy_approval: None,
             mls_group_state_material: None,
             mls_join_admission_receipt: None,
-            membership_compensation_delegation: None,
+            mls_join_timeout_compensation: None,
+            request_attestation: None,
             event,
             approval_signatures: None,
         },
@@ -2988,5 +2989,188 @@ fn mls_and_standard_lanes_are_distinct_within_one_authority() {
     assert_ne!(
         outbound_storage_scope(&authority, OutboundLane::Standard).unwrap(),
         outbound_storage_scope(&authority, OutboundLane::MlsCommit).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn recovery_select_classifier_and_durable_queues_cover_timeout_rejection_and_restart_budget()
+{
+    // 1. Unified classifier: transport timeout retains exact intent, mismatched status or 4xx
+    //    stops,
+    // and 1-retry budget (`prior_automatic_retries = 1`) never loops.
+    let empty_req = std::collections::BTreeMap::new();
+    assert_eq!(
+        classify_outbound_operation_error(
+            arkret_wire::ServiceOperationId::SelfEventsCommandSubmitV1,
+            "session_grant",
+            None,
+            &empty_req,
+            0,
+        ),
+        OutboundOperationFailureClass::RetainAndReplayExactIntent
+    );
+
+    let push_req = std::collections::BTreeMap::from([
+        (
+            "request_id".to_owned(),
+            serde_json::json!("ak:request:01964137-0000-7000-8000-000000000001"),
+        ),
+        (
+            "event".to_owned(),
+            serde_json::json!({"kind": "ak.device.push_route"}),
+        ),
+    ]);
+    let cas_problem = arkret_wire::Problem::from_code("cas_conflict", "stale revision")
+        .with_extension("current_revision", serde_json::json!("4"));
+    assert_eq!(
+        classify_outbound_operation_error(
+            arkret_wire::ServiceOperationId::EdgePushDeviceRegistrationCommandRegisterV1,
+            "session_grant",
+            Some((409, &cas_problem)),
+            &push_req,
+            0,
+        ),
+        OutboundOperationFailureClass::AutomaticOnce("recheck_registration_target_and_resign")
+    );
+    // Exhausted 1-retry budget (`prior_automatic_retries = 1`) -> TerminalStop (no infinite loop).
+    assert_eq!(
+        classify_outbound_operation_error(
+            arkret_wire::ServiceOperationId::EdgePushDeviceRegistrationCommandRegisterV1,
+            "session_grant",
+            Some((409, &cas_problem)),
+            &push_req,
+            1,
+        ),
+        OutboundOperationFailureClass::TerminalStop {
+            manual_action: None,
+        }
+    );
+    // Mismatched HTTP status vs Problem.status -> TerminalStop immediately.
+    assert_eq!(
+        classify_outbound_operation_error(
+            arkret_wire::ServiceOperationId::EdgePushDeviceRegistrationCommandRegisterV1,
+            "session_grant",
+            Some((503, &cas_problem)),
+            &push_req,
+            0,
+        ),
+        OutboundOperationFailureClass::TerminalStop {
+            manual_action: None,
+        }
+    );
+
+    // 2. Durable Agent provision queue across restart:
+    //    - Timeout retains exact pre-signed bytes & idempotency_key + incremented attempts across
+    //      reload.
+    //    - Explicit terminal rejection transitions record to settled terminal_failure and stops
+    //      retries.
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("agent-provision-0806.json");
+    let controller = arkret_sdk::Did::new("did:web:controller.0806.example").unwrap();
+    let authority = arkret_sdk::AccountId::new(
+        arkret_sdk::project_did_to_core_id(&controller).unwrap(),
+        arkret_sdk::DidCoreId::new("ak:did_core:web:station.0806.example").unwrap(),
+    );
+    let device_id =
+        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000019").unwrap();
+    let secrets = std::sync::Arc::new(garth::MemorySecureKeyStore::new());
+    crate::secure_key_store::UserLocalStore::new(authority.clone(), device_id.clone())
+        .unwrap()
+        .save_signing_seed(secrets.as_ref(), &[91; 32])
+        .unwrap();
+    let open_store = || InksonOutboundStore {
+        lane: OutboundLane::Standard,
+        creator_decision: Default::default(),
+        path: path.clone(),
+        protection: Some((authority.clone(), secrets.clone())),
+    };
+
+    let nonce = crate::operation::uuid_v7();
+    let endpoint = "https://station.0806.example";
+    let (inception, keys) = crate::agent_identity::prepare_inception(
+        endpoint,
+        &format!("agent-{nonce}"),
+        &authority.principal_id,
+    )
+    .unwrap();
+    let ceremony = crate::agent_identity::provision::ProvisionCeremony {
+        authority: authority.clone(),
+        device_id,
+        controller_did: controller,
+        principal_endpoint: endpoint.to_owned(),
+        operation_id: arkret_sdk::ProtocolOperationId::new(format!(
+            "ak:operation:agent.0806.{nonce}"
+        ))
+        .unwrap(),
+        idempotency_key: arkret_sdk::IdempotencyKey::new(nonce).unwrap(),
+        slug: "agent-0806".to_owned(),
+        avatar_blob_ref: None,
+        requested_scope: serde_json::from_value(serde_json::json!({
+            "actions": ["ak.self.agent.resource.get.v1"],
+            "resources": [{"kind": "operation", "operation": "ak.self.agent.resource.get.v1"}]
+        }))
+        .unwrap(),
+        inception,
+        keys,
+        authored: None,
+        outcome: None,
+        profile_event: None,
+        profile_commit: None,
+        attempts: 0,
+        terminal_failure: None,
+    };
+
+    let frozen = open_store().freeze_agent_provision(ceremony).await.unwrap();
+    let original_idempotency = frozen.idempotency_key.clone();
+
+    // Simulate Attempt 1 -> transport timeout: attempts=1 persisted, reload after restart preserves
+    // exact intent & budget.
+    let mut after_timeout = frozen.clone();
+    after_timeout.attempts = 1;
+    open_store()
+        .advance_agent_provision(&frozen, after_timeout)
+        .await
+        .unwrap();
+    clear_validated_queues();
+
+    let reloaded = open_store()
+        .pending_agent_provisions(&authority)
+        .await
+        .unwrap();
+    assert_eq!(reloaded.len(), 1);
+    assert_eq!(reloaded[0].attempts, 1);
+    assert_eq!(reloaded[0].idempotency_key, original_idempotency);
+    // Attempting to reset attempts backwards across restart is rejected by check_successor.
+    let mut reset_budget = reloaded[0].clone();
+    reset_budget.attempts = 0;
+    assert!(
+        open_store()
+            .advance_agent_provision(&reloaded[0], reset_budget)
+            .await
+            .is_err()
+    );
+
+    // Simulate Attempt 2 -> explicit terminal protocol rejection (409 duplicate_conflict): stops &
+    // leaves pending queue.
+    let mut rejected = reloaded[0].clone();
+    rejected.attempts = 2;
+    rejected.terminal_failure = Some(crate::agent_identity::provision::ProvisionTerminalFailure {
+        http_status: 409,
+        problem: arkret_wire::Problem::from_code("duplicate_conflict", "conflicting agent intent"),
+        manual_action: None,
+    });
+    open_store()
+        .advance_agent_provision(&reloaded[0], rejected)
+        .await
+        .unwrap();
+    clear_validated_queues();
+
+    let after_rejection = open_store()
+        .pending_agent_provisions(&authority)
+        .await
+        .unwrap();
+    assert!(
+        after_rejection.is_empty(),
+        "explicit terminal rejection must remove ceremony from automatic retry loop across restart"
     );
 }

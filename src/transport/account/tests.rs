@@ -31,7 +31,7 @@ fn direct_conversation_founding_uses_only_resolver_authorized_evidence() {
 fn account_data_cas_conflict_uses_authoritative_current_entry() {
     let current_entry = json!({
         "account_data_key": "ak.client.ui_state",
-        "revision": 8,
+        "revision": "8",
         "content": {"ciphertext": "current"},
         "updated_at": "2026-07-30T00:00:00.000Z"
     });
@@ -40,7 +40,7 @@ fn account_data_cas_conflict_uses_authoritative_current_entry() {
         error: Box::new(
             arkret_wire::Problem::from_code("cas_conflict", "expected_revision does not match")
                 .with_extension("account_data_key", json!("ak.client.ui_state"))
-                .with_extension("current_revision", json!(8))
+                .with_extension("current_revision", json!("8"))
                 .with_extension("current_entry", current_entry),
         ),
         retry_after: None,
@@ -63,12 +63,12 @@ fn account_data_cas_conflict_rejects_mismatched_entry_revision() {
         error: Box::new(
             arkret_wire::Problem::from_code("cas_conflict", "expected_revision does not match")
                 .with_extension("account_data_key", json!("ak.client.ui_state"))
-                .with_extension("current_revision", json!(8))
+                .with_extension("current_revision", json!("8"))
                 .with_extension(
                     "current_entry",
                     json!({
                         "account_data_key": "ak.client.ui_state",
-                        "revision": 7,
+                        "revision": "7",
                         "content": {"ciphertext": "stale"},
                         "updated_at": "2026-07-30T00:00:00.000Z"
                     }),
@@ -276,4 +276,99 @@ fn direct_peer_requires_complete_remote_account() {
         serde_json::to_value(peer).unwrap(),
         json!({"kind":"human", "account_id":account})
     );
+}
+
+#[test]
+fn account_data_conflict_classifier_distinguishes_inline_get_fallback_and_budget_exhaustion() {
+    let submitted: arkret_wire::Event = serde_json::from_value(json!({
+        "event_id": "ak:event:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv",
+        "kind": "ak.account_data.set",
+        "scope_ref": {"kind": "realm", "realm_id": "ak:realm:ASZ8VNF9qzH4Hcjd-1qOOKONYlZmfQOIRvMYdkQ0XXBH"},
+        "actor_id": {"kind": "account", "account_id": {"principal_id": "ak:did_core:web:alice.example", "station_id": "ak:did_core:web:home.example"}},
+        "created_at": "2026-07-30T00:00:00.000Z",
+        "payload": {"key": "ak.client.ui_state", "expected_server_revision": "7", "value": {"ciphertext": "next"}}
+    }))
+    .unwrap();
+
+    // 1. Inline current_entry -> InlineSnapshot on attempt 0, Stop on attempt 1 (budget exhausted).
+    let inline_err = arkret_sdk::http_client::Error::Api {
+        status: 409,
+        error: Box::new(
+            arkret_wire::Problem::from_code("cas_conflict", "conflict")
+                .with_extension("account_data_key", json!("ak.client.ui_state"))
+                .with_extension("current_revision", json!("8"))
+                .with_extension(
+                    "current_entry",
+                    json!({
+                        "account_data_key": "ak.client.ui_state",
+                        "revision": "8",
+                        "content": {"ciphertext": "inline"},
+                        "updated_at": "2026-07-30T00:00:01.000Z"
+                    }),
+                ),
+        ),
+        retry_after: None,
+    };
+    assert!(matches!(
+        consent::classify_account_data_conflict("ak.client.ui_state", &submitted, &inline_err, 0)
+            .unwrap(),
+        consent::AccountDataConflictResolution::InlineSnapshot(snap) if snap.revision == 8 && snap.entry.is_some()
+    ));
+    assert!(matches!(
+        consent::classify_account_data_conflict("ak.client.ui_state", &submitted, &inline_err, 1)
+            .unwrap(),
+        consent::AccountDataConflictResolution::Stop
+    ));
+
+    // 2. Absent current_entry -> FetchViaResourceGet (never assumes deletion), Stop on attempt 1.
+    let absent_entry_err = arkret_sdk::http_client::Error::Api {
+        status: 409,
+        error: Box::new(
+            arkret_wire::Problem::from_code("cas_conflict", "conflict")
+                .with_extension("account_data_key", json!("ak.client.ui_state"))
+                .with_extension("current_revision", json!("9")),
+        ),
+        retry_after: None,
+    };
+    assert!(matches!(
+        consent::classify_account_data_conflict(
+            "ak.client.ui_state",
+            &submitted,
+            &absent_entry_err,
+            0
+        )
+        .unwrap(),
+        consent::AccountDataConflictResolution::FetchViaResourceGet { min_revision: 9 }
+    ));
+    assert!(matches!(
+        consent::classify_account_data_conflict(
+            "ak.client.ui_state",
+            &submitted,
+            &absent_entry_err,
+            1
+        )
+        .unwrap(),
+        consent::AccountDataConflictResolution::Stop
+    ));
+
+    // 3. Mismatched HTTP status vs Problem.status -> Stop immediately.
+    let mismatched_status_err = arkret_sdk::http_client::Error::Api {
+        status: 500,
+        error: Box::new(
+            arkret_wire::Problem::from_code("cas_conflict", "conflict")
+                .with_extension("account_data_key", json!("ak.client.ui_state"))
+                .with_extension("current_revision", json!("9")),
+        ),
+        retry_after: None,
+    };
+    assert!(matches!(
+        consent::classify_account_data_conflict(
+            "ak.client.ui_state",
+            &submitted,
+            &mismatched_status_err,
+            0
+        )
+        .unwrap(),
+        consent::AccountDataConflictResolution::Stop
+    ));
 }

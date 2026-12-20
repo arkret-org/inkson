@@ -193,7 +193,15 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         {
             return Some("error.realm_snapshot_capacity_exceeded");
         }
-        if reason == ReasonCode::UNSUPPORTED_PROFILE {
+        if matches!(
+            reason,
+            "unsupported_profile"
+                | ReasonCode::UNSUPPORTED_AEAD_PROFILE
+                | ReasonCode::UNSUPPORTED_ATTACHMENT_SCHEME
+                | ReasonCode::UNSUPPORTED_CIPHERSUITE
+                | ReasonCode::UNSUPPORTED_DIGEST_ALGORITHM
+                | ReasonCode::UNSUPPORTED_SIGNATURE_ALGORITHM
+        ) {
             return Some("error.unsupported_profile");
         }
         if reason == ReasonCode::MLS_GOVERNANCE_BINDING_STALE {
@@ -225,12 +233,15 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         }
         if matches!(
             reason,
-            r if r == ReasonCode::RECOVERY_POLICY_MISMATCH
-                || r == ReasonCode::CHALLENGE_PROOF_INVALID
+            "recovery_policy_mismatch"
+                | ReasonCode::RECOVERY_POLICY_GENESIS_NOT_V1
+                | ReasonCode::RECOVERY_POLICY_REVISION_NOT_MONOTONIC
+                | ReasonCode::RECOVERY_POLICY_SUPERSEDES_INVALID
+                | ReasonCode::CHALLENGE_PROOF_INVALID
         ) {
             return Some(match reason {
-                r if r == ReasonCode::RECOVERY_POLICY_MISMATCH => "error.recovery.policy_mismatch",
-                _ => "error.recovery.challenge_proof_invalid",
+                ReasonCode::CHALLENGE_PROOF_INVALID => "error.recovery.challenge_proof_invalid",
+                _ => "error.recovery.policy_mismatch",
             });
         }
     }

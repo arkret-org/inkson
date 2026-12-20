@@ -1872,7 +1872,7 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
                 value["state"] = json!("active");
                 row(CurrentSelector::Strand { strand_id }, commit, value)
             }
-            "ak.realm.set_default_strand" => row(
+            "ak.realm.default_strand.set" => row(
                 CurrentSelector::RealmSetDefaultStrand,
                 commit,
                 json!({"default_strand_id": payload["strand_id"]}),
@@ -3087,7 +3087,7 @@ fn default_strand_entry(
     if let Some(expected) = expected {
         payload["expected_default_strand_id"] = json!(expected);
     }
-    ("ak.realm.set_default_strand".to_owned(), payload)
+    ("ak.realm.default_strand.set".to_owned(), payload)
 }
 
 fn message_create_entry(
@@ -3125,8 +3125,8 @@ fn direct_message_event() -> ClientEvent {
         domain: None,
         audience: None,
         proof_purpose: None,
-        signature: None,
-        jws: Some("a..b".to_owned()),
+        signature: Some("A".repeat(86)),
+        jws: None,
     });
     match garth::InboundDecoder::new()
         .try_decode_event(event)

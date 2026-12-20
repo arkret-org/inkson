@@ -15,17 +15,31 @@ pub(crate) use crate::state::projection::message_ops::{
     message_candidates, message_kind_is_create, message_kind_is_revise, value_string_at,
 };
 
-pub(crate) fn chat_reply_quote_preview(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReplyQuotePreview {
+    pub author_name: String,
+    pub body: String,
+    pub is_ghost: bool,
+}
+
+pub(crate) fn message_is_ghost_authored(message: &ChatMessage) -> bool {
+    message
+        .actor_id
+        .as_ref()
+        .is_some_and(|actor| actor.as_realm_ghost_id().is_some())
+}
+
+pub(crate) fn chat_reply_quote_preview_attributed(
     messages: &[ChatMessage],
     reply_id: &str,
     principal_id: &str,
     account_display_name: &str,
     participants: &[SpaceParticipant],
-) -> Option<(String, String)> {
+) -> Option<ReplyQuotePreview> {
     let quoted = messages
         .iter()
         .find(|m| m.matches_id_or_protocol(reply_id))?;
-    let name = sender_display_label(
+    let author_name = sender_display_label(
         &quoted.sender,
         principal_id,
         account_display_name,
@@ -36,7 +50,29 @@ pub(crate) fn chat_reply_quote_preview(
     } else {
         quoted.body.clone()
     };
-    Some((name, body))
+    Some(ReplyQuotePreview {
+        author_name,
+        body,
+        is_ghost: message_is_ghost_authored(quoted),
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn chat_reply_quote_preview(
+    messages: &[ChatMessage],
+    reply_id: &str,
+    principal_id: &str,
+    account_display_name: &str,
+    participants: &[SpaceParticipant],
+) -> Option<(String, String)> {
+    let preview = chat_reply_quote_preview_attributed(
+        messages,
+        reply_id,
+        principal_id,
+        account_display_name,
+        participants,
+    )?;
+    Some((preview.author_name, preview.body))
 }
 
 pub(crate) fn watch_level_label_key(level: WatchLevel) -> &'static str {

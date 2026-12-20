@@ -161,7 +161,7 @@ fn inbox_event(
     revision: u64,
     deleted: bool,
 ) -> Event {
-    let mut payload = json!({"key":key,"expected_server_revision":revision-1});
+    let mut payload = json!({"key":key,"expected_server_revision":(revision-1).to_string()});
     if deleted {
         payload["tombstone"] = json!(true);
     } else {
@@ -424,7 +424,14 @@ fn older_list_page_cannot_resurrect_live_removal() {
 #[test]
 fn baseline_station_cas_preserves_interleaved_newer_row_and_prunes_only_at_completion() {
     let mut store = store();
-    let row = |revision, content| json!({"account_data_key":"test.key","revision":revision,"content":{"value":content},"updated_at":"2026-09-10T00:00:00.000Z"});
+    let row = |revision: u64, content| {
+        json!({
+            "account_data_key": "test.key",
+            "revision": revision.to_string(),
+            "content": {"value": content},
+            "updated_at": "2026-09-10T00:00:00.000Z"
+        })
+    };
     apply(
         &mut store,
         &frame(

@@ -171,6 +171,12 @@ impl ApiCallError {
         }
     }
 
+    pub fn into_inner(self) -> anyhow::Error {
+        match self {
+            Self::Unavailable(err) | Self::AuthExpired(err) | Self::Failed(err) => err,
+        }
+    }
+
     /// User-facing rendering for `status` / `last_error` signals:
     /// plain-language localized copy that never carries the raw server
     /// envelope or `(diagnostic: …)` payload. Use [`Self::display_diagnostic`]

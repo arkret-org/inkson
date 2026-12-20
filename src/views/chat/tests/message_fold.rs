@@ -1509,3 +1509,67 @@ fn receipt_status_keeps_uncommitted_sources_pending_and_definite_failures_failed
             .pending
     );
 }
+
+#[test]
+fn ghost_message_and_reply_quote_carry_explicit_ghost_attribution() {
+    let realm =
+        arkret_sdk::RealmId::new("ak:realm:AUkVX3O4YS1KHnF-rBBp6xN650srYAO3w11NkWM23fXI").unwrap();
+    let ghost_id = arkret_sdk::RealmGhostId::from_creation(
+        realm.clone(),
+        &arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [0x7a; 32]),
+    );
+    let base_committed = verified_chat_create(&realm, "alice.example", "bridged content");
+    let mut ghost_msg = chat_message_from_event(
+        realm.as_str(),
+        &json!({
+            "event": base_committed.event,
+            "event_id": base_committed.event.event_id,
+            "status": "committed",
+        }),
+    )
+    .unwrap();
+    ghost_msg.id = "msg-ghost-1".to_owned();
+    ghost_msg.sender = ghost_id.ghost_id.to_string();
+    ghost_msg.actor_id = Some(arkret_sdk::ActorId::ghost(ghost_id));
+
+    let human_committed = verified_chat_create(&realm, "alice.example", "native reply");
+    let mut human_msg = chat_message_from_event(
+        realm.as_str(),
+        &json!({
+            "event": human_committed.event,
+            "event_id": human_committed.event.event_id,
+            "status": "committed",
+        }),
+    )
+    .unwrap();
+    human_msg.id = "msg-human-1".to_owned();
+
+    assert!(crate::views::chat::model::message_is_ghost_authored(
+        &ghost_msg
+    ));
+    assert!(!crate::views::chat::model::message_is_ghost_authored(
+        &human_msg
+    ));
+
+    let messages = vec![ghost_msg, human_msg];
+    let ghost_quote = crate::views::chat::model::chat_reply_quote_preview_attributed(
+        &messages,
+        "msg-ghost-1",
+        "did:web:alice.example",
+        "Alice",
+        &[],
+    )
+    .expect("ghost reply preview resolves");
+    assert!(ghost_quote.is_ghost);
+    assert_eq!(ghost_quote.body, "bridged content");
+
+    let human_quote = crate::views::chat::model::chat_reply_quote_preview_attributed(
+        &messages,
+        "msg-human-1",
+        "did:web:alice.example",
+        "Alice",
+        &[],
+    )
+    .expect("human reply preview resolves");
+    assert!(!human_quote.is_ghost);
+}

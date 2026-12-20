@@ -171,7 +171,74 @@ impl ConsentEdit {
     }
 }
 
-const MAX_ACCOUNT_DATA_CAS_ATTEMPTS: usize = 4;
+/// `0806` single-recompute CAS cap: 1 initial attempt + at most 1 automatic CAS recompute.
+const MAX_ACCOUNT_DATA_CAS_ATTEMPTS: usize = 2;
+
+fn account_data_pending_slot_key(
+    authority: &arkret_sdk::AccountId,
+    device_id: &arkret_sdk::DeviceId,
+    type_key: &str,
+) -> anyhow::Result<String> {
+    let user = crate::secure_key_store::UserLocalStore::new(authority.clone(), device_id.clone())?;
+    let digest = arkret_sdk::canonical::sha256_digest(type_key.as_bytes());
+    Ok(user.secret_key(&format!("account_data.cas.{digest}")))
+}
+
+async fn load_pending_account_data_write(
+    type_key: &str,
+) -> Option<(String, Option<Vec<u8>>, consent::PendingAccountDataWrite)> {
+    let scope = crate::secure_key_store::active_device_seed_scope()?;
+    let key = account_data_pending_slot_key(&scope.authority, &scope.device_id, type_key).ok()?;
+    let raw = crate::secure_key_store::default_secure_key_store("inkson")
+        .read_secret_bytes_durable(&key)
+        .await
+        .ok()??;
+    if raw.is_empty() {
+        return None;
+    }
+    let parsed: consent::PendingAccountDataWrite = serde_json::from_slice(&raw).ok()?;
+    Some((key, Some(raw.to_vec()), parsed))
+}
+
+async fn save_pending_account_data_write(
+    type_key: &str,
+    previous: Option<(&str, Option<&[u8]>)>,
+    pending: Option<&consent::PendingAccountDataWrite>,
+) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+    let Some(scope) = crate::secure_key_store::active_device_seed_scope() else {
+        return Ok(None);
+    };
+    let key = match previous {
+        Some((k, _)) => k.to_owned(),
+        None => account_data_pending_slot_key(&scope.authority, &scope.device_id, type_key)?,
+    };
+    let store = crate::secure_key_store::default_secure_key_store("inkson");
+    match pending {
+        Some(write) => {
+            let bytes = serde_json::to_vec(write)?;
+            let fresh_prev = if previous.is_none() {
+                store.read_secret_bytes_durable(&key).await?
+            } else {
+                None
+            };
+            let cas_expected = match previous {
+                Some((_, exp)) => exp,
+                None => fresh_prev.as_deref(),
+            };
+            anyhow::ensure!(
+                store
+                    .compare_exchange_secret_bytes_durable(&key, cas_expected, &bytes)
+                    .await?,
+                "concurrent account_data CAS slot update"
+            );
+            Ok(Some((key, bytes)))
+        }
+        None => {
+            store.delete_secret_durable(&key).await?;
+            Ok(None)
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct AccountDataSnapshot {
@@ -201,10 +268,16 @@ where
     F: FnMut(&AccountDataSnapshot) -> anyhow::Result<AccountDataMergeDecision>,
 {
     let mut snapshot = account_data_snapshot(submitter.http(), type_key).await?;
-    for attempt in 1..=MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
+    let mut persisted = load_pending_account_data_write(type_key).await;
+    let mut cas_retries_used = persisted
+        .as_ref()
+        .map_or(0, |(_, _, state)| state.cas_retries_used);
+
+    for _attempt in 1..=MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
         let content = match merge(&snapshot)? {
             AccountDataMergeDecision::Replace(value) => Some(value),
             AccountDataMergeDecision::KeepCurrent => {
+                let _ = save_pending_account_data_write(type_key, None, None).await;
                 let current = snapshot.entry.as_ref().ok_or_else(|| {
                     anyhow::anyhow!("account_data merge cannot keep an absent current entry")
                 })?;
@@ -212,15 +285,42 @@ where
             }
             AccountDataMergeDecision::Delete => {
                 if snapshot.entry.is_none() {
+                    let _ = save_pending_account_data_write(type_key, None, None).await;
                     return Ok(Value::Null);
                 }
                 None
             }
         };
-        let set_event =
-            account_data_set_submission(submitter, type_key, content.clone(), snapshot.revision)
-                .await?;
-        let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event);
+        let set_event = if let Some((_, _, saved)) = persisted.as_ref()
+            && saved.expected_revision == snapshot.revision
+            && saved.content == content
+        {
+            saved.event.clone()
+        } else {
+            let authored = account_data_set_submission(
+                submitter,
+                type_key,
+                content.clone(),
+                snapshot.revision,
+            )
+            .await?;
+            let next_pending = consent::PendingAccountDataWrite {
+                expected_revision: snapshot.revision,
+                cas_retries_used,
+                content: content.clone(),
+                event: authored.clone(),
+            };
+            let prev_ref = persisted
+                .as_ref()
+                .map(|(k, b, _)| (k.as_str(), b.as_deref()));
+            if let Some((k, raw)) =
+                save_pending_account_data_write(type_key, prev_ref, Some(&next_pending)).await?
+            {
+                persisted = Some((k, Some(raw), next_pending));
+            }
+            authored
+        };
+        let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event.clone());
         let outcome = submitter
             .http()
             .submit_actor_private_event(&submitter.verify_publication(body)?)
@@ -231,6 +331,7 @@ where
                 updated_at,
                 ..
             }) => {
+                let _ = save_pending_account_data_write(type_key, None, None).await;
                 anyhow::ensure!(
                     Some(revision) == snapshot.revision.checked_add(1),
                     "account_data outcome revision does not match the accepted Event"
@@ -248,19 +349,41 @@ where
             }
             Ok(_) => anyhow::bail!("account_data submit returned a different Event kind"),
             Err(error) => {
-                let Some(current) = account_data_conflict_snapshot(type_key, &error)? else {
+                if !matches!(error, arkret_sdk::http_client::Error::Api { .. }) {
+                    // Transport timeout / uncertain outcome: retain the exact pre-signed Event!
                     return Err(error.into());
-                };
-                if attempt == MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
-                    anyhow::bail!(
-                        "account_data CAS retry exhausted after {MAX_ACCOUNT_DATA_CAS_ATTEMPTS} attempts: {error}"
-                    );
                 }
-                snapshot = current;
+                match consent::classify_account_data_conflict(
+                    type_key,
+                    &set_event,
+                    &error,
+                    cas_retries_used,
+                )? {
+                    consent::AccountDataConflictResolution::InlineSnapshot(current) => {
+                        cas_retries_used = cas_retries_used.saturating_add(1);
+                        snapshot = current;
+                    }
+                    consent::AccountDataConflictResolution::FetchViaResourceGet {
+                        min_revision,
+                    } => {
+                        cas_retries_used = cas_retries_used.saturating_add(1);
+                        let fetched = account_data_snapshot(submitter.http(), type_key).await?;
+                        anyhow::ensure!(
+                            fetched.revision >= min_revision,
+                            "account_data resource.get returned stale revision below conflict watermark"
+                        );
+                        snapshot = fetched;
+                    }
+                    consent::AccountDataConflictResolution::Stop => {
+                        let _ = save_pending_account_data_write(type_key, None, None).await;
+                        return Err(error.into());
+                    }
+                }
             }
         }
     }
-    unreachable!("bounded account_data CAS loop always returns")
+    let _ = save_pending_account_data_write(type_key, None, None).await;
+    anyhow::bail!("account_data CAS single-recompute budget exhausted")
 }
 
 /// Apply a merge that always replaces the current Account Data value.
@@ -392,9 +515,36 @@ pub(crate) async fn delete_account_data_event(
     type_key: &str,
 ) -> anyhow::Result<arkret_sdk::Event> {
     let mut snapshot = account_data_snapshot(submitter.http(), type_key).await?;
-    for attempt in 1..=MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
-        let event =
-            account_data_set_submission(submitter, type_key, None, snapshot.revision).await?;
+    let mut persisted = load_pending_account_data_write(type_key).await;
+    let mut cas_retries_used = persisted
+        .as_ref()
+        .map_or(0, |(_, _, state)| state.cas_retries_used);
+
+    for _attempt in 1..=MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
+        let event = if let Some((_, _, saved)) = persisted.as_ref()
+            && saved.expected_revision == snapshot.revision
+            && saved.content.is_none()
+        {
+            saved.event.clone()
+        } else {
+            let authored =
+                account_data_set_submission(submitter, type_key, None, snapshot.revision).await?;
+            let next_pending = consent::PendingAccountDataWrite {
+                expected_revision: snapshot.revision,
+                cas_retries_used,
+                content: None,
+                event: authored.clone(),
+            };
+            let prev_ref = persisted
+                .as_ref()
+                .map(|(k, b, _)| (k.as_str(), b.as_deref()));
+            if let Some((k, raw)) =
+                save_pending_account_data_write(type_key, prev_ref, Some(&next_pending)).await?
+            {
+                persisted = Some((k, Some(raw), next_pending));
+            }
+            authored
+        };
         let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone());
         match submitter
             .http()
@@ -405,6 +555,7 @@ pub(crate) async fn delete_account_data_event(
                 revision,
                 ..
             }) => {
+                let _ = save_pending_account_data_write(type_key, None, None).await;
                 anyhow::ensure!(
                     Some(revision) == snapshot.revision.checked_add(1),
                     "account_data delete outcome does not match the accepted Event"
@@ -413,19 +564,40 @@ pub(crate) async fn delete_account_data_event(
             }
             Ok(_) => anyhow::bail!("account_data delete returned a different Event kind"),
             Err(error) => {
-                let Some(current) = account_data_conflict_snapshot(type_key, &error)? else {
+                if !matches!(error, arkret_sdk::http_client::Error::Api { .. }) {
                     return Err(error.into());
-                };
-                if attempt == MAX_ACCOUNT_DATA_CAS_ATTEMPTS {
-                    anyhow::bail!(
-                        "account_data delete CAS retry exhausted after {MAX_ACCOUNT_DATA_CAS_ATTEMPTS} attempts: {error}"
-                    );
                 }
-                snapshot = current;
+                match consent::classify_account_data_conflict(
+                    type_key,
+                    &event,
+                    &error,
+                    cas_retries_used,
+                )? {
+                    consent::AccountDataConflictResolution::InlineSnapshot(current) => {
+                        cas_retries_used = cas_retries_used.saturating_add(1);
+                        snapshot = current;
+                    }
+                    consent::AccountDataConflictResolution::FetchViaResourceGet {
+                        min_revision,
+                    } => {
+                        cas_retries_used = cas_retries_used.saturating_add(1);
+                        let fetched = account_data_snapshot(submitter.http(), type_key).await?;
+                        anyhow::ensure!(
+                            fetched.revision >= min_revision,
+                            "account_data resource.get returned stale revision below conflict watermark"
+                        );
+                        snapshot = fetched;
+                    }
+                    consent::AccountDataConflictResolution::Stop => {
+                        let _ = save_pending_account_data_write(type_key, None, None).await;
+                        return Err(error.into());
+                    }
+                }
             }
         }
     }
-    unreachable!("bounded account_data delete CAS loop always returns")
+    let _ = save_pending_account_data_write(type_key, None, None).await;
+    anyhow::bail!("account_data delete CAS single-recompute budget exhausted")
 }
 
 /// Cancel a scheduled-send plan by deleting its account-data entry through
@@ -504,7 +676,9 @@ pub async fn submit_read_cursor_advance(
 mod tests;
 
 mod consent;
-use consent::{account_data_conflict_snapshot, account_data_set_submission};
+#[cfg(test)]
+use consent::account_data_conflict_snapshot;
+use consent::account_data_set_submission;
 pub(crate) use consent::{account_data_snapshot, read_consent_edit, replace_consent};
 pub use consent::{request_consent, submit_did_operation};
 

@@ -520,6 +520,7 @@ mod tests {
                 did: did.clone(),
             },
             goal: arkret_sdk::AccountOnboardingGoal::CompleteIdentity,
+            current_endpoint_auth_bundle: None,
         };
 
         let reconciled = reconcile_onboarding_state(handoff, snapshot).unwrap();

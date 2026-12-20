@@ -84,16 +84,16 @@ impl KeysEndpoints<'_> {
             .map_err(|error| anyhow::anyhow!("ack device messages: {error}"))
     }
 
-    /// Resolve a scanned/pasted pairing token into the staged bootstrap
-    /// (`ak.open.device_pairing.read.resolve.v1`).
+    /// Resolve a scanned/pasted pairing token into the staged bootstrap or
+    /// same-account authenticated preview (`ak.open.device_pairing.read.resolve.v1`).
     pub async fn device_pairing_resolve(
         &self,
         body: &arkret_sdk::DevicePairingResolveRequestBody,
-    ) -> anyhow::Result<arkret_sdk::DevicePairingBootstrap> {
+    ) -> anyhow::Result<arkret_sdk::DevicePairingResolveResponseBody> {
         let http = self.transport.http();
-        let bootstrap = http.device_pairing_resolve(body).await?;
-        crate::identity::device_pairing::check_bootstrap_station(http, &bootstrap)?;
-        Ok(bootstrap)
+        let resolved = http.device_pairing_resolve(body).await?;
+        crate::identity::device_pairing::check_bootstrap_station(http, resolved.bootstrap())?;
+        Ok(resolved)
     }
 
     /// Claim a typed-in eight-character pairing code
@@ -101,32 +101,91 @@ impl KeysEndpoints<'_> {
     /// accepted-device session supplies the account, so this is the typed
     /// sibling of the short-link resolve rather than a weaker code-only
     /// authorization branch: it returns the same bootstrap plus the target
-    /// proof the short link carries out of band, and grants nothing.
+    /// proof and candidate PoP, together with the durable `claim_request_id`
+    /// bound to the current device authorization (`0810` §2.1).
     pub async fn device_pairing_claim_code(
         &self,
         body: &arkret_sdk::DevicePairingCodeClaimRequestBody,
-    ) -> anyhow::Result<arkret_sdk::DevicePairingCodeClaimResponseBody> {
+    ) -> anyhow::Result<(
+        arkret_sdk::DevicePairingCodeClaimResponseBody,
+        arkret_wire::RequestId,
+    )> {
         let http = self.transport.http();
         let gate = crate::identity::account_auth::resolve_principal_gate_account_base_url(
             http.base_url().as_str(),
         )
         .await?;
+        let scope = crate::secure_key_store::active_device_seed_scope()
+            .ok_or_else(|| anyhow::anyhow!("missing active pairing device"))?;
+        let authorization = || {
+            crate::identity::device_directory::cached_device_authorize_event_id(
+                &scope.authority.to_string(),
+                scope.device_id.as_str(),
+            )
+        };
+        let event = authorization().ok_or_else(|| {
+            anyhow::anyhow!("refresh the current device authorization before claiming")
+        })?;
+        let store = crate::secure_key_store::default_secure_key_store("inkson");
+        let slot = crate::secure_key_store::account_scoped_device_key(&format!(
+            "pairing_claim_{}",
+            arkret_canonical::canonical_sha256(&(&event, body))?
+        ))?;
+        if store.read_secret_bytes_durable(&slot).await?.is_none() {
+            let candidate =
+                arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7("ak:request:"))
+                    .map_err(anyhow::Error::from)?;
+            // All tabs must send the same durable winner, including after a lost response.
+            store
+                .compare_exchange_secret_bytes_durable(&slot, None, candidate.as_str().as_bytes())
+                .await?;
+        }
+        let saved = store
+            .read_secret_bytes_durable(&slot)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("pending pairing intent disappeared"))?;
+        let claim_request_id = match std::str::from_utf8(&saved)
+            .ok()
+            .and_then(|raw| arkret_wire::RequestId::new(raw).ok())
+        {
+            Some(valid) => valid,
+            None => {
+                let candidate = arkret_wire::RequestId::new(
+                    arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+                )
+                .map_err(anyhow::Error::from)?;
+                anyhow::ensure!(
+                    store
+                        .compare_exchange_secret_bytes_durable(
+                            &slot,
+                            Some(&saved),
+                            candidate.as_str().as_bytes(),
+                        )
+                        .await?,
+                    "pending pairing claim intent changed concurrently"
+                );
+                candidate
+            }
+        };
+        let key = arkret_sdk::IdempotencyKey::new(claim_request_id.as_str().to_owned())
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            crate::secure_key_store::active_device_seed_scope()
+                .is_some_and(|active| active.authority == scope.authority
+                    && active.device_id == scope.device_id)
+                && authorization().as_ref() == Some(&event),
+            "pairing claimant or pending intent changed",
+        );
         let claim = http
             .with_account_gate(&gate)?
-            .device_pairing_claim_code(
-                body,
-                &arkret_sdk::IdempotencyKey::new(arkret_identifiers::new_prefixed_uuid7(
-                    "pairing:",
-                ))
-                .map_err(anyhow::Error::msg)?,
-            )
+            .device_pairing_claim_code(body, &key)
             .await?;
         crate::identity::device_pairing::check_bootstrap_station(http, &claim.bootstrap)?;
         anyhow::ensure!(
             claim.bootstrap.pairing_code == body.pairing_code,
             "claim changed the pairing code"
         );
-        Ok(claim)
+        Ok((claim, claim_request_id))
     }
 }
 
@@ -227,9 +286,9 @@ impl MlsEndpoints<'_> {
         )?;
         for record in records {
             let bytes = arkret_sdk::base64url_decode(record.keypackage.as_bytes())?;
-            let id = arkret_sdk::mls::endpoint_auth_bundle_id_from_key_package_bytes(&bytes)?;
+            let id = arkret_sdk::mls::endpoint_bundle_id_from_key_package_bytes(&bytes)?;
             anyhow::ensure!(
-                id.as_ref() == Some(&bundle.endpoint_auth_bundle_id),
+                id.as_ref() == Some(&bundle.endpoint_bundle_id),
                 "MLS package was created under different endpoint authority"
             );
             let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
@@ -286,7 +345,7 @@ impl MlsEndpoints<'_> {
                 disposable: true,
                 ref keypackage_ref,
                 ..
-            } if keypackage_ref == &request.keypackage_ref
+            } if keypackage_ref.as_str() == request.keypackage_ref.as_str()
         ))
     }
 

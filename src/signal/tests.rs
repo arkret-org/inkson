@@ -111,7 +111,7 @@ fn presence_body_rejects_non_canonical_state_and_buckets_last_active_at() {
     // `<start>/<end>`, both RFC 3339 instants: the schema does not accept
     // an ISO 8601 duration on the right-hand side.
     assert_eq!(
-        body["last_active_at"],
+        body["last_active_window"],
         "2026-05-19T12:00:00.000Z/2026-05-19T13:00:00.000Z"
     );
 }

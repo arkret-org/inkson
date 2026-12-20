@@ -739,7 +739,7 @@ pub(super) fn chat_composer(
     let reply_source = scope.bond(move || {
         let current = context.get();
         controller.reply_to_message.get().map(|reply| {
-            chat_reply_quote_preview(
+            chat_reply_quote_preview_attributed(
                 &controller.messages.get(),
                 &reply,
                 current.principal_id.as_str(),
@@ -751,13 +751,26 @@ pub(super) fn chat_composer(
     let reply = reactive_distinct(reply_source, move |scope, reply| {
         let Some(reply) = reply else { return empty() };
         let quote = match reply {
-            Some((name, body)) => block(
-                "chat-reply-quote",
-                vec![
-                    paragraph("chat-reply-quote-name", name),
-                    paragraph("chat-reply-quote-body", body),
-                ],
-            ),
+            Some(preview) => {
+                let header = if preview.is_ghost {
+                    line(
+                        "chat-reply-quote-head",
+                        vec![
+                            paragraph("chat-reply-quote-name", preview.author_name),
+                            paragraph(
+                                "badge member-badge member-badge-ghost chat-reply-quote-ghost-badge",
+                                reply_app.translated(scope, "realm_admin.roster.keyless_ghost"),
+                            ),
+                        ],
+                    )
+                } else {
+                    paragraph("chat-reply-quote-name", preview.author_name)
+                };
+                block(
+                    "chat-reply-quote",
+                    vec![header, paragraph("chat-reply-quote-body", preview.body)],
+                )
+            }
             None => paragraph(
                 "chat-reply-quote chat-reply-quote-missing",
                 reply_app.translated(scope, "chat.composer.reply_missing"),

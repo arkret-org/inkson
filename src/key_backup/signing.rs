@@ -167,7 +167,7 @@ pub fn build_key_backup_unlock_proof(
                     && challenge.service_id == account.station_id
                     && challenge.content_history.is_none()
                     && challenge.operation
-                        == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUPS_COMMAND_UNLOCK_V1
+                        == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_UNLOCK_V1
                     && challenge.issued_at <= issued_at
                     && challenge.expires_at > issued_at,
                 "server unlock challenge binding mismatch"
@@ -218,6 +218,239 @@ pub fn build_key_backup_unlock_proof(
         )?;
     }
     Ok(proof)
+}
+
+/// Frozen expected anchors verified against a server-issued
+/// `KeysBackupsDeleteChallenge` before signing any 4-branch
+/// `HighRiskAuthorityProof` (`0803` / `key-management.md` §7.8.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpectedDeleteChallengeAnchors {
+    pub account_id: arkret_sdk::AccountId,
+    pub audience: String,
+    pub tail_backup_id: arkret_sdk::BackupId,
+    pub policy_authority_commit_ref: Option<arkret_wire::StreamCommitId>,
+    pub root_authority_commit_ref: arkret_wire::StreamCommitId,
+    pub active_series_id: arkret_sdk::BackupSeriesId,
+    pub series_pointer_revision: u64,
+    pub series_tail_mutation_revision: u64,
+}
+
+/// Signing material for one branch of the 4-branch `HighRiskAuthorityProof`
+/// online backup-tail deletion contract (`0803`).
+pub enum KeyBackupDeleteProofSigner<'a> {
+    RecoveryUnlock {
+        verification_method: arkret_sdk::DidUrl,
+        signing_key: &'a ed25519_dalek::SigningKey,
+    },
+    DidRoot {
+        verification_method: arkret_sdk::DidUrl,
+        signing_key: &'a ed25519_dalek::SigningKey,
+    },
+    DeviceQuorum {
+        min_device_count: u32,
+        devices: &'a [(
+            arkret_sdk::DeviceId,
+            arkret_sdk::DidUrl,
+            &'a ed25519_dalek::SigningKey,
+        )],
+    },
+    TrustedRecoveryService {
+        recovery_service_id: arkret_sdk::DidCoreId,
+        initiating_device_method: arkret_sdk::DidUrl,
+        initiating_device_key: &'a ed25519_dalek::SigningKey,
+        recovery_service_method: arkret_sdk::DidUrl,
+        recovery_service_key: &'a ed25519_dalek::SigningKey,
+    },
+}
+
+fn sign_delete_leaf_proof(
+    challenge: &arkret_sdk::KeysBackupsDeleteChallenge,
+    transcript: &serde_json::Value,
+    verification_method: arkret_sdk::DidUrl,
+    created_at: arkret_canonical::Timestamp,
+    signing_key: &ed25519_dalek::SigningKey,
+) -> anyhow::Result<arkret_wire::PayloadProof> {
+    use ed25519_dalek::Signer as _;
+    let (payload_digest, binding_bytes) =
+        challenge.delete_proof_binding_bytes(transcript, &verification_method, created_at)?;
+    let sig = signing_key.sign(&binding_bytes);
+    let proof = arkret_wire::PayloadProof {
+        verification_method,
+        payload_digest: Some(payload_digest),
+        created_at,
+        domain: None,
+        audience: None,
+        proof_purpose: None,
+        signature: Some(B64.encode(sig.to_bytes())),
+        jws: None,
+    };
+    proof.validate()?;
+    Ok(proof)
+}
+
+/// Validate all 6 frozen anchors on `KeysBackupsDeleteChallenge` and construct
+/// a branch-bound 4-branch `HighRiskAuthorityProof` (`KeysBackupsDeleteRequestBody`)
+/// using `KeysBackupsDeleteChallenge::delete_proof_binding_bytes`.
+pub fn build_key_backup_delete_request(
+    challenge: &arkret_sdk::KeysBackupsDeleteChallenge,
+    expected: &ExpectedDeleteChallengeAnchors,
+    request_id: arkret_sdk::RequestId,
+    reason: Option<arkret_wire::AuditReasonText>,
+    created_at: arkret_canonical::Timestamp,
+    branch: KeyBackupDeleteProofSigner<'_>,
+) -> anyhow::Result<arkret_sdk::KeysBackupsDeleteRequestBody> {
+    challenge.validate_at(created_at)?;
+    anyhow::ensure!(
+        challenge.operation == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1
+            && challenge.account_id == expected.account_id
+            && challenge.service_id == expected.account_id.station_id
+            && challenge.audience.as_str() == expected.audience
+            && challenge.backup_id == expected.tail_backup_id
+            && challenge.tail_backup_id == expected.tail_backup_id
+            && challenge.policy_authority_commit_ref == expected.policy_authority_commit_ref
+            && challenge.root_authority_commit_ref == expected.root_authority_commit_ref
+            && challenge.active_series_id == expected.active_series_id
+            && challenge.series_pointer_revision == expected.series_pointer_revision
+            && challenge.series_tail_mutation_revision == expected.series_tail_mutation_revision,
+        "backup delete challenge frozen anchor mismatch"
+    );
+    let reason_str = reason.as_ref().map(|r| r.as_str());
+    let proof = match branch {
+        KeyBackupDeleteProofSigner::RecoveryUnlock {
+            verification_method,
+            signing_key,
+        } => {
+            let transcript = challenge.delete_intent_transcript_for_recovery_unlock(reason_str);
+            let leaf = sign_delete_leaf_proof(
+                challenge,
+                &transcript,
+                verification_method,
+                created_at,
+                signing_key,
+            )?;
+            arkret_models_crypto::HighRiskAuthorityProof::RecoveryUnlock(
+                arkret_models_crypto::HighRiskRecoveryUnlockProofBody {
+                    kind: arkret_models_crypto::RecoveryUnlockProofKind::RecoveryUnlock,
+                    proof: leaf,
+                },
+            )
+        }
+        KeyBackupDeleteProofSigner::DidRoot {
+            verification_method,
+            signing_key,
+        } => {
+            let transcript = challenge.delete_intent_transcript_for_did_root(reason_str);
+            let leaf = sign_delete_leaf_proof(
+                challenge,
+                &transcript,
+                verification_method,
+                created_at,
+                signing_key,
+            )?;
+            arkret_models_crypto::HighRiskAuthorityProof::DidRoot(
+                arkret_models_crypto::HighRiskDidRootProofBody {
+                    kind: arkret_models_crypto::DidRootProofKind::DidRoot,
+                    proof: leaf,
+                },
+            )
+        }
+        KeyBackupDeleteProofSigner::DeviceQuorum {
+            min_device_count,
+            devices,
+        } => {
+            anyhow::ensure!(
+                min_device_count >= 2 && devices.len() >= min_device_count as usize,
+                "device_quorum delete proof requires at least min_device_count >= 2 signers"
+            );
+            let transcript =
+                challenge.delete_intent_transcript_for_device_quorum(reason_str, min_device_count);
+            let mut signatures = Vec::with_capacity(devices.len());
+            for (device_id, method, key) in devices {
+                let leaf = sign_delete_leaf_proof(
+                    challenge,
+                    &transcript,
+                    method.clone(),
+                    created_at,
+                    key,
+                )?;
+                signatures.push(arkret_models_crypto::HighRiskDeviceQuorumSignature {
+                    device_id: device_id.clone(),
+                    proof: leaf,
+                });
+            }
+            arkret_models_crypto::HighRiskAuthorityProof::DeviceQuorum(
+                arkret_models_crypto::HighRiskDeviceQuorumProofBody {
+                    kind: arkret_models_crypto::DeviceQuorumProofKind::DeviceQuorum,
+                    min_device_count,
+                    signatures,
+                },
+            )
+        }
+        KeyBackupDeleteProofSigner::TrustedRecoveryService {
+            recovery_service_id,
+            initiating_device_method,
+            initiating_device_key,
+            recovery_service_method,
+            recovery_service_key,
+        } => {
+            let transcript = challenge.delete_intent_transcript_for_trusted_recovery_service(
+                reason_str,
+                &recovery_service_id,
+            );
+            let initiating_device_proof = sign_delete_leaf_proof(
+                challenge,
+                &transcript,
+                initiating_device_method,
+                created_at,
+                initiating_device_key,
+            )?;
+            let recovery_service_proof = sign_delete_leaf_proof(
+                challenge,
+                &transcript,
+                recovery_service_method,
+                created_at,
+                recovery_service_key,
+            )?;
+            arkret_models_crypto::HighRiskAuthorityProof::TrustedRecoveryService(
+                arkret_models_crypto::HighRiskTrustedRecoveryServiceProofBody {
+                    kind: arkret_models_crypto::TrustedRecoveryServiceProofKind::TrustedRecoveryService,
+                    recovery_service_id,
+                    initiating_device_proof,
+                    recovery_service_proof,
+                },
+            )
+        }
+    };
+    let expected_digest = challenge.delete_intent_digest_for_proof(reason_str, &proof)?;
+    match &proof {
+        arkret_models_crypto::HighRiskAuthorityProof::RecoveryUnlock(b) => {
+            anyhow::ensure!(b.proof.payload_digest.as_ref() == Some(&expected_digest));
+        }
+        arkret_models_crypto::HighRiskAuthorityProof::DidRoot(b) => {
+            anyhow::ensure!(b.proof.payload_digest.as_ref() == Some(&expected_digest));
+        }
+        arkret_models_crypto::HighRiskAuthorityProof::DeviceQuorum(b) => {
+            anyhow::ensure!(
+                b.signatures
+                    .iter()
+                    .all(|s| s.proof.payload_digest.as_ref() == Some(&expected_digest))
+            );
+        }
+        arkret_models_crypto::HighRiskAuthorityProof::TrustedRecoveryService(b) => {
+            anyhow::ensure!(
+                b.initiating_device_proof.payload_digest.as_ref() == Some(&expected_digest)
+                    && b.recovery_service_proof.payload_digest.as_ref() == Some(&expected_digest)
+            );
+        }
+    }
+    let body = arkret_sdk::KeysBackupsDeleteRequestBody {
+        request_id,
+        challenge_id: challenge.challenge_id.clone(),
+        reason,
+        proof,
+    };
+    body.validate()?;
+    Ok(body)
 }
 
 pub async fn fetch_key_backup_with_device_unlock_proof(
@@ -651,7 +884,7 @@ mod tests {
             content_history: None,
             challenge_id: arkret_sdk::Base64UrlString::new("A".repeat(22)).unwrap(),
             challenge: arkret_sdk::Base64UrlString::new("A".repeat(43)).unwrap(),
-            operation: "ak.self.keys.backups.command.unlock.v1".to_owned(),
+            operation: "ak.self.keys.backup.command.unlock.v1".to_owned(),
             account_id: account.clone(),
             requesting_device_id: arkret_sdk::DeviceId::new(
                 "ak:device:0196419b-0000-7000-8000-000000000003",
@@ -955,5 +1188,227 @@ mod tests {
         .await;
         assert!(rejected.is_err());
         assert!(!waited);
+    }
+
+    #[test]
+    fn delete_challenge_enforces_six_frozen_anchors_and_signs_all_four_high_risk_branches() {
+        let issued_at: arkret_canonical::Timestamp = "2026-09-23T00:00:00.000Z".parse().unwrap();
+        let expires_at: arkret_canonical::Timestamp = "2026-09-23T00:05:00.000Z".parse().unwrap();
+        let account_id = arkret_sdk::AccountId::new(
+            arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+            arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+        );
+        let tail_backup_id =
+            arkret_sdk::BackupId::new("ak:backup:0196419b-0000-7000-8000-000000000001").unwrap();
+        let policy_commit: arkret_wire::StreamCommitId =
+            "ak:stream_commit:AXhKITzz2LgqYwjEx7_O3gNJ1DFsB6563X_fKZ-Lqk1X"
+                .parse()
+                .unwrap();
+        let root_commit: arkret_wire::StreamCommitId =
+            "ak:stream_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
+                .parse()
+                .unwrap();
+        let series_id = arkret_sdk::BackupSeriesId::new(
+            "ak:backup_series:0196419b-0000-7000-8000-000000000002",
+        )
+        .unwrap();
+        let challenge = arkret_sdk::KeysBackupsDeleteChallenge {
+            challenge_id: arkret_sdk::Base64UrlString::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap(),
+            challenge: arkret_sdk::Base64UrlString::new("A".repeat(43)).unwrap(),
+            operation: arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1
+                .to_owned(),
+            account_id: account_id.clone(),
+            backup_id: tail_backup_id.clone(),
+            tail_backup_id: tail_backup_id.clone(),
+            policy_authority_commit_ref: Some(policy_commit.clone()),
+            root_authority_commit_ref: root_commit.clone(),
+            active_series_id: series_id.clone(),
+            series_pointer_revision: 3,
+            series_tail_mutation_revision: 5,
+            audience: arkret_sdk::NonEmptyString::new("https://station.example").unwrap(),
+            service_id: account_id.station_id.clone(),
+            request_id: "ak:request:01964137-0000-7000-8000-000000000001"
+                .parse()
+                .unwrap(),
+            issued_at,
+            expires_at,
+        };
+        let expected = ExpectedDeleteChallengeAnchors {
+            account_id: account_id.clone(),
+            audience: "https://station.example".to_owned(),
+            tail_backup_id: tail_backup_id.clone(),
+            policy_authority_commit_ref: Some(policy_commit),
+            root_authority_commit_ref: root_commit,
+            active_series_id: series_id,
+            series_pointer_revision: 3,
+            series_tail_mutation_revision: 5,
+        };
+        let key_a = ed25519_dalek::SigningKey::from_bytes(&[21u8; 32]);
+        let key_b = ed25519_dalek::SigningKey::from_bytes(&[22u8; 32]);
+        let method_a = arkret_sdk::DidUrl::new("did:web:alice.example#dev-1").unwrap();
+        let method_b = arkret_sdk::DidUrl::new("did:web:alice.example#dev-2").unwrap();
+        let dev_a =
+            arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000003").unwrap();
+        let dev_b =
+            arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000004").unwrap();
+        let req_id: arkret_sdk::RequestId = "ak:request:01964137-0000-7000-8000-000000000009"
+            .parse()
+            .unwrap();
+
+        let verify_sig = |leaf: &arkret_wire::PayloadProof,
+                          transcript: &serde_json::Value,
+                          vk: &VerifyingKey| {
+            let (digest, bytes) = challenge
+                .delete_proof_binding_bytes(transcript, &leaf.verification_method, issued_at)
+                .unwrap();
+            assert_eq!(leaf.payload_digest.as_ref(), Some(&digest));
+            let sig = Signature::from_slice(&B64.decode(leaf.signature.as_ref().unwrap()).unwrap())
+                .unwrap();
+            vk.verify_strict(&bytes, &sig).unwrap();
+        };
+
+        // 1. recovery_unlock
+        let r1 = build_key_backup_delete_request(
+            &challenge,
+            &expected,
+            req_id.clone(),
+            None,
+            issued_at,
+            KeyBackupDeleteProofSigner::RecoveryUnlock {
+                verification_method: method_a.clone(),
+                signing_key: &key_a,
+            },
+        )
+        .unwrap();
+        assert_eq!(r1.proof.authority_branch(), "recovery_unlock");
+        if let arkret_models_crypto::HighRiskAuthorityProof::RecoveryUnlock(b) = &r1.proof {
+            verify_sig(
+                &b.proof,
+                &challenge.delete_intent_transcript_for_recovery_unlock(None),
+                &key_a.verifying_key(),
+            );
+        } else {
+            panic!("expected recovery_unlock");
+        }
+
+        // 2. did_root
+        let r2 = build_key_backup_delete_request(
+            &challenge,
+            &expected,
+            req_id.clone(),
+            None,
+            issued_at,
+            KeyBackupDeleteProofSigner::DidRoot {
+                verification_method: method_a.clone(),
+                signing_key: &key_a,
+            },
+        )
+        .unwrap();
+        assert_eq!(r2.proof.authority_branch(), "did_root");
+        if let arkret_models_crypto::HighRiskAuthorityProof::DidRoot(b) = &r2.proof {
+            verify_sig(
+                &b.proof,
+                &challenge.delete_intent_transcript_for_did_root(None),
+                &key_a.verifying_key(),
+            );
+        } else {
+            panic!("expected did_root");
+        }
+
+        // 3. device_quorum
+        let quorum = [
+            (dev_a, method_a.clone(), &key_a),
+            (dev_b, method_b.clone(), &key_b),
+        ];
+        let r3 = build_key_backup_delete_request(
+            &challenge,
+            &expected,
+            req_id.clone(),
+            None,
+            issued_at,
+            KeyBackupDeleteProofSigner::DeviceQuorum {
+                min_device_count: 2,
+                devices: &quorum,
+            },
+        )
+        .unwrap();
+        assert_eq!(r3.proof.authority_branch(), "device_quorum");
+        if let arkret_models_crypto::HighRiskAuthorityProof::DeviceQuorum(b) = &r3.proof {
+            let transcript = challenge.delete_intent_transcript_for_device_quorum(None, 2);
+            verify_sig(&b.signatures[0].proof, &transcript, &key_a.verifying_key());
+            verify_sig(&b.signatures[1].proof, &transcript, &key_b.verifying_key());
+        } else {
+            panic!("expected device_quorum");
+        }
+
+        // 4. trusted_recovery_service
+        let trs_id = arkret_sdk::DidCoreId::new("ak:did_core:web:recovery.example").unwrap();
+        let trs_method = arkret_sdk::DidUrl::new("did:web:recovery.example#svc-1").unwrap();
+        let r4 = build_key_backup_delete_request(
+            &challenge,
+            &expected,
+            req_id.clone(),
+            None,
+            issued_at,
+            KeyBackupDeleteProofSigner::TrustedRecoveryService {
+                recovery_service_id: trs_id.clone(),
+                initiating_device_method: method_a.clone(),
+                initiating_device_key: &key_a,
+                recovery_service_method: trs_method,
+                recovery_service_key: &key_b,
+            },
+        )
+        .unwrap();
+        assert_eq!(r4.proof.authority_branch(), "trusted_recovery_service");
+        if let arkret_models_crypto::HighRiskAuthorityProof::TrustedRecoveryService(b) = &r4.proof {
+            let transcript =
+                challenge.delete_intent_transcript_for_trusted_recovery_service(None, &trs_id);
+            verify_sig(
+                &b.initiating_device_proof,
+                &transcript,
+                &key_a.verifying_key(),
+            );
+            verify_sig(
+                &b.recovery_service_proof,
+                &transcript,
+                &key_b.verifying_key(),
+            );
+        } else {
+            panic!("expected trusted_recovery_service");
+        }
+
+        // Drifting any of the 6 frozen anchors fails closed before signing.
+        let mut drifted = expected.clone();
+        drifted.series_tail_mutation_revision += 1;
+        assert!(
+            build_key_backup_delete_request(
+                &challenge,
+                &drifted,
+                req_id.clone(),
+                None,
+                issued_at,
+                KeyBackupDeleteProofSigner::DidRoot {
+                    verification_method: method_a.clone(),
+                    signing_key: &key_a,
+                },
+            )
+            .is_err()
+        );
+        let mut drifted_ptr = expected.clone();
+        drifted_ptr.series_pointer_revision += 1;
+        assert!(
+            build_key_backup_delete_request(
+                &challenge,
+                &drifted_ptr,
+                req_id,
+                None,
+                issued_at,
+                KeyBackupDeleteProofSigner::DidRoot {
+                    verification_method: method_a,
+                    signing_key: &key_a,
+                },
+            )
+            .is_err()
+        );
     }
 }

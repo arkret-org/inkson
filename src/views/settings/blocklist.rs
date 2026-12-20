@@ -98,10 +98,9 @@ fn form_target(
             crate::mls_api_helpers::principal_core_id(location).ok()?,
         )),
         "service" => ActorId::service(principal),
-        "realm" => ActorId::realm(arkret_wire::RealmActorId::new(
-            location.parse().ok()?,
-            principal,
-        ).ok()?),
+        "realm" => {
+            ActorId::realm(arkret_wire::RealmActorId::new(location.parse().ok()?, principal).ok()?)
+        }
         _ => return None,
     };
     actor.validate().ok()?;
@@ -321,7 +320,8 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                     if kind == "ghost" {
                                         context.tr("realm_admin.roster.keyless_ghost")
                                     } else {
-                                        context.tr(&format!("settings.privacy.blocklist.kind.{kind}"))
+                                        context
+                                            .tr(&format!("settings.privacy.blocklist.kind.{kind}"))
                                     },
                                 )
                             })

@@ -36,7 +36,7 @@ test("invalid deactivation submission cannot mutate the Agent fixture", async ()
     driveOnce(handler(), {
       url: "https://local.host/_arkret/self/events",
       method: "POST",
-      postData: { event: { kind: "ak.self.agent.deactivate" }, key_revocation_events: [] },
+      postData: { event: { kind: "ak.agent.deactivate" }, key_revocation_events: [] },
     }),
   ).rejects.toThrow("self_submit_request_body");
   const response = await driveOnce(handler(), {

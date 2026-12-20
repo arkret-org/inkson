@@ -105,12 +105,12 @@ impl Builder {
             capability_certificates: Vec::new(),
         };
         let endpoint_auth_bundle = arkret_wire::EndpointAuthBundleEntry {
-            endpoint_auth_bundle_id: bundle.content_id()?,
+            endpoint_bundle_id: bundle.content_id()?,
             bundle,
         };
         let mut authorize = DeviceAuthorizePayload {
-            account_generation_cert: Some(cert),
-            endpoint_capability_cert: None,
+            account_generation_certificate: Some(cert),
+            endpoint_capability_certificate: None,
             expected_control_commit_id: None,
             expected_device_commit_id: None,
             device_id: device_id.clone(),
@@ -336,10 +336,10 @@ impl Builder {
             DigestSuite::Sha256,
         )?;
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_auth_bundle_id: self
+            endpoint_bundle_id: self
                 .identity
                 .endpoint_auth_bundle
-                .endpoint_auth_bundle_id
+                .endpoint_bundle_id
                 .clone(),
             event_id: event.event_id.clone(),
             actor: self.actor.clone(),
@@ -538,6 +538,7 @@ impl Builder {
                     &requested_scope,
                 )?)?,
             },
+            candidate_issued_at: at(5),
             not_before: at(5),
             expires_at: at(5) + jiff::SignedDuration::from_hours((30) * 24),
         };
@@ -553,7 +554,7 @@ impl Builder {
             sign_endpoint_input(&input, device_seed)?,
         )?;
         let authorize_payload = AgentKeyAuthorizePayload {
-            endpoint_capability_cert: Some(certificate),
+            endpoint_capability_certificate: Some(certificate),
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new("runtime-key-1").map_err(anyhow::Error::msg)?,
             verification_method: method,

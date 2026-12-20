@@ -62,7 +62,9 @@ fn probe_default_strand(
                 if !needed() { return; }
                 let hint = match result {
                     Ok(strands) => {
-                        if let Some(default) = strands.iter().find(|strand| strand.is_default) {
+                        if let Some(default) =
+                            strands.iter().find(|strand| strand.is_default_strand)
+                        {
                             context.state_store.write(|store| {
                                 let mut projection = store.load().realm_tree_projections.get(&realm)
                                     .and_then(Value::as_object).cloned().unwrap_or_default();

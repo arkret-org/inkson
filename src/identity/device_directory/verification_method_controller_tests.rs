@@ -33,7 +33,7 @@ fn self_outcome_fixture(
     serde_json::from_value(serde_json::json!({
         "device_keys": [{"account_id": account, "device_keys": {
             device.as_str(): {
-                "endpoint_auth_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id, "signer_evidence_id": FIXTURE_SIGNER_EVIDENCE_REF,
+                "endpoint_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_id, "signer_evidence_id": FIXTURE_SIGNER_EVIDENCE_REF,
                 "trust_algorithms": [],
                 "device_projection": projection
             }

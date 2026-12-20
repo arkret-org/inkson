@@ -41,8 +41,8 @@ pub fn build_founding_authorize_payload(
     // the temporary material private to this function, replace it immediately,
     // and only return the fully signed canonical payload.
     let mut payload = arkret_sdk::DeviceAuthorizePayload {
-        account_generation_cert: Some(certificate),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(certificate),
+        endpoint_capability_certificate: None,
         device_id,
         device_public_key_did: arkret_wire::DidKey::new(device_public_key)
             .map_err(anyhow::Error::msg)?,
@@ -291,7 +291,10 @@ mod tests {
             &signer,
         )
         .unwrap();
-        assert_eq!(payload.account_generation_cert.as_ref(), Some(&certificate));
+        assert_eq!(
+            payload.account_generation_certificate.as_ref(),
+            Some(&certificate)
+        );
         assert_eq!(payload.authorized_device_generation, 1);
         assert_eq!(
             serde_json::to_value(payload).unwrap()["authorized_device_generation"],

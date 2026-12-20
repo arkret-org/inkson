@@ -205,6 +205,15 @@ fn extract_device_pairing_target_proof(
     serde_json::from_slice(&bytes).ok()
 }
 
+fn extract_device_pairing_candidate_pop(
+    input: &str,
+) -> Option<arkret_sdk::DevicePairingCandidatePop> {
+    let (_, encoded) = input.trim().split_once("&pop=")?;
+    let encoded = encoded.split(['&', ' ']).next()?.trim();
+    let bytes = arkret_sdk::base64url_decode(encoded).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PairingApprovalReview {
     display_name: String,
@@ -378,7 +387,7 @@ impl DevicePage {
                     )
                     .await
                     {
-                        Ok(claimed) => {
+                        Ok((claimed, claim_request_id)) => {
                             let Some(scope) = crate::secure_key_store::active_device_seed_scope()
                             else {
                                 accept_resolved.revise(|value| {
@@ -424,30 +433,43 @@ impl DevicePage {
                                         accept_action_busy.revise(|value| { *value = false; });
                                         return;
                                     }
+                            let proposal = match crate::identity::device_pairing::verify_pairing_candidate_pop_matches_target_proof(
+                                &scope.authority,
+                                &claimed.target_proof,
+                                &claimed.candidate_pop,
+                            )
+                            .and_then(|subject| {
+                                crate::identity::endpoint_issuance::propose_for_candidate_issued_at(
+                                    &claimed.target_proof.account_id,
+                                    subject,
+                                    claimed.candidate_pop.candidate_issued_at,
+                                )
+                            })
+                            .and_then(|proposal| {
+                                anyhow::ensure!(
+                                    claimed.candidate_pop.device_generation
+                                        == proposal.device_generation,
+                                    "candidate_pop generation ({}) differs from approving account generation ({})",
+                                    claimed.candidate_pop.device_generation,
+                                    proposal.device_generation
+                                );
+                                Ok(proposal)
+                            }) {
+                                Ok(proposal) => proposal,
+                                Err(error) => {
+                                    accept_resolved.revise(String::clear);
+                                    accept_status.revise(|v| *v = error.to_string());
+                                    accept_action_busy.revise(|v| *v = false);
+                                    return;
+                                }
+                            };
                             let request_payload =
                                 crate::identity::device_pairing::ResolvedPairingApproval {
-                                    proposal:
-                                        match crate::identity::endpoint_issuance::device_subject(
-                                            &claimed.target_proof,
-                                        )
-                                        .and_then(
-                                            |subject| {
-                                                crate::identity::endpoint_issuance::propose(
-                                                    &claimed.target_proof.account_id,
-                                                    subject,
-                                                )
-                                            },
-                                        ) {
-                                            Ok(proposal) => proposal,
-                                            Err(error) => {
-                                                accept_resolved.revise(String::clear);
-                                                accept_status.revise(|v| *v = error.to_string());
-                                                accept_action_busy.revise(|v| *v = false);
-                                                return;
-                                            }
-                                        },
+                                    proposal,
                                     bootstrap: claimed.bootstrap,
                                     target_proof: claimed.target_proof,
+                                    candidate_pop: claimed.candidate_pop,
+                                    claim_request_id: Some(claim_request_id),
                                 };
                             match serde_json::to_string(&request_payload) {
                                 Ok(payload) => {
@@ -501,7 +523,8 @@ impl DevicePage {
         if accept_action_busy.get() {
             return;
         }
-        let Some(pairing_token) = extract_device_pairing_token(&accept_input.get()) else {
+        let raw_input = accept_input.get();
+        let Some(pairing_token) = extract_device_pairing_token(&raw_input) else {
             accept_status.revise(|value| {
                 *value = "Paste a valid pairing link or token first.".to_owned();
             });
@@ -513,12 +536,8 @@ impl DevicePage {
             });
             return;
         };
-        let Some(target_proof) = extract_device_pairing_target_proof(&accept_input.get()) else {
-            accept_status.revise(|value| {
-                *value = "The pairing link is missing its target-device attestation.".to_owned()
-            });
-            return;
-        };
+        let link_target_proof = extract_device_pairing_target_proof(&raw_input);
+        let link_candidate_pop = extract_device_pairing_candidate_pop(&raw_input);
         let base = base_url.get();
         let api_token = token.get();
         accept_action_busy.revise(|value| {
@@ -543,7 +562,20 @@ impl DevicePage {
                     )
                     .await
                     {
-                        Ok(bootstrap) => {
+                        Ok(resolved_response) => {
+                            let (bootstrap, target_proof, candidate_pop) = match crate::identity::device_pairing::unpack_device_pairing_resolve_response(
+                                resolved_response,
+                                link_target_proof,
+                                link_candidate_pop,
+                            ) {
+                                Ok(triple) => triple,
+                                Err(error) => {
+                                    accept_resolved.revise(|value| *value = String::new());
+                                    accept_status.revise(|value| *value = error.to_string());
+                                    accept_action_busy.revise(|value| *value = false);
+                                    return;
+                                }
+                            };
                             let Some(scope) = crate::secure_key_store::active_device_seed_scope()
                             else {
                                 accept_resolved.revise(|value| {
@@ -573,30 +605,43 @@ impl DevicePage {
                                         accept_action_busy.revise(|value| { *value = false; });
                                         return;
                                     }
+                            let proposal = match crate::identity::device_pairing::verify_pairing_candidate_pop_matches_target_proof(
+                                &scope.authority,
+                                &target_proof,
+                                &candidate_pop,
+                            )
+                            .and_then(|subject| {
+                                crate::identity::endpoint_issuance::propose_for_candidate_issued_at(
+                                    &target_proof.account_id,
+                                    subject,
+                                    candidate_pop.candidate_issued_at,
+                                )
+                            })
+                            .and_then(|proposal| {
+                                anyhow::ensure!(
+                                    candidate_pop.device_generation
+                                        == proposal.device_generation,
+                                    "candidate_pop generation ({}) differs from approving account generation ({})",
+                                    candidate_pop.device_generation,
+                                    proposal.device_generation
+                                );
+                                Ok(proposal)
+                            }) {
+                                Ok(proposal) => proposal,
+                                Err(error) => {
+                                    accept_resolved.revise(String::clear);
+                                    accept_status.revise(|v| *v = error.to_string());
+                                    accept_action_busy.revise(|v| *v = false);
+                                    return;
+                                }
+                            };
                             let request_payload =
                                 crate::identity::device_pairing::ResolvedPairingApproval {
-                                    proposal:
-                                        match crate::identity::endpoint_issuance::device_subject(
-                                            &target_proof,
-                                        )
-                                        .and_then(
-                                            |subject| {
-                                                crate::identity::endpoint_issuance::propose(
-                                                    &target_proof.account_id,
-                                                    subject,
-                                                )
-                                            },
-                                        ) {
-                                            Ok(proposal) => proposal,
-                                            Err(error) => {
-                                                accept_resolved.revise(String::clear);
-                                                accept_status.revise(|v| *v = error.to_string());
-                                                accept_action_busy.revise(|v| *v = false);
-                                                return;
-                                            }
-                                        },
+                                    proposal,
                                     bootstrap,
                                     target_proof,
+                                    candidate_pop,
+                                    claim_request_id: None,
                                 };
                             match serde_json::to_string(&request_payload) {
                                 Ok(payload) => accept_resolved.revise(|value| {

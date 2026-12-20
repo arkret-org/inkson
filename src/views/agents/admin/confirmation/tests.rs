@@ -112,6 +112,7 @@ fn exercise_confirmation(
                     .parse()
                     .unwrap(),
                 endpoint_subject: runtime_subject(&verified, &state, "agent-key-ui").unwrap(),
+                candidate_issued_at: now,
                 not_before: now,
                 expires_at: now + SignedDuration::from_hours(1),
             };

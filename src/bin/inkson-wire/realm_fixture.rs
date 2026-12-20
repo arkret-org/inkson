@@ -475,7 +475,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             let id = StrandId::from_event_id(&event.event_id);
             builder.ids.insert(key.to_owned(), id.to_string());
             if index == 0 {
-                builder.author::<event_spec::RealmSetDefaultStrand>(
+                builder.author::<event_spec::RealmDefaultStrandSet>(
                     &realm,
                     RealmSetDefaultStrandPayload::new(id),
                 )?;
@@ -629,7 +629,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             builder.author::<event_spec::PolicySet>(
                 &realm,
                 arkret_sdk::PolicySetStatePayload {
-                    recovery_policy_cert: None,
+                    recovery_policy_certificate: None,
                     policy_id: policy.id.clone(),
                     expected_commit_id: None,
                     value: arkret_sdk::PolicySetValue::Governance(Box::new(policy.clone())),
@@ -1045,7 +1045,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
         );
         results.push(match fact {
             Some(fact) => SignerKeyResolution::HistoricalResolved {
-                endpoint_auth_bundle_id: fact.endpoint_auth_bundle_id.clone(),
+                endpoint_bundle_id: fact.endpoint_bundle_id.clone(),
                 selector: selector.clone(),
                 key: fact.key.clone(),
                 accepted_at: fact.accepted_at,
@@ -1057,7 +1057,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
     }
     let required = results
         .iter()
-        .filter_map(SignerKeyResolution::endpoint_auth_bundle_id)
+        .filter_map(SignerKeyResolution::endpoint_bundle_id)
         .filter(|id| !input.request.known_endpoint_bundle_ids.contains(id))
         .collect::<std::collections::BTreeSet<_>>();
     let endpoint_auth_bundles = required
@@ -1066,7 +1066,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
             std::iter::once(&fixture.identity)
                 .chain(fixture.invite_recipient.iter().map(|p| &p.identity))
                 .map(|i| &i.endpoint_auth_bundle)
-                .find(|e| &e.endpoint_auth_bundle_id == id)
+                .find(|e| &e.endpoint_bundle_id == id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("fixture endpoint authorization missing"))
         })
@@ -1328,9 +1328,7 @@ pub(super) fn submit(input: Value) -> Result<Value> {
         ensure!(
             matches!(
                 event.kind,
-                EventKind::SelfAgentPause
-                    | EventKind::SelfAgentResume
-                    | EventKind::SelfAgentDeactivate
+                EventKind::AgentPause | EventKind::AgentResume | EventKind::AgentDeactivate
             ) && event.actor_id == ActorId::account(agent.account_id.clone())
                 && event.require_realm_id().unwrap() == agent.principal_control_realm_id
                 && previous.stream_ref == event.stream_ref()?
@@ -1478,7 +1476,7 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
         UnsignedDevicePairingTargetProof,
     };
     use ed25519_dalek::Signer as _;
-    let account = serde_json::from_value(input)?;
+    let account: arkret_sdk::AccountId = serde_json::from_value(input)?;
     let device: arkret_wire::DeviceId = "ak:device:01964137-0000-7000-8000-0000000000b2".parse()?;
     let key = ed25519_dalek::SigningKey::from_bytes(&[0x84; 32]);
     let public = key.verifying_key().to_bytes();
@@ -1487,8 +1485,20 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
     hpke.extend_from_slice(x.as_bytes());
     let nonce = DevicePairingNonce::new(arkret_sdk::base64url_encode([0x86; 32]))
         .map_err(anyhow::Error::msg)?;
+    let mut raw_algorithms = vec![
+        arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned(),
+        arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned(),
+    ];
+    raw_algorithms.sort_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+    raw_algorithms.dedup();
+    let algorithms = raw_algorithms
+        .iter()
+        .map(|alg| NonEmptyString::new(alg.clone()).map_err(anyhow::Error::msg))
+        .collect::<Result<Vec<_>>>()?;
+    let issued_at =
+        arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let unsigned = UnsignedDevicePairingTargetProof::new(
-        account,
+        account.clone(),
         device.clone(),
         arkret_sdk::DidKey::new(format!(
             "did:key:{}",
@@ -1497,18 +1507,11 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
         .map_err(anyhow::Error::msg)?,
         NonEmptyString::new(arkret_sdk::canonical::encode_multibase_base58btc(hpke))
             .map_err(anyhow::Error::msg)?,
-        vec![
-            NonEmptyString::new(arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned())
-                .map_err(anyhow::Error::msg)?,
-            NonEmptyString::new(arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned())
-                .map_err(anyhow::Error::msg)?,
-        ],
+        algorithms,
         PairingProofContext {
             gate_audience_uri: "https://local.host".to_owned(),
             client_nonce: nonce.clone(),
-            issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(
-                arkret_canonical::Timestamp::now(),
-            ),
+            issued_at,
         },
     )?;
     let signature = key.sign(&unsigned.signing_input()?);
@@ -1517,18 +1520,34 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
             .map_err(anyhow::Error::msg)?,
     ));
     arkret_signatures::device_pairing::verify_device_pairing_target_proof(&proof)?;
+    let signing_key_b64 = arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(public))
+        .map_err(anyhow::Error::msg)?;
+    let hpke_key_b64 = arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(x.as_bytes()))
+        .map_err(anyhow::Error::msg)?;
+    let candidate_pop = arkret_signatures::device_pairing::sign_device_pairing_candidate_pop(
+        account,
+        1,
+        arkret_wire::EndpointSubject::HumanDevice {
+            device_id: device.clone(),
+            signing_key: signing_key_b64.clone(),
+            hpke_key: hpke_key_b64,
+            algorithms: raw_algorithms,
+        },
+        issued_at,
+        &key,
+    )?;
     Ok(serde_json::to_value(
         arkret_sdk::DevicePairingCreateRequestBody {
             device_id: device.clone(),
             hpke_key: proof.hpke_key.clone(),
             algorithms: proof.algorithms.clone(),
             target_proof: proof,
+            candidate_pop,
             new_device_public_key: arkret_sdk::PublicKey {
                 kty: NonEmptyString::new("OKP".to_owned()).map_err(anyhow::Error::msg)?,
                 device_id: device,
                 algorithm: NonEmptyString::new("Ed25519".to_owned()).map_err(anyhow::Error::msg)?,
-                key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(public))
-                    .map_err(anyhow::Error::msg)?,
+                key: signing_key_b64,
                 key_digest: None,
             },
             client_nonce: nonce,

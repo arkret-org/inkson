@@ -118,7 +118,10 @@ fn active_series_pointer(backup_kind: &str, active_series_id: &str) -> (String, 
     (
         backup_kind.to_owned(),
         serde_json::json!({
-            "state": "active", "active_series_id": active_series_id, "series_pointer_version": 1,
+            "state": "active",
+            "active_series_id": active_series_id,
+            "series_pointer_revision": "1",
+            "series_tail_mutation_revision": "0",
         }),
     )
 }

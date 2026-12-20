@@ -273,7 +273,8 @@ mod tests {
             Some(series) => json!({
                 "state": "active",
                 "active_series_id": series,
-                "series_pointer_version": 4
+                "series_pointer_revision": "4",
+                "series_tail_mutation_revision": "0"
             }),
             None => json!({"state": "absent"}),
         };

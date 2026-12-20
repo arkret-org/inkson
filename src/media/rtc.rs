@@ -4,10 +4,10 @@
 //! plane. The flow is:
 //!
 //! 1. **CALL-1** — `media_token_exchange` POSTs `ak.self.call.media_token.exchange.issue.v1` to
-//!    coland's `/_arkret/self/rtc/media-tokens/issue`, then anchors + verifies the response via
+//!    coland's `/_arkret/self/calls/media-tokens/issue`, then anchors + verifies the response via
 //!    [`arkret_signatures::media::verify_call_media_token_outcome`] (issuer anchoring, ≤600s TTL,
 //!    six-tuple binding).
-//! 2. **ICE** — `ice_config` POSTs to `/_arkret/self/rtc/ice-configurations/resolve` and runs
+//! 2. **ICE** — `ice_config` POSTs to `/_arkret/self/calls/ice-configurations/resolve` and runs
 //!    [`arkret_signatures::media::verify_ice_config_outcome`] (issuer anchoring, TURN credential
 //!    privacy, refresh-lead invariants).
 //! 3. **MEDIA-1** — the SFrame frame key is derived from the live MLS exporter via
@@ -22,6 +22,7 @@
 /// Stable label registered on the `ak.profile.media_service_binding.v1`
 /// profile for the SFrame frame key derivation (`media-service-binding.md
 /// §8.1`). Re-exported from the SDK so the renderer pins exactly one value.
+pub use arkret_crypto::call_recording::handoff::CaptureDekBinding;
 use arkret_crypto::sframe::{FrameKeyContext, MlsExporterSource, derive_frame_key};
 use arkret_sdk::{
     CallId, CallMediaDesiredMedia, CallMediaParticipantBinding, CallMediaTokenExchangeRequestBody,
@@ -1164,6 +1165,330 @@ pub(crate) fn current_media_governance_evidence(
         plaintext_visible_services_payload,
         media_plaintext_ui_confirmed,
     })
+}
+
+/// Seal a controlled-capture segment DEK to the authorized media service using
+/// `arkret_crypto::call_recording::handoff::CaptureDekBinding::seal`
+/// (`ak.rtc_capture_dek_handoff.v1`, `0807` §2.4).
+pub fn seal_controlled_capture_segment_dek(
+    evidence: &MediaGovernanceEvidence,
+    binding: &CaptureDekBinding,
+    recipient_x25519_public_key: &[u8; 32],
+    segment_dek: &[u8; 32],
+) -> Result<String, RtcClientError> {
+    verify_controlled_capture_governance(evidence, binding)?;
+    binding
+        .seal(recipient_x25519_public_key, segment_dek)
+        .map_err(|_| match binding.capture_kind {
+            arkret_models_crypto::RecordingCaptureKind::Recording => {
+                RtcClientError::RecordingArtifactPipelineBypassed
+            }
+            arkret_models_crypto::RecordingCaptureKind::Transcript => {
+                RtcClientError::TranscriptionArtifactPipelineBypassed
+            }
+        })
+}
+
+fn verify_controlled_capture_governance(
+    evidence: &MediaGovernanceEvidence,
+    binding: &CaptureDekBinding,
+) -> Result<(), RtcClientError> {
+    if evidence.is_sidecar || !matches!(binding.scope_ref, ScopeRef::Realm { .. }) {
+        return Err(RtcClientError::MediaPlaintextServiceNotAuthorised);
+    }
+    if evidence.governance_binding.next_epoch() != binding.mls_epoch {
+        return Err(RtcClientError::MlsGovernanceBindingStale);
+    }
+    let service_id = media_service_payload_service_id(&evidence.media_service_payload)
+        .ok_or(RtcClientError::MediaServiceBindingUncovered)?;
+    if service_id != binding.service_id.as_str() {
+        return Err(RtcClientError::TokenIssuerUnauthorised);
+    }
+    if !media_service_payload_has_focus(&evidence.media_service_payload, &binding.focus_id) {
+        return Err(RtcClientError::FocusMismatch);
+    }
+    evidence.verify_plaintext_media_authorization(service_id)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlledCapturePauseReason {
+    SyncDisconnected,
+    SyncSequenceGap { expected: u64, observed: u64 },
+    SyncKeepaliveTimeout { elapsed_ms: u64, timeout_ms: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlledCaptureCloseReason {
+    StoppedByGovernance,
+    SegmentSuperseded,
+    AuthorizationRevoked,
+    MlsEpochChanged { previous: u64, observed: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlledCapturePhase {
+    Active,
+    PausedLocal(ControlledCapturePauseReason),
+    Closed(ControlledCaptureCloseReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ControlledCaptureFrameDispatch {
+    /// Whether the ordinary E2EE SFrame call media leg forwarded its frame.
+    pub sframe_call_media_forwarded: bool,
+    /// Whether the controlled-capture leg accepted the frame for the active segment.
+    pub controlled_capture_queued: bool,
+}
+
+/// Client-side controlled-capture track supply & buffer gate (`0807` §2.4).
+///
+/// Ordinary E2EE SFrame call media continues independently while controlled
+/// capture immediately cuts off its media track supply and purges all queued
+/// capture frames on sync disconnect, sequence gap, or keepalive timeout.
+/// Reconnection requires catching up to current sync head and re-verifying
+/// `(recording_id active, media_plaintext authorized, mls_epoch unchanged)`
+/// with zero backfill of paused audio.
+pub struct ControlledCaptureSupplyController {
+    binding: CaptureDekBinding,
+    phase: ControlledCapturePhase,
+    sframe_call_media_active: bool,
+    capture_track_enabled: bool,
+    queued_capture_frames: std::collections::VecDeque<zeroize::Zeroizing<Vec<u8>>>,
+    last_committed_sync_position: u64,
+    purged_frame_count: u64,
+    dropped_while_paused_count: u64,
+    track_gate_hook: Option<Box<dyn FnMut(bool) + Send>>,
+}
+
+impl ControlledCaptureSupplyController {
+    pub fn start(
+        evidence: &MediaGovernanceEvidence,
+        binding: CaptureDekBinding,
+        recipient_x25519_public_key: &[u8; 32],
+        segment_dek: &[u8; 32],
+        initial_sync_position: u64,
+    ) -> Result<(Self, String), RtcClientError> {
+        let sealed_dek = seal_controlled_capture_segment_dek(
+            evidence,
+            &binding,
+            recipient_x25519_public_key,
+            segment_dek,
+        )?;
+        Ok((
+            Self {
+                binding,
+                phase: ControlledCapturePhase::Active,
+                sframe_call_media_active: true,
+                capture_track_enabled: true,
+                queued_capture_frames: std::collections::VecDeque::new(),
+                last_committed_sync_position: initial_sync_position,
+                purged_frame_count: 0,
+                dropped_while_paused_count: 0,
+                track_gate_hook: None,
+            },
+            sealed_dek,
+        ))
+    }
+
+    pub fn with_track_gate_hook(mut self, mut hook: impl FnMut(bool) + Send + 'static) -> Self {
+        hook(self.capture_track_enabled);
+        self.track_gate_hook = Some(Box::new(hook));
+        self
+    }
+
+    pub fn binding(&self) -> &CaptureDekBinding {
+        &self.binding
+    }
+
+    pub fn phase(&self) -> ControlledCapturePhase {
+        self.phase
+    }
+
+    pub fn is_sframe_call_media_active(&self) -> bool {
+        self.sframe_call_media_active
+    }
+
+    pub fn is_capture_track_enabled(&self) -> bool {
+        self.capture_track_enabled
+    }
+
+    pub fn queued_capture_frame_count(&self) -> usize {
+        self.queued_capture_frames.len()
+    }
+
+    pub fn purged_frame_count(&self) -> u64 {
+        self.purged_frame_count
+    }
+
+    pub fn dropped_while_paused_count(&self) -> u64 {
+        self.dropped_while_paused_count
+    }
+
+    pub fn last_committed_sync_position(&self) -> u64 {
+        self.last_committed_sync_position
+    }
+
+    fn set_capture_track_enabled(&mut self, enabled: bool) {
+        self.capture_track_enabled = enabled;
+        if let Some(hook) = self.track_gate_hook.as_mut() {
+            hook(enabled);
+        }
+    }
+
+    fn purge_queued_capture_frames(&mut self) {
+        use zeroize::Zeroize as _;
+        let purged = self.queued_capture_frames.len() as u64;
+        for mut frame in self.queued_capture_frames.drain(..) {
+            frame.zeroize();
+        }
+        self.purged_frame_count = self.purged_frame_count.saturating_add(purged);
+    }
+
+    fn enter_local_pause(&mut self, reason: ControlledCapturePauseReason) {
+        if matches!(self.phase, ControlledCapturePhase::Closed(_)) {
+            return;
+        }
+        self.set_capture_track_enabled(false);
+        self.purge_queued_capture_frames();
+        self.phase = ControlledCapturePhase::PausedLocal(reason);
+    }
+
+    fn close_segment(&mut self, reason: ControlledCaptureCloseReason) {
+        self.set_capture_track_enabled(false);
+        self.purge_queued_capture_frames();
+        self.phase = ControlledCapturePhase::Closed(reason);
+    }
+
+    /// Dispatch one call frame across the independent E2EE SFrame call media leg
+    /// and the governed controlled-capture leg.
+    pub fn ingest_media_frame(
+        &mut self,
+        sframe_encrypted_call_frame: &[u8],
+        capture_plaintext_frame: Vec<u8>,
+    ) -> ControlledCaptureFrameDispatch {
+        let sframe_call_media_forwarded =
+            self.sframe_call_media_active && !sframe_encrypted_call_frame.is_empty();
+        let mut wrapped = zeroize::Zeroizing::new(capture_plaintext_frame);
+        if self.phase == ControlledCapturePhase::Active && self.capture_track_enabled {
+            self.queued_capture_frames.push_back(wrapped);
+            ControlledCaptureFrameDispatch {
+                sframe_call_media_forwarded,
+                controlled_capture_queued: true,
+            }
+        } else {
+            use zeroize::Zeroize as _;
+            wrapped.zeroize();
+            self.dropped_while_paused_count = self.dropped_while_paused_count.saturating_add(1);
+            ControlledCaptureFrameDispatch {
+                sframe_call_media_forwarded,
+                controlled_capture_queued: false,
+            }
+        }
+    }
+
+    /// Drain queued capture frames only while the controlled-capture track is active.
+    pub fn drain_ready_capture_frames(&mut self) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+        if self.phase != ControlledCapturePhase::Active || !self.capture_track_enabled {
+            return Vec::new();
+        }
+        self.queued_capture_frames.drain(..).collect()
+    }
+
+    /// Immediately cut off controlled-capture track supply and purge buffered
+    /// capture frames on sync disconnect while keeping SFrame E2EE call media live.
+    pub fn on_sync_disconnect(&mut self) {
+        self.enter_local_pause(ControlledCapturePauseReason::SyncDisconnected);
+    }
+
+    /// Advance the committed sync stream position; any gap immediately pauses
+    /// controlled capture and purges buffered capture frames.
+    pub fn on_sync_position(&mut self, observed_position: u64) {
+        if matches!(self.phase, ControlledCapturePhase::Closed(_)) {
+            return;
+        }
+        let expected = self.last_committed_sync_position.saturating_add(1);
+        if observed_position == self.last_committed_sync_position {
+            return;
+        }
+        if observed_position != expected {
+            self.enter_local_pause(ControlledCapturePauseReason::SyncSequenceGap {
+                expected,
+                observed: observed_position,
+            });
+            return;
+        }
+        self.last_committed_sync_position = observed_position;
+    }
+
+    /// Immediately pause controlled capture and purge buffered capture frames
+    /// when the sync keepalive threshold expires.
+    pub fn on_sync_keepalive_check(&mut self, elapsed_ms: u64, timeout_ms: u64) -> bool {
+        if timeout_ms == 0 || elapsed_ms >= timeout_ms {
+            self.enter_local_pause(ControlledCapturePauseReason::SyncKeepaliveTimeout {
+                elapsed_ms,
+                timeout_ms,
+            });
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Explicit governance stop closes the current segment permanently.
+    pub fn on_governance_stop(&mut self) {
+        self.close_segment(ControlledCaptureCloseReason::StoppedByGovernance);
+    }
+
+    /// Resume controlled capture after reconnecting ONLY once sync has caught up
+    /// to current head and `(recording_id active, media_plaintext authorized,
+    /// mls_epoch unchanged)` all still hold (`0807` §2.4). Never backfills
+    /// audio generated during the pause window.
+    pub fn resume_after_sync_catchup(
+        &mut self,
+        sync_caught_up_to_head: bool,
+        head_position: u64,
+        active_recording_id: Option<&arkret_wire::CallRecordingId>,
+        current_evidence: &MediaGovernanceEvidence,
+    ) -> Result<bool, RtcClientError> {
+        match self.phase {
+            ControlledCapturePhase::Active => return Ok(true),
+            ControlledCapturePhase::Closed(_) => {
+                return Err(RtcClientError::MediaPlaintextServiceNotAuthorised);
+            }
+            ControlledCapturePhase::PausedLocal(_) => {}
+        }
+        if !sync_caught_up_to_head || head_position < self.last_committed_sync_position {
+            return Ok(false);
+        }
+        match active_recording_id {
+            None => {
+                self.close_segment(ControlledCaptureCloseReason::StoppedByGovernance);
+                return Err(RtcClientError::MediaPlaintextServiceNotAuthorised);
+            }
+            Some(active_id) if active_id != &self.binding.recording_id => {
+                self.close_segment(ControlledCaptureCloseReason::SegmentSuperseded);
+                return Err(RtcClientError::MediaPlaintextServiceNotAuthorised);
+            }
+            Some(_) => {}
+        }
+        let observed_epoch = current_evidence.governance_binding.next_epoch();
+        if observed_epoch != self.binding.mls_epoch {
+            self.close_segment(ControlledCaptureCloseReason::MlsEpochChanged {
+                previous: self.binding.mls_epoch,
+                observed: observed_epoch,
+            });
+            return Err(RtcClientError::MlsGovernanceBindingStale);
+        }
+        if let Err(err) = verify_controlled_capture_governance(current_evidence, &self.binding) {
+            self.close_segment(ControlledCaptureCloseReason::AuthorizationRevoked);
+            return Err(err);
+        }
+        debug_assert!(self.queued_capture_frames.is_empty());
+        self.last_committed_sync_position = head_position;
+        self.phase = ControlledCapturePhase::Active;
+        self.set_capture_track_enabled(true);
+        Ok(true)
+    }
 }
 
 #[cfg(test)]

@@ -166,22 +166,31 @@ pub async fn register_via_chime(
     let digest = request
         .registration_intent_digest()
         .map_err(|e| PushRegistrationError::Other(e.into()))?;
-    request.event = Some(
-        pending
-            .prepare(
-                &ctx,
-                &session_grant,
-                digest,
-                request.request_id.clone(),
-                Some(&request),
-            )
-            .await
-            .map_err(PushRegistrationError::Other)?,
-    );
-    let response = client
-        .register_device_with_request(&request)
-        .await
-        .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
+    let response = loop {
+        request.event = Some(
+            pending
+                .prepare(
+                    &ctx,
+                    &session_grant,
+                    digest.clone(),
+                    request.request_id.clone(),
+                    Some(&request),
+                )
+                .await
+                .map_err(PushRegistrationError::Other)?,
+        );
+        match client.register_device_with_request(&request).await {
+            Ok(response) => break response,
+            Err(error) => {
+                if !pending.rebase_after_conflict(&error, None).await {
+                    return Err(PushRegistrationError::Transport(error.to_string()));
+                }
+                // The target and signed intent remain immutable. A changed account,
+                // provider or local intent makes prepare or its durable CAS fail.
+                request.event = None;
+            }
+        }
+    };
 
     if pending.route.revision().checked_add(1) != Some(response.body.revision) {
         return Err(PushRegistrationError::Other(anyhow::anyhow!(
@@ -219,7 +228,14 @@ pub async fn unregister_via_chime(
     let mut pending = PendingWrite::load(&grant_ctx, evidence.as_ref())
         .await
         .map_err(PushRegistrationError::Other)?;
-    if registration.as_ref().map(|state| state.revision) != Some(pending.route.revision()) {
+    if registration.as_ref().map(|state| state.revision)
+        != Some(
+            pending
+                .route
+                .retry_from_revision
+                .unwrap_or(pending.route.revision()),
+        )
+    {
         return Err(PushRegistrationError::Other(anyhow::anyhow!(
             "registration revision no longer current"
         )));
@@ -227,16 +243,28 @@ pub async fn unregister_via_chime(
     let digest = request
         .registration_intent_digest()
         .map_err(|e| PushRegistrationError::Other(e.into()))?;
-    request.event = Some(
-        pending
-            .prepare(&grant_ctx, &session_grant, digest, None, None)
-            .await
-            .map_err(PushRegistrationError::Other)?,
-    );
-    let response = client
-        .unregister_device_with_request(&request)
-        .await
-        .map_err(|err| PushRegistrationError::Transport(err.to_string()))?;
+    let response = loop {
+        request.event = Some(
+            pending
+                .prepare(&grant_ctx, &session_grant, digest.clone(), None, None)
+                .await
+                .map_err(PushRegistrationError::Other)?,
+        );
+        match client.unregister_device_with_request(&request).await {
+            Ok(response) => break response,
+            Err(error) => {
+                if !pending
+                    .rebase_after_conflict(&error, Some(request.registration_id.as_str()))
+                    .await
+                {
+                    return Err(PushRegistrationError::Transport(error.to_string()));
+                }
+                // The target and signed intent remain immutable. A changed account,
+                // provider or local intent makes prepare or its durable CAS fail.
+                request.event = None;
+            }
+        }
+    };
     pending
         .commit()
         .await
@@ -244,14 +272,93 @@ pub async fn unregister_via_chime(
     Ok(response.body)
 }
 
-use chime::PushRouteState;
+// Persist the signed Event before sending. An interrupted write must retry
+// the same timestamp, signature, request ID and CAS expectation. The provider
+// token stays outside this slot and outside the signed Event.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteState {
+    id: String,
+    revision: u64,
+    // Preserve the original installation revision and the one-write budget
+    // in the same durable CAS as the re-signed Event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_from_revision: Option<u64>,
+    request_id: Option<String>,
+    event: Option<arkret_wire::Event>,
+}
+
+impl RouteState {
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn request_id(&self) -> Option<&str> {
+        self.request_id.as_deref()
+    }
+
+    fn bind(&mut self, route: String) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.id.is_empty() || self.id == route,
+            "another gateway is bound to this registration"
+        );
+        self.id = route;
+        Ok(())
+    }
+
+    fn route_id(&self) -> anyhow::Result<&str> {
+        anyhow::ensure!(!self.id.is_empty(), "no persisted push route");
+        Ok(self.id.as_str())
+    }
+
+    fn pending(
+        &self,
+        request_id: Option<&str>,
+        digest: &arkret_wire::Hash,
+    ) -> anyhow::Result<Option<&arkret_wire::Event>> {
+        let Some(event) = &self.event else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            self.request_id.as_deref() == request_id
+                && event
+                    .payload
+                    .get("registration_intent_digest")
+                    .and_then(|v| v.as_str())
+                    == Some(digest.as_str()),
+            "another push route write is unresolved"
+        );
+        Ok(Some(event))
+    }
+
+    fn stage(
+        &mut self,
+        event: arkret_wire::Event,
+        request_id: Option<String>,
+    ) -> anyhow::Result<()> {
+        self.event = Some(event);
+        self.request_id = request_id;
+        Ok(())
+    }
+
+    fn commit(&mut self) -> anyhow::Result<()> {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("push revision exhausted"))?;
+        self.event = None;
+        self.request_id = None;
+        self.retry_from_revision = None;
+        Ok(())
+    }
+}
 
 #[derive(Clone)]
 struct PendingWrite {
     key: String,
     previous: Option<Vec<u8>>,
     realm: arkret_sdk::RealmId,
-    route: PushRouteState,
+    route: RouteState,
 }
 
 impl std::fmt::Debug for PendingWrite {
@@ -279,7 +386,7 @@ impl PendingWrite {
             .await?;
         let route = match previous.as_deref().filter(|v| !v.is_empty()) {
             Some(bytes) => serde_json::from_slice(bytes)?,
-            None => PushRouteState::default(),
+            None => RouteState::default(),
         };
         Ok(Self {
             key,
@@ -393,6 +500,73 @@ impl PendingWrite {
         self.route.stage(event.clone(), request_id)?;
         self.save().await?;
         Ok(event)
+    }
+
+    async fn rebase_after_conflict(
+        &mut self,
+        error: &chime::PushRegistrationError,
+        registration_id: Option<&str>,
+    ) -> bool {
+        use arkret_wire::ServiceOperationId as Op;
+        use arkret_wire::recovery::{Recovery, select};
+        let chime::PushRegistrationError::HttpStatus {
+            status,
+            error: Some(problem),
+            ..
+        } = error
+        else {
+            return false;
+        };
+        let Some(event) = self.route.event.as_ref() else {
+            return false;
+        };
+        let mut evidence = std::collections::BTreeMap::new();
+        let (name, expected_action) = match (registration_id, self.route.request_id.as_deref()) {
+            (Some(id), None) if !id.is_empty() => {
+                evidence.insert("registration_id".into(), serde_json::json!(id));
+                (
+                    Op::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_UNREGISTER_V1,
+                    "resign_original_registration_revocation",
+                )
+            }
+            (None, Some(id)) if !id.is_empty() => {
+                evidence.insert("request_id".into(), serde_json::json!(id));
+                (
+                    Op::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1,
+                    "recheck_registration_target_and_resign",
+                )
+            }
+            _ => return false,
+        };
+        let Some(op) = Op::from_wire(name) else {
+            return false;
+        };
+        evidence.insert("event".into(), serde_json::json!(event));
+        if select(
+            op,
+            "session_grant",
+            *status,
+            problem,
+            &evidence,
+            u32::from(self.route.retry_from_revision.is_some()),
+        ) != Some(Recovery::Once(expected_action))
+        {
+            return false;
+        }
+        let Some(revision) = problem
+            .extensions
+            .get("current_revision")
+            .and_then(|v| {
+                arkret_canonical::serde_helpers::replace_expected_int64_decimal::deserialize(v).ok()
+            })
+            .filter(|n| *n > self.route.revision)
+        else {
+            return false;
+        };
+        self.route.retry_from_revision = Some(self.route.revision);
+        self.route.revision = revision;
+        self.route.event = None;
+        self.save().await.is_ok()
     }
 
     async fn commit(&mut self) -> anyhow::Result<()> {

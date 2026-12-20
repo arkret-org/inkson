@@ -667,3 +667,109 @@ fn explicit_publish_requires_verified_exchange_current() {
     );
     assert!(blocked.is_err());
 }
+
+#[test]
+fn sidecar_runtime_key_issuance_enforces_single_realm_and_ninety_day_ceiling() {
+    let controller: arkret_sdk::DidCoreId = "ak:did_core:web:alice.example".parse().unwrap();
+    let sidecar_a =
+        arkret_sdk::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap();
+    let sidecar_b = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+        arkret_sdk::canonical::DigestSuite::Sha256,
+        [0x51; 32],
+    ));
+    let agent_pcr = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+        arkret_sdk::canonical::DigestSuite::Sha256,
+        [0x52; 32],
+    ));
+    let issued_at: arkret_canonical::Timestamp = "2026-09-01T00:00:00.000Z".parse().unwrap();
+    let valid_expiry = issued_at + jiff::SignedDuration::from_hours(90 * 24);
+    let over_90d_expiry = valid_expiry + jiff::SignedDuration::from_secs(1);
+
+    let single_realm_scope = garth::agent_scope::requested_scope_for_sidecar_presets(
+        &controller,
+        sidecar_a.clone(),
+        &[
+            garth::agent_scope::AgentGrantPreset::Read,
+            garth::agent_scope::AgentGrantPreset::ReplyAsAgent,
+        ],
+        &garth::agent_scope::AgentServiceScopePreset::DEFAULTS,
+    )
+    .expect("single-realm Sidecar scope");
+
+    // Valid <= 90d single-Realm scope succeeds for sidecar_a.
+    verify_sidecar_runtime_key_scope_for_issuance(
+        &single_realm_scope,
+        &sidecar_a,
+        &agent_pcr,
+        issued_at,
+        Some(valid_expiry),
+    )
+    .unwrap();
+
+    // Missing expiry or > 90d expiry fails closed.
+    assert!(
+        verify_sidecar_runtime_key_scope_for_issuance(
+            &single_realm_scope,
+            &sidecar_a,
+            &agent_pcr,
+            issued_at,
+            None,
+        )
+        .is_err()
+    );
+    assert!(
+        verify_sidecar_runtime_key_scope_for_issuance(
+            &single_realm_scope,
+            &sidecar_a,
+            &agent_pcr,
+            issued_at,
+            Some(over_90d_expiry),
+        )
+        .is_err()
+    );
+
+    // Cross-Sidecar or PCR target fails closed.
+    assert!(
+        verify_sidecar_runtime_key_scope_for_issuance(
+            &single_realm_scope,
+            &sidecar_b,
+            &agent_pcr,
+            issued_at,
+            Some(valid_expiry),
+        )
+        .is_err()
+    );
+    assert!(
+        verify_sidecar_runtime_key_scope_for_issuance(
+            &single_realm_scope,
+            &agent_pcr,
+            &agent_pcr,
+            issued_at,
+            Some(valid_expiry),
+        )
+        .is_err()
+    );
+
+    // Multi-Realm scope fails closed.
+    let mut multi_realm = single_realm_scope;
+    multi_realm
+        .resources
+        .push(arkret_models_collaboration::events_payloads::agent::AgentKeyScopeResource {
+            kind: arkret_models_collaboration::events_payloads::agent::AgentKeyScopeResourceKind::Realm,
+            realm_id: Some(sidecar_b),
+            resource_ref: None,
+            schema_ref: None,
+            operation: None,
+            service_id: None,
+        });
+    assert!(
+        verify_sidecar_runtime_key_scope_for_issuance(
+            &multi_realm,
+            &sidecar_a,
+            &agent_pcr,
+            issued_at,
+            Some(valid_expiry),
+        )
+        .is_err()
+    );
+}

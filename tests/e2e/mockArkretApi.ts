@@ -1973,7 +1973,7 @@ export async function mockArkretApi(
         validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
         return mockProblem(route, "not_implemented", "This fixture does not admit recovery policy Events.");
       }
-      if (["ak.self.agent.pause", "ak.self.agent.resume", "ak.self.agent.deactivate"].includes(lifecycle?.kind)) {
+      if (["ak.agent.pause", "ak.agent.resume", "ak.agent.deactivate"].includes(lifecycle?.kind)) {
         validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
         const id = lifecycle.actor_id?.account_id?.principal_id;
         const agent = personalAgents.get(id);
@@ -3257,7 +3257,7 @@ export async function mockArkretApi(
               // never reach a client.
               signer_evidence_id:
                 "ak:signer_evidence:sha256:3f3c1d4dd0b7f0f0b8f2f1f0a9c8b7a6958473625140f0e1d2c3b4a596877869",
-              endpoint_auth_bundle_id: entry.endpoint_auth_bundle_id,
+              endpoint_bundle_id: entry.endpoint_bundle_id,
               trust_algorithms: original.payload.algorithms,
               device_projection: {
                   device_signing_key_did: original.payload.device_public_key_did,
@@ -3664,7 +3664,7 @@ export async function mockArkretApi(
     }
 
     if (
-      url.pathname === "/_arkret/self/rtc/ice-configurations/resolve" &&
+      url.pathname === "/_arkret/self/calls/ice-configurations/resolve" &&
       route.request().method() === "POST"
     ) {
       const body = await route.request().postDataJSON();
@@ -3762,7 +3762,8 @@ export async function mockArkretApi(
             ? {
                 state: "active",
                 active_series_id: "ak:backup_series:019a6aa0-0000-7000-8000-000000000003",
-                series_pointer_version: 1,
+                series_pointer_revision: "1",
+                series_tail_mutation_revision: "0",
               }
             : { state: "absent" },
         },

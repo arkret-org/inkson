@@ -239,7 +239,8 @@ pub(super) fn verify(value: Value) -> Result<Value> {
         .try_into()
         .map_err(|_| anyhow::anyhow!("fixture seed must contain 32 bytes"))?;
     let key = ed25519_dalek::SigningKey::from_bytes(&seed);
-arkret_signatures::verify_event_producer_proof(&event,
+    arkret_signatures::verify_event_producer_proof(
+        &event,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: key.verifying_key().to_bytes().to_vec(),
         },

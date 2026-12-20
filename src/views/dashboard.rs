@@ -23,6 +23,7 @@ struct DashboardNotificationSummary {
     kind_label_key: &'static str,
     timestamp: String,
     read: bool,
+    is_ghost: bool,
 }
 
 impl DashboardNotificationSummary {
@@ -826,10 +827,26 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                             stack(
                                 "grow",
                                 vec![
-                                    paragraph(
-                                        "title f-13 dashboard-notification-title",
-                                        notice.render_title(),
-                                    ),
+                                    if notice.is_ghost {
+                                        line(
+                                            "row dashboard-notification-head",
+                                            vec![
+                                                paragraph(
+                                                    "title f-13 dashboard-notification-title",
+                                                    notice.render_title(),
+                                                ),
+                                                paragraph(
+                                                    "badge member-badge member-badge-ghost dashboard-notification-ghost-badge",
+                                                    tr("realm_admin.roster.keyless_ghost"),
+                                                ),
+                                            ],
+                                        )
+                                    } else {
+                                        paragraph(
+                                            "title f-13 dashboard-notification-title",
+                                            notice.render_title(),
+                                        )
+                                    },
                                     paragraph(
                                         "sub dashboard-notification-body",
                                         notice.render_body(),
@@ -905,6 +922,10 @@ fn dashboard_notification_summaries(
                 kind_label_key: dashboard_notification_kind_key(&value.notification_kind()),
                 timestamp: arkret_sdk::canonical::format_timestamp_canonical(value.created_at()),
                 read: !crate::notification_sound::notification_unread(value, snapshot),
+                is_ghost: crate::state::projection::notifications::notification_is_ghost_authored(
+                    value,
+                    Some(snapshot),
+                ),
             })
         })
         .collect::<Vec<_>>();

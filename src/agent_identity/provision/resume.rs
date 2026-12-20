@@ -64,7 +64,7 @@ async fn commit(
         )
     })
     .await
-    .map_err(|error| anyhow::anyhow!(error.display()))?;
+    .map_err(|error| error.into_inner())?;
     check_holder(record, fence)?;
     let mut accepted = record.clone();
     accepted.outcome = Some(outcome.clone());
@@ -111,6 +111,13 @@ async fn resume_ceremony_inner(
         "Agent recovery does not match the original controller PCR"
     );
     let base = record.principal_endpoint.clone();
+    if let Some(failure) = &record.terminal_failure {
+        anyhow::bail!(
+            "Agent provision ceremony permanently stopped with {}: {}",
+            failure.problem.code(),
+            failure.problem.detail
+        );
+    }
     if let Some(outcome) = record.outcome.clone() {
         crate::runtime::boxed_future_from(|| finish_profile(record, &vault, &credential, &fence))
             .await?;
@@ -223,8 +230,48 @@ async fn resume_ceremony_inner(
         record = crate::runtime::boxed_future_from(|| vault.advance_agent_provision(&record, next))
             .await?;
     }
-    let outcome =
-        crate::runtime::boxed_future_from(|| commit(&record, &credential, &fence)).await?;
+    let prior_attempts = record.attempts;
+    let mut attempted = record.clone();
+    attempted.attempts = attempted.attempts.saturating_add(1);
+    record =
+        crate::runtime::boxed_future_from(|| vault.advance_agent_provision(&record, attempted))
+            .await?;
+    let outcome = match crate::runtime::boxed_future_from(|| commit(&record, &credential, &fence))
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Some((status, problem)) = crate::api_error::api_error_status_and_envelope(&error)
+            {
+                let evidence = std::collections::BTreeMap::from([(
+                    "idempotency_key".to_owned(),
+                    serde_json::Value::String(record.idempotency_key.as_str().to_owned()),
+                )]);
+                if let crate::outbound_store::OutboundOperationFailureClass::TerminalStop {
+                    manual_action,
+                } = crate::outbound_store::classify_outbound_operation_error(
+                    arkret_wire::ServiceOperationId::SelfAgentCommandProvisionV1,
+                    "session_grant",
+                    Some((status.as_u16(), problem)),
+                    &evidence,
+                    prior_attempts,
+                ) && problem.validate().is_ok()
+                {
+                    let mut stopped = record.clone();
+                    stopped.terminal_failure = Some(super::ProvisionTerminalFailure {
+                        http_status: status.as_u16(),
+                        problem: problem.clone(),
+                        manual_action: manual_action.map(str::to_owned),
+                    });
+                    let _ = crate::runtime::boxed_future_from(|| {
+                        vault.advance_agent_provision(&record, stopped)
+                    })
+                    .await;
+                }
+            }
+            return Err(error);
+        }
+    };
     check_holder(&record, &fence)?;
     let mut next = record.clone();
     next.outcome = Some(outcome.clone());

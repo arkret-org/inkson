@@ -229,7 +229,10 @@ pub(crate) async fn write(
     let operation =
         crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandWatchSet>(
             request.realm_id.as_str(),
-            request.watcher_actor_id.require_signing_principal_id()?.as_str(),
+            request
+                .watcher_actor_id
+                .require_signing_principal_id()?
+                .as_str(),
             payload,
         )
         .target_ref(request.strand_id.as_str())

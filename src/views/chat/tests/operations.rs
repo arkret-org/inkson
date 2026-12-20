@@ -459,7 +459,7 @@ fn private_saved_item_uses_saved_account_data_not_pin_event() {
     .build("inkson");
     assert_eq!(op.kind(), "ak.account_data.set");
     assert_eq!(op.payload()["key"], item.account_data_key);
-    assert_eq!(op.payload()["expected_server_revision"], 0);
+    assert_eq!(op.payload()["expected_server_revision"], "0");
     let envelope = serde_json::from_value(op.payload()["encrypted_payload"].clone()).unwrap();
     let opened = arkret_sdk::account_data_crypto::open_account_data_value(
         &[1; 32],

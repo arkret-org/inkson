@@ -11,7 +11,8 @@ use jiff::SignedDuration;
 fn issuer(
     account: &AccountId,
     subject: EndpointSubject,
-    at: Timestamp,
+    candidate_issued_at: Timestamp,
+    not_before: Timestamp,
 ) -> Result<(Proposal, Base64UrlString)> {
     let scope = crate::secure_key_store::active_device_seed_scope().ok_or_else(|| {
         anyhow!(
@@ -46,7 +47,7 @@ fn issuer(
         path.len() < 2,
         "A second-level device cannot approve another endpoint. Use the anchor device or a first-level device, or recover your account."
     );
-    let end = at
+    let end = not_before
         + jiff::SignedDuration::from_hours(
             (if matches!(subject, EndpointSubject::EphemeralSession { .. }) {
                 1
@@ -55,13 +56,13 @@ fn issuer(
             }) * 24,
         );
     let (key, expires_at) = if let Some(parent) = path.last() {
-        ensure!(at >= parent.not_before, "issuer not yet valid");
+        ensure!(not_before >= parent.not_before, "issuer not yet valid");
         (
             parent.endpoint_subject.signing_key().clone(),
             parent.expires_at.min(end),
         )
     } else {
-        ensure!(at >= anchor.issued_at, "anchor not yet valid");
+        ensure!(not_before >= anchor.issued_at, "anchor not yet valid");
         (anchor.anchor_signing_key.clone(), end)
     };
     let proposal = Proposal {
@@ -70,7 +71,8 @@ fn issuer(
         issuer_device_id: device,
         delegation_depth: path.len() as u64 + 1,
         endpoint_subject: subject,
-        not_before: at,
+        candidate_issued_at,
+        not_before,
         expires_at,
     };
     proposal.signing_input()?;
@@ -78,7 +80,22 @@ fn issuer(
 }
 
 pub(crate) fn propose(account: &AccountId, subject: EndpointSubject) -> Result<Proposal> {
-    Ok(issuer(account, subject, crate::clock::now_utc_canonical())?.0)
+    let now = crate::clock::now_utc_canonical();
+    Ok(issuer(account, subject, now, now)?.0)
+}
+
+pub(crate) fn propose_for_candidate_issued_at(
+    account: &AccountId,
+    subject: EndpointSubject,
+    candidate_issued_at: Timestamp,
+) -> Result<Proposal> {
+    let now = crate::clock::now_utc_canonical();
+    let not_before = if now >= candidate_issued_at {
+        now
+    } else {
+        candidate_issued_at
+    };
+    Ok(issuer(account, subject, candidate_issued_at, not_before)?.0)
 }
 
 pub(crate) async fn issue(
@@ -104,7 +121,12 @@ pub(crate) async fn issue(
         frozen.issuer_device_id.as_str(),
     )
     .ok_or_else(|| anyhow!("issuing authority unavailable"))?;
-    let (current, key) = issuer(account, subject, frozen.not_before)?;
+    let (current, key) = issuer(
+        account,
+        subject,
+        frozen.candidate_issued_at,
+        frozen.not_before,
+    )?;
     ensure!(&current == frozen, "issuer, generation or validity changed");
     let now = arkret_canonical::Timestamp::now();
     frozen.validate_exchange(now, current.device_generation)?;
@@ -152,36 +174,6 @@ pub(crate) fn device_subject(
     })
 }
 
-pub(crate) async fn answer(
-    target: &arkret_sdk::DevicePairingTargetProof,
-    proposal: Proposal,
-) -> Result<Proof> {
-    let store = crate::secure_key_store::default_secure_key_store("inkson");
-    let minimum =
-        garth::endpoint_auth::highest_generation(store.as_ref(), &target.account_id).await?;
-    let subject = device_subject(target)?;
-    let now = arkret_canonical::Timestamp::now();
-    proposal.validate_exchange(now, minimum)?;
-    ensure!(
-        proposal.account_id == target.account_id
-            && proposal.endpoint_subject == subject
-            && proposal.not_before >= target.context().issued_at,
-        "candidate proposal does not match this pending device"
-    );
-    let signer = crate::event_signer::active_signer()
-        .ok_or_else(|| anyhow!("pending signer is unavailable"))?;
-    ensure!(
-        signer.device_id() == Some(target.device_id.as_str())
-            && signer.public_key_base64url().as_deref() == Some(subject.signing_key().as_str()),
-        "candidate device changed"
-    );
-    let signature = Base64UrlString::new(arkret_sdk::base64url_encode(
-        signer.sign_raw(&proposal.signing_input()?)?,
-    ))
-    .map_err(anyhow::Error::msg)?;
-    Ok(proposal.with_candidate_pop(signature)?)
-}
-
 pub(crate) async fn reconfirm_holder(
     station: &str,
     account: &AccountId,
@@ -216,9 +208,11 @@ pub(crate) async fn reconfirm_holder(
         arkret_canonical::Timestamp::now(),
     )
     .await?;
-    let proposal: Proposal = pending.candidate.clone().into();
-    let proof =
-        arkret_signatures::endpoint_auth::sign_endpoint_input(&proposal.signing_input()?, seed)?;
+    let signing_bytes =
+        arkret_signatures::endpoint_auth::reconfirmation::candidate_pop_signing_input(
+            &pending.candidate,
+        )?;
+    let proof = arkret_signatures::endpoint_auth::sign_endpoint_input(&signing_bytes, seed)?;
     if let Some(existing) = pending.candidate_pop_signature {
         ensure!(proof == existing, "holder signature changed");
         return Ok(());
@@ -298,7 +292,7 @@ async fn prior_authorization(
         "historical authorization describes another device"
     );
     arkret_signatures::verify_device_authorize_possession(&payload, account)?;
-    let subject = if let Some(cert) = &payload.account_generation_cert {
+    let subject = if let Some(cert) = &payload.account_generation_certificate {
         ensure!(
             &cert.account_id == account,
             "previous anchor belongs to another account"
@@ -311,7 +305,7 @@ async fn prior_authorization(
         }
     } else {
         let cert = payload
-            .endpoint_capability_cert
+            .endpoint_capability_certificate
             .as_ref()
             .ok_or_else(|| anyhow!("prior authority unavailable"))?;
         ensure!(
@@ -385,8 +379,8 @@ pub(crate) async fn reconfirm_device(
             NonEmptyString::new(cert.candidate_pop_signature.to_string())
                 .map_err(anyhow::Error::msg)?,
         ),
-        endpoint_capability_cert: Some(cert),
-        account_generation_cert: None,
+        endpoint_capability_certificate: Some(cert),
+        account_generation_certificate: None,
         recovery_session_id: None,
         pairing_challenge_transcript_digest: None,
         pairing_proof_context: None,
@@ -450,8 +444,8 @@ pub(crate) async fn gather_reconfirmation(
         .transpose()?
     {
         Some(prior)
-            if prior.not_before + SignedDuration::from_secs(900)
-                >= arkret_canonical::Timestamp::now()
+            if prior.candidate_issued_at + SignedDuration::from_secs(900)
+                > arkret_canonical::Timestamp::now()
                 && prior.expires_at > arkret_canonical::Timestamp::now() =>
         {
             ensure!(
@@ -472,7 +466,7 @@ pub(crate) async fn gather_reconfirmation(
     };
 
     let command = arkret_wire::EndpointReconfirmationRegisterRequestBody {
-        candidate: frozen.clone().into(),
+        candidate: frozen.pop_input(),
     };
     let proof = loop {
         frozen.validate_exchange(arkret_canonical::Timestamp::now(), old_generation + 1)?;

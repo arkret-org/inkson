@@ -16,9 +16,9 @@
 //! re-exports below.
 
 mod history;
+pub(crate) use history::panel as capture_history;
 #[cfg(all(windows, feature = "spec-conformance", feature = "desktop"))]
 pub(crate) use history::{interactive_playback, probe_playback};
-pub(crate) use history::panel as capture_history;
 mod media;
 mod moderator;
 mod panel;

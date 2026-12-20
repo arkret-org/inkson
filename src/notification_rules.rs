@@ -108,14 +108,14 @@ mod tests {
             )
             .unwrap();
             apply(
-                json!({"key":key,"expected_server_revision":revision,"encrypted_payload":encrypted}),
+                json!({"key":key,"expected_server_revision":(revision).to_string(),"encrypted_payload":encrypted}),
             );
             assert_eq!(
                 open().load().notification_push_rules,
                 Some(chime::parse_push_rules(&mute).unwrap())
             );
         }
-        apply(json!({"key":key,"expected_server_revision":3,"tombstone":true}));
+        apply(json!({"key":key,"expected_server_revision":"3","tombstone":true}));
         assert!(open().load().notification_push_rules.is_none());
     }
 }

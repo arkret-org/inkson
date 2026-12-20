@@ -191,7 +191,9 @@ pub(crate) fn upsert_participant(
     display_name: Option<(String, u8)>,
     handle_label: Option<String>,
 ) {
-    let Some(principal_id) = actor_id.signing_principal_id().cloned() else { return; };
+    let Some(principal_id) = actor_id.signing_principal_id().cloned() else {
+        return;
+    };
     let is_self = crate::mls_api_helpers::local_account_actor_id(own_principal_id)
         .is_ok_and(|own_actor| own_actor == *actor_id);
     if let Some(existing) = participants
@@ -921,22 +923,18 @@ pub(crate) fn act_on_behalf_agent_label(
         .or_else(|| {
             participants.iter().find(|participant| {
                 participant.actor_id.is_none()
-                    && participant.principal_id.as_str()
-                        == executor_principal
+                    && participant.principal_id.as_str() == executor_principal
             })
         });
     match executor_participant {
         Some(participant) if participant.is_agent => Some(agent_display_label(participant)),
         // Known non-agent executors still carry dual-identity provenance
         // ("via ...") so render their display label rather than suppressing it.
-        Some(participant) => {
-            Some(participant_sender_label(participant).unwrap_or_else(|| {
-                short_principal_label(executor_principal)
-            }))
-        }
-        None => Some(short_principal_label(
-            executor_principal,
-        )),
+        Some(participant) => Some(
+            participant_sender_label(participant)
+                .unwrap_or_else(|| short_principal_label(executor_principal)),
+        ),
+        None => Some(short_principal_label(executor_principal)),
     }
 }
 

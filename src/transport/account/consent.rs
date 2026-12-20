@@ -168,6 +168,66 @@ pub(super) fn account_data_snapshot_from_details(
     })
 }
 
+#[derive(Clone, Debug)]
+pub(super) enum AccountDataConflictResolution {
+    InlineSnapshot(AccountDataSnapshot),
+    FetchViaResourceGet { min_revision: u64 },
+    Stop,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PendingAccountDataWrite {
+    pub expected_revision: u64,
+    pub cas_retries_used: u32,
+    pub content: Option<Value>,
+    pub event: arkret_wire::Event,
+}
+
+pub(super) fn classify_account_data_conflict(
+    type_key: &str,
+    submitted_event: &arkret_wire::Event,
+    error: &arkret_sdk::http_client::Error,
+    cas_retries_used: u32,
+) -> anyhow::Result<AccountDataConflictResolution> {
+    use arkret_wire::ServiceOperationId;
+    use arkret_wire::recovery::{Recovery, select};
+    let arkret_sdk::http_client::Error::Api { status, error, .. } = error else {
+        return Ok(AccountDataConflictResolution::Stop);
+    };
+    let request = std::collections::BTreeMap::from([
+        (
+            "kind".to_owned(),
+            Value::String(submitted_event.kind.as_str().to_owned()),
+        ),
+        (
+            "payload".to_owned(),
+            Value::Object(submitted_event.payload.clone().into_iter().collect()),
+        ),
+    ]);
+    match select(
+        ServiceOperationId::SelfActorPrivateEventsCommandSubmitV1,
+        "session_grant",
+        *status,
+        error,
+        &request,
+        cas_retries_used,
+    ) {
+        Some(Recovery::Once("merge_account_data_with_inline_current_entry")) => {
+            account_data_snapshot_from_details(type_key, &error.extensions)
+                .map(AccountDataConflictResolution::InlineSnapshot)
+        }
+        Some(Recovery::Once("fetch_account_data_via_resource_get_then_recompute")) => {
+            let snapshot = account_data_snapshot_from_details(type_key, &error.extensions)?;
+            Ok(AccountDataConflictResolution::FetchViaResourceGet {
+                min_revision: snapshot.revision,
+            })
+        }
+        _ => Ok(AccountDataConflictResolution::Stop),
+    }
+}
+
+#[cfg(test)]
 pub(super) fn account_data_conflict_snapshot(
     type_key: &str,
     error: &arkret_sdk::http_client::Error,

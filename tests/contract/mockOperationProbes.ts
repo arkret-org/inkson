@@ -17,7 +17,7 @@ let cachedNative: Record<string, any> | undefined;
 
 export const VALID_REQUEST_OPERATIONS = new Set([
   ...NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES,
-  "ak.self.rtc.ice_configuration.read.resolve.v1",
+  "ak.self.call.ice_configuration.read.resolve.v1",
   "ak.self.invite_receive_policy.resource.replace.v1",
 ]);
 
@@ -70,7 +70,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       };
       break;
     }
-    case "ak.self.rtc.ice_configuration.read.resolve.v1":
+    case "ak.self.call.ice_configuration.read.resolve.v1":
       request.postData = { scope_ref: {kind:"realm",realm_id:DEMO_REALM}, call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
         actor_id: CURRENT_ACCOUNT_ACTOR_ID, endpoint: {kind:"device",device_id: "ak:device:01964137-0000-7000-8000-0000000000a1"}, ice_transport_kind: "p2p" };
       validateMockSchema("schemas/media-operations.schema.json#/$defs/media_ice_configuration_request_body", request.postData);

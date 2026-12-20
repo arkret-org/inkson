@@ -315,9 +315,9 @@ fn content_burst_fixture_with(
         item.commit.previous_commit_ref = Some(previous);
         if item.event.kind == arkret_sdk::EventKind::MessageCreate {
             let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-                endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+                endpoint_bundle_id: crate::test_support::committed_event::endpoint_anchor()
                     .endpoint_auth_bundle
-                    .endpoint_auth_bundle_id
+                    .endpoint_bundle_id
                     .clone(),
                 event_id: item.event.event_id.clone(),
                 actor: item.event.actual_signer().clone(),
@@ -991,10 +991,10 @@ pub(super) fn http_for_account_observed(
                         .queries
                         .into_iter()
                         .map(|selector| SignerKeyResolution::HistoricalResolved {
-                            endpoint_auth_bundle_id:
+                            endpoint_bundle_id:
                                 crate::test_support::committed_event::endpoint_anchor()
                                     .endpoint_auth_bundle
-                                    .endpoint_auth_bundle_id
+                                    .endpoint_bundle_id
                                     .clone(),
                             selector,
                             key: serde_json::from_value(key.clone()).unwrap(),

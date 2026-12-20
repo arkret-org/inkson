@@ -730,8 +730,17 @@ fn active_pointer_version(list_payload: &Value, kind: BackupRotationKind) -> Res
         .get("active_series")
         .and_then(|state| state.get(wire_kind))
         .filter(|pointer| pointer.get("state").and_then(Value::as_str) == Some("active"))
-        .and_then(|record| record.get("series_pointer_version"))
-        .and_then(Value::as_u64)
+        .and_then(|record| {
+            record
+                .get("series_pointer_revision")
+                .or_else(|| record.get("series_pointer_version"))
+        })
+        .and_then(|value| {
+            value
+                .as_str()
+                .and_then(|raw| raw.parse::<u64>().ok())
+                .or_else(|| value.as_u64())
+        })
         .ok_or_else(|| anyhow!("active {wire_kind} pointer version is unavailable"))
 }
 

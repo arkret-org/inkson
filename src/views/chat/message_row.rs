@@ -435,6 +435,12 @@ fn row_surface(
                     head_app.translated(scope, "applets.managed_member"),
                 ));
             }
+            if message_is_ghost_authored(&message) {
+                parts.push(paragraph(
+                    "badge member-badge member-badge-ghost message-ghost-badge",
+                    head_app.translated(scope, "realm_admin.roster.keyless_ghost"),
+                ));
+            }
             if agent {
                 parts.push(paragraph(
                     "badge member-badge member-badge-agent",
@@ -572,12 +578,13 @@ fn row_surface(
             line(class, parts)
         },
     );
+    let reply_app = app.clone();
     let reply = reactive_distinct(
         scope.bond(move || {
             let message = row.get();
             let context = context.get();
             message.reply_to.as_ref().map(|reply| {
-                chat_reply_quote_preview(
+                chat_reply_quote_preview_attributed(
                     &context.visible_messages.get(),
                     reply,
                     context.principal_id.as_str(),
@@ -586,15 +593,28 @@ fn row_surface(
                 )
             })
         }),
-        move |_, reply| match reply {
+        move |scope, reply| match reply {
             None => empty(),
-            Some(Some((name, body))) => block(
-                "chat-reply-quote chat-reply-indicator",
-                vec![
-                    paragraph("chat-reply-quote-name", name),
-                    paragraph("chat-reply-quote-body", body),
-                ],
-            ),
+            Some(Some(preview)) => {
+                let header = if preview.is_ghost {
+                    line(
+                        "chat-reply-quote-head",
+                        vec![
+                            paragraph("chat-reply-quote-name", preview.author_name),
+                            paragraph(
+                                "badge member-badge member-badge-ghost chat-reply-quote-ghost-badge",
+                                reply_app.translated(scope, "realm_admin.roster.keyless_ghost"),
+                            ),
+                        ],
+                    )
+                } else {
+                    paragraph("chat-reply-quote-name", preview.author_name)
+                };
+                block(
+                    "chat-reply-quote chat-reply-indicator",
+                    vec![header, paragraph("chat-reply-quote-body", preview.body)],
+                )
+            }
             Some(None) => paragraph(
                 "chat-reply-quote chat-reply-quote-missing chat-reply-indicator",
                 "Replying to a message",

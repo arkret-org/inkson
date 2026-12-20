@@ -17,10 +17,11 @@ mod external_link;
 pub mod renderer;
 mod semantic;
 pub use blob_widgets::authenticated_blob_image;
-pub(crate) use blob_widgets::loaded_long_text;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use blob_widgets::media_url;
-pub(crate) use blob_widgets::{blob_source as authenticated_blob_source, scoped_image_url};
+pub(crate) use blob_widgets::{
+    blob_source as authenticated_blob_source, loaded_long_text, scoped_image_url,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use blob_widgets::{native_media as media_url, open_saved_media};
 pub(crate) use renderer::encode_long_text_marker;

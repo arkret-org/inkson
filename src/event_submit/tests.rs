@@ -122,7 +122,7 @@ async fn accepted_setup_policy_uses_promoted_account_before_runtime_commit() {
         account.principal_id.as_str(),
         account.station_id.clone(),
         arkret_sdk::PolicySetStatePayload {
-            recovery_policy_cert: None,
+            recovery_policy_certificate: None,
             policy_id: policy.policy_id.clone(),
             expected_commit_id: None,
             value: arkret_sdk::PolicySetValue::Recovery(Box::new(policy)),

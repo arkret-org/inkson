@@ -21,6 +21,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use ed25519_dalek::Signer as _;
 use serde_json::Value;
 
+pub use crate::key_backup::{
+    ExpectedDeleteChallengeAnchors, KeyBackupDeleteProofSigner, build_key_backup_delete_request,
+};
 use crate::transport::TransportClient;
 
 static POLICY_PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -428,7 +431,7 @@ pub async fn ensure_active_recovery_policy(
     let payload: arkret_sdk::DeviceAuthorizePayload =
         serde_json::from_value(serde_json::to_value(&original.payload)?)?;
     let cert = payload
-        .account_generation_cert
+        .account_generation_certificate
         .ok_or_else(|| anyhow::anyhow!("founding account certificate unavailable"))?;
     anyhow::ensure!(
         cert.account_id == *account_id && cert.anchor_device_id == *device_id,
@@ -450,7 +453,7 @@ pub async fn ensure_active_recovery_policy(
             &policy.account_id == account_id
                 && policy.policy_revision == 1
                 && policy.supersedes_id.is_none()
-                && pending_payload.recovery_policy_cert.is_none()
+                && pending_payload.recovery_policy_certificate.is_none()
                 && endpoint_policy_core(policy)? == cert.initial_recovery_policy,
             "pending recovery policy differs from the registration commitment"
         );
@@ -489,7 +492,7 @@ pub async fn ensure_active_recovery_policy(
             arkret_sdk::RecoveryPolicySetPayload {
                 policy_id: policy.policy_id.clone(),
                 value: policy,
-                recovery_policy_cert: None,
+                recovery_policy_certificate: None,
             },
         )
         .await?
@@ -517,7 +520,7 @@ async fn prepare_recovery_policy(
     recovery_payload.value.validate_shape()?;
     recovery_payload.validate_shape()?;
     let payload = arkret_sdk::PolicySetStatePayload {
-        recovery_policy_cert: recovery_payload.recovery_policy_cert,
+        recovery_policy_certificate: recovery_payload.recovery_policy_certificate,
         policy_id: recovery_payload.policy_id.clone(),
         expected_commit_id: None,
         value: arkret_sdk::PolicySetValue::Recovery(Box::new(recovery_payload.value)),
@@ -612,7 +615,7 @@ pub async fn publish_recovery_policy_successor(
             binding == grant_binding
                 && saved.event.require_realm_id()? == *principal_control_realm_id
                 && payload.value == policy
-                && payload.recovery_policy_cert.is_some(),
+                && payload.recovery_policy_certificate.is_some(),
             "another recovery publication is pending; finish its original submission first"
         );
         saved
@@ -754,7 +757,7 @@ pub async fn publish_recovery_policy_successor(
             arkret_sdk::RecoveryPolicySetPayload {
                 policy_id: policy.policy_id.clone(),
                 value: policy.clone(),
-                recovery_policy_cert: Some(cert),
+                recovery_policy_certificate: Some(cert),
             },
         )
         .await?
@@ -805,7 +808,7 @@ pub async fn republish_recovery_unlock_policy(
         let payload: arkret_sdk::RecoveryPolicySetPayload =
             serde_json::from_value(serde_json::to_value(&submission.event.payload)?)?;
         let cert = payload
-            .recovery_policy_cert
+            .recovery_policy_certificate
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("an unrelated policy publication is pending"))?;
         let expected_signature = arkret_signatures::endpoint_auth::sign_endpoint_input(

@@ -131,6 +131,53 @@ pub(crate) fn validate_sidecar_view(view: &arkret_sdk::SidecarView) -> arkret_sd
     Ok(view.validate()?)
 }
 
+/// Enforce `0807` §2.5 Sidecar runtime key single-Realm isolation (`<= 90d`)
+/// at issuance before signing or admitting an Agent runtime key for a Sidecar.
+pub fn verify_sidecar_runtime_key_scope_for_issuance(
+    scope: &arkret_sdk::AgentKeyScope,
+    target_sidecar_id: &arkret_sdk::RealmId,
+    agent_pcr_id: &arkret_sdk::RealmId,
+    issued_at: arkret_canonical::Timestamp,
+    expires_at: Option<arkret_canonical::Timestamp>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        target_sidecar_id != agent_pcr_id,
+        "Sidecar runtime key issuance target cannot be the Agent's PCR"
+    );
+    let expires_at = expires_at.ok_or_else(|| {
+        anyhow::anyhow!("Sidecar runtime key issuance requires an explicit <= 90-day expires_at")
+    })?;
+    anyhow::ensure!(
+        expires_at > issued_at
+            && expires_at - issued_at
+                <= jiff::SignedDuration::from_hours(
+                    garth::agent_runtime::MAX_AGENT_RUNTIME_KEY_TTL_HOURS
+                ),
+        "Sidecar runtime key issuance window must be positive and at most 90 days"
+    );
+    let locked_realm = garth::agent_scope::validate_agent_key_scope_sidecar_isolation(scope)
+        .map_err(anyhow::Error::msg)?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Sidecar runtime key issuance requires a single-Realm Sidecar scope")
+        })?;
+    anyhow::ensure!(
+        &locked_realm == target_sidecar_id,
+        "Sidecar runtime key scope ({locked_realm}) does not match target Sidecar ({target_sidecar_id})"
+    );
+    Ok(())
+}
+
+/// Enforce `0807` §2.5 Sidecar runtime key single-Realm isolation (`<= 90d`)
+/// at runtime usage against the verified `KeyState` of the acting Agent.
+pub fn verify_sidecar_runtime_key_for_usage(
+    key_state: &arkret_models_collaboration::agent_operations::KeyState,
+    target_sidecar_id: &arkret_sdk::RealmId,
+    now: arkret_canonical::Timestamp,
+) -> anyhow::Result<arkret_sdk::AgentKeyScope> {
+    garth::agent_runtime::verify_sidecar_runtime_usage(key_state, target_sidecar_id, now)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
+}
+
 impl PersonalSidecarEnrollment {
     pub fn from_view(
         view: &arkret_sdk::SidecarView,

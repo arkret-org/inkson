@@ -353,3 +353,49 @@ fn dashboard_invite_copy_retranslates_retained_summaries() {
         });
     }
 }
+
+#[test]
+fn dashboard_notifications_flag_ghost_authored_sources() {
+    use serde_json::json;
+
+    use super::dashboard_notification_summaries;
+    use crate::state::ClientLocalState;
+    use crate::state::projection::notifications::test_event_notification;
+
+    let realm = "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1";
+    let realm_id = arkret_sdk::RealmId::new(realm).unwrap();
+    let ghost_id = arkret_sdk::RealmGhostId::from_creation(
+        realm_id,
+        &arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [0x44; 32]),
+    );
+    let ghost_notice = test_event_notification(
+        1,
+        arkret_sdk::NotificationKind::Reply,
+        realm,
+        None,
+        json!({
+            "body": "bridged reply",
+            "sender_actor_id": arkret_sdk::ActorId::ghost(ghost_id),
+        }),
+    );
+    let human_notice = test_event_notification(
+        2,
+        arkret_sdk::NotificationKind::Message,
+        realm,
+        None,
+        json!({ "body": "native message" }),
+    );
+    let mut snapshot = ClientLocalState::default();
+    snapshot.notification_projection = vec![ghost_notice.clone(), human_notice.clone()].into();
+    let rows = dashboard_notification_summaries(&snapshot);
+    let ghost_row = rows
+        .iter()
+        .find(|row| row.id == ghost_notice.notification_id())
+        .unwrap();
+    let human_row = rows
+        .iter()
+        .find(|row| row.id == human_notice.notification_id())
+        .unwrap();
+    assert!(ghost_row.is_ghost);
+    assert!(!human_row.is_ghost);
+}

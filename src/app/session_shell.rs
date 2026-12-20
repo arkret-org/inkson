@@ -1065,5 +1065,20 @@ pub(super) fn account_page(scope: &Scope, context: Rc<InksonContext>, ui: Rc<She
     block("account-page", vec![home, dialog, invite_popup])
 }
 
+/// Evaluate the session shell's Sovereign isolation posture (`0807` §2.5).
+/// Standard desktop/browser sessions carry no hardware terminal isolation or
+/// CDS boundary attestation by default, so any Station advertising Sovereign
+/// profiles automatically downgrades to `DowngradedUnverifiedSovereignClaim`.
+pub fn session_sovereign_posture(
+    describe: Option<&crate::models::ServiceDescribe>,
+    terminal_evidence: Option<&crate::conformance::VerifiedSovereignTerminalEvidence>,
+) -> crate::conformance::SovereignIsolationPosture {
+    crate::conformance::evaluate_sovereign_isolation_posture(
+        describe,
+        terminal_evidence,
+        crate::clock::now_utc_canonical(),
+    )
+}
+
 #[cfg(test)]
 mod tests;

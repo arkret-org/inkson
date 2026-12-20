@@ -285,12 +285,12 @@ fn media_governance_evidence(
 ) -> MediaGovernanceEvidence {
     let media_service_payload = json!({
         "service_id": "ak:did_core:web:media.example",
-        "ice_configuration_url": "https://media.example/_arkret/self/rtc/ice-configurations/resolve",
+        "ice_configuration_url": "https://media.example/_arkret/self/calls/ice-configurations/resolve",
         "foci": [
             {
                 "focus_id": "fra-1",
                 "type": "livekit",
-                "token_endpoint": "https://media.example/_arkret/self/rtc/media-tokens/issue"
+                "token_endpoint": "https://media.example/_arkret/self/calls/media-tokens/issue"
             }
         ]
     });
@@ -1049,4 +1049,257 @@ fn verify_media_rotation(surviving_actor: &str) {
         std::io::copy(&mut child.stdout.take().unwrap(), &mut std::io::stdout()).unwrap();
         assert!(child.wait().unwrap().success(), "SFU frame probe failed");
     }
+}
+
+fn sample_capture_dek_binding(mls_epoch: u64) -> CaptureDekBinding {
+    let suffix = "AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs";
+    CaptureDekBinding {
+        service_id: DidCoreId::new("ak:did_core:web:media.example").unwrap(),
+        recipient_key_id: arkret_wire::DidUrl::new("did:web:media.example#capture-hpke-1").unwrap(),
+        capture_kind: arkret_models_crypto::RecordingCaptureKind::Recording,
+        scope_ref: ScopeRef::Realm {
+            realm_id: RealmId::new(format!("ak:realm:{suffix}")).unwrap(),
+        },
+        call_id: CallId::new("ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz").unwrap(),
+        focus_id: "fra-1".to_owned(),
+        recording_id: arkret_wire::CallRecordingId::new("rec-0807-seg-1").unwrap(),
+        start_event_id: arkret_wire::EventId::new(format!("ak:event:{suffix}")).unwrap(),
+        start_commit_id: arkret_wire::StreamCommitId::new(format!("ak:stream_commit:{suffix}"))
+            .unwrap(),
+        policy_revision: 1,
+        mls_epoch,
+    }
+}
+
+#[test]
+fn controlled_capture_dek_handoff_seals_with_hpke_binding_and_rejects_stale_or_unauthorised() {
+    let evidence = media_governance_evidence(true, true);
+    let binding = sample_capture_dek_binding(7);
+    let recipient_secret = [0x33_u8; 32];
+    let recipient_public =
+        x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(recipient_secret))
+            .to_bytes();
+    let dek = [0x77_u8; 32];
+
+    let sealed =
+        seal_controlled_capture_segment_dek(&evidence, &binding, &recipient_public, &dek).unwrap();
+    let opened = binding.open(&recipient_secret, &sealed).unwrap();
+    assert_eq!(*opened, dek);
+
+    // Epoch mismatch fails closed with MlsGovernanceBindingStale.
+    let stale_binding = sample_capture_dek_binding(8);
+    assert_eq!(
+        seal_controlled_capture_segment_dek(&evidence, &stale_binding, &recipient_public, &dek)
+            .unwrap_err(),
+        RtcClientError::MlsGovernanceBindingStale
+    );
+
+    // Missing media_plaintext authorization fails closed.
+    let unauthorized = media_governance_evidence(false, false);
+    assert_eq!(
+        seal_controlled_capture_segment_dek(&unauthorized, &binding, &recipient_public, &dek)
+            .unwrap_err(),
+        RtcClientError::MediaPlaintextServiceNotAuthorised
+    );
+}
+
+#[test]
+fn controlled_capture_pauses_track_and_purges_queued_frames_on_disconnect_gap_or_keepalive_while_sframe_continues()
+ {
+    use std::sync::{Arc, Mutex};
+
+    let evidence = media_governance_evidence(true, true);
+    let binding = sample_capture_dek_binding(7);
+    let recipient_secret = [0x44_u8; 32];
+    let recipient_public =
+        x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(recipient_secret))
+            .to_bytes();
+    let track_transitions = Arc::new(Mutex::new(Vec::new()));
+    let hook_log = track_transitions.clone();
+
+    let (mut controller, sealed) = ControlledCaptureSupplyController::start(
+        &evidence,
+        binding.clone(),
+        &recipient_public,
+        &[0x99_u8; 32],
+        10,
+    )
+    .unwrap();
+    assert_eq!(
+        *binding.open(&recipient_secret, &sealed).unwrap(),
+        [0x99_u8; 32]
+    );
+    controller = controller.with_track_gate_hook(move |enabled| {
+        hook_log.lock().unwrap().push(enabled);
+    });
+    assert!(controller.is_capture_track_enabled());
+    assert!(controller.is_sframe_call_media_active());
+
+    // Queue 2 capture frames while active.
+    let d1 = controller.ingest_media_frame(b"sframe-cipher-1", b"pcm-plain-1".to_vec());
+    let d2 = controller.ingest_media_frame(b"sframe-cipher-2", b"pcm-plain-2".to_vec());
+    assert!(d1.sframe_call_media_forwarded && d1.controlled_capture_queued);
+    assert!(d2.sframe_call_media_forwarded && d2.controlled_capture_queued);
+    assert_eq!(controller.queued_capture_frame_count(), 2);
+
+    // 1. Sync disconnect immediately disables capture track & purges queued frames,
+    // while ordinary E2EE SFrame call media continues independently.
+    controller.on_sync_disconnect();
+    assert!(!controller.is_capture_track_enabled());
+    assert!(controller.is_sframe_call_media_active());
+    assert_eq!(controller.queued_capture_frame_count(), 0);
+    assert_eq!(controller.purged_frame_count(), 2);
+    assert!(controller.drain_ready_capture_frames().is_empty());
+
+    // Frames arriving during pause forward SFrame media normally but never buffer capture audio.
+    let paused_dispatch =
+        controller.ingest_media_frame(b"sframe-cipher-3", b"pcm-during-pause".to_vec());
+    assert!(paused_dispatch.sframe_call_media_forwarded);
+    assert!(!paused_dispatch.controlled_capture_queued);
+    assert_eq!(controller.queued_capture_frame_count(), 0);
+    assert_eq!(controller.dropped_while_paused_count(), 1);
+
+    // Reconnect before sync catches up to head -> stays paused.
+    assert!(
+        !controller
+            .resume_after_sync_catchup(false, 12, Some(&binding.recording_id), &evidence)
+            .unwrap()
+    );
+    assert!(!controller.is_capture_track_enabled());
+
+    // Sync catches up to head and all 3 invariants hold -> resumes with zero backfill!
+    assert!(
+        controller
+            .resume_after_sync_catchup(true, 12, Some(&binding.recording_id), &evidence)
+            .unwrap()
+    );
+    assert!(controller.is_capture_track_enabled());
+    assert_eq!(controller.queued_capture_frame_count(), 0);
+    assert!(controller.drain_ready_capture_frames().is_empty());
+
+    // 2. Sync sequence gap immediately pauses and purges queued capture frames.
+    controller.ingest_media_frame(b"sframe-cipher-4", b"pcm-plain-4".to_vec());
+    assert_eq!(controller.queued_capture_frame_count(), 1);
+    controller.on_sync_position(15); // expected 13 -> sequence gap!
+    assert_eq!(
+        controller.phase(),
+        ControlledCapturePhase::PausedLocal(ControlledCapturePauseReason::SyncSequenceGap {
+            expected: 13,
+            observed: 15,
+        })
+    );
+    assert!(!controller.is_capture_track_enabled());
+    assert_eq!(controller.queued_capture_frame_count(), 0);
+    assert_eq!(controller.purged_frame_count(), 3);
+
+    // Resume at caught-up head 15, then trigger keepalive timeout.
+    assert!(
+        controller
+            .resume_after_sync_catchup(true, 15, Some(&binding.recording_id), &evidence)
+            .unwrap()
+    );
+    controller.ingest_media_frame(b"sframe-cipher-5", b"pcm-plain-5".to_vec());
+    assert!(controller.on_sync_keepalive_check(30_000, 30_000));
+    assert_eq!(
+        controller.phase(),
+        ControlledCapturePhase::PausedLocal(ControlledCapturePauseReason::SyncKeepaliveTimeout {
+            elapsed_ms: 30_000,
+            timeout_ms: 30_000,
+        })
+    );
+    assert!(!controller.is_capture_track_enabled());
+    assert!(controller.is_sframe_call_media_active());
+    assert_eq!(controller.queued_capture_frame_count(), 0);
+    assert_eq!(
+        *track_transitions.lock().unwrap(),
+        vec![true, false, true, false, true, false]
+    );
+}
+
+#[test]
+fn controlled_capture_reconnect_closes_when_recording_stopped_authorization_revoked_or_epoch_changed()
+ {
+    let evidence = media_governance_evidence(true, true);
+    let binding = sample_capture_dek_binding(7);
+    let recipient_public =
+        x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from([0x55_u8; 32])).to_bytes();
+
+    // Case A: recording_id no longer active after reconnect -> closes permanently.
+    let (mut c_stopped, _) = ControlledCaptureSupplyController::start(
+        &evidence,
+        binding.clone(),
+        &recipient_public,
+        &[0x11_u8; 32],
+        1,
+    )
+    .unwrap();
+    c_stopped.on_sync_disconnect();
+    assert_eq!(
+        c_stopped
+            .resume_after_sync_catchup(true, 2, None, &evidence)
+            .unwrap_err(),
+        RtcClientError::MediaPlaintextServiceNotAuthorised
+    );
+    assert_eq!(
+        c_stopped.phase(),
+        ControlledCapturePhase::Closed(ControlledCaptureCloseReason::StoppedByGovernance)
+    );
+    assert!(!c_stopped.is_capture_track_enabled());
+    assert!(c_stopped.is_sframe_call_media_active());
+
+    // Case B: MLS epoch rotated during disconnect -> closes segment (requires new DEK/segment).
+    let (mut c_epoch, _) = ControlledCaptureSupplyController::start(
+        &evidence,
+        binding.clone(),
+        &recipient_public,
+        &[0x22_u8; 32],
+        1,
+    )
+    .unwrap();
+    c_epoch.on_sync_disconnect();
+    let mut next_epoch_evidence = evidence.clone();
+    next_epoch_evidence.governance_binding = arkret_sdk::MlsGovernanceBindingPayload::new(
+        evidence.governance_binding.effective_scope().clone(),
+        evidence.governance_binding.base_group_state_ref().cloned(),
+        7,
+        8,
+        evidence.governance_binding.key_access_revision(),
+    )
+    .unwrap();
+    assert_eq!(
+        c_epoch
+            .resume_after_sync_catchup(true, 2, Some(&binding.recording_id), &next_epoch_evidence)
+            .unwrap_err(),
+        RtcClientError::MlsGovernanceBindingStale
+    );
+    assert_eq!(
+        c_epoch.phase(),
+        ControlledCapturePhase::Closed(ControlledCaptureCloseReason::MlsEpochChanged {
+            previous: 7,
+            observed: 8,
+        })
+    );
+
+    // Case C: media_plaintext service allowlist revoked during disconnect -> closes segment.
+    let (mut c_revoked, _) = ControlledCaptureSupplyController::start(
+        &evidence,
+        binding.clone(),
+        &recipient_public,
+        &[0x33_u8; 32],
+        1,
+    )
+    .unwrap();
+    c_revoked.on_sync_disconnect();
+    let mut revoked_evidence = evidence;
+    revoked_evidence.plaintext_visible_services_payload = None;
+    assert_eq!(
+        c_revoked
+            .resume_after_sync_catchup(true, 2, Some(&binding.recording_id), &revoked_evidence)
+            .unwrap_err(),
+        RtcClientError::MediaPlaintextServiceNotAuthorised
+    );
+    assert_eq!(
+        c_revoked.phase(),
+        ControlledCapturePhase::Closed(ControlledCaptureCloseReason::AuthorizationRevoked)
+    );
 }

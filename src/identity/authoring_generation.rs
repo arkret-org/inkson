@@ -288,7 +288,7 @@ mod tests {
         // account nor device.
         let record: arkret_models_crypto::DeviceKeyView = serde_json::from_value(
             serde_json::json!({
-                "endpoint_auth_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_auth_bundle_id, "signer_evidence_id":
+                "endpoint_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_id, "signer_evidence_id":
                     "ak:signer_evidence:sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "trust_algorithms": [],
                 "device_projection": {

@@ -383,6 +383,8 @@ mod tests {
             upserts: Vec::new(),
             removals: vec![arkret_sdk::sync::StationCasAccountDataRemoval {
                 account_data_key: arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY.to_owned(),
+                entry_id: None,
+                expected_entry_revision: None,
                 revision: 4,
                 updated_at,
             }],

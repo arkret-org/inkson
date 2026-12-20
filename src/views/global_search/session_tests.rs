@@ -468,7 +468,12 @@ async fn native_search_blocklist_uses_exact_actor_mode_surface_and_expiry() {
         let (context, search) = harness.handles.borrow().clone().unwrap();
         let actor = if scenario == "other_station" {
             arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                original.event.actor_id.signing_principal_id().unwrap().clone(),
+                original
+                    .event
+                    .actor_id
+                    .signing_principal_id()
+                    .unwrap()
+                    .clone(),
                 "ak:did_core:web:other.example".parse().unwrap(),
             ))
         } else {

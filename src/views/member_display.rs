@@ -107,17 +107,15 @@ pub(crate) fn test_handle_claim(
 
     let now = arkret_canonical::Timestamp::now();
     let issued_at = now - jiff::SignedDuration::from_mins(5);
-    let proof = |purpose: PayloadProofPurpose, domain: &str, created_at| {
-        PayloadProof {
+    let proof = |purpose: PayloadProofPurpose, domain: &str, created_at| PayloadProof {
         verification_method: DidUrl::new("did:webvh:z6mkfixture:issuer.example#key-1").unwrap(),
         payload_digest: Some(Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap()),
         created_at,
         domain: Some(domain.to_owned()),
         audience: None,
         proof_purpose: Some(purpose),
-        signature: None,
-        jws: Some("eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned()),
-    }
+        signature: Some("A".repeat(86)),
+        jws: None,
     };
     let mut core = HandleClaimCore {
         schema: HandleClaimCore::SCHEMA.to_owned(),

@@ -404,7 +404,7 @@ impl SignalPayload {
                 }
                 if let Some(last_active_at) = last_active_at {
                     payload =
-                        payload.with_last_active_at(bucket_presence_timestamp(*last_active_at));
+                        payload.with_last_active_window(bucket_presence_timestamp(*last_active_at));
                 }
                 plaintext(arkret_sdk::seal_signal_plaintext(&payload), "presence")
             }

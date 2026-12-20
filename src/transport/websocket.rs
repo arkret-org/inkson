@@ -372,7 +372,7 @@ mod browser {
 pub(crate) mod tests_support {
     pub(crate) fn describe_without_websocket() -> arkret_sdk::ServiceDescribe {
         super::tests::describe_with(
-            "ak.operation_bundle.station.http_core_active.v1",
+            "ak.operation_bundle.station.core_base.v1",
             arkret_sdk::TransportBinding::HttpJson {
                 base_url: "https://server.example/_arkret".to_owned(),
                 extension_profile_required: (),

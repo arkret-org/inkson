@@ -1,7 +1,9 @@
 //! Feature-local runtime checks. Client conformance profiles are build claims,
 //! not a list of operations every connected Station must provide.
 
-use arkret_wire::{BindingKind, ServiceKind, ServiceOperationId, operation_bundle_descriptor};
+use arkret_wire::{
+    BindingKind, ProfileId, ServiceKind, ServiceOperationId, operation_bundle_descriptor,
+};
 
 use crate::models::ServiceDescribe;
 
@@ -372,6 +374,120 @@ impl StationFeature {
             })
             .map(|operation| format!("{} (http_json)", operation.as_str()))
             .collect()
+    }
+}
+
+/// Independently verified local terminal isolation and cross-domain security (CDS)
+/// attestation evidence (`0807` §2.5). Server-advertised Sovereign profile strings
+/// alone NEVER establish isolation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedSovereignTerminalEvidence {
+    pub terminal_isolation_attested: bool,
+    pub cds_boundary_attested: bool,
+    pub attestation_expires_at: Option<arkret_canonical::Timestamp>,
+}
+
+impl VerifiedSovereignTerminalEvidence {
+    pub fn is_live_at(&self, now: arkret_canonical::Timestamp) -> bool {
+        self.attestation_expires_at
+            .is_none_or(|expires_at| now < expires_at)
+    }
+}
+
+/// Evaluated Sovereign isolation posture (`0807` §2.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SovereignIsolationPosture {
+    /// Connected Station does not advertise any Sovereign profile.
+    StandardNonSovereign,
+    /// Connected Station advertises one or more Sovereign profiles, or Sovereign
+    /// mode was requested, without complete live terminal isolation / CDS evidence.
+    /// The client MUST downgrade posture and MUST NEVER claim verified isolation.
+    DowngradedUnverifiedSovereignClaim {
+        advertised_profiles: Vec<String>,
+        missing_evidence: Vec<&'static str>,
+    },
+    /// Sovereign isolation is verified by complete, non-expired terminal and
+    /// (where isolated-network / enclave profiles apply) CDS boundary evidence.
+    VerifiedIsolatedSovereign { verified_profiles: Vec<String> },
+}
+
+impl SovereignIsolationPosture {
+    pub fn claims_verified_isolation(&self) -> bool {
+        matches!(self, Self::VerifiedIsolatedSovereign { .. })
+    }
+
+    pub fn is_downgraded(&self) -> bool {
+        matches!(self, Self::DowngradedUnverifiedSovereignClaim { .. })
+    }
+}
+
+const SOVEREIGN_PROFILES: &[&str] = &[
+    ProfileId::SOVEREIGN_DEPLOYMENT_V1,
+    ProfileId::SOVEREIGN_ENCLAVE_V1,
+    ProfileId::ISOLATED_SOVEREIGN_NETWORK_V1,
+    ProfileId::SOVEREIGN_CLIENT_V1,
+];
+
+/// Evaluate Sovereign deployment posture (`0807` §2.5). Whenever a Station
+/// advertises any Sovereign profile without live verified terminal isolation
+/// (and CDS attestation for isolated network / enclave profiles), the client
+/// downgrades the posture to [`SovereignIsolationPosture::DowngradedUnverifiedSovereignClaim`].
+pub fn evaluate_sovereign_isolation_posture(
+    server: Option<&ServiceDescribe>,
+    evidence: Option<&VerifiedSovereignTerminalEvidence>,
+    now: arkret_canonical::Timestamp,
+) -> SovereignIsolationPosture {
+    let Some(server) = server else {
+        return SovereignIsolationPosture::StandardNonSovereign;
+    };
+    let mut advertised_profiles: Vec<String> = server
+        .supported_profiles
+        .iter()
+        .filter(|profile| SOVEREIGN_PROFILES.contains(&profile.as_str()))
+        .cloned()
+        .collect();
+    advertised_profiles.sort();
+    advertised_profiles.dedup();
+    if advertised_profiles.is_empty() {
+        return SovereignIsolationPosture::StandardNonSovereign;
+    }
+
+    let requires_cds = advertised_profiles.iter().any(|profile| {
+        profile == ProfileId::ISOLATED_SOVEREIGN_NETWORK_V1
+            || profile == ProfileId::SOVEREIGN_ENCLAVE_V1
+            || profile == ProfileId::SOVEREIGN_DEPLOYMENT_V1
+    });
+
+    let mut missing_evidence = Vec::new();
+    match evidence {
+        None => {
+            missing_evidence.push("terminal_isolation_attestation");
+            if requires_cds {
+                missing_evidence.push("cds_boundary_attestation");
+            }
+        }
+        Some(att) => {
+            if !att.is_live_at(now) {
+                missing_evidence.push("attestation_expired");
+            }
+            if !att.terminal_isolation_attested {
+                missing_evidence.push("terminal_isolation_attestation");
+            }
+            if requires_cds && !att.cds_boundary_attested {
+                missing_evidence.push("cds_boundary_attestation");
+            }
+        }
+    }
+
+    if !missing_evidence.is_empty() {
+        return SovereignIsolationPosture::DowngradedUnverifiedSovereignClaim {
+            advertised_profiles,
+            missing_evidence,
+        };
+    }
+
+    SovereignIsolationPosture::VerifiedIsolatedSovereign {
+        verified_profiles: advertised_profiles,
     }
 }
 
@@ -916,7 +1032,7 @@ mod tests {
 
     #[test]
     fn realm_creation_does_not_require_identity_resolver_or_upload_transport() {
-        let description = station(&["ak.operation_bundle.station.http_core_active.v1"]);
+        let description = station(&["ak.operation_bundle.station.core_base.v1"]);
         assert!(!description.supports_operation(ServiceOperationId::RootIdentityReadResolveV1));
         assert!(StationFeature::CreateRealm.ready(Some(&description)));
         assert!(StationFeature::CreateSpace.ready(Some(&description)));
@@ -967,14 +1083,87 @@ mod tests {
             .supported_profiles
             .push(ProfileId::FULL_CLIENT_V1.to_owned());
         assert!(!StationFeature::CreateRealm.ready(Some(&description)));
-        description = station(&["ak.operation_bundle.station.http_core_active.v1"]);
+        description = station(&["ak.operation_bundle.station.core_base.v1"]);
         description.transport_bindings.clear();
         assert!(!StationFeature::Discussion.ready(Some(&description)));
-        description = station(&["ak.operation_bundle.station.http_core_active.v1"]);
+        description = station(&["ak.operation_bundle.station.core_base.v1"]);
         description.service_kind = ServiceKind::IdentityRegistry;
         assert!(!StationFeature::Discussion.ready(Some(&description)));
         description = station(&["ak.operation_bundle.station.unknown.v1"]);
         assert!(!StationFeature::Discussion.ready(Some(&description)));
+    }
+
+    #[test]
+    fn sovereign_posture_downgrades_when_terminal_isolation_or_cds_attestation_is_absent_or_expired()
+     {
+        let now: arkret_canonical::Timestamp = "2026-10-01T00:00:00.000Z".parse().unwrap();
+
+        // Non-sovereign Station stays StandardNonSovereign.
+        let standard = station(&["ak.operation_bundle.station.core_base.v1"]);
+        let posture = evaluate_sovereign_isolation_posture(Some(&standard), None, now);
+        assert_eq!(posture, SovereignIsolationPosture::StandardNonSovereign);
+        assert!(!posture.claims_verified_isolation());
+        assert!(!posture.is_downgraded());
+
+        // Sovereign Station without terminal / CDS attestation MUST downgrade and never claim
+        // isolation.
+        let mut sovereign = station(&["ak.operation_bundle.station.core_base.v1"]);
+        sovereign
+            .supported_profiles
+            .push(ProfileId::SOVEREIGN_DEPLOYMENT_V1.to_owned());
+        sovereign
+            .supported_profiles
+            .push(ProfileId::ISOLATED_SOVEREIGN_NETWORK_V1.to_owned());
+
+        let unattested = evaluate_sovereign_isolation_posture(Some(&sovereign), None, now);
+        assert!(unattested.is_downgraded());
+        assert!(!unattested.claims_verified_isolation());
+        assert_eq!(
+            unattested,
+            SovereignIsolationPosture::DowngradedUnverifiedSovereignClaim {
+                advertised_profiles: vec![
+                    ProfileId::ISOLATED_SOVEREIGN_NETWORK_V1.to_owned(),
+                    ProfileId::SOVEREIGN_DEPLOYMENT_V1.to_owned(),
+                ],
+                missing_evidence: vec![
+                    "terminal_isolation_attestation",
+                    "cds_boundary_attestation"
+                ],
+            }
+        );
+
+        // Terminal attested without CDS boundary attestation still downgrades.
+        let partial = VerifiedSovereignTerminalEvidence {
+            terminal_isolation_attested: true,
+            cds_boundary_attested: false,
+            attestation_expires_at: Some(now + jiff::SignedDuration::from_secs(300)),
+        };
+        let partial_posture =
+            evaluate_sovereign_isolation_posture(Some(&sovereign), Some(&partial), now);
+        assert!(partial_posture.is_downgraded());
+        assert!(!partial_posture.claims_verified_isolation());
+
+        // Expired evidence downgrades even if both booleans were set.
+        let expired = VerifiedSovereignTerminalEvidence {
+            terminal_isolation_attested: true,
+            cds_boundary_attested: true,
+            attestation_expires_at: Some(now),
+        };
+        let expired_posture =
+            evaluate_sovereign_isolation_posture(Some(&sovereign), Some(&expired), now);
+        assert!(expired_posture.is_downgraded());
+        assert!(!expired_posture.claims_verified_isolation());
+
+        // Complete, non-expired terminal + CDS attestation verifies Sovereign isolation.
+        let verified_evidence = VerifiedSovereignTerminalEvidence {
+            terminal_isolation_attested: true,
+            cds_boundary_attested: true,
+            attestation_expires_at: Some(now + jiff::SignedDuration::from_secs(300)),
+        };
+        let verified_posture =
+            evaluate_sovereign_isolation_posture(Some(&sovereign), Some(&verified_evidence), now);
+        assert!(verified_posture.claims_verified_isolation());
+        assert!(!verified_posture.is_downgraded());
     }
 }
 

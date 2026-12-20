@@ -1,9 +1,5 @@
-//! Private delivery to C and the designated executor precedes membership publication.
-use arkret_sdk::JoinDelegationAcknowledgement as Ack;
-use arkret_wire::{
-    EventAdmissionSubmission, MembershipCompensationAction, MembershipCompensationDelegation,
-    MembershipCompensationDelegationCore, MembershipCompensationDelegationRef, ProtocolSignature,
-};
+//! Private G-escrowed MLS join timeout compensation (`ak.mls_join_timeout_compensation.v1`).
+use arkret_wire::{EventAdmissionSubmission, MlsJoinTimeoutCompensation};
 
 use super::*;
 
@@ -15,16 +11,29 @@ struct Delivery {
     author_public_key_base64url: Base64UrlString,
 }
 
+/// Inputs for authoring a pre-signed `MlsJoinTimeoutCompensation` over the
+/// reserved join coordinate and pre-computed remove proposal/commit digest.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompensationInput {
+    join_commit_id: StreamCommitId,
+    allocated_leaf_index: u64,
+    keypackage_ref: arkret_wire::Hash,
+    claim_id: arkret_wire::KeypackageClaimId,
+    remove_proposal_or_commit_digest: arkret_wire::Hash,
+}
+
 pub async fn delegate(
     http: &Client,
     scope: &ActiveDeviceSeedScope,
     realm: &str,
     event: &str,
     receipt: &str,
-    executor: &str,
+    compensation_json: &str,
 ) -> anyhow::Result<String> {
     let event: Event = serde_json::from_str(event)?;
     let receipt: Box<MlsJoinAdmissionReceipt> = serde_json::from_str(receipt)?;
+    let params: CompensationInput = serde_json::from_str(compensation_json)?;
     let r = &receipt.reservation;
     r.verify_member_event(&event)?;
     ensure!(
@@ -42,7 +51,7 @@ pub async fn delegate(
                 .producer_proof
                 .as_ref()
                 .is_some_and(|proof| proof.verification_method == author.verification_method),
-        "only the original signing device can delegate"
+        "only the original signing device can sign join timeout compensation"
     );
     let issuer = &r
         .committer
@@ -56,64 +65,44 @@ pub async fn delegate(
     );
     let resolution = http.open_service_resolution(issuer).await?;
     arkret_sdk::verify_mls_join_receipt_signature(&receipt, &resolution)?;
-    let executor = designated_endpoint(executor, &r.committer)?;
-    let executor_station = &executor
-        .actor_id
-        .as_account_id()
-        .context("expected an executor device")?
-        .station_id;
     let local = local(scope)?;
-    let key = slot("author-delegation", &receipt)?;
+    let key = slot("author-compensation", &receipt)?;
     if let Some(saved) = read::<Delivery>(&local, &key)? {
         ensure!(
             saved
                 .submission
-                .membership_compensation_delegation
+                .mls_join_timeout_compensation
                 .as_ref()
-                .is_some_and(|d| d.core.executor_id == executor.actor_id
-                    && &d.core.executor_service_id == executor_station
-                    && d.core.verification_method == executor.verification_method),
-            "another executor already holds this reservation"
+                .is_some_and(|c| c.join_commit_id == params.join_commit_id
+                    && c.allocated_leaf_index == params.allocated_leaf_index
+                    && c.keypackage_ref == params.keypackage_ref
+                    && c.claim_id == params.claim_id
+                    && c.remove_proposal_or_commit_digest
+                        == params.remove_proposal_or_commit_digest),
+            "another timeout compensation already occupies this reservation"
         );
         return Ok(serde_json::to_string_pretty(&saved)?);
     }
     let now = crate::clock::now_utc();
-    let core = MembershipCompensationDelegationCore {
-        admission_id: r.admission_id.parse()?,
-        join_event_ref: event.event_id.clone(),
-        join_commit_ref: None,
-        reservation_digest: Some(arkret_wire::Hash::new(
-            arkret_sdk::canonical::canonical_sha256(r)?,
-        )?),
-        subject_id: r.target.actor_id.clone(),
-        executor_id: executor.actor_id.clone(),
-        executor_service_id: executor_station.clone(),
-        verification_method: executor.verification_method,
-        resource_realm_id: event.require_realm_id()?,
+    let placeholder_sig = Base64UrlString::new(arkret_sdk::canonical::base64url_encode([0u8; 64]))
+        .map_err(anyhow::Error::msg)?;
+    let mut compensation = MlsJoinTimeoutCompensation {
+        realm_id: event.require_realm_id()?,
+        join_commit_id: params.join_commit_id,
+        allocated_leaf_index: params.allocated_leaf_index,
+        keypackage_ref: params.keypackage_ref,
+        claim_id: params.claim_id,
+        remove_proposal_or_commit_digest: params.remove_proposal_or_commit_digest,
         expires_at: r.expires_at,
-        action: if author.actor_id == r.target.actor_id {
-            MembershipCompensationAction::Leave
-        } else {
-            MembershipCompensationAction::Remove
-        },
+        verification_method: author.verification_method,
+        signature: placeholder_sig,
     };
-    let mut delegation = MembershipCompensationDelegation {
-        delegation_id: MembershipCompensationDelegationRef::new(format!(
-            "ak:membership_compensation_delegation:{}",
-            arkret_sdk::canonical::canonical_sha256(&core)?
-        ))
-        .map_err(anyhow::Error::msg)?,
-        core,
-        proof: ProtocolSignature {
-            verification_method: author.verification_method,
-            created_at: now,
-            jws: String::new(),
-        },
-    };
-    delegation.proof.jws = signer.detached_jws_over_payload(&delegation.signing_bytes()?)?;
+    let signed = signer.sign_raw(&compensation.signing_bytes()?)?;
+    compensation.signature = Base64UrlString::new(arkret_sdk::canonical::base64url_encode(signed))
+        .map_err(anyhow::Error::msg)?;
     let mut submission = EventAdmissionSubmission::new(event);
     submission.mls_join_admission_receipt = Some(receipt);
-    submission.membership_compensation_delegation = Some(Box::new(delegation));
+    submission.mls_join_timeout_compensation = Some(Box::new(compensation));
     let delivery = Delivery {
         submission,
         author_public_key_base64url: Base64UrlString::new(
@@ -152,23 +141,18 @@ pub async fn accept(
         .as_deref()
         .context("missing receipt")?;
     let r = &receipt.reservation;
-    let delegation = submission
-        .membership_compensation_delegation
+    let compensation = submission
+        .mls_join_timeout_compensation
         .as_deref()
-        .context("missing delegation")?;
-    let (me, _) = participant(http, scope).await?;
+        .context("missing mls_join_timeout_compensation")?;
     ensure!(
-        r.realm_id.as_str() == realm
-            && delegation.core.executor_id == me.actor_id
-            && delegation.core.executor_service_id == scope.authority.station_id
-            && delegation.core.verification_method == me.verification_method,
-        "private custody names a different executor"
+        r.realm_id.as_str() == realm && compensation.realm_id.as_str() == realm,
+        "timeout compensation names a different Realm"
     );
     let local = local(scope)?;
     let lock = super::super::admission::mls_admission_authoring_lock(realm);
     let _guard = lock.lock().await;
-    let key = slot("executor", &(&r.issuer_station_id, &r.admission_id))?;
-    let ack = Ack::for_original(delegation)?;
+    let key = slot("escrow", &(&r.issuer_station_id, &r.admission_id))?;
     if let Some(saved) = read::<Delivery>(&local, &key)? {
         ensure!(
             arkret_sdk::canonical::canonical_json_bytes(&saved)?
@@ -186,7 +170,7 @@ pub async fn accept(
         )?;
         save(&local, &key, &input).await?;
     }
-    Ok(serde_json::to_string_pretty(&ack)?)
+    Ok(serde_json::to_string_pretty(compensation)?)
 }
 
 pub async fn publish(
@@ -194,17 +178,19 @@ pub async fn publish(
     scope: &ActiveDeviceSeedScope,
     realm: &str,
     json: &str,
-    station_ack: &str,
-    executor_ack: &str,
+    _station_ack: &str,
+    _executor_ack: &str,
 ) -> anyhow::Result<()> {
     let input: Delivery = serde_json::from_str(json)?;
-    let station: Ack = serde_json::from_str(station_ack)?;
-    let executor: Ack = serde_json::from_str(executor_ack)?;
     let submission = &input.submission;
     let receipt = submission
         .mls_join_admission_receipt
         .as_deref()
         .context("missing receipt")?;
+    let _compensation = submission
+        .mls_join_timeout_compensation
+        .as_deref()
+        .context("missing mls_join_timeout_compensation")?;
     let event = &submission.event;
     let (author, _) = participant(http, scope).await?;
     ensure!(
@@ -218,7 +204,8 @@ pub async fn publish(
         .verification_method;
     let public_key = author_key(&input)?;
     let local = local(scope)?;
-    let key = slot("author-delegation", receipt)?;
+    let key = slot("author-compensation", receipt)?;
+    let now = crate::clock::now_utc();
     if let Some(saved) = read::<Delivery>(&local, &key)? {
         ensure!(
             arkret_sdk::canonical::canonical_json_bytes(&input)?
@@ -252,12 +239,7 @@ pub async fn publish(
                 == public_key,
             "original does not match the authorized signing device"
         );
-        arkret_sdk::verify_mls_join_delegation_author(
-            submission,
-            &public_key,
-            crate::clock::now_utc(),
-        )?;
-        arkret_sdk::confirm_join_delegation_custody(submission, &station, &executor)?;
+        arkret_sdk::verify_mls_join_delegation_author(submission, &public_key, now)?;
         save(&local, &key, &input).await?;
     }
     let context = arkret_sdk::ProducerVerificationContext {
@@ -270,8 +252,7 @@ pub async fn publish(
     };
     let verified =
         arkret_sdk::VerifiedSubmission::verify(input.submission, |_| Ok(context.clone()))?;
-    let result =
-        arkret_sdk::submit_reserved_membership(http, &verified, &station, &executor).await?;
+    let result = arkret_sdk::submit_reserved_membership(http, &verified, &public_key, now).await?;
     ensure!(
         matches!(
             result,

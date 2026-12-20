@@ -41,7 +41,12 @@ pub(crate) fn apply_account_data_entries(
                 if let Some(revision) = entry
                     .payload
                     .get("expected_server_revision")
-                    .and_then(Value::as_u64)
+                    .and_then(|v| {
+                        arkret_canonical::serde_helpers::replace_expected_int64_decimal::deserialize(
+                            v,
+                        )
+                        .ok()
+                    })
                     .and_then(|revision| revision.checked_add(1))
                 {
                     crate::account_data::install_navigation_preferences(
@@ -61,7 +66,12 @@ pub(crate) fn apply_account_data_entries(
                     if let Some(revision) = entry
                         .payload
                         .get("expected_server_revision")
-                        .and_then(Value::as_u64)
+                        .and_then(|v| {
+                            arkret_canonical::serde_helpers::replace_expected_int64_decimal::deserialize(
+                                v,
+                            )
+                            .ok()
+                        })
                         .and_then(|revision| revision.checked_add(1))
                     {
                         crate::account_data::install_navigation_preferences(

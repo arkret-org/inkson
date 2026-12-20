@@ -312,13 +312,13 @@ test("Historical signer query resolves only the exact accepted Event and Commit"
     request_id: request.request_id, stream_ref: request.stream_ref,
     endpoint_auth_bundles: [fixture.identity.endpoint_auth_bundle],
     resolutions: [{ status: "resolved", principal_kind: "account",
-      endpoint_auth_bundle_id: fixture.identity.endpoint_auth_bundle.endpoint_auth_bundle_id,
+      endpoint_bundle_id: fixture.identity.endpoint_auth_bundle.endpoint_bundle_id,
       key: fixture.signer_facts[1].key, accepted_at: fixture.signer_facts[1].accepted_at }],
   });
   expect(outcome).not.toHaveProperty("recipient_account_id");
   expect(outcome.resolutions[0]).not.toHaveProperty("selector");
   const cached = inksonWire<Record<string, any>>("mock-realm-signer-keys", {
-    fixture, request: { ...request, known_endpoint_bundle_ids: [fixture.identity.endpoint_auth_bundle.endpoint_auth_bundle_id] },
+    fixture, request: { ...request, known_endpoint_bundle_ids: [fixture.identity.endpoint_auth_bundle.endpoint_bundle_id] },
   });
   expect(cached.resolutions).toEqual(outcome.resolutions);
   expect(cached).not.toHaveProperty("endpoint_auth_bundles");

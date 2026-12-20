@@ -29,6 +29,59 @@ pub(crate) use creator_discussion::CreatorDiscussionStep;
 use garth::OutboundQueueStore;
 use garth::outbound::BoxOutboundFuture;
 
+/// Unified `0806` client error classification backed by `arkret_wire::recovery::select`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OutboundOperationFailureClass {
+    /// Transport timeout / uncertain outcome or transient 408/429/5xx: retain the
+    /// exact pre-signed bytes and `Idempotency-Key` / `request_id` without re-signing.
+    RetainAndReplayExactIntent,
+    /// Single-attempt protocol-registered automatic recovery action (`Recovery::Once`).
+    AutomaticOnce(&'static str),
+    /// Explicit terminal protocol rejection, manual action, exhausted budget, or
+    /// mismatched HTTP status / malformed `Problem`: mark failed and stop immediately.
+    TerminalStop { manual_action: Option<&'static str> },
+}
+
+pub(crate) fn classify_outbound_operation_error(
+    operation: arkret_wire::ServiceOperationId,
+    mode: &str,
+    http_error: Option<(u16, &arkret_wire::Problem)>,
+    request_evidence: &std::collections::BTreeMap<String, serde_json::Value>,
+    prior_automatic_retries: u32,
+) -> OutboundOperationFailureClass {
+    use arkret_wire::recovery::{Recovery, select};
+    let Some((http_status, problem)) = http_error else {
+        return OutboundOperationFailureClass::RetainAndReplayExactIntent;
+    };
+    if http_status != problem.status || problem.validate().is_err() {
+        return OutboundOperationFailureClass::TerminalStop {
+            manual_action: None,
+        };
+    }
+    match select(
+        operation,
+        mode,
+        http_status,
+        problem,
+        request_evidence,
+        prior_automatic_retries,
+    ) {
+        Some(Recovery::Once(action)) => OutboundOperationFailureClass::AutomaticOnce(action),
+        Some(Recovery::Manual(action)) => OutboundOperationFailureClass::TerminalStop {
+            manual_action: Some(action),
+        },
+        None => {
+            if http_status == 408 || http_status == 429 || http_status >= 500 {
+                OutboundOperationFailureClass::RetainAndReplayExactIntent
+            } else {
+                OutboundOperationFailureClass::TerminalStop {
+                    manual_action: None,
+                }
+            }
+        }
+    }
+}
+
 /// Storage-key prefix for one durable outbound queue:
 /// `<prefix><authority digest>.<lane>`.
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
@@ -225,8 +278,8 @@ impl DurableOutboundState {
             if self.agent_provision_records[..index].iter().any(|other| {
                 other.operation_id == record.operation_id
                     || (other.authority == record.authority
-                        && !other.is_complete()
-                        && !record.is_complete())
+                        && !other.is_settled()
+                        && !record.is_settled())
             }) {
                 return Err(garth::Error::Storage(
                     "duplicate Agent ceremony identity or active controller intent".into(),

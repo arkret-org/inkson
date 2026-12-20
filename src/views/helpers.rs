@@ -196,8 +196,8 @@ pub(crate) fn verified_handle_claim(
         domain: Some(arkret_models_identity::HANDLE_CLAIM_PROOF_DOMAIN.to_owned()),
         audience: None,
         proof_purpose: Some(purpose),
-        signature: None,
-        jws: Some("eyJhbGciOiJFZERTQSJ9..c2ln".to_owned()),
+        signature: Some("A".repeat(86)),
+        jws: None,
     };
     let mut core = HandleClaimCore {
         schema: HandleClaimCore::SCHEMA.to_owned(),

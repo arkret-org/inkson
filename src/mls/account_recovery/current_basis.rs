@@ -144,13 +144,13 @@ fn validate_basis(
         "backup confirmed basis belongs to another Account or PCR"
     );
     if let arkret_sdk::BackupActiveSeriesPointer::Active {
-        series_pointer_version,
+        series_pointer_revision,
         ..
     } = state.secret_storage
     {
         anyhow::ensure!(
-            series_pointer_version > 0,
-            "backup pointer version must be positive"
+            series_pointer_revision > 0,
+            "backup pointer revision must be positive"
         );
     }
     if let Some(expected) = expected {
@@ -470,11 +470,12 @@ mod tests {
         .unwrap();
         expected.secret_storage = arkret_sdk::BackupActiveSeriesPointer::Active {
             active_series_id: series,
-            series_pointer_version: 2,
+            series_pointer_revision: 2,
+            series_tail_mutation_revision: 0,
         };
-        for version in [0, 1, 3] {
+        for version in ["0", "1", "3"] {
             let mut returned = body(&expected);
-            returned["active_series"]["secret_storage"]["series_pointer_version"] =
+            returned["active_series"]["secret_storage"]["series_pointer_revision"] =
                 serde_json::json!(version);
             let (raw, source, server) = http(returned, false);
             assert!(

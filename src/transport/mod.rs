@@ -1,5 +1,5 @@
 pub mod account;
-pub(crate) mod account_security;
+pub mod account_security;
 pub(crate) mod agent_interaction;
 pub mod auth;
 mod blob;

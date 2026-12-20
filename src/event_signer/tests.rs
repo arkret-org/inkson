@@ -262,17 +262,19 @@ fn payload_proof_signer_round_trips_and_rejects_tampering() {
         domain: None,
         audience: None,
         proof_purpose: None,
-        signature: None,
-        jws: Some(signer.detached_jws_over_payload(binding).unwrap()),
+        signature: Some(signer.ed25519_payload_proof_signature(binding).unwrap()),
+        jws: None,
     };
     let verify = arkret_sdk::signatures::verify_ed25519_detached_jws_payload_proof;
     verify(&proof, binding, &key).unwrap();
     assert!(verify(&proof, b"changed binding", &key).is_err());
-    proof.jws = Some(
-        signer
-            .detached_jws_over_payload_with_kid(proof.verification_method.as_str(), binding)
-            .unwrap(),
-    );
+    let kid_jws = signer
+        .detached_jws_over_payload_with_kid(proof.verification_method.as_str(), binding)
+        .unwrap();
+    proof.signature = Some(kid_jws.rsplit_once("..").unwrap().1.to_owned());
+    assert!(verify(&proof, binding, &key).is_err());
+    proof.signature = None;
+    proof.jws = Some(signer.detached_jws_over_payload(binding).unwrap());
     assert!(verify(&proof, binding, &key).is_err());
 }
 

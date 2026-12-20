@@ -1,10 +1,11 @@
 //! Local isolated Windows fixture. Seed only the returning Device and one
 //! retained segment. All grants, history, ciphertext and revocation come from
 //! the normal application transports.
-use anyhow::{Result, ensure};
-use arkret_sdk::{AccountId, ActorId, DeviceId, Did, EndpointId, RealmId};
 use std::io::{Read, Write};
 use std::sync::OnceLock;
+
+use anyhow::{Result, ensure};
+use arkret_sdk::{AccountId, ActorId, DeviceId, Did, EndpointId, RealmId};
 
 pub(crate) struct Device {
     pub principal: Did,

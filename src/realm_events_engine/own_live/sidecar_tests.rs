@@ -356,9 +356,9 @@ fn fixture_with_mode(
             .expect_verifiable()
         };
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+            endpoint_bundle_id: crate::test_support::committed_event::endpoint_anchor()
                 .endpoint_auth_bundle
-                .endpoint_auth_bundle_id
+                .endpoint_bundle_id
                 .clone(),
             event_id: event.event_id.clone(),
             actor: event.actual_signer().clone(),

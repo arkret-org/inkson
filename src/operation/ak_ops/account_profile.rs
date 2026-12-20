@@ -9,7 +9,7 @@ pub fn account_profile_create(
     account_id: &arkret_sdk::AccountId,
     profile: arkret_models_identity::ActorProfileDefinition,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::ProfileCreate>(
+    TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::ActorProfileCreate>(
         principal_control_realm_id.as_str(),
         account_id.principal_id.as_str(),
         account_id.station_id.clone(),
@@ -26,7 +26,7 @@ pub fn account_profile_update(
     profile_id: arkret_sdk::ActorProfileId,
     patch: arkret_sdk::Patch,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::ProfileUpdate>(
+    TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::ActorProfileUpdate>(
         principal_control_realm_id.as_str(),
         account_id.principal_id.as_str(),
         account_id.station_id.clone(),

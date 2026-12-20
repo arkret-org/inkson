@@ -25,6 +25,9 @@ pub(crate) struct ResolvedPairingApproval {
     pub proposal: arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal,
     pub bootstrap: arkret_sdk::DevicePairingBootstrap,
     pub target_proof: arkret_sdk::DevicePairingTargetProof,
+    pub candidate_pop: arkret_sdk::DevicePairingCandidatePop,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim_request_id: Option<arkret_wire::RequestId>,
 }
 
 /// Target-owned material retained across the OIDC navigation that follows a
@@ -41,9 +44,7 @@ pub(crate) struct PendingDevicePairingVerification {
     pub pairing_code: arkret_sdk::DevicePairingCode,
     pub device_id: arkret_sdk::DeviceId,
     pub target_proof: arkret_sdk::DevicePairingTargetProof,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub confirmation:
-        Option<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityCandidateProof>,
+    pub candidate_pop: arkret_sdk::DevicePairingCandidatePop,
 }
 
 impl PendingDevicePairingVerification {
@@ -66,12 +67,20 @@ impl PendingDevicePairingVerification {
             || self.device_id.as_str() != handoff.device_id
             || self.target_proof.device_id != self.device_id
             || self.target_proof.account_id != expected_account
+            || self.candidate_pop.account_id != expected_account
         {
             anyhow::bail!("pending device pairing does not match the bound account handoff");
         }
         arkret_sdk::signatures::device_pairing::verify_device_pairing_target_proof(
             &self.target_proof,
         )?;
+        arkret_sdk::signatures::device_pairing::verify_device_pairing_candidate_pop(
+            &self.candidate_pop,
+        )?;
+        let expected_subject = super::endpoint_issuance::device_subject(&self.target_proof)?;
+        if self.candidate_pop.endpoint_subject != expected_subject {
+            anyhow::bail!("pending device pairing candidate_pop subject differs from target_proof");
+        }
         Ok(())
     }
 }
@@ -89,52 +98,6 @@ pub(crate) async fn persist_pending_device_pairing_verification(
             &encoded,
         )
         .await?;
-    Ok(())
-}
-
-/// Bind the target's first proof to the durable staged request before handing
-/// it to Coauth. Another tab or a retried poll may replay only the same proof.
-pub(crate) async fn freeze_target_confirmation(
-    handoff: &crate::state::PendingAccountHandoff,
-    request: &arkret_sdk::DevicePairingRequestId,
-    code: &arkret_sdk::DevicePairingCode,
-    target: &arkret_sdk::DevicePairingTargetProof,
-    proof: &arkret_signatures::endpoint_auth::candidate::EndpointCapabilityCandidateProof,
-) -> anyhow::Result<()> {
-    proof.verify()?;
-    let pending = crate::secure_key_store::PendingLocalStore::new(target.device_id.clone());
-    let key = pending.secret_key(PENDING_DEVICE_PAIRING_VERIFICATION_KEY);
-    let store = crate::secure_key_store::default_secure_key_store("inkson");
-    let raw = store
-        .read_secret_bytes_durable(&key)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("missing staged device pairing"))?;
-    let mut staged: PendingDevicePairingVerification = serde_json::from_slice(&raw)?;
-    staged.validate_for_handoff(handoff)?;
-    anyhow::ensure!(
-        &staged.request_id == request
-            && &staged.pairing_code == code
-            && arkret_sdk::canonical::canonical_sha256(&staged.target_proof)?
-                == arkret_sdk::canonical::canonical_sha256(target)?
-            && proof.proposal.account_id == staged.account_id
-            && proof.proposal.endpoint_subject == super::endpoint_issuance::device_subject(target)?,
-        "pairing confirmation differs from the staged target"
-    );
-    if let Some(frozen) = staged.confirmation.as_ref() {
-        anyhow::ensure!(
-            frozen == proof,
-            "pairing proposal changed after confirmation"
-        );
-        return Ok(());
-    }
-    staged.confirmation = Some(proof.clone());
-    let replacement = serde_json::to_vec(&staged)?;
-    anyhow::ensure!(
-        store
-            .compare_exchange_secret_bytes_durable(&key, Some(&raw), &replacement)
-            .await?,
-        "device pairing changed concurrently"
-    );
     Ok(())
 }
 
@@ -230,6 +193,123 @@ fn validate_pair_request_against_target_proof(
     Ok(())
 }
 
+/// Sort and deduplicate algorithm identifiers in canonical UTF-8 bytewise order
+/// before signing any device-pairing proof (`0810` §2.1). Verifiers MUST NEVER
+/// re-sort received `algorithms` arrays prior to signature verification.
+pub(crate) fn canonicalize_algorithms_before_signing(
+    mut algorithms: Vec<arkret_sdk::NonEmptyString>,
+) -> Vec<arkret_sdk::NonEmptyString> {
+    algorithms.sort_by(|left, right| left.as_str().as_bytes().cmp(right.as_str().as_bytes()));
+    algorithms.dedup();
+    algorithms
+}
+
+pub(crate) fn canonical_target_device_algorithms() -> anyhow::Result<Vec<arkret_sdk::NonEmptyString>>
+{
+    Ok(canonicalize_algorithms_before_signing(vec![
+        arkret_sdk::NonEmptyString::new(
+            arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned(),
+        )
+        .map_err(anyhow::Error::msg)?,
+        arkret_sdk::NonEmptyString::new(arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned())
+            .map_err(anyhow::Error::msg)?,
+    ]))
+}
+
+/// Extract and validate the bound account's current `device_generation` from
+/// `AccountOnboardingState.current_endpoint_auth_bundle` (`ak.gate.account.read.onboarding.v1`),
+/// enforcing any retained local generation floor.
+pub(crate) fn extract_onboarding_device_generation(
+    authority: &arkret_sdk::AccountId,
+    onboarding: &arkret_sdk::AccountOnboardingState,
+    min_retained_generation: u64,
+) -> anyhow::Result<u64> {
+    onboarding
+        .validate()
+        .map_err(|error| anyhow::anyhow!("invalid account onboarding state: {error}"))?;
+    let bundle = onboarding
+        .current_endpoint_auth_bundle
+        .as_ref()
+        .ok_or_else(|| {
+            anyhow::anyhow!("bound account onboarding omitted current_endpoint_auth_bundle")
+        })?;
+    anyhow::ensure!(
+        &bundle.account_id == authority,
+        "onboarding current_endpoint_auth_bundle belongs to another AccountId"
+    );
+    anyhow::ensure!(
+        bundle.capability_certificates.is_empty(),
+        "onboarding current_endpoint_auth_bundle must not carry delegated capability certificates"
+    );
+    let anchor = &bundle
+        .generation_entries
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("onboarding current_endpoint_auth_bundle has no anchor"))?
+        .certificate;
+    let generation = anchor.device_generation;
+    anyhow::ensure!(
+        (1..=9_007_199_254_740_991).contains(&generation)
+            && bundle.generation_entries.len() as u64 == generation,
+        "onboarding current_endpoint_auth_bundle generation chain is non-contiguous"
+    );
+    anyhow::ensure!(
+        generation >= min_retained_generation,
+        "onboarding current_endpoint_auth_bundle generation ({generation}) regressed below retained floor ({min_retained_generation})"
+    );
+    Ok(generation)
+}
+
+/// Unpack `DevicePairingResolveResponseBody` (`0810` §2.1 / `0802`), supporting
+/// both same-account authenticated `Preview` (which supplies `{bootstrap, target_proof,
+/// candidate_pop}` directly without out-of-band link parameters) and anonymous `Bootstrap`
+/// (which requires out-of-band `target_proof` and `candidate_pop` from the scanned link).
+pub(crate) fn unpack_device_pairing_resolve_response(
+    response: arkret_sdk::DevicePairingResolveResponseBody,
+    link_target_proof: Option<arkret_sdk::DevicePairingTargetProof>,
+    link_candidate_pop: Option<arkret_sdk::DevicePairingCandidatePop>,
+) -> anyhow::Result<(
+    arkret_sdk::DevicePairingBootstrap,
+    arkret_sdk::DevicePairingTargetProof,
+    arkret_sdk::DevicePairingCandidatePop,
+)> {
+    match response {
+        arkret_sdk::DevicePairingResolveResponseBody::Preview {
+            bootstrap,
+            target_proof,
+            candidate_pop,
+        } => {
+            if let Some(link_proof) = link_target_proof.as_ref() {
+                anyhow::ensure!(
+                    arkret_sdk::canonical::canonical_sha256(link_proof)?
+                        == arkret_sdk::canonical::canonical_sha256(&target_proof)?,
+                    "pairing link target_proof differs from authenticated resolve preview"
+                );
+            }
+            if let Some(link_pop) = link_candidate_pop.as_ref() {
+                anyhow::ensure!(
+                    arkret_sdk::canonical::canonical_sha256(link_pop)?
+                        == arkret_sdk::canonical::canonical_sha256(&candidate_pop)?,
+                    "pairing link candidate_pop differs from authenticated resolve preview"
+                );
+            }
+            Ok((bootstrap, target_proof, candidate_pop))
+        }
+        arkret_sdk::DevicePairingResolveResponseBody::Bootstrap(bootstrap) => {
+            let target_proof = link_target_proof.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "anonymous pairing resolve requires target_proof in the pairing link"
+                )
+            })?;
+            let candidate_pop = link_candidate_pop.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "anonymous pairing resolve requires candidate_pop in the pairing link"
+                )
+            })?;
+            Ok((bootstrap, target_proof, candidate_pop))
+        }
+    }
+}
+
 pub async fn sign_target_proof(
     signer: &crate::event_signer::InksonEventSigner,
     authority: &arkret_sdk::AccountId,
@@ -254,7 +334,9 @@ pub async fn sign_target_proof(
     .await?;
     // device-lifecycle.md 5.4.1 item 5: the account this device is joining is a
     // signed member, so the proof can only be authored once the candidate holds
-    // its pending account handoff.
+    // its pending account handoff. Pre-sort and deduplicate `algorithms` before
+    // constructing the signed transcript (`0810` §2.1).
+    let algorithms = canonical_target_device_algorithms()?;
     let unsigned = arkret_sdk::UnsignedDevicePairingTargetProof::new(
         authority.clone(),
         device_id.clone(),
@@ -264,14 +346,7 @@ pub async fn sign_target_proof(
             &hpke_public_key,
         ))
         .map_err(anyhow::Error::msg)?,
-        vec![
-            arkret_sdk::NonEmptyString::new(
-                arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned(),
-            )
-            .map_err(anyhow::Error::msg)?,
-            arkret_sdk::NonEmptyString::new(arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned())
-                .map_err(anyhow::Error::msg)?,
-        ],
+        algorithms,
         context,
     )?;
     let signature = arkret_sdk::NonEmptyString::new(arkret_sdk::base64url_encode(
@@ -284,60 +359,72 @@ pub async fn sign_target_proof(
     Ok(attestation)
 }
 
+/// Sign `DevicePairingCandidatePop` (`ak.endpoint_auth.capability_candidate_pop.v1`)
+/// over `{account_id, device_generation, endpoint_subject, candidate_issued_at}`
+/// using the exact pre-sorted `algorithms` already bound in `target_proof` (`0810` §2.1).
+pub fn sign_candidate_pop(
+    signer: &crate::event_signer::InksonEventSigner,
+    target_proof: &arkret_sdk::DevicePairingTargetProof,
+    device_generation: u64,
+    candidate_issued_at: arkret_canonical::Timestamp,
+) -> anyhow::Result<arkret_sdk::DevicePairingCandidatePop> {
+    let signer_device = signer
+        .device_id()
+        .ok_or_else(|| anyhow::anyhow!("device pairing signer is not bound to a device"))?;
+    anyhow::ensure!(
+        signer_device == target_proof.device_id.as_str(),
+        "device pairing signer does not match target_proof device_id"
+    );
+    let endpoint_subject = super::endpoint_issuance::device_subject(target_proof)?;
+    anyhow::ensure!(
+        signer.public_key_base64url().as_deref() == Some(endpoint_subject.signing_key().as_str()),
+        "device pairing signer key differs from target_proof signing key"
+    );
+    let mut candidate_pop = arkret_sdk::DevicePairingCandidatePop {
+        account_id: target_proof.account_id.clone(),
+        device_generation,
+        endpoint_subject,
+        candidate_issued_at: arkret_sdk::canonical::normalize_timestamp_canonical(
+            candidate_issued_at,
+        ),
+        candidate_pop_signature: arkret_sdk::Base64UrlString::new("A".repeat(86))
+            .map_err(anyhow::Error::msg)?,
+    };
+    let signing_bytes = candidate_pop.signing_input()?;
+    let signature = arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
+        signer.sign_raw(&signing_bytes)?,
+    ))
+    .map_err(anyhow::Error::msg)?;
+    candidate_pop.candidate_pop_signature = signature;
+    arkret_sdk::signatures::device_pairing::verify_device_pairing_candidate_pop(&candidate_pop)?;
+    Ok(candidate_pop)
+}
+
+/// Cross-check a received `(target_proof, candidate_pop)` pair strictly over
+/// each proof's actual signed fields without re-sorting `algorithms` (`0810` §2.1).
+pub(crate) fn verify_pairing_candidate_pop_matches_target_proof(
+    expected_account: &arkret_sdk::AccountId,
+    target_proof: &arkret_sdk::DevicePairingTargetProof,
+    candidate_pop: &arkret_sdk::DevicePairingCandidatePop,
+) -> anyhow::Result<arkret_wire::EndpointSubject> {
+    arkret_sdk::signatures::device_pairing::verify_device_pairing_target_proof(target_proof)?;
+    arkret_sdk::signatures::device_pairing::verify_device_pairing_candidate_pop(candidate_pop)?;
+    let subject = super::endpoint_issuance::device_subject(target_proof)?;
+    anyhow::ensure!(
+        &target_proof.account_id == expected_account
+            && &candidate_pop.account_id == expected_account
+            && candidate_pop.endpoint_subject == subject,
+        "candidate_pop and target_proof do not bind the exact same account and human_device subject"
+    );
+    Ok(subject)
+}
+
 pub(crate) fn exchange_key(body: &impl Serialize) -> anyhow::Result<arkret_sdk::IdempotencyKey> {
     let bytes = arkret_sdk::canonical::canonical_json_bytes(body)?;
     arkret_sdk::IdempotencyKey::new(arkret_sdk::base64url_encode(
         arkret_sdk::canonical::sha256_bytes(&bytes),
     ))
     .map_err(anyhow::Error::msg)
-}
-
-async fn collect_target_proof(
-    gate: &arkret_sdk::http_client::Client,
-    station: &arkret_sdk::http_client::Client,
-    payload: &ResolvedPairingApproval,
-) -> anyhow::Result<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityCandidateProof> {
-    use arkret_sdk::DevicePairingState as State;
-    let proposal = &payload.proposal;
-    proposal.validate_exchange(
-        arkret_canonical::Timestamp::now(),
-        proposal.device_generation,
-    )?;
-    let command = arkret_sdk::DevicePairingProposeRequestBody {
-        device_pairing_request_id: payload.bootstrap.device_pairing_request_id.clone(),
-        pairing_code: payload.bootstrap.pairing_code.clone(),
-        candidate: proposal.clone().into(),
-    };
-    let mut status = gate
-        .device_pairing_propose(&command, &exchange_key(&command)?)
-        .await?;
-    let poll = arkret_sdk::DevicePairingStatusRequestBody {
-        device_pairing_request_id: command.device_pairing_request_id.clone(),
-        pairing_code: command.pairing_code.clone(),
-    };
-    loop {
-        let now = arkret_canonical::Timestamp::now();
-        proposal.validate_exchange(now, proposal.device_generation)?;
-        anyhow::ensure!(
-            now < payload.bootstrap.expires_at
-                && status.candidate.as_ref() == Some(&command.candidate),
-            "pairing candidate expired, changed or unavailable"
-        );
-        match status.state {
-            State::CandidateSigned => {
-                return Ok(proposal.clone().with_candidate_pop(
-                    status
-                        .candidate_pop_signature
-                        .ok_or_else(|| anyhow::anyhow!("target signature missing"))?,
-                )?);
-            }
-            State::CandidatePending => {
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
-                status = station.device_pairing_status(&poll).await?;
-            }
-            _ => anyhow::bail!("Station did not accept the pairing candidate"),
-        }
-    }
 }
 
 /// After the approving user confirms the displayed code, verify the target's
@@ -391,19 +478,33 @@ pub async fn author_pairing_request_body(
         }
         _ => anyhow::bail!("accepted-device target attestation must use a base64url signature"),
     };
-    let subject = super::endpoint_issuance::device_subject(&attestation)?;
+    let subject = verify_pairing_candidate_pop_matches_target_proof(
+        &active_scope.authority,
+        &attestation,
+        &payload.candidate_pop,
+    )?;
+    anyhow::ensure!(
+        payload.candidate_pop.device_generation == authorized_device_generation,
+        "pairing candidate_pop device_generation differs from current authorized generation"
+    );
     anyhow::ensure!(
         payload.proposal.account_id == active_scope.authority
             && payload.proposal.issuer_device_id == authorizing_device
             && payload.proposal.endpoint_subject == subject
-            && payload.proposal.device_generation == authorized_device_generation,
+            && payload.proposal.device_generation == authorized_device_generation
+            && payload.proposal.candidate_issued_at == payload.candidate_pop.candidate_issued_at,
         "candidate binding mismatch"
     );
+    let now = arkret_canonical::Timestamp::now();
+    anyhow::ensure!(
+        now < payload.bootstrap.expires_at,
+        "pairing bootstrap has expired"
+    );
+    let proof = payload
+        .proposal
+        .clone()
+        .with_candidate_pop(payload.candidate_pop.candidate_pop_signature.clone())?;
     let http = api.sdk_http_client()?;
-    let authority =
-        crate::identity::account_auth::AuthorityResolver::discover(api.base_url().as_str()).await?;
-    let gate = http.with_account_gate(&authority.gate_account_base_url)?;
-    let proof = collect_target_proof(&gate, &http, payload).await?;
     let cert = super::endpoint_issuance::issue(
         &http,
         &active_scope.authority,
@@ -420,9 +521,9 @@ pub async fn author_pairing_request_body(
     let created_at = cert.not_before;
     let principal_actor = arkret_sdk::project_did_to_core_id(&principal)?;
     let authorize_payload = arkret_sdk::DeviceAuthorizePayload {
-        account_generation_cert: None,
+        account_generation_certificate: None,
         expires_at: Some(cert.expires_at),
-        endpoint_capability_cert: Some(cert),
+        endpoint_capability_certificate: Some(cert),
         device_id: attestation.device_id.clone(),
         device_public_key_did: arkret_wire::DidKey::new(
             attestation.device_public_key_did.as_str().to_owned(),
@@ -481,6 +582,7 @@ pub async fn author_pairing_request_body(
             .map(|value| value.as_str().to_owned()),
         device_metadata: payload.bootstrap.device_metadata.clone(),
         device_pairing_request_id: payload.bootstrap.device_pairing_request_id.clone(),
+        claim_request_id: payload.claim_request_id.clone(),
     };
     validate_pair_request_against_target_proof(&attestation, &request, &digest)?;
     Ok(request)
@@ -593,14 +695,11 @@ pub(crate) async fn verify_authorized_pairing_event_for_authority(
     let principal = &pairing.principal_did;
     let authority = &pairing.account_id;
     let attestation = &pairing.target_proof;
+    let frozen_pop = &pairing.candidate_pop;
     let digest = &pairing.transcript_digest;
-    let confirmation = pairing
-        .confirmation
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("missing locally confirmed pairing candidate"))?;
-    confirmation.verify()?;
     outcome.validate()?;
-    arkret_sdk::signatures::device_pairing::verify_device_pairing_target_proof(attestation)?;
+    let expected_subject =
+        verify_pairing_candidate_pop_matches_target_proof(authority, attestation, frozen_pop)?;
     let device_id = outcome
         .device_id
         .as_ref()
@@ -652,20 +751,25 @@ pub(crate) async fn verify_authorized_pairing_event_for_authority(
     let payload: arkret_sdk::DeviceAuthorizePayload =
         serde_json::from_value(serde_json::to_value(&event.payload)?)?;
     let cert = payload
-        .endpoint_capability_cert
+        .endpoint_capability_certificate
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("missing accepted pairing certificate"))?;
-    let frozen = &confirmation.proposal;
+    cert.validate_shape().map_err(anyhow::Error::from)?;
     anyhow::ensure!(
-        cert.account_id == frozen.account_id
-            && cert.device_generation == frozen.device_generation
-            && cert.delegation_depth == frozen.delegation_depth
-            && cert.issuer_device_id == frozen.issuer_device_id
-            && cert.endpoint_subject == frozen.endpoint_subject
-            && cert.not_before == frozen.not_before
-            && cert.expires_at == frozen.expires_at
-            && cert.candidate_pop_signature == confirmation.candidate_pop_signature,
-        "accepted device differs from the locally confirmed candidate"
+        cert.account_id == frozen_pop.account_id
+            && cert.device_generation == frozen_pop.device_generation
+            && (1..=2).contains(&cert.delegation_depth)
+            && cert.endpoint_subject == expected_subject
+            && cert.candidate_issued_at == frozen_pop.candidate_issued_at
+            && cert.not_before < cert.expires_at
+            && cert.expires_at - cert.not_before <= jiff::SignedDuration::from_hours(90 * 24)
+            && cert.candidate_pop_signature == frozen_pop.candidate_pop_signature
+            && matches!(
+                &payload.authorized_by,
+                arkret_sdk::DeviceOrPrincipalRef::DeviceId(device)
+                    if device == &cert.issuer_device_id
+            ),
+        "accepted device differs from the locally signed candidate_pop"
     );
     if payload.device_id != attestation.device_id
         || payload.device_public_key_did.as_str() != attestation.device_public_key_did.as_str()
@@ -781,5 +885,287 @@ mod tests {
         invalid.authority_principal_id =
             arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkother").unwrap();
         assert!(accepted_device_generation_ref(&authority, &invalid).is_err());
+    }
+
+    fn sample_onboarding_bundle(
+        authority: &arkret_sdk::AccountId,
+        generations: u64,
+    ) -> arkret_wire::EndpointAuthBundle {
+        let issued_at: arkret_canonical::Timestamp = "2026-08-01T00:00:00.000Z".parse().unwrap();
+        let zero_digest = arkret_sdk::Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap();
+        let sig = arkret_wire::Base64UrlString::new("A".repeat(86)).unwrap();
+        let key32 =
+            arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode([7u8; 32])).unwrap();
+        let hpke32 =
+            arkret_wire::Base64UrlString::new(arkret_sdk::base64url_encode([11u8; 32])).unwrap();
+        let policy = arkret_wire::EndpointRecoveryPolicyCore {
+            policy_revision: 1,
+            policy_digest: zero_digest.clone(),
+            custody_mode: arkret_wire::EndpointCustodyMode::SelfCustodial,
+            methods: vec![],
+            cooldown_ms: 0,
+            not_before: issued_at,
+            expires_at: None,
+        };
+        let mut generation_entries: Vec<arkret_wire::EndpointGenerationEntry> = Vec::new();
+        for g in 1..=generations {
+            let previous_generation_cert_digest = generation_entries.last().map(|prev| {
+                arkret_sdk::Hash::new(
+                    arkret_sdk::canonical::canonical_sha256(&prev.certificate).unwrap(),
+                )
+                .unwrap()
+            });
+            let previous_policy_digest = generation_entries.last().map(|prev| {
+                arkret_sdk::Hash::new(
+                    arkret_sdk::canonical::canonical_sha256(
+                        &prev.certificate.initial_recovery_policy,
+                    )
+                    .unwrap(),
+                )
+                .unwrap()
+            });
+            generation_entries.push(arkret_wire::EndpointGenerationEntry {
+                certificate: arkret_wire::AccountGenerationCert {
+                    account_id: authority.clone(),
+                    device_generation: g,
+                    anchor_device_id: arkret_wire::DeviceId::new(format!(
+                        "ak:device:0196419b-0000-7000-8000-{g:012}"
+                    ))
+                    .unwrap(),
+                    anchor_signing_key: key32.clone(),
+                    anchor_hpke_key: hpke32.clone(),
+                    anchor_algorithms: vec![
+                        "Ed25519".to_owned(),
+                        arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned(),
+                    ],
+                    initial_recovery_policy: policy.clone(),
+                    previous_generation_cert_digest,
+                    previous_policy_digest,
+                    issued_at,
+                    anchor_device_pop_signature: sig.clone(),
+                    authority_proof: arkret_wire::EndpointAuthorityProof {
+                        method: arkret_wire::EndpointAuthorityMethod::DidRoot,
+                        signer_kids: vec![
+                            arkret_wire::DidUrl::new("did:webvh:z6mkprincipal:example.com#key-1")
+                                .unwrap(),
+                        ],
+                        device_witnesses: vec![],
+                        recovery_service_audience: None,
+                        signatures: vec![sig.clone()],
+                    },
+                },
+                policy_updates: vec![],
+            });
+        }
+        arkret_wire::EndpointAuthBundle {
+            service_resolutions: vec![],
+            account_id: authority.clone(),
+            did_webvh_control_proof: arkret_wire::ResolutionMethodHistoryEvidence::WebvhLog {
+                boundary: arkret_wire::ResolutionMethodEvidenceBoundary {
+                    from_method_history_head: "fixture-head".into(),
+                    to_method_history_head: "fixture-head".into(),
+                    from_version_id: "1-fixture".into(),
+                    to_version_id: "1-fixture".into(),
+                },
+                evidence: arkret_wire::DidBindingEvidenceReceipt {
+                    kind: arkret_wire::DidBindingEvidenceKind::AkDidBindingEvidenceV1,
+                    method: "webvh".into(),
+                    document_digest: zero_digest.clone(),
+                    method_proofs: vec![arkret_wire::DidBindingMethodProof {
+                        kind: arkret_wire::DidBindingMethodProofKind::WebvhLog,
+                        history_head: "fixture-head".into(),
+                        witnesses: vec![],
+                        witness_proofs_digest: zero_digest,
+                    }],
+                },
+                log_entries: vec![
+                    serde_json::from_value(serde_json::json!({
+                        "versionId": "1-fixture",
+                        "versionTime": "2026-08-01T00:00:00.000Z",
+                        "parameters": {"method": "did:webvh:1.0"},
+                        "state": {"id": "did:webvh:z6mkprincipal:example.com"},
+                        "proof": [{"type": "DataIntegrityProof"}]
+                    }))
+                    .unwrap(),
+                ],
+                witness_records: vec![],
+            },
+            generation_entries,
+            capability_certificates: vec![],
+        }
+    }
+
+    #[test]
+    fn four_step_pairing_presorts_algorithms_reads_onboarding_generation_and_handles_resolve_variants()
+     {
+        use ed25519_dalek::Signer as _;
+
+        // 1. Pre-sort & deduplicate algorithms before signing target_proof and candidate_pop.
+        let unsorted = vec![
+            arkret_sdk::NonEmptyString::new(arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned())
+                .unwrap(),
+            arkret_sdk::NonEmptyString::new(
+                arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1.to_owned(),
+            )
+            .unwrap(),
+            arkret_sdk::NonEmptyString::new(arkret_sdk::mls::ARKRET_MLS_ALGORITHM.to_owned())
+                .unwrap(),
+        ];
+        let sorted = canonicalize_algorithms_before_signing(unsorted);
+        assert_eq!(sorted.len(), 2);
+        assert!(sorted[0].as_str().as_bytes() < sorted[1].as_str().as_bytes());
+        assert_eq!(sorted, canonical_target_device_algorithms().unwrap());
+
+        // 2. Read current_endpoint_auth_bundle from AccountOnboardingState (`onboarding.v1`).
+        let principal_did =
+            arkret_sdk::Did::new("did:webvh:z6mkprincipal:example.com".to_owned()).unwrap();
+        let principal_core = arkret_sdk::project_did_to_core_id(&principal_did).unwrap();
+        let authority = arkret_sdk::AccountId::new(
+            principal_core.clone(),
+            arkret_sdk::DidCoreId::new("ak:did_core:webvh:z6mkstation").unwrap(),
+        );
+        let onboarding = arkret_sdk::AccountOnboardingState {
+            handoff_request_id: arkret_wire::RequestId::new(
+                "ak:request:0196419b-0000-7000-8000-000000000010",
+            )
+            .unwrap(),
+            account_subject: arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+            observed_at: "2026-08-01T00:01:00.000Z".parse().unwrap(),
+            binding: arkret_sdk::AccountHandoffBinding::Bound {
+                principal_id: principal_core,
+                did: principal_did.clone(),
+            },
+            goal: arkret_sdk::AccountOnboardingGoal::CompleteIdentity,
+            current_endpoint_auth_bundle: Some(sample_onboarding_bundle(&authority, 2)),
+        };
+        let generation = extract_onboarding_device_generation(&authority, &onboarding, 1).unwrap();
+        assert_eq!(generation, 2);
+        // Retained generation floor above onboarding bundle must fail closed.
+        assert!(extract_onboarding_device_generation(&authority, &onboarding, 3).is_err());
+
+        // 3. Sign target_proof + candidate_pop with pre-sorted algorithms and verify no-resort
+        //    rule.
+        let seed = [0x42_u8; 32];
+        let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let pub_bytes = signing_key.verifying_key().to_bytes();
+        let device_id =
+            arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000099").unwrap();
+        let signer = crate::event_signer::build_ed25519_device_signer(
+            seed,
+            principal_did.as_str(),
+            device_id.as_str(),
+        );
+        let mut hpke_multicodec = vec![0xec, 1];
+        hpke_multicodec.extend_from_slice(&[0x55_u8; 32]);
+        let issued_at: arkret_canonical::Timestamp = "2026-08-01T00:01:00.000Z".parse().unwrap();
+        let nonce =
+            arkret_sdk::DevicePairingNonce::new(arkret_sdk::base64url_encode([0x11_u8; 16]))
+                .unwrap();
+        let unsigned_target = arkret_sdk::UnsignedDevicePairingTargetProof::new(
+            authority.clone(),
+            device_id.clone(),
+            arkret_sdk::DidKey::new(format!(
+                "did:key:{}",
+                arkret_sdk::ed25519_pubkey_to_did_key_multibase(&pub_bytes)
+            ))
+            .unwrap(),
+            arkret_sdk::NonEmptyString::new(arkret_sdk::canonical::encode_multibase_base58btc(
+                hpke_multicodec,
+            ))
+            .unwrap(),
+            sorted,
+            arkret_sdk::PairingProofContext {
+                gate_audience_uri: "https://auth.example".to_owned(),
+                client_nonce: nonce.clone(),
+                issued_at,
+            },
+        )
+        .unwrap();
+        let target_sig = signing_key.sign(&unsigned_target.signing_input().unwrap());
+        let target_proof =
+            unsigned_target.attach_signature(arkret_sdk::SignatureMaterial::NonEmptyString(
+                arkret_sdk::NonEmptyString::new(arkret_sdk::base64url_encode(
+                    target_sig.to_bytes(),
+                ))
+                .unwrap(),
+            ));
+        let candidate_pop =
+            sign_candidate_pop(&signer, &target_proof, generation, issued_at).unwrap();
+        verify_pairing_candidate_pop_matches_target_proof(
+            &authority,
+            &target_proof,
+            &candidate_pop,
+        )
+        .unwrap();
+
+        // Mutating algorithm order after signing must be rejected without re-sorting.
+        let mut reordered_pop = candidate_pop.clone();
+        if let arkret_wire::EndpointSubject::HumanDevice { algorithms, .. } =
+            &mut reordered_pop.endpoint_subject
+        {
+            algorithms.reverse();
+        }
+        assert!(
+            arkret_sdk::signatures::device_pairing::verify_device_pairing_candidate_pop(
+                &reordered_pop
+            )
+            .is_err()
+        );
+
+        // 4. DevicePairingResolveResponseBody (`Preview` vs `Bootstrap`) unpacking.
+        let bootstrap = arkret_sdk::DevicePairingBootstrap {
+            station_base_url: "https://station.example".to_owned(),
+            device_pairing_request_id: arkret_sdk::DevicePairingRequestId::new(
+                "device_pairing_request:0196419b-0000-7000-8000-0000000000aa".to_owned(),
+            )
+            .unwrap(),
+            pairing_code: arkret_sdk::DevicePairingCode::new("7H2K9M4Q".to_owned()).unwrap(),
+            new_device_public_key: arkret_sdk::PublicKey {
+                kty: arkret_sdk::NonEmptyString::new("OKP".to_owned()).unwrap(),
+                device_id,
+                algorithm: arkret_sdk::NonEmptyString::new("Ed25519".to_owned()).unwrap(),
+                key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(pub_bytes))
+                    .unwrap(),
+                key_digest: None,
+            },
+            client_nonce: nonce,
+            gate_audience_uri: "https://auth.example".to_owned(),
+            server_nonce: arkret_sdk::DevicePairingNonce::new(arkret_sdk::base64url_encode(
+                [0x22_u8; 16],
+            ))
+            .unwrap(),
+            display_name: None,
+            device_metadata: None,
+            expires_at: "2026-08-01T00:06:00.000Z".parse().unwrap(),
+        };
+        let (_, preview_proof, preview_pop) = unpack_device_pairing_resolve_response(
+            arkret_sdk::DevicePairingResolveResponseBody::Preview {
+                bootstrap: bootstrap.clone(),
+                target_proof: target_proof.clone(),
+                candidate_pop: candidate_pop.clone(),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(preview_proof, target_proof);
+        assert_eq!(preview_pop, candidate_pop);
+
+        assert!(
+            unpack_device_pairing_resolve_response(
+                arkret_sdk::DevicePairingResolveResponseBody::Bootstrap(bootstrap.clone()),
+                None,
+                None,
+            )
+            .is_err()
+        );
+        let (_, anon_proof, anon_pop) = unpack_device_pairing_resolve_response(
+            arkret_sdk::DevicePairingResolveResponseBody::Bootstrap(bootstrap),
+            Some(target_proof.clone()),
+            Some(candidate_pop.clone()),
+        )
+        .unwrap();
+        assert_eq!(anon_proof, target_proof);
+        assert_eq!(anon_pop, candidate_pop);
     }
 }

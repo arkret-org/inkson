@@ -494,6 +494,8 @@ impl AgentAdminController {
                             outcome: None,
                             profile_event: None,
                             profile_commit: None,
+                            attempts: 0,
+                            terminal_failure: None,
                         };
                         match vault.freeze_agent_provision(candidate).await {
                             Ok(record) => record,

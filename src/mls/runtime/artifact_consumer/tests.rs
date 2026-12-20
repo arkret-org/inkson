@@ -725,9 +725,9 @@ fn recovery_signed_rows(entries: Vec<(String, serde_json::Value)>) -> Vec<Commit
         let human = row.event.account_device_producer().unwrap().unwrap();
         assert_eq!(human.account_id.station_id, authority().station_id);
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_auth_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+            endpoint_bundle_id: crate::test_support::committed_event::endpoint_anchor()
                 .endpoint_auth_bundle
-                .endpoint_auth_bundle_id
+                .endpoint_bundle_id
                 .clone(),
             event_id: row.event.event_id.clone(),
             actor: row.event.actual_signer().clone(),
@@ -977,11 +977,10 @@ fn recovery_http(
                     stream_ref: request.stream_ref,
                     recipient_account_id: request.recipient_account_id,
                     resolutions: vec![arkret_sdk::SignerKeyResolution::HistoricalResolved {
-                        endpoint_auth_bundle_id:
-                            crate::test_support::committed_event::endpoint_anchor()
-                                .endpoint_auth_bundle
-                                .endpoint_auth_bundle_id
-                                .clone(),
+                        endpoint_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+                            .endpoint_auth_bundle
+                            .endpoint_bundle_id
+                            .clone(),
                         selector: request.queries[0].clone(),
                         accepted_at: original_accepted_at,
                         key: original_key.clone(),

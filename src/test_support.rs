@@ -78,8 +78,8 @@ pub(crate) fn device_claim_attestation(
     };
     let bytes = arkret_sdk::base64url_decode(package.keypackage.as_bytes()).unwrap();
     let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0).unwrap();
-    proof.endpoint_auth_bundle_id =
-        arkret_sdk::mls::endpoint_auth_bundle_id_from_key_package_bytes(&bytes).unwrap();
+    proof.endpoint_bundle_id =
+        arkret_sdk::mls::endpoint_bundle_id_from_key_package_bytes(&bytes).unwrap();
     proof.actor_id = package.actor_id.clone();
     let station = &package.actor_id.as_account_id().unwrap().station_id;
     proof.issuer_station_id = station.clone();

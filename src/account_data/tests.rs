@@ -881,7 +881,7 @@ fn singleton_private_account_data_uses_registered_encrypted_carrier() {
             "{key}"
         );
         assert!(!op.payload().contains_key("body"), "{key}");
-        assert_eq!(op.payload()["expected_server_revision"], 7);
+        assert_eq!(op.payload()["expected_server_revision"], "7");
         assert!(!op.payload().contains_key("expected_revision"));
         assert!(!op.payload().contains_key("source_pending_event_id"));
     }
@@ -1158,7 +1158,7 @@ fn private_account_data_builder_emits_required_server_revision() {
     .unwrap()
     .build("node");
     assert_eq!(op.kind(), "ak.account_data.set");
-    assert_eq!(op.payload()["expected_server_revision"], 7);
+    assert_eq!(op.payload()["expected_server_revision"], "7");
     assert!(!op.payload().contains_key("expected_revision"));
     assert!(!op.payload().contains_key("source_pending_event_id"));
     assert!(!op.payload().contains_key("body"));
@@ -1200,7 +1200,7 @@ fn build_account_data_tombstone_emits_canonical_payload() {
     assert_eq!(op.kind(), "ak.account_data.set");
     assert_eq!(op.payload()["key"], "ak.read_receipt.preferences");
     assert!(op.payload().get("holder_principal_id").is_none());
-    assert_eq!(op.payload()["expected_server_revision"], 3);
+    assert_eq!(op.payload()["expected_server_revision"], "3");
     assert!(!op.payload().contains_key("expected_revision"));
     assert!(!op.payload().contains_key("source_pending_event_id"));
     assert_eq!(op.payload()["tombstone"], true);

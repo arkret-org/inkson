@@ -33,7 +33,7 @@ fn route_switches_retain_one_global_palette_and_restore_the_outer_header() {
             arkret_sdk::Did::new("did:web:station.example").unwrap(),
             arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
             arkret_sdk::ServiceKind::Station,
-            vec!["ak.operation_bundle.station.http_core_active.v1".to_owned()],
+            vec!["ak.operation_bundle.station.core_base.v1".to_owned()],
             vec![arkret_sdk::TransportBinding::HttpJson {
                 base_url: "https://station.example/".to_owned(),
                 extension_profile_required: (),
@@ -445,7 +445,7 @@ fn route_capability_arrival_mounts_the_child_without_remounting_on_an_unrelated_
     assert!(input.get_untracked().is_none());
     context.server_description.revise(|value| {
         *value = Some(description(
-            &["ak.operation_bundle.station.http_core_active.v1"],
+            &["ak.operation_bundle.station.core_base.v1"],
             "one.example",
         ))
     });
@@ -476,7 +476,7 @@ fn route_capability_arrival_mounts_the_child_without_remounting_on_an_unrelated_
     );
     context.server_description.revise(|value| {
         *value = Some(description(
-            &["ak.operation_bundle.station.http_core_active.v1"],
+            &["ak.operation_bundle.station.core_base.v1"],
             "two.example",
         ))
     });
@@ -492,7 +492,7 @@ fn route_capability_arrival_mounts_the_child_without_remounting_on_an_unrelated_
     assert_eq!(draft.get_untracked(), "unsaved discussion draft");
     context.server_description.revise(|value| {
         *value = Some(description(
-            &["ak.operation_bundle.station.http_core_active.v1"],
+            &["ak.operation_bundle.station.core_base.v1"],
             "two.example",
         ))
     });
@@ -732,4 +732,25 @@ fn item(id: &str, title: &str) -> crate::realm_tree::RealmTreeItem {
         depth: 0,
         descendant_count: 0,
     }
+}
+
+#[test]
+fn session_sovereign_posture_downgrades_unattested_sovereign_station() {
+    let mut description = ServiceDescribe::development(
+        arkret_sdk::Did::new("did:web:station.example").unwrap(),
+        arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
+        arkret_sdk::ServiceKind::Station,
+        vec!["ak.operation_bundle.station.core_base.v1".to_owned()],
+        vec![arkret_sdk::TransportBinding::HttpJson {
+            base_url: "https://station.example/".to_owned(),
+            extension_profile_required: (),
+        }],
+    );
+    description
+        .supported_profiles
+        .push(arkret_wire::ProfileId::SOVEREIGN_DEPLOYMENT_V1.to_owned());
+
+    let posture = session_sovereign_posture(Some(&description), None);
+    assert!(posture.is_downgraded());
+    assert!(!posture.claims_verified_isolation());
 }

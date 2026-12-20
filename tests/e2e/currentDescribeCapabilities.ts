@@ -1,5 +1,5 @@
 export const PRINCIPAL_HTTP_CORE_BUNDLE =
-  "ak.operation_bundle.station.http_core_current.v1";
+  "ak.operation_bundle.station.core_base.v1";
 export const DIRECTORY_PUBLIC_READ_BUNDLE =
   "ak.operation_bundle.directory_service.public_read.v1";
 

@@ -78,7 +78,7 @@ pub fn realm_set_default_strand(
     let strand_id_value = arkret_sdk::StrandId::new(strand_id.to_owned())
         .map_err(|e| anyhow::anyhow!("invalid strand_id: {e:?}"))?;
     Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::RealmSetDefaultStrand,
+        arkret_sdk::event_spec::RealmDefaultStrandSet,
     >(
         realm_id,
         actor,

@@ -646,6 +646,7 @@ fn current_assignments_preserve_station_identity_and_exclude_tombstones_and_old_
             to_ref: target.clone().into(),
             rank: None,
             fields: Default::default(),
+            encrypted_fields: None,
             state: Some(if index == 2 {
                 arkret_sdk::RelationState::Tombstoned
             } else {

@@ -211,6 +211,7 @@ fn assignment_mutations_preserve_same_principal_accounts_at_different_stations()
                 to_ref: first.clone().into(),
                 rank: None,
                 fields: Default::default(),
+                encrypted_fields: None,
                 state: Some(arkret_sdk::RelationState::Active),
                 state_changed_at: None,
                 created_by: crate::mls_api_helpers::local_account_actor_id(

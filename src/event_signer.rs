@@ -591,6 +591,26 @@ impl InksonEventSigner {
             .map_err(|error| EventSignerError::Encoding(error.to_string()))
     }
 
+    /// Sign the canonical binding transcript of a PayloadProof and return the
+    /// 86-char unpadded base64url Ed25519 signature (`0801` bare `signature`
+    /// carrier, omitting `jws`).
+    pub fn ed25519_payload_proof_signature(
+        &self,
+        payload: &[u8],
+    ) -> Result<String, EventSignerError> {
+        let signing_input =
+            arkret_sdk::signatures::proof::ed25519_detached_jws_signing_input(payload, None)
+                .map_err(|error| EventSignerError::Encoding(error.to_string()))?;
+        let Some(signing_key) = &self.raw_signing_key else {
+            return Err(EventSignerError::RawSigningUnavailable);
+        };
+        let signature = signing_key.sign(signing_input.as_bytes()).to_bytes();
+        if let Ok(mut guard) = self.last_signed_at.lock() {
+            *guard = Some(crate::clock::now_utc());
+        }
+        Ok(arkret_sdk::base64url_encode(signature))
+    }
+
     /// Sign the canonical binding transcript of a PayloadProof. Its outer
     /// verification_method already identifies the key, so the protected header
     /// carries only the algorithm. Sign the RFC 7515 input, not raw bytes.

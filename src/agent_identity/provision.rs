@@ -18,6 +18,19 @@ pub(crate) struct AuthoredProvision {
     pub(crate) controller_realm_id: arkret_sdk::RealmId,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProvisionTerminalFailure {
+    pub(crate) http_status: u16,
+    pub(crate) problem: arkret_wire::Problem,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) manual_action: Option<String>,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 /// A local encrypted journal, never a protocol carrier or authorization source.
 /// Optional successor material is frozen before its first external write.
 #[derive(Clone, Serialize, Deserialize)]
@@ -38,6 +51,10 @@ pub(crate) struct ProvisionCeremony {
     pub(crate) outcome: Option<AgentProvisionComplete>,
     pub(crate) profile_event: Option<arkret_sdk::AuthoredEvent>,
     pub(crate) profile_commit: Option<arkret_sdk::StreamCommit>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub(crate) attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) terminal_failure: Option<ProvisionTerminalFailure>,
 }
 
 fn initial_resolution(did: &Did) -> arkret_models_identity::ResolutionCommitment {
@@ -54,6 +71,10 @@ impl ProvisionCeremony {
         self.outcome.is_some() && (self.avatar_blob_ref.is_none() || self.profile_commit.is_some())
     }
 
+    pub(crate) fn is_settled(&self) -> bool {
+        self.is_complete() || self.terminal_failure.is_some()
+    }
+
     pub(crate) fn profile_intent(&self) -> anyhow::Result<arkret_sdk::EventIntent> {
         let outcome = self
             .outcome
@@ -65,7 +86,7 @@ impl ProvisionCeremony {
             .ok_or_else(|| anyhow::anyhow!("Agent intent has no avatar"))?;
         let agent = AccountId::new(outcome.agent_id.clone(), self.authority.station_id.clone());
         Ok(
-            arkret_event_draft::TypedEventDraft::<arkret_sdk::event_spec::ProfileCreate>::new(
+            arkret_event_draft::TypedEventDraft::<arkret_sdk::event_spec::ActorProfileCreate>::new(
                 arkret_sdk::ScopeRef::Realm {
                     realm_id: outcome.principal_control_realm_id.clone(),
                 },
@@ -117,6 +138,16 @@ impl ProvisionCeremony {
             url::Url::parse(&self.principal_endpoint)?.scheme() == "https",
             "Agent ceremony requires the authenticated HTTPS endpoint"
         );
+        let sidecar_locked_realm =
+            garth::agent_scope::validate_agent_key_scope_sidecar_isolation(&self.requested_scope)
+                .map_err(anyhow::Error::msg)?;
+        if let (Some(locked_realm), Some(authored)) = (&sidecar_locked_realm, &self.authored) {
+            anyhow::ensure!(
+                locked_realm != &authored.commit.principal_control_realm_id
+                    && locked_realm != &authored.controller_realm_id,
+                "Sidecar runtime key requested_scope cannot target a principal control Realm"
+            );
+        }
         if let Some(authored) = &self.authored {
             let commit = &authored.commit;
             // The SDK binds both original Events to each other and verifies the
@@ -191,6 +222,12 @@ impl ProvisionCeremony {
                 "Agent profile result does not cover its exact signed original"
             );
         }
+        if let Some(failure) = &self.terminal_failure {
+            anyhow::ensure!(
+                self.outcome.is_none() && failure.problem.validate().is_ok(),
+                "terminal Agent ceremony failure conflicts with accepted outcome or invalid Problem"
+            );
+        }
         Ok(())
     }
 
@@ -249,6 +286,11 @@ impl ProvisionCeremony {
         preserve!(outcome);
         preserve!(profile_event);
         preserve!(profile_commit);
+        preserve!(terminal_failure);
+        anyhow::ensure!(
+            next.attempts >= self.attempts,
+            "ceremony retry budget cannot move backwards across restart"
+        );
         Ok(())
     }
 }

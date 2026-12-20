@@ -90,10 +90,10 @@ impl Builder {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("fixture Event omits its producer proof"))?;
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_auth_bundle_id: producer
+            endpoint_bundle_id: producer
                 .identity
                 .endpoint_auth_bundle
-                .endpoint_auth_bundle_id
+                .endpoint_bundle_id
                 .clone(),
             event_id: event.event_id.clone(),
             actor: event.actor_id.clone(),
@@ -531,10 +531,10 @@ impl Builder {
                     },
                 )?;
             }
-            EventKind::RealmSetDefaultStrand => {
+            EventKind::RealmDefaultStrandSet => {
                 let payload = full
                     .event
-                    .typed_payload::<event_spec::RealmSetDefaultStrand>()?;
+                    .typed_payload::<event_spec::RealmDefaultStrandSet>()?;
                 self.row(
                     full,
                     CurrentSelector::RealmSetDefaultStrand,
@@ -568,6 +568,7 @@ impl Builder {
                     },
                     Some(InviteLiveTargetOccupant {
                         create_event_id: full.event.event_id.clone(),
+                        expires_at: payload.expires_at,
                     }),
                 )?;
             }
@@ -658,6 +659,7 @@ impl Builder {
                         },
                         serde_json::to_value(Some(InviteLiveTargetOccupant {
                             create_event_id: source.event.event_id.clone(),
+                            expires_at: create.expires_at,
                         }))?,
                     ),
                 ];

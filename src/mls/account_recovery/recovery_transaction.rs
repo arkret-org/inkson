@@ -330,8 +330,8 @@ async fn prepare_verified_pcr_policy_recovery(
         },
     )?;
     let mut authorize_payload = DeviceAuthorizePayload {
-        account_generation_cert: Some(cert.clone()),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(cert.clone()),
+        endpoint_capability_certificate: None,
         device_id: verified_session.requesting_device_id.clone(),
         device_public_key_did: arkret_wire::DidKey::new(device_public_key)
             .map_err(anyhow::Error::msg)?,
@@ -428,7 +428,7 @@ fn exact_device_reanchor_payload(
     replacement_authorize_payload_digest: Hash,
 ) -> anyhow::Result<DeviceReanchorPayload> {
     let payload = DeviceReanchorPayload {
-        account_generation_cert: Some(cert),
+        account_generation_certificate: Some(cert),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
         recovery_policy_id: session.policy_id.clone(),
         recovery_policy_revision: session.policy_revision,

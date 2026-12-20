@@ -428,18 +428,24 @@ pub(in crate::app) fn source_detail(scope: &Scope, context: Rc<InksonContext>) -
         if foreground {
             read_event(context.clone(), &item, status);
         }
-        stack(
-            "navigation-notice notification-source-detail",
-            vec![
-                paragraph("notice-title", summary(&context, &item)),
-                action(
-                    "btn sm",
-                    context.translated(scope, "attention.mark_read"),
-                    move || read_event(worker.clone(), &item, status),
-                ),
-                paragraph("error", status),
-            ],
-        )
+        let is_ghost = crate::state::projection::notifications::notification_is_ghost_authored(
+            &item,
+            Some(&context.snapshot()),
+        );
+        let mut detail_rows = vec![paragraph("notice-title", summary(&context, &item))];
+        if is_ghost {
+            detail_rows.push(paragraph(
+                "badge member-badge member-badge-ghost notification-ghost-badge",
+                context.translated(scope, "realm_admin.roster.keyless_ghost"),
+            ));
+        }
+        detail_rows.push(action(
+            "btn sm",
+            context.translated(scope, "attention.mark_read"),
+            move || read_event(worker.clone(), &item, status),
+        ));
+        detail_rows.push(paragraph("error", status));
+        stack("navigation-notice notification-source-detail", detail_rows)
     })
 }
 
@@ -483,20 +489,29 @@ pub(crate) fn activities(
                     let read = context.clone();
                     let seen = item.clone();
                     let status = scope.cage(String::new());
-                    rows.push(stack(
-                        "navigation-notice",
-                        vec![
-                            action("btn notice-source", summary(&context, item), move || {
-                                open_event(&visit, &target, direct)
-                            }),
-                            action(
-                                "btn sm",
-                                context.translated(scope, "attention.mark_read"),
-                                move || read_event(read.clone(), &seen, status),
-                            ),
-                            paragraph("error", status),
-                        ],
+                    let is_ghost =
+                        crate::state::projection::notifications::notification_is_ghost_authored(
+                            item,
+                            Some(&context.snapshot()),
+                        );
+                    let mut row_items = vec![action(
+                        "btn notice-source",
+                        summary(&context, item),
+                        move || open_event(&visit, &target, direct),
+                    )];
+                    if is_ghost {
+                        row_items.push(paragraph(
+                            "badge member-badge member-badge-ghost notification-ghost-badge",
+                            context.translated(scope, "realm_admin.roster.keyless_ghost"),
+                        ));
+                    }
+                    row_items.push(action(
+                        "btn sm",
+                        context.translated(scope, "attention.mark_read"),
+                        move || read_event(read.clone(), &seen, status),
                     ));
+                    row_items.push(paragraph("error", status));
+                    rows.push(stack("navigation-notice", row_items));
                 }
                 stack("notice-activity-items", rows)
             }),

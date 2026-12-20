@@ -69,6 +69,7 @@ pub(crate) use session_context::ContactInbox;
 mod session_commands;
 pub(crate) use session_commands::logout;
 mod session_shell;
+pub use session_shell::session_sovereign_posture;
 mod shell_effects;
 mod shell_model;
 mod shell_state;
