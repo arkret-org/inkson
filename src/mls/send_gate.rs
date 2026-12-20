@@ -636,6 +636,12 @@ impl ApplicationBody {
                     .encrypted_payload
                     .map(|envelope| Self::Encrypted(vec![envelope])))
             }
+            arkret_sdk::EventKind::ReactionRemove => {
+                let payload = event.typed_payload::<event_spec::ReactionRemove>()?;
+                Ok(payload
+                    .encrypted_payload
+                    .map(|envelope| Self::Encrypted(vec![envelope])))
+            }
             _ => Ok(None),
         }
     }

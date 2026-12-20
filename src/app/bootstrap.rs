@@ -699,18 +699,6 @@ pub(crate) struct MlsWelcomeBootstrapOutcome {
     pub(crate) applied: usize,
 }
 
-/// Whether the drained device-message batch may be acknowledged.
-///
-/// An ACK deletes the server-side copy, so a batch is only safe to acknowledge
-/// once every message it carried has been durably journalled: a partially
-/// journalled or unpersisted batch must be redelivered instead.
-fn should_ack_device_message_batch(
-    journalled_every_message: bool,
-    durable_persist_error: Option<&str>,
-) -> bool {
-    journalled_every_message && durable_persist_error.is_none()
-}
-
 pub(crate) async fn bootstrap_mls_welcome_for_realm(
     context: std::rc::Rc<crate::presentation::InksonContext>,
     base_url: String,
@@ -746,9 +734,8 @@ pub(crate) async fn bootstrap_mls_welcome_for_realm(
 /// discovery endpoint: the governance Station commits MlsWelcomeDelivery
 /// objects in the same transaction as the ak.mls.commit they name and delivers
 /// them through the ordinary to-device queue. So the whole bootstrap is: drain
-/// the queue into the durable inbox, let the artifact consumer resolve each
-/// delivery's accepted Commit on the scope's own independent stream and install
-/// it, then acknowledge the batch once it is durably journalled.
+/// the queue into the durable inbox, acknowledge its durable prefix, and let
+/// the artifact consumer install each accepted Commit independently.
 ///
 /// `scope` only selects which scope this activation reports on. The drain
 /// itself is account-wide, because one queue batch can carry deliveries for
@@ -780,18 +767,22 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
         return Ok(MlsWelcomeBootstrapOutcome::default());
     }
 
-    let messages = crate::transport::auth::with_endpoint_clients(
-        &base_url,
-        session_credential.clone(),
-        None,
-        |clients| async move { clients.keys().receive_device_messages().await },
-    )
-    .await
-    .map_err(|error| error.display())?;
+    let api = crate::transport::auth::authed_api_ready(&base_url, session_credential.clone())
+        .await
+        .map_err(|error| format!("MLS Welcome stream client: {error}"))?;
+    let clients = crate::transport::EndpointClients::new(api.clone());
+    let keys = clients.keys();
     if !context.session_matches(generation, &owner) {
         return Err("Account or device changed. Open this Realm again.".into());
     }
-    let acknowledgement_token = messages.acknowledgement_token.clone();
+    let messages = keys
+        .receive_device_messages()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !context.session_matches(generation, &owner) {
+        return Err("Account or device changed. Open this Realm again.".into());
+    }
+    let mut window = garth::device_delivery::DurableWindow::default();
     let delivered = messages.deliveries.len();
 
     // The durable inbox is the only source the Welcome installer reads, so the
@@ -800,6 +791,21 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
         crate::mls::welcome_delivery::journal_recipient_batch(state_store, &messages.deliveries)
             .await
             .map_err(|e| e.to_string())?;
+
+    if !context.session_matches(generation, &owner) {
+        return Err("Account or device changed. Open this Realm again.".into());
+    }
+    // The journal barrier covers new entries and exact duplicates. A conflict
+    // returns before this point. Installation and consumption retry separately.
+    if window.record(None, &messages).is_ok()
+        && let Some(token) = window.token()
+        && let Err(error) = keys.ack_device_messages(token).await
+    {
+        tracing::debug!(?error, "failed to acknowledge durable Welcome deliveries");
+    }
+    if !context.session_matches(generation, &owner) {
+        return Err("Account or device changed. Open this Realm again.".into());
+    }
 
     let installed_before =
         state_store.read(|store| store.mls_checkpoint_for_scope(&scope).is_some());
@@ -820,9 +826,6 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
         .await
         .map_err(|error| format!("durably persisting the account MLS secret failed: {error}"))?;
     }
-    let api = crate::transport::auth::authed_api_ready(&base_url, session_credential.clone())
-        .await
-        .map_err(|error| format!("MLS Welcome stream client: {error}"))?;
     let applied = crate::mls::runtime::converge_accepted_mls_artifacts(
         &api,
         state_store,
@@ -882,24 +885,6 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
             device_id.clone(),
         )
         .await?;
-    }
-
-    if should_ack_device_message_batch(journalled == delivered, persist_error.as_deref())
-        && let Some(acknowledgement_token) = acknowledgement_token
-        && let Err(error) = crate::transport::auth::with_endpoint_clients(
-            &base_url,
-            session_credential.clone(),
-            None,
-            |clients| async move {
-                clients
-                    .keys()
-                    .ack_device_messages(&acknowledgement_token)
-                    .await
-            },
-        )
-        .await
-    {
-        tracing::debug!(?error, "failed to ack durable MLS welcome device messages");
     }
 
     tracing::debug!(

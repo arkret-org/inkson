@@ -12,6 +12,28 @@ use crate::mls::account_recovery::{
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::with_authed_api;
 
+fn history_notice(summary: String, item: Option<&UnavailableHistoryItem>) -> String {
+    let detail = match item {
+        Some(UnavailableHistoryItem::Original(event)) => crate::i18n::tr_args(
+            "settings.personal_history.unavailable_original",
+            &[("event", event.to_string())],
+        ),
+        Some(UnavailableHistoryItem::Blob { reference, event }) => crate::i18n::tr_args(
+            "settings.personal_history.unavailable_blob",
+            &[
+                ("blob", reference.to_string()),
+                ("event", event.to_string()),
+            ],
+        ),
+        Some(UnavailableHistoryItem::Root { root, event }) => crate::i18n::tr_args(
+            "settings.personal_history.unavailable_root",
+            &[("root", root.to_string()), ("event", event.to_string())],
+        ),
+        None => return summary,
+    };
+    format!("{summary} {detail}")
+}
+
 #[derive(Clone)]
 struct HistoryPanel {
     context: Rc<InksonContext>,
@@ -100,42 +122,23 @@ impl HistoryPanel {
                 )),
                 Err(error) => {
                     let pending = panel.context.tr("mls_unlock.history.pending");
-                    let detail = error.display();
-                    let item = error.inner().downcast_ref::<UnavailableHistoryItem>();
-                    let missing = match item {
-                        Some(UnavailableHistoryItem::Original(event)) => crate::i18n::tr_args(
-                            "settings.personal_history.unavailable_original",
-                            &[("event", event.to_string())],
-                        ),
-                        Some(UnavailableHistoryItem::Blob { reference, event }) => {
-                            crate::i18n::tr_args(
-                                "settings.personal_history.unavailable_blob",
-                                &[
-                                    ("blob", reference.to_string()),
-                                    ("event", event.to_string()),
-                                ],
-                            )
-                        }
-                        Some(UnavailableHistoryItem::Root { root, event }) => crate::i18n::tr_args(
-                            "settings.personal_history.unavailable_root",
-                            &[("root", root.to_string()), ("event", event.to_string())],
-                        ),
-                        None => detail,
-                    };
-                    Some(format!("{pending} {missing}"))
+                    Some(history_notice(pending, error.inner().downcast_ref()))
                 }
             };
-            let message = message.map(|mut message| {
-                if let Some(Err(error)) = cleanup {
-                    message.push_str(&format!(
-                        " {} {error:#}",
-                        panel
-                            .context
-                            .tr("settings.personal_history.cleanup_pending")
-                    ));
-                }
+            let message = if let Some(Err(error)) = cleanup {
+                let pending = history_notice(
+                    panel
+                        .context
+                        .tr("settings.personal_history.cleanup_pending"),
+                    error.downcast_ref(),
+                );
+                Some(match message {
+                    Some(progress) => format!("{progress} {pending}"),
+                    None => pending,
+                })
+            } else {
                 message
-            });
+            };
             panel.visible.revise(|v| *v = message.is_some());
             panel.status.revise(|v| *v = message.unwrap_or_default());
             panel.busy.revise(|v| *v = false);
@@ -209,4 +212,18 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             ],
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_notice_keeps_the_local_summary_for_unknown_failures() {
+        let error = anyhow::anyhow!("server detail must not reach recovery UI");
+        assert_eq!(
+            history_notice("pending".into(), error.downcast_ref()),
+            "pending"
+        );
+    }
 }

@@ -75,7 +75,6 @@ impl ConnectionState {
 }
 
 const TO_DEVICE_PAGE_LIMIT: u32 = 1000;
-const MAX_TO_DEVICE_BACKFILL_PAGES: usize = 32;
 
 /// Session snapshot plus the remaining app adapters needed while response
 /// application migrates fully behind runtime traits. UI outputs are emitted
@@ -940,36 +939,6 @@ impl AccountFrameStep {
             .map_or(&[][..], |container| container.deliveries.as_slice())
     }
 
-    /// `(lost, limited)` of the delivered to-device window, when there was one.
-    fn to_device_window(&self) -> Option<(bool, bool)> {
-        self.frame
-            .to_device
-            .as_ref()
-            .map(|container| (container.lost.unwrap_or(false), container.has_more))
-    }
-
-    fn to_device_ack_token(&self) -> Option<&str> {
-        self.frame
-            .to_device
-            .as_ref()
-            .and_then(|container| container.acknowledgement_token.as_deref())
-    }
-
-    /// The continuation cursor of a truncated or lost to-device window.
-    ///
-    /// A lost window has no resumable prefix, so it is drained from the start
-    /// rather than from the cursor the Station offered.
-    fn to_device_backfill_cursor(&self) -> Option<String> {
-        let container = self.frame.to_device.as_ref()?;
-        if container.lost.unwrap_or(false) {
-            return Some(String::new());
-        }
-        if container.has_more {
-            return container.next_cursor.clone();
-        }
-        None
-    }
-
     fn account_data(&self) -> &[arkret_sdk::Event] {
         self.frame
             .account_data
@@ -1003,20 +972,17 @@ impl AccountFrameStep {
     fn is_empty(&self) -> bool {
         self.step.realm_projections.is_empty()
             && self.to_device().is_empty()
-            && self.to_device_backfill_cursor().is_none()
+            && !self
+                .frame
+                .to_device
+                .as_ref()
+                .is_some_and(|frame| frame.has_more || frame.lost.unwrap_or(false))
             && self.account_data().is_empty()
             && self.notifications().is_empty()
             && self.frame.device_lists.is_none()
             && self.frame.realm_list.is_none()
             && self.frame.realm_list_changes.is_none()
     }
-}
-
-/// A to-device window may be acknowledged only when every delivery in it was
-/// ingested. A lost or truncated window is drained first, so acknowledging it
-/// would drop material this client never stored.
-fn to_device_window_safe_for_ingest_ack(window: Option<(bool, bool)>) -> bool {
-    window.is_some_and(|(lost, limited)| !lost && !limited)
 }
 
 mod post_commit;
@@ -1519,14 +1485,14 @@ pub(crate) use account_projection::apply_account_data_entries;
 use account_projection::apply_account_frame_payload;
 
 mod device_messages;
+#[cfg(test)]
+use device_messages::membership_operation_from_event;
 use device_messages::{
     apply_account_data, apply_notification_projection, changed_device_accounts,
     device_summary_revokes_local_device, ingest_member_identity_events_from_projection,
     ingest_message_events_from_projection, invalidate_projected_device_directories,
     process_to_device_delivery,
 };
-#[cfg(test)]
-use device_messages::{drain_device_pages, membership_operation_from_event};
 pub(crate) use device_messages::{
     ingest_kanban_events, ingest_membership_events, ingest_message_events,
     ingest_message_projection_events, ingest_moderation_events,

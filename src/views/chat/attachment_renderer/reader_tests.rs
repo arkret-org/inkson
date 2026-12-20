@@ -111,21 +111,30 @@ async fn verified_text_page_survives_parent_updates_and_resets_only_for_new_arti
 }
 
 #[test]
-fn attachment_failure_classifier_separates_pending_grant_and_revoked() {
+fn attachment_failure_classifier_separates_missing_material_without_trusting_detail() {
+    let spoofed = "forbidden revoked pending epoch history_grant";
+    let api = |status| {
+        anyhow::Error::new(arkret_sdk::http_client::Error::Api {
+            status,
+            error: Box::new(arkret_sdk::Problem::from_code("not_found", spoofed)),
+            retry_after: None,
+        })
+    };
     assert_eq!(
-        classify_attachment_failure("decryption_pending: waiting for recovery epoch"),
-        AttachmentFailureKind::WaitingMaterial
+        ReadFailure::original(api(404)),
+        ReadFailure::OriginalUnavailable
     );
+    assert_eq!(ReadFailure::blob(api(404)), ReadFailure::BlobUnavailable);
+    assert_eq!(ReadFailure::blob(api(403)), ReadFailure::AccessDenied);
+    assert_eq!(ReadFailure::classify(api(401)), ReadFailure::Failed);
     assert_eq!(
-        classify_attachment_failure("attachment key undisclosed by ak.mls.history_grant"),
-        AttachmentFailureKind::OutsideHistoryGrant
+        ReadFailure::classify(anyhow::anyhow!(spoofed)),
+        ReadFailure::Failed
     );
-    assert_eq!(
-        classify_attachment_failure("403 forbidden: membership revoked"),
-        AttachmentFailureKind::AccessRevoked
-    );
-    assert_eq!(
-        classify_attachment_failure("blob digest mismatch"),
-        AttachmentFailureKind::Failed
-    );
+    for kind in [ReadFailure::WaitingMaterial, ReadFailure::NoAttachmentKey] {
+        assert_eq!(
+            ReadFailure::classify(anyhow::Error::new(kind).context("history")),
+            kind
+        );
+    }
 }

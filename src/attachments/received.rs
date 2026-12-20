@@ -11,7 +11,64 @@ use super::artifact::Builder;
 
 const CACHE_BYTES: u64 = 96 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 32;
-type Transfer = LocalBoxFuture<'static, Result<Rc<Builder>, String>>;
+type Transfer = LocalBoxFuture<'static, Result<Rc<Builder>, ReadFailure>>;
+
+/// Only carry local, typed outcomes across the shared transfer and UI boundary.
+/// A remote Problem's detail is neither permission evidence nor display text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ReadFailure {
+    #[error("message recovery material pending")]
+    WaitingMaterial,
+    #[error("attachment key unavailable")]
+    NoAttachmentKey,
+    #[error("attachment access denied")]
+    AccessDenied,
+    #[error("message original unavailable")]
+    OriginalUnavailable,
+    #[error("attachment bytes unavailable")]
+    BlobUnavailable,
+    #[error("could not load and verify attachment")]
+    Failed,
+}
+
+impl ReadFailure {
+    pub(crate) fn classify(error: anyhow::Error) -> Self {
+        if let Some(kind) = error.downcast_ref::<Self>() {
+            return *kind;
+        }
+        if matches!(
+            error.downcast_ref::<garth::Error>(),
+            Some(garth::Error::Api { status: 403, .. })
+        ) {
+            return Self::AccessDenied;
+        }
+        let mut cause = error.downcast_ref::<arkret_sdk::http_client::Error>();
+        while let Some(client) = cause {
+            use arkret_sdk::http_client::Error;
+            match client {
+                Error::Shared(source) => cause = Some(source.as_ref()),
+                Error::Api { status: 403, .. } => return Self::AccessDenied,
+                _ => break,
+            }
+        }
+        Self::Failed
+    }
+
+    fn at_stage(error: anyhow::Error, stage: Self) -> Self {
+        match Self::classify(error) {
+            Self::Failed => stage,
+            kind => kind,
+        }
+    }
+
+    pub(crate) fn original(error: impl Into<anyhow::Error>) -> Self {
+        Self::at_stage(error.into(), Self::OriginalUnavailable)
+    }
+
+    pub(crate) fn blob(error: anyhow::Error) -> Self {
+        Self::at_stage(error, Self::BlobUnavailable)
+    }
+}
 
 pub(crate) struct Downloads {
     epoch: Cell<u64>,
@@ -72,11 +129,8 @@ impl Downloads {
             } else {
                 let permits = self.permits.clone();
                 let transfer = async move {
-                    let _permit = permits.acquire().await.map_err(|e| e.to_string())?;
-                    fetch
-                        .await
-                        .map(Rc::new)
-                        .map_err(|error| format!("{error:#}"))
+                    let _permit = permits.acquire().await.map_err(|_| ReadFailure::Failed)?;
+                    fetch.await.map(Rc::new).map_err(ReadFailure::classify)
                 }
                 .boxed_local()
                 .shared();
@@ -86,7 +140,7 @@ impl Downloads {
                 transfer
             }
         };
-        let data = transfer.await.map_err(anyhow::Error::msg)?;
+        let data = transfer.await?;
         anyhow::ensure!(epoch == self.epoch(), "attachment cache was cleared");
         let mut complete = self.complete.borrow_mut();
         if data.size() <= CACHE_BYTES && !complete.iter().any(|(id, _)| id == &key) {
@@ -251,6 +305,32 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn unavailable_attachment_preserves_sibling_and_allows_independent_retry() {
+        let downloads = Downloads::default();
+        let read = || async {
+            let mut data = Builder::new("application/octet-stream", false)?;
+            data.push(b"verified")?;
+            Ok(data)
+        };
+        let sibling = downloads.get("sibling".into(), read()).await.unwrap();
+        let error = downloads
+            .get("missing".into(), async {
+                Err(ReadFailure::BlobUnavailable.into())
+            })
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(ReadFailure::classify(error), ReadFailure::BlobUnavailable);
+        let reused = downloads
+            .get("sibling".into(), async { panic!("sibling evicted") })
+            .await
+            .unwrap();
+        assert!(Rc::ptr_eq(&sibling, &reused));
+        let retry = downloads.get("missing".into(), read()).await.unwrap();
+        assert_eq!(retry.read_range(0, 8).await.unwrap(), b"verified");
     }
 
     #[tokio::test]

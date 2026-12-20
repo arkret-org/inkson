@@ -47,8 +47,8 @@ async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates()
         let acknowledged = RefCell::new(Vec::new());
         for retry in [false, true] {
             page.set(0);
-            let result = drain_device_pages(
-                Some(String::new()),
+            let result = garth::device_delivery::drain_device_pages::<anyhow::Error>(
+                Default::default(),
                 async |cursor| {
                     let number = page.get() + 1;
                     page.set(number);
@@ -56,15 +56,15 @@ async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates()
                         cursor,
                         match number {
                             1 => None,
-                            2 => Some("2"),
-                            3 => Some("3"),
+                            2 => Some("ak:cursor:2"),
+                            3 => Some("ak:cursor:3"),
                             _ => panic!(),
                         }
                     );
                     Ok(crate::models::DeviceMessagesGetResponseBody {
                         deliveries: vec![test_delivery(number)],
                         acknowledgement_token: Some(format!("ack-{number}")),
-                        next_cursor: (number < 3).then(|| (number + 1).to_string()),
+                        next_cursor: (number < 3).then(|| format!("ak:cursor:{}", number + 1)),
                         has_more: number < 3,
                         lost: None,
                     })
@@ -96,11 +96,107 @@ async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates()
                 assert_eq!(store.borrow().to_device_inbox().len(), 1);
             } else {
                 result.unwrap();
-                assert_eq!(*acknowledged.borrow(), ["ack-1", "ack-1", "ack-2", "ack-3"]);
+                assert_eq!(*acknowledged.borrow(), ["ack-1", "ack-3"]);
                 assert_eq!(store.borrow().to_device_inbox().len(), 3);
             }
         }
     }
+}
+
+#[tokio::test]
+async fn device_backfill_caps_the_ack_and_rechecks_the_session_after_the_last_write() {
+    use std::cell::Cell;
+    for switch in [false, true] {
+        let count = Cell::new(0usize);
+        let live = Cell::new(true);
+        let acknowledged = RefCell::new(Vec::new());
+        let result = garth::device_delivery::drain_device_pages::<anyhow::Error>(
+            Default::default(),
+            async |cursor| {
+                let number = count.get() + 1;
+                let expected = (number > 1).then(|| format!("ak:cursor:p{number}"));
+                assert_eq!(cursor, expected.as_deref());
+                count.set(number);
+                Ok(crate::models::DeviceMessagesGetResponseBody {
+                    deliveries: vec![test_delivery(number)],
+                    acknowledgement_token: Some(format!("ack-{number}")),
+                    has_more: !switch,
+                    next_cursor: (!switch).then(|| format!("ak:cursor:p{}", number + 1)),
+                    lost: None,
+                })
+            },
+            async |_| {
+                live.set(!switch);
+                Ok(())
+            },
+            async |token: &str| {
+                anyhow::ensure!(live.get(), "session replaced");
+                acknowledged.borrow_mut().push(token.to_owned());
+                Ok(())
+            },
+        )
+        .await;
+        let error = result.unwrap_err().to_string();
+        if switch {
+            assert!(error.contains("session replaced"));
+            assert!(acknowledged.borrow().is_empty());
+        } else {
+            assert!(error.contains("32 pages"));
+            assert_eq!(count.get(), 32);
+            assert_eq!(*acknowledged.borrow(), ["ack-32"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn exact_durable_duplicate_is_acknowledged_but_conflicting_replay_is_not() {
+    let store = RefCell::new(temp_store("device-redelivery"));
+    let acknowledged = RefCell::new(Vec::new());
+    for (token, conflict) in [("first", false), ("duplicate", false), ("conflict", true)] {
+        let mut delivery = test_delivery(1);
+        if conflict {
+            let mut value = serde_json::to_value(&delivery).unwrap();
+            value["device_message"]["expires_at"] = json!("2099-07-17T00:11:00.000Z");
+            delivery = serde_json::from_value(value).unwrap();
+        }
+        let result = garth::device_delivery::drain_device_pages::<anyhow::Error>(
+            Default::default(),
+            async |_| {
+                Ok(crate::models::DeviceMessagesGetResponseBody {
+                    deliveries: vec![delivery.clone()],
+                    acknowledgement_token: Some(token.into()),
+                    next_cursor: None,
+                    has_more: false,
+                    lost: None,
+                })
+            },
+            async |items| {
+                let barrier = {
+                    let mut store = store.borrow_mut();
+                    let inserted = store.ingest_recipient_deliveries(items)?;
+                    assert_eq!(inserted, usize::from(token == "first"));
+                    store.begin_durable_flush()?
+                };
+                barrier.wait().await?;
+                Ok(())
+            },
+            async |value: &str| {
+                acknowledged.borrow_mut().push(value.to_owned());
+                Ok(())
+            },
+        )
+        .await;
+        if conflict {
+            assert!(matches!(
+                result.unwrap_err().downcast_ref::<RecipientJournalError>(),
+                Some(RecipientJournalError::Conflict(_))
+            ));
+        } else {
+            result.unwrap();
+        }
+    }
+    assert_eq!(*acknowledged.borrow(), ["first", "duplicate"]);
+    assert_eq!(store.borrow().to_device_inbox().len(), 1);
 }
 
 #[test]

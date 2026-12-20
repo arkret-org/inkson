@@ -424,6 +424,9 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
                     "session replaced".into(),
                 );
             }
+            if let Err(error) = crate::mls::welcome_consume::recipient_fence(&request) {
+                return crate::mls::welcome_consume::ConsumeAttempt::Retry(error.to_string());
+            }
             // Recovery after the group was committed but the keystore deletion was interrupted.
             if state.read(|store| store.installed_single_use_claim(request.claim_id.as_str())) {
                 let durable = &request;

@@ -150,6 +150,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.button.create", "Create");
     dict.set("chat.button.reply", "Reply");
     dict.set("chat.button.react", "React");
+    dict.set("chat.reaction.review_self_remove", "Review my reaction");
+    dict.set("chat.reaction.confirm_self_remove", "Remove my reaction");
     dict.set("chat.reaction.review_remove", "Review reaction removal");
     dict.set("chat.reaction.confirm_remove", "Remove this exact reaction");
     dict.set("chat.button.redact", "Redact");

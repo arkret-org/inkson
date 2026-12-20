@@ -66,30 +66,8 @@ async fn verified_roster(
         caller_actor_id: arkret_sdk::ActorId::account(source.session()?.account_id().clone()),
         cursor: None,
     };
-    let mut next = request.clone();
-    let mut pages = Vec::new();
-    let mut cursors = std::collections::BTreeSet::new();
-    loop {
-        let page = source
-            .self_mls_roster_authority(&next)
-            .await?
-            .into_value()?;
-        let count = page.roster.manifest.page_count;
-        ensure!(
-            page.roster.page_index == pages.len() as u64 && page.roster.page_index < count,
-            "recovery roster page differs from the accepted cut"
-        );
-        let continuation = page.roster.next_cursor.clone();
-        pages.push(page);
-        match continuation {
-            Some(cursor) if (pages.len() as u64) < count && cursors.insert(cursor.clone()) => {
-                next.cursor = Some(cursor)
-            }
-            None if pages.len() as u64 == count => break,
-            _ => anyhow::bail!("recovery roster pagination is incomplete"),
-        }
-    }
-    crate::mls::roster_history::verify_roster_pins(&pages).map_err(anyhow::Error::msg)?;
+    let pages = garth::roster_history::read_roster_pages(source, &request).await?;
+    garth::roster_history::verify_roster_pins(source, &pages).map_err(anyhow::Error::msg)?;
     let verified = arkret_sdk::VerifiedMlsMemberRoster::verify(&pages, &request)?;
     let peer = verified.peer_request();
     let manifest = &pages[0].roster.manifest;

@@ -182,7 +182,9 @@ fn encrypted(kind: &str) -> arkret_sdk::EncryptedEnvelope {
         group.epoch(),
         (event(2)).clone(),
         group.local_content_sender_domain().unwrap(),
-        if kind == arkret_sdk::EventKind::ReactionAdd.as_str() {
+        if kind == arkret_sdk::EventKind::ReactionAdd.as_str()
+            || kind == arkret_sdk::EventKind::ReactionRemove.as_str()
+        {
             arkret_sdk::EventContentRoutingContext::Reaction {
                 target_ref: arkret_sdk::MessageId::from_event_id(&event(3)),
                 routing_window: 0,
@@ -225,6 +227,15 @@ fn only_message_content_and_encrypted_reactions_are_gated() {
         }),
         None,
     );
+    assert_payload_body(
+        EventKind::ReactionRemove,
+        json!({
+            "target_ref": arkret_sdk::MessageId::from_event_id(&event(3)),
+            "key":arkret_sdk::base64url_encode([7;32]),
+            "expected_reaction_event_id":event(4)
+        }),
+        None,
+    );
     assert_payload_body(EventKind::MemberState, json!({}), None);
     assert_payload_rejected(EventKind::MessageCreate, json!({"encrypted_metadata": {}}));
 }
@@ -238,6 +249,7 @@ fn typed_payload_readers_reject_wrong_kind_and_malformed_message_carriers() {
     }});
     assert_payload_rejected(EventKind::MessageRevise, message.clone());
     assert_payload_rejected(EventKind::ReactionAdd, message.clone());
+    assert_payload_rejected(EventKind::ReactionRemove, message.clone());
     assert_payload_rejected(EventKind::SpaceCreate, message.clone());
     assert_payload_rejected(EventKind::StrandCreate, message.clone());
     let mut absent = message.clone();
@@ -276,25 +288,27 @@ fn encrypted_message_revise_and_reaction_preserve_all_epoch_references() {
             Err(MlsSendGateBlocked::EpochMismatch)
         );
     }
-    let envelope = encrypted(EventKind::ReactionAdd.as_str());
-    let routing = envelope
-        .encryption_context
-        .routing_context()
-        .expect("encrypted reaction fixture has routing context");
-    assert_eq!(
-        routing.target_ref,
-        arkret_sdk::MessageId::from_event_id(&event(3))
-    );
-    let payload = json!({
-        "target_ref": routing.target_ref,
-        "key": routing.routing_tag,
-        "encrypted_payload": envelope,
-    });
-    assert_payload_body(
-        EventKind::ReactionAdd,
-        payload,
-        Some(ApplicationBody::Encrypted(vec![envelope])),
-    );
+    for kind in [EventKind::ReactionAdd, EventKind::ReactionRemove] {
+        let envelope = encrypted(kind.as_str());
+        let routing = envelope
+            .encryption_context
+            .routing_context()
+            .expect("encrypted reaction fixture has routing context");
+        assert_eq!(
+            routing.target_ref,
+            arkret_sdk::MessageId::from_event_id(&event(3))
+        );
+        let payload = json!({
+            "target_ref": routing.target_ref,
+            "key": routing.routing_tag,
+            "encrypted_payload": envelope,
+        });
+        assert_payload_body(
+            kind,
+            payload,
+            Some(ApplicationBody::Encrypted(vec![envelope])),
+        );
+    }
 }
 
 #[test]

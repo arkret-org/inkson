@@ -182,3 +182,24 @@ mod tests {
         assert_eq!(classify_consume_response(&ok), ConsumeAttempt::Consumed);
     }
 }
+
+/// Both local key retirement and remote consumption require the current Device.
+pub(crate) fn recipient_fence(
+    request: &arkret_sdk::RecipientMlsDurableReceipt,
+) -> anyhow::Result<crate::transport::auth::AuthoringSessionFence> {
+    let arkret_sdk::RecipientMlsDurableSigner::Device {
+        recipient_account_id,
+        recipient_device_id,
+        ..
+    } = &request.recipient
+    else {
+        anyhow::bail!("Account Device receipt required")
+    };
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    anyhow::ensure!(
+        fence.belongs_to_account(recipient_account_id)
+            && fence.signer.device_id() == Some(recipient_device_id.as_str()),
+        "receipt belongs to another Device"
+    );
+    Ok(fence)
+}

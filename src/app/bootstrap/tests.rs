@@ -153,18 +153,6 @@ fn the_account_viewer_reports_other_active_devices_only_when_they_are_live() {
 }
 
 #[test]
-fn a_batch_is_acknowledged_only_after_every_message_is_durably_journalled() {
-    // The ACK deletes the server-side copy, so a partially journalled or
-    // unpersisted batch must be redelivered instead of acknowledged.
-    assert!(should_ack_device_message_batch(true, None));
-    assert!(!should_ack_device_message_batch(false, None));
-    assert!(!should_ack_device_message_batch(
-        true,
-        Some("state write failed")
-    ));
-}
-
-#[test]
 fn a_recovery_public_key_backup_is_detected_in_any_series() {
     let list = serde_json::json!({
         "backups": [crate::test_support::key_backup_envelope_fixture(

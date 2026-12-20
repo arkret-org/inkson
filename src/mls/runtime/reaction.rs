@@ -34,23 +34,12 @@ pub struct EncryptedReaction {
     /// 43-character base64url keyed-HMAC routing tag used by both
     /// `reaction_payload.key` and the encrypted envelope routing context.
     pub routing_tag: String,
-    /// MLS application-message payload carrying the real emoji JSON. The
-    /// caller wraps this in an `EncryptedEnvelope` only after it has resolved
-    /// the accepted group-state Event for the payload epoch (or built the
-    /// forced commit Event returned alongside it).
+    /// Durable event body sealed with the accepted epoch content root.
     pub encrypted_payload: arkret_sdk::EncryptedPayload,
 }
 
-/// Seal an E2EE reaction: derive the v1 routing tag and encrypt the real
-/// emoji as an MLS application message, both under the current epoch.
-///
-/// Unlike message send, this does NOT advance the MLS epoch (no commit) —
-/// `encryption-and-audit.md` §2.9 reuses the application-key flow, so
-/// reactions ride the current epoch and the server deduplicates on the
-/// routing tag. The post-encrypt snapshot IS persisted immediately so the
-/// sender's application ratchet never reuses a generation; because the epoch
-/// is unchanged there is no epoch-skew risk that would require
-/// persist-on-accept.
+/// Seal the prepared reaction at the current accepted epoch. A pending
+/// rotation postpones authoring until the accepted successor is installed.
 pub fn encrypt_reaction_with_device_snapshot(
     state_store: &mut crate::state::LocalStateStore,
     secure_store: &dyn SecureKeyStore,
@@ -59,7 +48,7 @@ pub fn encrypt_reaction_with_device_snapshot(
     device_id: &DeviceId,
     target_ref: &arkret_sdk::MessageId,
     created_at: arkret_canonical::Timestamp,
-    canonical_emoji: &str,
+    reaction: &garth::event_authoring::reaction::EncryptedAdd,
     material: arkret_models_crypto::EventContentMaterial,
 ) -> Result<EncryptedReaction, MlsRuntimeError> {
     super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
@@ -114,13 +103,8 @@ pub fn encrypt_reaction_with_device_snapshot(
         },
     )
     .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?;
-    let routing_tag = reaction_routing_tag_from_key(&routing_key, canonical_emoji)?;
+    let routing_tag = reaction_routing_tag_from_key(&routing_key, reaction.key())?;
 
-    // The decrypted plaintext MUST validate as
-    // event-payload.schema.json#/$defs/reaction_encrypted_payload_plaintext —
-    // a JSON object whose `key` is the real emoji / short tag.
-    let plaintext = serde_json::to_vec(&serde_json::json!({ "key": canonical_emoji }))
-        .map_err(|err| MlsRuntimeError::Serialize(err.to_string()))?;
     let group_state_ref = crate::mls::group_events::mls_base_epoch_ref_for_scope(
         state_store,
         realm_id,
@@ -151,7 +135,7 @@ pub fn encrypt_reaction_with_device_snapshot(
     )
     .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?;
     let encrypted_payload = group
-        .encrypt_payload(header, &plaintext)
+        .encrypt_payload(header, reaction.plaintext())
         .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?;
     let post_state = group
         .export_state_record()

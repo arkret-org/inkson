@@ -149,8 +149,20 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("content.forwarded.claim", "标注来源（未经验证）：{label}");
     dict.set("content.attachment.load_image", "加载图片：{name}");
     dict.set("content.attachment.waiting_material", "等待恢复密钥同步…");
-    dict.set("content.attachment.outside_grant", "未在历史授权范围内");
-    dict.set("content.attachment.access_revoked", "访问权限已撤销");
+    dict.set(
+        "content.attachment.no_key",
+        "缺少此附件的密钥。历史授权可能仅包含消息正文。",
+    );
+    dict.set(
+        "content.attachment.no_original",
+        "无法验证此附件所属的消息原件。",
+    );
+    dict.set(
+        "content.attachment.no_blob",
+        "无法获取此附件。你仍可单独打开其他附件。",
+    );
+    dict.set("content.attachment.access_denied", "无权读取此附件。");
+    dict.set("content.attachment.failed", "无法加载并验证此附件。");
     dict.set("content.code.copy", "复制");
     dict.set("content.image.broken", "图片不可用");
     dict.set("content.video.unsupported", "您的浏览器不支持内嵌视频。");

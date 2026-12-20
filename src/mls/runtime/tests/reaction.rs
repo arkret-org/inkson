@@ -32,8 +32,9 @@ fn encrypt_reaction_with_device_snapshot(
     );
     material.outer_event["created_at"] =
         serde_json::json!(arkret_sdk::canonical::format_timestamp_canonical(at));
+    let reaction = garth::event_authoring::reaction::EncryptedAdd::new(emoji).unwrap();
     crate::mls::runtime::encrypt_reaction_with_device_snapshot(
-        state, secure, realm, account, device, target, at, emoji, material,
+        state, secure, realm, account, device, target, at, &reaction, material,
     )
 }
 

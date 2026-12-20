@@ -242,13 +242,28 @@ fn verify_retired_response(
     Ok(ContentScopeCleanup::Retired(Box::new(retired.cleanup)))
 }
 
+enum Retirement {
+    Verified(ContentScopeCleanup),
+    StillEligible,
+}
+
+// Only this operation's typed refusal may start the ordinary rekey path.
+// Errors from reserving the intent, session checks or verifying a proof
+// must stay pending even if a nested error carries an identical status.
+fn still_eligible(error: &arkret_sdk::http_client::Error) -> bool {
+    matches!(
+        error,
+        arkret_sdk::http_client::Error::Api { status: 409, .. }
+    ) && error.error_code() == Some(arkret_wire::ErrorCode::FailedPrecondition)
+}
+
 async fn retired(
     source: &OwnStationStateClient,
     state: &StateStoreHandle,
     coverage: &HumanPcrCoverage,
     entry: &ContentRecoveryInventoryEntry,
     digest: &arkret_sdk::Hash,
-) -> Result<ContentScopeCleanup> {
+) -> Result<Retirement> {
     source.check_session()?;
     let account = source.session()?.account_id().clone();
     let (request, durable) = state.write(|store| {
@@ -259,8 +274,12 @@ async fn retired(
     let response = source
         .http_client()?
         .self_mls_reconcile_recovery_scope(&request)
-        .await?;
+        .await;
     source.check_session()?;
+    let response = match response {
+        Err(error) if still_eligible(&error) => return Ok(Retirement::StillEligible),
+        other => other?,
+    };
     let home_station_id = &source.session()?.account_id().station_id;
     verify_retired_response(
         response,
@@ -271,6 +290,23 @@ async fn retired(
         home_station_id,
         crate::clock::now_utc(),
     )
+    .map(Retirement::Verified)
+}
+
+fn require_all_scopes(mut pending: Vec<anyhow::Error>) -> Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let count = pending.len();
+    // Keep a typed cause for the recovery panel even when multiple groups
+    // are pending. No partial inventory is eligible for publication.
+    let index = pending
+        .iter()
+        .position(|error| error.is::<super::UnavailableHistoryItem>())
+        .unwrap_or(0);
+    Err(pending
+        .swap_remove(index)
+        .context(format!("{count} recovery scopes pending")))
 }
 
 pub(super) async fn verify(
@@ -289,47 +325,30 @@ pub(super) async fn verify(
         match rekeyed(source, state, pcr, coverage, vault, entry, &digest).await {
             Ok(result) => results.push(result),
             Err(rekey_error) => match retired(source, state, coverage, entry, &digest).await {
-                Ok(result) => results.push(result),
-                Err(retired_error) => {
-                    let eligible = retired_error
-                        .downcast_ref::<arkret_sdk::http_client::Error>()
-                        .is_some_and(|error| {
-                            matches!(
-                                error,
-                                arkret_sdk::http_client::Error::Api { status: 409, .. }
-                            ) && error.error_code()
-                                == Some(arkret_wire::ErrorCode::FailedPrecondition)
-                        });
-                    if eligible {
-                        if let Err(error) =
-                            rekey::advance(source, state, secure, pcr, coverage, entry, &digest)
-                                .await
-                        {
-                            pending.push(format!(
-                                "{}: ordinary rekey pending: {error:#}",
-                                entry.genesis_event_ref
-                            ));
-                        } else {
-                            match rekeyed(source, state, pcr, coverage, vault, entry, &digest).await
-                            {
-                                Ok(result) => results.push(result),
-                                Err(error) => pending.push(format!(
-                                    "{}: ordinary rekey pending: {error:#}",
-                                    entry.genesis_event_ref
-                                )),
-                            }
-                        }
-                    } else {
-                        pending.push(format!(
-                            "{}: {rekey_error:#}; retired: {retired_error:#}",
+                Ok(Retirement::Verified(result)) => results.push(result),
+                Ok(Retirement::StillEligible) => {
+                    let advanced =
+                        rekey::advance(source, state, secure, pcr, coverage, entry, &digest).await;
+                    let result = match advanced {
+                        Ok(_) => rekeyed(source, state, pcr, coverage, vault, entry, &digest).await,
+                        Err(error) => Err(error),
+                    };
+                    match result {
+                        Ok(result) => results.push(result),
+                        Err(error) => pending.push(error.context(format!(
+                            "{}: ordinary rekey pending",
                             entry.genesis_event_ref
-                        ));
+                        ))),
                     }
                 }
+                Err(retired_error) => pending.push(rekey_error.context(format!(
+                    "{}: retirement pending: {retired_error:#}",
+                    entry.genesis_event_ref
+                ))),
             },
         }
     }
-    ensure!(pending.is_empty(), "{}", pending.join(", "));
+    require_all_scopes(pending)?;
     let cleanup = ContentCleanupInventory {
         inventory_digest: digest.clone(),
         scope_cleanups: results,
@@ -359,6 +378,37 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn recovery_scope_ordinary_rekey_requires_typed_eligibility_refusal() {
+        use arkret_sdk::http_client::Error;
+        let api = |status, code| Error::Api {
+            status,
+            error: Box::new(arkret_sdk::Problem::from_code(code, "failed_precondition")),
+            retry_after: None,
+        };
+        assert!(still_eligible(&api(409, "failed_precondition")));
+        for status in [401, 403, 404, 503] {
+            assert!(!still_eligible(&api(status, "failed_precondition")));
+        }
+        assert!(!still_eligible(&api(409, "not_found")));
+        assert!(!still_eligible(&Error::Http(
+            "409 failed_precondition".into()
+        )));
+    }
+
+    #[test]
+    fn recovery_scope_partial_cleanup_preserves_missing_material() {
+        let (_, request, _) = test_self_retirement(false);
+        let missing = super::super::UnavailableHistoryItem::Original(request.genesis_event_ref);
+        let error = require_all_scopes(vec![
+            anyhow::anyhow!("other scope pending"),
+            anyhow::Error::new(missing).context("rekey pending"),
+        ])
+        .unwrap_err();
+        assert!(error.is::<super::super::UnavailableHistoryItem>());
+        require_all_scopes(Vec::new()).unwrap();
+    }
 
     fn test_self_retirement(
         terminated: bool,

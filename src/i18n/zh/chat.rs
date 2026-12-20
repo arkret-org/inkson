@@ -126,6 +126,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.button.create", "创建");
     dict.set("chat.button.reply", "回复");
     dict.set("chat.button.react", "回应");
+    dict.set("chat.reaction.review_self_remove", "查看我的表态");
+    dict.set("chat.reaction.confirm_self_remove", "撤回我的表态");
     dict.set("chat.reaction.review_remove", "审核移除表态");
     dict.set("chat.reaction.confirm_remove", "移除这条精确表态");
     dict.set("chat.button.redact", "撤回");

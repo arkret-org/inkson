@@ -233,10 +233,25 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Waiting for recovery keys…",
     );
     dict.set(
-        "content.attachment.outside_grant",
-        "Not included in shared history",
+        "content.attachment.no_key",
+        "The attachment key is unavailable. Shared history may include only the message.",
     );
-    dict.set("content.attachment.access_revoked", "Access revoked");
+    dict.set(
+        "content.attachment.no_original",
+        "Could not verify the original message for this attachment.",
+    );
+    dict.set(
+        "content.attachment.no_blob",
+        "Could not retrieve this attachment. Other attachments can still be opened separately.",
+    );
+    dict.set(
+        "content.attachment.access_denied",
+        "Access to this attachment was denied.",
+    );
+    dict.set(
+        "content.attachment.failed",
+        "Could not load and verify this attachment.",
+    );
     dict.set("content.code.copy", "Copy");
     dict.set("content.image.broken", "Image unavailable");
     dict.set(

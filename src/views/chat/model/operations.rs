@@ -277,14 +277,14 @@ pub(crate) async fn build_chat_reaction_add_operation(
         .with_state_store(handle.clone())
         .prepare_content_intent(&draft)
         .await?;
-    let plaintext = serde_json::to_vec(&serde_json::json!({"key":emoji}))?;
+    let reaction = garth::event_authoring::reaction::EncryptedAdd::new(emoji)?;
     let material = crate::mls::content_roots::prepare_material(
         api,
         &handle,
         &frozen,
         "/payload/encrypted_payload",
         crate::mls::runtime::REACTION_ENCRYPTED_CONTENT_TYPE,
-        &plaintext,
+        reaction.plaintext(),
     )
     .await?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
@@ -297,7 +297,7 @@ pub(crate) async fn build_chat_reaction_add_operation(
             device_id,
             target,
             created_at,
-            emoji,
+            &reaction,
             material,
         )
     }) {

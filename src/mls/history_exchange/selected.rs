@@ -170,7 +170,7 @@ async fn body(
             let retained = vault
                 .read_key(&event.event_id, path)
                 .await?
-                .ok_or_else(|| anyhow::anyhow!("history body key pending"))?;
+                .ok_or(crate::attachments::received::ReadFailure::WaitingMaterial)?;
             anyhow::ensure!(
                 retained.source == reference(full)
                     && retained.context
@@ -213,7 +213,7 @@ async fn descriptor_context(
         &event.scope_ref,
     )
     .await?
-    .ok_or_else(|| anyhow::anyhow!("attachment MLS current pending"))?;
+    .ok_or(crate::attachments::received::ReadFailure::WaitingMaterial)?;
     let epoch = if reference == current.genesis_event_ref {
         0
     } else {
@@ -409,7 +409,7 @@ async fn select(
             let retained = vault
                 .read_key(&full.event.event_id, path)
                 .await?
-                .ok_or_else(|| anyhow::anyhow!("history attachment key pending"))?;
+                .ok_or(crate::attachments::received::ReadFailure::NoAttachmentKey)?;
             anyhow::ensure!(
                 retained.source == reference(full)
                     && retained.context

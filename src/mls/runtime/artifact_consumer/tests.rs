@@ -244,20 +244,13 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     // The signature KAT has a synthetic Genesis reference. This test
     // exercises the production account-store transaction and exact signed
     // evidence, independently of the native RFC Welcome tests.
-    let task = RosterHistoryTask {
-        account: account.clone(),
-        device: profile.device_id.clone(),
-        installation: selector,
-        excerpt: std::sync::Arc::new(vec![page]),
-        full_prefix: Default::default(),
-        ancestry: Default::default(),
-        installation_verification: Default::default(),
-        claims: Default::default(),
-        conflicting_claim: None,
-        phase: RosterHistoryPhase::Pending,
-        revision: 0,
-        paused_reason: None,
-    };
+    let task: RosterHistoryTask = serde_json::from_value(serde_json::json!({
+        "account":account,"device":profile.device_id,"installation":selector,
+        "excerpt":[page],"full_prefix":[],"ancestry":[],"claims":{},
+        "phase":"Pending","revision":0,"paused_reason":null,
+    }))
+    .unwrap();
+    task.verify_installation().unwrap();
     let path = temp_path("roster-checkpoint-atomic").with_extension("json");
     let mut store = crate::state::LocalStateStore::with_path(&path);
     store.switch_active_account(&profile).unwrap();
@@ -300,7 +293,7 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     assert!(reopened.mls_checkpoint_for_scope(&scope).is_some());
     assert_eq!(reopened.roster_history_tasks().len(), 1);
     let mut task = reopened.roster_history_tasks().pop().unwrap();
-    assert_eq!(task.installation.target_commit_event_ref, target);
+    assert_eq!(task.installation().target_commit_event_ref, target);
     task.phase = RosterHistoryPhase::Frozen("verified original conflict".into());
     reopened
         .persist_roster_history_progress(task)

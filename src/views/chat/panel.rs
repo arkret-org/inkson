@@ -849,15 +849,7 @@ fn shell(
                     && !matches!(task.phase, RosterHistoryPhase::Complete)
             })
             .map(|task| {
-                let total = task
-                    .excerpt
-                    .first()
-                    .map_or(0, |page| page.roster.manifest.total_record_count);
-                let verified = task
-                    .full_prefix
-                    .iter()
-                    .map(|page| page.roster.records.len() as u64)
-                    .sum::<u64>();
+                let (verified, total) = task.progress();
                 (task.phase, verified, total, task.paused_reason)
             })
     });
@@ -882,7 +874,7 @@ fn shell(
                 }
                 block("chat-banner", rows)
             }
-            Some((RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_), _, _, _)) => {
+            Some((RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_), ..)) => {
                 paragraph(
                     "event warning-banner",
                     roster_context.translated(scope, "chat.roster_history.frozen"),

@@ -131,30 +131,6 @@ impl KeysEndpoints<'_> {
 }
 
 impl MlsEndpoints<'_> {
-    /// Fetch one unverified historical roster page from this member's Account
-    /// Station. The caller must verify the complete signed page set, each
-    /// attestor and the RFC public tree before binding any MLS leaf.
-    pub async fn unverified_member_roster_authority_page(
-        &self,
-        request: &arkret_sdk::MlsMemberRosterAuthorityReadRequestBody,
-    ) -> anyhow::Result<arkret_sdk::MlsSelfRosterAuthorityReadResponseBody> {
-        request.validate().map_err(anyhow::Error::from)?;
-        let page = self
-            .transport
-            .http()
-            .self_mls_roster_authority(request)
-            .await
-            .map_err(anyhow::Error::from)?;
-        page.roster
-            .manifest
-            .validate_for_member_request(request)
-            .map_err(anyhow::Error::from)?;
-        page.roster.validate_selection(
-            &request.with_accepted_genesis(page.roster.manifest.genesis_event_ref.clone()),
-        )?;
-        Ok(page)
-    }
-
     /// Fetch one unverified 0332 removal-targets projection from this member's
     /// Account Station over the authenticated session. Callers MUST verify the
     /// current governance identity, generation and winning tree coordinates with
@@ -178,54 +154,6 @@ impl MlsEndpoints<'_> {
             .validate_for_request(request)
             .map_err(anyhow::Error::from)?;
         Ok(response)
-    }
-
-    /// Follow the opaque cursor to collect the complete unverified roster.
-    /// The caller must verify the signed manifest, all pages, Add attestations
-    /// and public MLS tree before using any record as a leaf authority.
-    pub async fn unverified_member_roster_authority_pages(
-        &self,
-        request: &arkret_sdk::MlsMemberRosterAuthorityReadRequestBody,
-    ) -> anyhow::Result<Vec<arkret_sdk::MlsSelfRosterAuthorityReadResponseBody>> {
-        let mut next_request = request.clone();
-        let mut seen_cursors = std::collections::HashSet::new();
-        let mut pages = Vec::new();
-        loop {
-            let page = self
-                .unverified_member_roster_authority_page(&next_request)
-                .await?;
-            let page_number = u64::try_from(pages.len())?;
-            let page_count = page.roster.selected_page_count();
-            if page.roster.page_index != page_number
-                || page_number >= page_count
-                || pages.first().is_some_and(
-                    |first: &arkret_sdk::MlsSelfRosterAuthorityReadResponseBody| {
-                        first.roster.selected_page_count() != page_count
-                            || first
-                                .roster
-                                .installation
-                                .as_ref()
-                                .map(|view| &view.manifest)
-                                != page.roster.installation.as_ref().map(|view| &view.manifest)
-                            || first.roster.manifest.signature != page.roster.manifest.signature
-                    },
-                )
-            {
-                anyhow::bail!("MLS roster page order or count is inconsistent");
-            }
-            let next_cursor = page.roster.next_cursor.clone();
-            pages.push(page);
-            match next_cursor {
-                Some(cursor) if u64::try_from(pages.len())? < page_count => {
-                    if !seen_cursors.insert(cursor.clone()) {
-                        anyhow::bail!("MLS roster cursor repeats");
-                    }
-                    next_request.cursor = Some(cursor);
-                }
-                None if u64::try_from(pages.len())? == page_count => return Ok(pages),
-                _ => anyhow::bail!("MLS roster pagination is incomplete"),
-            }
-        }
     }
 
     pub(crate) async fn publish_key_packages(
@@ -386,53 +314,18 @@ impl MlsEndpoints<'_> {
         &self,
         request: &arkret_sdk::RecipientMlsDurableReceipt,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesConsumeResponseBody> {
-        request.validate_shape().map_err(anyhow::Error::msg)?;
+        let fence = crate::mls::welcome_consume::recipient_fence(request)?;
+        let source = super::own_station_results::client_for_http(self.transport.http()).await?;
         let station = self.transport.describe_cached().await?.service_id.clone();
+        fence.check_session_identity()?;
         anyhow::ensure!(
-            request.recipient_id == station,
-            "durable request belongs to another Account Station"
+            request.recipient_id == station
+                && fence.belongs_to_account(source.session()?.account_id()),
+            "durable request belongs to another Account Station or session"
         );
-        let response = self
-            .transport
-            .http()
-            .keypackages_consume(request)
-            .await
-            .map_err(anyhow::Error::from)?;
-        let receipt = response
-            .consume_receipt
-            .reconstruct(request.clone())
-            .map_err(anyhow::Error::msg)?;
-        if response.consume_signing_key.verification_method.as_str()
-            != receipt.signature.kid.as_str()
-        {
-            anyhow::bail!("consume_signing_key verification_method does not match receipt kid");
-        }
-        let issuer_did = arkret_sdk::verification_method_did(receipt.signature.kid.as_str())
-            .map_err(anyhow::Error::msg)?;
-        let issuer_core =
-            arkret_sdk::project_did_to_core_id(&issuer_did).map_err(anyhow::Error::msg)?;
-        if issuer_core != station {
-            anyhow::bail!("consume receipt signer does not match own Account Station");
-        }
-        let public_key_bytes = arkret_sdk::canonical::base64url_decode(
-            response.consume_signing_key.public_key_base64url.as_str(),
-        )
-        .map_err(|error| anyhow::anyhow!("consume_signing_key decode: {error}"))?;
-        let public_key: [u8; 32] = public_key_bytes
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("consume_signing_key must be 32-byte Ed25519 key"))?;
-        let signing_bytes = receipt
-            .canonical_signing_bytes()
-            .map_err(anyhow::Error::msg)?;
-        if !arkret_signatures::verify_detached_ed25519_signature(
-            &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                bytes: public_key.to_vec(),
-            },
-            &signing_bytes,
-            receipt.signature.signature.as_str(),
-        ) {
-            anyhow::bail!("consume receipt Ed25519 signature invalid");
-        }
+        let response = self.transport.http().keypackages_consume(request).await?;
+        source.check_session()?;
+        fence.check_session_identity()?;
         Ok(response)
     }
 

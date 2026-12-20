@@ -2,6 +2,7 @@
 use arkret_models_crypto::{EncryptedAttachment, EncryptedAttachmentGroupStateRef};
 
 use super::*;
+use crate::attachments::received::ReadFailure;
 
 pub(super) fn render_protocol_content(
     scope: &Scope,
@@ -114,12 +115,12 @@ pub(super) fn render_protocol_content(
                 },
             );
         }
-        Err(error) => {
+        Err(_) => {
             return Box::new(
                 view()
                     .class("attachment-error")
                     .role(glory::render::Role::Alert)
-                    .fill(text().content(format!("Invalid attachment: {error}"))),
+                    .fill(text().content(crate::i18n::tr("content.attachment.failed"))),
             );
         }
         Ok(None) => {}
@@ -232,7 +233,8 @@ async fn load_verified_attachment(
     let own = crate::transport::own_station_results::client_for_http(&http).await?;
     let original =
         garth::own_station_results::read_window_dependency_by_event_id(&own, &source.source)
-            .await?;
+            .await
+            .map_err(ReadFailure::original)?;
     anyhow::ensure!(
         original.full()?.event.scope_ref == source.scope,
         "attachment original scope differs"
@@ -310,7 +312,8 @@ async fn load_verified_attachment(
                             segments.length(&batch),
                             segments.total(),
                         )
-                        .await?;
+                        .await
+                        .map_err(ReadFailure::blob)?;
                     anyhow::ensure!(current(), "attachment session changed");
                     for (index, part) in segments.parts(batch, &bytes) {
                         let plaintext =
@@ -362,7 +365,8 @@ async fn load_verified_attachment(
         let bytes = clients
             .blob()
             .download_attachment_range(descriptor.blob_ref(), 0, usize::try_from(total)?, total)
-            .await?;
+            .await
+            .map_err(ReadFailure::blob)?;
         anyhow::ensure!(active(), "attachment session changed");
         let (plaintext, _) = arkret_crypto::blob_aead::open_whole_file_attachment(
             &bytes,
@@ -375,7 +379,8 @@ async fn load_verified_attachment(
     // Re-read authority at release: a transfer or local replay may span revocation.
     let current_original =
         garth::own_station_results::read_window_dependency_by_event_id(&own, &source.source)
-            .await?;
+            .await
+            .map_err(ReadFailure::original)?;
     anyhow::ensure!(
         current_original.full()?.event.scope_ref == source.scope,
         "attachment original scope differs"
@@ -538,45 +543,6 @@ pub(super) fn attachment_on_demand(
     })
 }
 
-/// Distinct G-08 attachment unavailability categories so users see whether
-/// recovery keys are still syncing, the attachment lies outside `history_grant`,
-/// or access was revoked — instead of a generic decryption error.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AttachmentFailureKind {
-    WaitingMaterial,
-    OutsideHistoryGrant,
-    AccessRevoked,
-    Failed,
-}
-
-pub(super) fn classify_attachment_failure(error: &str) -> AttachmentFailureKind {
-    let lower = error.to_ascii_lowercase();
-    if lower.contains("revoked")
-        || lower.contains("forbidden")
-        || lower.contains("unauthorized")
-        || lower.contains("access_denied")
-        || lower.contains("not a member")
-    {
-        AttachmentFailureKind::AccessRevoked
-    } else if lower.contains("history_grant")
-        || lower.contains("outside")
-        || lower.contains("undisclosed")
-        || lower.contains("not covered")
-        || lower.contains("missing historical")
-    {
-        AttachmentFailureKind::OutsideHistoryGrant
-    } else if lower.contains("decryption_pending")
-        || lower.contains("recovery")
-        || lower.contains("pending")
-        || lower.contains("epoch")
-        || lower.contains("waiting")
-    {
-        AttachmentFailureKind::WaitingMaterial
-    } else {
-        AttachmentFailureKind::Failed
-    }
-}
-
 fn verified_attachment(
     scope: &Scope,
     context: Rc<crate::presentation::InksonContext>,
@@ -605,13 +571,13 @@ fn verified_attachment(
         let descriptor = request_descriptor.clone();
         async move {
             if !context.session_matches(generation, &account) {
-                return Err("attachment session changed".into());
+                return Ok(Err(ReadFailure::Failed));
             }
             let artifact = load_verified_attachment(context.clone(), &source, &descriptor)
                 .await
-                .map_err(|error| format!("{error:#}"))?;
+                .map_err(ReadFailure::classify);
             if !context.session_matches(generation, &account) {
-                return Err("attachment session changed".into());
+                return Ok(Err(ReadFailure::Failed));
             }
             Ok(artifact)
         }
@@ -649,29 +615,37 @@ fn verified_attachment(
             }
             return super::native::block("attachment-progress", views);
         };
-        let artifact = match result {
+        // The widget reserves its outer String error for resource failures.
+        // Keep the typed read outcome intact until this rendering boundary.
+        let artifact = match result.unwrap_or(Err(ReadFailure::Failed)) {
             Ok(artifact) => artifact,
             Err(error) => {
                 let retry = retry.clone();
-                let kind = classify_attachment_failure(&error);
-                let (class, message, can_retry) = match kind {
-                    AttachmentFailureKind::WaitingMaterial => (
+                let (class, key, can_retry) = match error {
+                    ReadFailure::WaitingMaterial => (
                         "badge attachment-waiting-material",
-                        crate::i18n::tr("content.attachment.waiting_material"),
+                        "content.attachment.waiting_material",
                         true,
                     ),
-                    AttachmentFailureKind::OutsideHistoryGrant => (
-                        "muted attachment-outside-grant",
-                        crate::i18n::tr("content.attachment.outside_grant"),
-                        false,
+                    ReadFailure::NoAttachmentKey => (
+                        "muted attachment-missing-key",
+                        "content.attachment.no_key",
+                        true,
                     ),
-                    AttachmentFailureKind::AccessRevoked => (
+                    ReadFailure::OriginalUnavailable => {
+                        ("attachment-error", "content.attachment.no_original", true)
+                    }
+                    ReadFailure::BlobUnavailable => {
+                        ("attachment-error", "content.attachment.no_blob", true)
+                    }
+                    ReadFailure::AccessDenied => (
                         "attachment-error attachment-revoked",
-                        crate::i18n::tr("content.attachment.access_revoked"),
+                        "content.attachment.access_denied",
                         false,
                     ),
-                    AttachmentFailureKind::Failed => ("attachment-error", error, true),
+                    ReadFailure::Failed => ("attachment-error", "content.attachment.failed", true),
                 };
+                let message = crate::i18n::tr(key);
                 let mut children: Vec<View> = vec![Box::new(
                     view()
                         .class(class)

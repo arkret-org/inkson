@@ -48,6 +48,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let task_scope = scope.clone();
         let state = context.state_store.clone();
         let revision = realm_live_epoch;
+        let session_generation = context.session_generation;
         if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
             use crate::mls::roster_history::RosterHistoryPhase;
             let mut next = 0_usize;
@@ -59,6 +60,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 {
                     continue;
                 }
+                let generation = session_generation.get_untracked();
                 let Some(account) = active_account.get_untracked().clone() else {
                     continue;
                 };
@@ -102,16 +104,22 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                     Ok(api) => api,
                     Err(_) => continue,
                 };
-                if let Err(error) = crate::mls::roster_history::advance(&api, &mut task).await {
+                if session_generation.get_untracked() != generation {
+                    continue;
+                }
+                if let Err(error) =
+                    crate::mls::roster_history::advance(&api, &account.device_id, &mut task).await
+                {
                     task.paused_reason = Some(error);
                 }
-                if active_account
-                    .get_untracked()
-                    .as_ref()
-                    .is_none_or(|current| {
-                        current.authority != account.authority
-                            || current.device_id != account.device_id
-                    })
+                if session_generation.get_untracked() != generation
+                    || active_account
+                        .get_untracked()
+                        .as_ref()
+                        .is_none_or(|current| {
+                            current.authority != account.authority
+                                || current.device_id != account.device_id
+                        })
                 {
                     continue;
                 }

@@ -15,21 +15,25 @@ pub(super) async fn process_to_device_delivery(
         );
         Ok(())
     };
-    let cursor = if let Some(response) = response {
-        if !response.to_device().is_empty()
-            && to_device_window_safe_for_ingest_ack(response.to_device_window())
-            && let Some(token) = response.to_device_ack_token()
-        {
-            // project_frame has already awaited this frame's durable write.
+    let mut window = garth::device_delivery::DurableWindow::default();
+    if let Some(response) = response {
+        let Some(frame) = response.frame.to_device.as_ref() else {
+            return Ok(());
+        };
+        // A lost frame cannot seed an ACK. Start a fresh list at the queue head.
+        if !frame.lost.unwrap_or(false) {
             check_session()?;
-            keys.ack_device_messages(token).await?;
+            window.record_frame(
+                !frame.deliveries.is_empty(),
+                false,
+                frame.has_more,
+                frame.acknowledgement_token.as_deref(),
+                frame.next_cursor.as_deref(),
+            )?;
         }
-        response.to_device_backfill_cursor()
-    } else {
-        Some(String::new())
-    };
-    drain_device_pages(
-        cursor,
+    }
+    garth::device_delivery::drain_device_pages(
+        window,
         async |after| {
             check_session()?;
             keys.receive_device_messages_page(after, Some(TO_DEVICE_PAGE_LIMIT))
@@ -48,42 +52,6 @@ pub(super) async fn process_to_device_delivery(
         },
     )
     .await
-}
-
-pub(super) async fn drain_device_pages(
-    mut next: Option<String>,
-    fetch: impl AsyncFn(Option<&str>) -> anyhow::Result<crate::models::DeviceMessagesGetResponseBody>,
-    persist: impl AsyncFn(
-        &[arkret_models_kernel::device_messages::RecipientDelivery],
-    ) -> anyhow::Result<()>,
-    ack: impl AsyncFn(&str) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
-    for _ in 0..MAX_TO_DEVICE_BACKFILL_PAGES {
-        let Some(cursor) = next.take() else {
-            return Ok(());
-        };
-        let page = fetch((!cursor.is_empty()).then_some(cursor.as_str())).await?;
-        persist(&page.deliveries).await?;
-        if !page.deliveries.is_empty()
-            && !page.lost.unwrap_or(false)
-            && let Some(token) = page.acknowledgement_token.as_deref()
-        {
-            ack(token).await?;
-        }
-        if !page.has_more {
-            return Ok(());
-        }
-        next = Some(
-            page.next_cursor
-                .filter(|cursor| !cursor.is_empty())
-                .ok_or_else(|| {
-                    RecipientJournalError::Invalid("missing to-device next_cursor".into())
-                })?,
-        );
-    }
-    anyhow::bail!(
-        "to-device backfill exceeded {MAX_TO_DEVICE_BACKFILL_PAGES} pages without finishing"
-    )
 }
 
 /// Fold the realm's discussion timeline into the shared `raw_operations` log so

@@ -107,20 +107,15 @@ impl LocalStateStore {
         scope: &arkret_sdk::ScopeRef,
         epoch: Option<u64>,
     ) -> bool {
-        use crate::mls::roster_history::RosterHistoryPhase;
-        self.load().mls_roster_histories.values().any(|task| {
-            task.scope() == scope
-                && (matches!(
-                    task.phase,
-                    RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
-                ) || task.verify_installation().is_err())
-                && epoch.is_none_or(|value| value >= task.installation.target_epoch)
-        })
+        self.load()
+            .mls_roster_histories
+            .values()
+            .any(|task| task.scope() == scope && task.blocks_epoch(epoch))
     }
 
     pub(crate) fn persist_roster_history_progress(
         &mut self,
-        mut task: crate::mls::roster_history::RosterHistoryTask,
+        task: crate::mls::roster_history::RosterHistoryTask,
     ) -> Result<Option<LocalStatePersistBarrier>, String> {
         self.ensure_cached_loaded();
         if self.active_authority().as_ref() != Some(&task.account) || self.current_reset_required()
@@ -131,33 +126,12 @@ impl LocalStateStore {
         let Some(current) = self.cached.mls_roster_histories.get(&key) else {
             return Ok(None);
         };
-        use crate::mls::roster_history::RosterHistoryPhase;
-        if !matches!(current.phase, RosterHistoryPhase::Pending) {
+        let Some(task) = current.merge_progress(task)? else {
             return Ok(None);
-        }
-        if current.revision != task.revision {
-            if !matches!(
-                task.phase,
-                RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
-            ) {
-                return Ok(None);
-            }
-            let phase = task.phase;
-            let conflict = task.conflicting_claim;
-            task = current.clone();
-            task.phase = phase;
-            task.conflicting_claim = conflict;
-        }
-        task.revision = task
-            .revision
-            .checked_add(1)
-            .ok_or("roster history revision exhausted")?;
-        if matches!(
-            task.phase,
-            RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
-        ) {
+        };
+        if task.blocked() {
             self.historical_content_rosters
-                .freeze_roster_scope(task.scope(), task.installation.target_epoch);
+                .freeze_roster_scope(task.scope(), task.installation().target_epoch);
         }
         self.cached.mls_roster_histories.insert(key, task);
         self.begin_durable_flush()
@@ -170,7 +144,6 @@ impl LocalStateStore {
         scope: &arkret_sdk::ScopeRef,
         claims: &std::collections::BTreeMap<String, crate::mls::roster_history::ClaimEvidence>,
     ) -> Result<Option<(LocalStatePersistBarrier, bool)>, String> {
-        use crate::mls::roster_history::RosterHistoryPhase;
         self.ensure_cached_loaded();
         let mut updated = false;
         let mut frozen = false;
@@ -181,29 +154,19 @@ impl LocalStateStore {
             .filter(|(_, task)| task.scope() == scope)
             .map(|(key, task)| (key.clone(), task.clone()))
             .collect::<Vec<_>>();
-        for (key, mut task) in selected {
-            if matches!(
-                task.phase,
-                RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)
-            ) {
+        for (key, task) in selected {
+            if task.blocked() {
                 frozen = true;
                 continue;
             }
-            if claims
-                .iter()
-                .all(|(claim, digest)| task.claims.get(claim) == Some(digest))
-            {
+            let Some(task) = task.with_foreground_claims(claims)? else {
                 continue;
-            }
-            if task.observe_claims(claims.clone()).is_err() {
+            };
+            if task.blocked() {
                 self.historical_content_rosters
-                    .freeze_roster_scope(task.scope(), task.installation.target_epoch);
+                    .freeze_roster_scope(task.scope(), task.installation().target_epoch);
                 frozen = true;
             }
-            task.revision = task
-                .revision
-                .checked_add(1)
-                .ok_or("roster history revision exhausted")?;
             self.cached.mls_roster_histories.insert(key, task);
             updated = true;
         }
@@ -237,8 +200,8 @@ impl LocalStateStore {
             .as_ref()
             .map(|task| {
                 if task.scope() != effective_scope
-                    || task.installation.target_commit_event_ref != *accepted_event_id
-                    || task.installation.target_epoch != envelope.epoch
+                    || task.installation().target_commit_event_ref != *accepted_event_id
+                    || task.installation().target_epoch != envelope.epoch
                     || self.active_authority().as_ref() != Some(&task.account)
                 {
                     return Err(

@@ -1,26 +1,15 @@
-//! Review one exact accepted reaction source before publishing moderation.
+//! Review one exact active reaction for self-removal or moderation.
+use garth::event_authoring::reaction::ExactRemoval as Review;
+
 use super::native::{block, button};
 use super::*;
 use crate::presentation::widgets::{empty, line, paragraph, reactive_distinct};
 
-#[derive(Clone)]
-struct Review {
-    target: arkret_sdk::MessageId,
-    scope: arkret_sdk::ScopeRef,
-    entry: arkret_sdk::ReactionCurrentEntry,
-}
-
-impl PartialEq for Review {
-    fn eq(&self, other: &Self) -> bool {
-        self.target == other.target
-            && self.scope == other.scope
-            && self.entry.actor_id == other.entry.actor_id
-            && self.entry.key == other.entry.key
-            && self.entry.source == other.entry.source
-    }
-}
-
-fn reviews(store: &LocalStateStore, message: &ChatMessage) -> Vec<Review> {
+fn reviews(
+    store: &LocalStateStore,
+    message: &ChatMessage,
+    account: &arkret_sdk::AccountId,
+) -> Vec<Review> {
     if message.redacted {
         return Vec::new();
     }
@@ -54,41 +43,40 @@ fn reviews(store: &LocalStateStore, message: &ChatMessage) -> Vec<Review> {
     };
     entries
         .into_iter()
-        .map(|entry| Review {
-            target: target.clone(),
-            scope: scope.clone(),
-            entry,
-        })
+        .filter_map(|entry| Review::review(account, &target, scope, entry).ok())
         .collect()
 }
 
 fn operation(
     context: &ChatCommandContext,
     review: &Review,
+    store: &LocalStateStore,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     anyhow::ensure!(
         review
-            .scope
+            .scope()
             .realm_id()
-            .is_some_and(|realm| realm.as_str() == context.selected_realm_id),
-        "reaction review belongs to another Realm"
+            .is_some_and(|realm| realm.as_str() == context.selected_realm_id)
+            && context.principal_id == context.authority.principal_id
+            && store
+                .current_product_cut_generation(&context.selected_realm_id)
+                .is_some(),
+        "reaction review belongs to another account or unavailable Realm"
     );
-    let payload = arkret_sdk::ReactionRemovePayload {
-        target_ref: review.target.to_string(),
-        key: review.entry.key.clone(),
-        annotation: None,
-        encrypted_payload: None,
-        reaction_actor_id: Some(review.entry.actor_id.clone()),
-        expected_reaction_event_id: Some(review.entry.source.event_id.clone()),
-    };
-    payload.validate()?;
+    let view = store
+        .current_product_view()
+        .ok_or_else(|| anyhow::anyhow!("reaction projection unavailable"))?;
+    let active = view
+        .message_reactions(review.target(), review.scope())?
+        .ok_or_else(|| anyhow::anyhow!("reaction target no longer visible"))?;
+    let payload = review.confirm(&context.authority, &active)?;
     crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::ReactionRemove>(
         &context.selected_realm_id,
         context.principal_id.as_str(),
         payload,
     )
-    .effective_scope(review.scope.clone())
-    .target_ref(review.target.as_str())
+    .effective_scope(review.scope().clone())
+    .target_ref(review.target().as_str())
     .build_sdk_event("inkson")
 }
 
@@ -104,7 +92,10 @@ pub(super) fn controls(
         return empty();
     }
     reactive_distinct(scope.bond(move || row.get()), move |scope, message| {
-        let options = app.state_store.read(|store| reviews(store, &message));
+        let account = context.get_untracked().authority.clone();
+        let options = app
+            .state_store
+            .read(|store| reviews(store, &message, &account));
         if options.is_empty() {
             return empty();
         }
@@ -119,9 +110,13 @@ pub(super) fn controls(
                     button(
                         format!(
                             "{} · {} · {}",
-                            app.tr("chat.reaction.review_remove"),
-                            review.entry.key,
-                            review.entry.actor_id
+                            app.tr(if review.is_own() {
+                                "chat.reaction.review_self_remove"
+                            } else {
+                                "chat.reaction.review_remove"
+                            }),
+                            review.entry().key,
+                            review.entry().actor_id
                         ),
                         "secondary",
                         true,
@@ -134,10 +129,17 @@ pub(super) fn controls(
             reactive_distinct(scope.bond(move || selected.get()), move |scope, review| {
                 let Some(review) = review else { return empty() };
                 let submit_app = review_app.clone();
-                let actor = review.entry.actor_id.to_string();
-                let source = review.entry.source.event_id.to_string();
+                let actor = review.entry().actor_id.to_string();
+                let source = review.entry().source.event_id.to_string();
                 let confirm = button(
-                    review_app.translated(scope, "chat.reaction.confirm_remove"),
+                    review_app.translated(
+                        scope,
+                        if review.is_own() {
+                            "chat.reaction.confirm_self_remove"
+                        } else {
+                            "chat.reaction.confirm_remove"
+                        },
+                    ),
                     "danger",
                     scope.bond(move || !pending.get()),
                     move || {
@@ -155,7 +157,9 @@ pub(super) fn controls(
                                 command.token.get(),
                                 None,
                                 |api| async move {
-                                    let operation = operation(&command, &frozen)?;
+                                    let operation = window
+                                        .state_store
+                                        .read(|store| operation(&command, &frozen, store))?;
                                     api.event_submitter()?
                                         .with_authority(command.authority)
                                         .with_state_store(window.state_store.handle())
