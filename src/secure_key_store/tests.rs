@@ -809,20 +809,37 @@ async fn host_bridge_cas_preserves_exact_bytes_namespace_and_biometric_gate() {
             .await
             .unwrap()
     );
+    // Binary host values must survive a second handle and a rejected write.
+    let binary = &[0xff, 0x00, 0x80];
     assert!(
         first
-            .compare_exchange_secret_bytes_durable("pending", Some(b""), &[0xff])
+            .compare_exchange_secret_bytes_durable("pending", Some(b""), binary)
             .await
-            .is_err()
+            .unwrap()
+    );
+    assert_eq!(
+        second
+            .read_secret_bytes_durable("pending")
+            .await
+            .unwrap()
+            .unwrap()
+            .as_slice(),
+        binary
+    );
+    assert!(
+        !second
+            .compare_exchange_secret_bytes_durable("pending", Some(b""), b"stale")
+            .await
+            .unwrap()
     );
     bridge.set_biometric_required(true);
     bridge.set_biometric_accept(false);
-    assert!(
+    assert!(matches!(
         first
-            .compare_exchange_secret_bytes_durable("pending", Some(b""), b"denied")
-            .await
-            .is_err()
-    );
+            .compare_exchange_secret_bytes_durable("pending", Some(binary), b"denied")
+            .await,
+        Err(SecureKeyStoreError::Backend(reason)) if reason.contains("biometric")
+    ));
     bridge.set_biometric_accept(true);
     assert_eq!(
         first
@@ -831,6 +848,6 @@ async fn host_bridge_cas_preserves_exact_bytes_namespace_and_biometric_gate() {
             .unwrap()
             .unwrap()
             .as_slice(),
-        b""
+        binary
     );
 }
