@@ -3510,6 +3510,39 @@ pub fn english_translations() -> TranslationDict {
         "Solo started (awaiting rekey)",
     );
     dict.set("sidecar.action.solo_failed", "Could not switch to solo");
+    dict.set("sidecar.action.resume_review", "Review project access");
+    dict.set(
+        "sidecar.action.resume_confirm",
+        "Resume collaboration with this roster",
+    );
+    dict.set("sidecar.action.resume_cancel", "Cancel review");
+    dict.set("sidecar.action.resume_protection", "Private Realm {private} will resume collaboration with {project} under MLS encryption. Agent permissions start disabled. Solo history stays private.");
+    dict.set(
+        "sidecar.action.resume_empty",
+        "No Agents will be added. The group key will still rotate.",
+    );
+    dict.set(
+        "sidecar.action.resume_recipient",
+        "{agent} · {station} · Admission generation {generation}",
+    );
+    dict.set(
+        "sidecar.action.resume_pending",
+        "Confirmation submitted. Waiting for key rotation and device admission.",
+    );
+    dict.set(
+        "sidecar.action.resume_accepted",
+        "The Station confirmed the project audience. Checking this device’s keys.",
+    );
+    dict.set(
+        "sidecar.note.placeholder",
+        "Private note · only your devices · MLS",
+    );
+    dict.set("sidecar.note.send", "Save private note");
+    dict.set("sidecar.note.saved", "Note saved privately.");
+    dict.set(
+        "sidecar.note.refresh",
+        "Note accepted. Waiting for private history.",
+    );
     dict.set("sidecar.action.pin", "Pin");
     dict.set("sidecar.action.unpin", "Unpin");
     dict.set("agents.content_capabilities", "Content capabilities");

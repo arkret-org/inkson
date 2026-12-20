@@ -872,6 +872,7 @@ pub(super) fn route_to_owned_sidecar(
                     native_mls_ready,
                     plaintext_ready: crate::sidecar::is_plaintext(&sidecar_view)
                         && state_store.read(|s| crate::sidecar::host_ready(s, &sidecar_view)),
+                    audience_revision_floor: sidecar_view.audience_state.audience_revision,
                     reviewed_audience_revision: Some(sidecar_view.audience_state.audience_revision),
                     reviewed_audience: Some(sidecar_view.participant_authority.clone()),
                     effective_endpoints: sidecar_view.effective_endpoints.clone(),
@@ -1689,7 +1690,7 @@ fn send_sidecar_message_with_hosted(
                 match modes {
                     Err(error) => Err(error),
                     Ok(()) => {
-                        super::submit_source_routed_sidecar_message(
+                        super::submit_private_sidecar_message(
                             application.clone(),
                             &base_url,
                             api_token,
@@ -1697,13 +1698,15 @@ fn send_sidecar_message_with_hosted(
                             &authority,
                             &device_id,
                             &session.source_realm_id,
-                            &session.source_strand_id,
-                            &sidecar_strand_id,
-                            source_event_id.as_deref(),
+                            super::PrivateOrigin::AgentRequest {
+                                attached: &session.source_strand_id,
+                                routed: &sidecar_strand_id,
+                                anchor: source_event_id.as_deref(),
+                                attachments: &attachment_drafts,
+                                mentions: &resolved_mentions,
+                                agents: &addressed_agent_ids,
+                            },
                             &body,
-                            &attachment_drafts,
-                            &resolved_mentions,
-                            &addressed_agent_ids,
                             state_store,
                             &view,
                         )

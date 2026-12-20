@@ -758,8 +758,24 @@ async fn persist_chat_cache_after_account_barrier(
     Ok(())
 }
 
+/// A private note has no source context, Agent recipients or project attachments.
+/// Missing targets on a project request never select this path.
+enum PrivateOrigin<'a> {
+    AgentRequest {
+        attached: &'a str,
+        routed: &'a str,
+        anchor: Option<&'a str>,
+        attachments: &'a [crate::attachments::DraftAttachment],
+        mentions: &'a [MentionNode],
+        agents: &'a [String],
+    },
+    SoloNote {
+        trace: &'a str,
+    },
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn submit_source_routed_sidecar_message(
+async fn submit_private_sidecar_message(
     context: Rc<crate::presentation::InksonContext>,
     base_url: &str,
     api_token: String,
@@ -767,13 +783,8 @@ async fn submit_source_routed_sidecar_message(
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
     source_realm_id: &str,
-    attached_source_strand_id: &str,
-    routed_source_strand_id: &str,
-    source_event_id: Option<&str>,
+    origin: PrivateOrigin<'_>,
     body: &str,
-    attachment_drafts: &[crate::attachments::DraftAttachment],
-    mentions: &[MentionNode],
-    addressed_agent_ids: &[String],
     state_store: crate::presentation::SharedStateStore,
     view: &arkret_sdk::SidecarView,
 ) -> anyhow::Result<SourceRoutedSidecarMessageOutcome> {
@@ -784,8 +795,25 @@ async fn submit_source_routed_sidecar_message(
     let request_generation = context.session_generation.get_untracked();
     let request_account = active_account.get_untracked();
     let active_store = state_store.clone();
+    let note_trace = match &origin {
+        PrivateOrigin::SoloNote { trace } => Some(*trace),
+        PrivateOrigin::AgentRequest { .. } => None,
+    };
     let active = move || {
-        active_context.session_matches(request_generation, &request_account)
+        note_trace.is_none_or(|trace| {
+            active_context
+                .hosted_sidecar
+                .get_untracked()
+                .as_ref()
+                .is_some_and(|open| {
+                    open.trace_id == trace
+                        && open.sidecar_id == view.sidecar.id
+                        && open.membership_ready()
+                        && open.reviewed_audience_revision
+                            == Some(view.audience_state.audience_revision)
+                        && open.reviewed_audience.as_ref() == Some(&view.participant_authority)
+                })
+        }) && active_context.session_matches(request_generation, &request_account)
             && fence.check_session_identity().is_ok()
             && crate::identity::device_directory::session_cache_epoch() == request_epoch
             && active_store.read(|store| store.active_authority().as_ref() == Some(authority))
@@ -822,29 +850,53 @@ async fn submit_source_routed_sidecar_message(
         active(),
         "private send belongs to a replaced account session"
     );
-    state_store.read(|store| {
-        crate::sidecar::cached_sidecar_exchange_projections(store, authority, source_realm_id)
-    })?;
-    if attached_source_strand_id != routed_source_strand_id {
-        anyhow::bail!("native Sidecar send source differs from its attached context");
-    }
-    // The private message belongs to the second founding Event's Strand.
-    // Its source Strand only names the attachment and exchange context.
     let private_strand = view.main_strand_id.as_str();
+    let solo = matches!(&origin, PrivateOrigin::SoloNote { .. });
+    let (journal_strand, source_event_id, attachment_drafts, mentions, addressed_agent_ids) =
+        match origin {
+            PrivateOrigin::AgentRequest {
+                attached,
+                routed,
+                anchor,
+                attachments,
+                mentions,
+                agents,
+            } => {
+                anyhow::ensure!(
+                    attached == routed,
+                    "Private request differs from its attached context"
+                );
+                state_store.read(|store| -> anyhow::Result<()> {
+                    crate::sidecar::cached_sidecar_exchange_projections(
+                        store,
+                        authority,
+                        source_realm_id,
+                    )?;
+                    let source = arkret_sdk::StrandId::new(attached.to_owned())?;
+                    let attached =
+                        store.verified_sidecar_for_source(authority, source_realm_id, &source)?;
+                    anyhow::ensure!(
+                        attached.is_some_and(|sidecar| sidecar.id == view.sidecar.id),
+                        "Private request has no verified attachment to this source"
+                    );
+                    Ok(())
+                })?;
+                (attached, anchor, attachments, mentions, agents)
+            }
+            PrivateOrigin::SoloNote { .. } => {
+                let main = garth::sidecar_send::solo_note_main(view, authority)?;
+                (main.as_str(), None, &[][..], &[][..], &[][..])
+            }
+        };
     state_store.read(|store| -> anyhow::Result<()> {
-        let source = arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?;
-        let attached = store.verified_sidecar_for_source(authority, source_realm_id, &source)?;
         let (_, history) = store.verified_sidecar_inputs(view.sidecar.id.as_str())?;
         anyhow::ensure!(
-            attached
-                .as_ref()
-                .is_some_and(|sidecar| sidecar.id == view.sidecar.id)
-                && history
-                    .get(view.sidecar.id.as_str())
-                    .and_then(|rows| rows.get(1))
-                    .is_some_and(|row| row.event.kind == arkret_sdk::EventKind::StrandCreate
-                        && arkret_sdk::StrandId::from_event_id(&row.event.event_id)
-                            == view.main_strand_id),
+            history
+                .get(view.sidecar.id.as_str())
+                .and_then(|rows| rows.get(1))
+                .is_some_and(|row| row.event.kind == arkret_sdk::EventKind::StrandCreate
+                    && arkret_sdk::StrandId::from_event_id(&row.event.event_id)
+                        == view.main_strand_id),
             "Private conversation does not match the attached source and main Strand"
         );
         Ok(())
@@ -859,11 +911,18 @@ async fn submit_source_routed_sidecar_message(
     let effective_scope = arkret_sdk::ScopeRef::Realm {
         realm_id: view.sidecar.id.clone(),
     };
-    let addressed = garth::sidecar_send::addressed_agents(
-        view, authority, addressed_agent_ids.iter()
-            .map(|agent_id| crate::mls_api_helpers::principal_core_id(agent_id))
-            .collect::<std::result::Result<Vec<_>, _>>()?,
-    )?;
+    let addressed = if solo {
+        Vec::new()
+    } else {
+        garth::sidecar_send::addressed_agents(
+            view,
+            authority,
+            addressed_agent_ids
+                .iter()
+                .map(|agent_id| crate::mls_api_helpers::principal_core_id(agent_id))
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        )?
+    };
     let content_api = crate::transport::auth::authed_api(base_url, api_token.clone())?;
     let initial_content = crate::attachments::private_message_body(
         &content_api,
@@ -873,7 +932,7 @@ async fn submit_source_routed_sidecar_message(
         &effective_scope,
         private_strand,
         &crate::sidecar::sidecar_submission_intent_digest(
-            attached_source_strand_id,
+            journal_strand,
             body,
             addressed_agent_ids,
         ),
@@ -907,13 +966,13 @@ async fn submit_source_routed_sidecar_message(
         .map(|agent_id| agent_id.as_str().to_owned())
         .collect::<Vec<_>>();
     let intent_digest = crate::sidecar::sidecar_submission_intent_digest(
-        attached_source_strand_id,
+        journal_strand,
         &content_for_sidecar,
         &addressed_strings,
     );
     let Some(_submission_guard) = crate::sidecar::try_begin_sidecar_submission(
         controller_principal_id,
-        attached_source_strand_id,
+        journal_strand,
         &intent_digest,
     ) else {
         anyhow::bail!("this native Sidecar request is already being submitted");
@@ -922,12 +981,12 @@ async fn submit_source_routed_sidecar_message(
         crate::sidecar::load_pending_sidecar_submission(
             store,
             controller_principal_id,
-            attached_source_strand_id,
+            journal_strand,
             &intent_digest,
         )
     })?;
     if let Some(frozen) = prior.as_ref() {
-        frozen.check_retry(view, authority, attached_source_strand_id, &addressed)?;
+        frozen.check_retry(view, authority, journal_strand, &addressed)?;
     }
     let resumed = if let Some(frozen) = prior.as_ref() {
         let resolved = api
@@ -950,23 +1009,38 @@ async fn submit_source_routed_sidecar_message(
     let (local_operation_id, message_id, event_id, status) = if let Some(accepted) = resumed {
         accepted
     } else {
-        let request_context = if let Some(pending) = prior.as_ref() {
-            pending.request_context.clone()
+        let (request_context, exchange_id, binding, metadata_bytes) = if solo {
+            (None, None, None, None)
         } else {
-            garth::sidecar_send::request_context(
-                view, arkret_sdk::StrandId::new(attached_source_strand_id.to_owned())?,
-                source_event_id, crate::signing_stamp::issue_protocol_hlc(source_realm_id).await?,
-                uuid_v7(), addressed.clone(),
-            )?
+            let request_context = match prior
+                .as_ref()
+                .and_then(|pending| pending.request_context.clone())
+            {
+                Some(original) => original,
+                None => garth::sidecar_send::request_context(
+                    view,
+                    arkret_sdk::StrandId::new(journal_strand.to_owned())?,
+                    source_event_id,
+                    crate::signing_stamp::issue_protocol_hlc(source_realm_id).await?,
+                    uuid_v7(),
+                    addressed.clone(),
+                )?,
+            };
+            let exchange_id = prior
+                .as_ref()
+                .and_then(|pending| pending.exchange_id.clone())
+                .unwrap_or_else(uuid_v7);
+            let binding =
+                garth::sidecar_send::request_binding(exchange_id.clone(), request_context.clone())?;
+            let mut metadata = arkret_sdk::MessageMetadata::default();
+            garth::sidecar_exchange::set_binding(&mut metadata, &binding)?;
+            (
+                Some(request_context),
+                Some(exchange_id),
+                Some(binding),
+                Some(serde_json::to_vec(&metadata)?),
+            )
         };
-        let exchange_id = prior
-            .as_ref()
-            .map(|pending| pending.exchange_id.clone())
-            .unwrap_or_else(uuid_v7);
-        let binding = garth::sidecar_send::request_binding(exchange_id.clone(), request_context.clone())?;
-        let mut message_metadata = arkret_sdk::MessageMetadata::default();
-        garth::sidecar_exchange::set_binding(&mut message_metadata, &binding)?;
-        let metadata_bytes = serde_json::to_vec(&message_metadata)?;
         let message_id = new_chat_local_id();
         let build = if plaintext {
             None
@@ -983,7 +1057,7 @@ async fn submit_source_routed_sidecar_message(
                     &message_id,
                     None,
                     &content_bytes,
-                    Some(&metadata_bytes),
+                    metadata_bytes.as_deref(),
                     Some(sidecar_mls_scope(view)),
                 )
                 .await
@@ -998,7 +1072,7 @@ async fn submit_source_routed_sidecar_message(
             access: Some(crate::sidecar::PrivateSendAccess::capture(view)),
             controller_account_id: authority.clone(),
             sidecar_id: view.sidecar.id.clone(),
-            source_strand_id: attached_source_strand_id.to_owned(),
+            source_strand_id: journal_strand.to_owned(),
             exchange_id,
             request_context,
             message_id: message_id.clone(),
@@ -1020,8 +1094,12 @@ async fn submit_source_routed_sidecar_message(
             "private send belongs to a replaced account session"
         );
         let latest = garth::sidecar_query::get(
-            &api.sdk_http_client()?, authority, &view.sidecar.id, Some(source_realm_id),
-        ).await?;
+            &api.sdk_http_client()?,
+            authority,
+            &view.sidecar.id,
+            Some(source_realm_id),
+        )
+        .await?;
         anyhow::ensure!(
             active()
                 && pending
@@ -1046,7 +1124,8 @@ async fn submit_source_routed_sidecar_message(
                 state_store.handle(),
                 view,
                 content,
-                binding,
+                binding
+                    .ok_or_else(|| anyhow::anyhow!("A solo note cannot be sent in plaintext"))?,
                 local_operation_id.clone(),
             )
             .await
@@ -1123,7 +1202,7 @@ async fn submit_source_routed_sidecar_message(
             crate::sidecar::remove_pending_sidecar_submission(
                 store,
                 controller_principal_id,
-                attached_source_strand_id,
+                journal_strand,
                 &intent_digest,
             );
             store.begin_durable_flush()

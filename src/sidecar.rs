@@ -54,6 +54,8 @@ pub struct HostedSidecarState {
     pub native_mls_ready: bool,
     pub plaintext_ready: bool,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
+    /// A late GET must not reopen a cut retired by a local audience transition.
+    pub audience_revision_floor: u64,
     pub reviewed_audience_revision: Option<u64>,
     pub reviewed_audience:
         Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage>,
@@ -62,6 +64,23 @@ pub struct HostedSidecarState {
 }
 
 impl HostedSidecarState {
+    pub(crate) fn retire_audience(&mut self, next_revision: u64) {
+        self.audience_revision_floor = self.audience_revision_floor.max(next_revision);
+        self.reviewed_audience_revision = None;
+        self.reviewed_audience = None;
+        self.effective_endpoints.clear();
+        self.addressed_agent_ids.clear();
+        self.addressed_agent_label.clear();
+        self.native_mls_ready = false;
+        self.plaintext_ready = false;
+        self.access_readiness = arkret_sdk::SidecarAccessReadiness::EpochUpdateRequired;
+        self.trace_id = crate::operation::uuid_v7();
+    }
+
+    pub(crate) fn accepts_audience_revision(&self, revision: u64) -> bool {
+        revision >= self.audience_revision_floor
+    }
+
     pub fn matches_route(&self, realm_id: &str, strand_id: &str) -> bool {
         self.source_realm_id == realm_id && self.source_strand_id == strand_id
     }
@@ -134,12 +153,12 @@ impl PersonalSidecarEnrollment {
         };
         view.validate()?;
         let target = &view.participant_authority;
+        anyhow::ensure!(
+            target.mode == arkret_sdk::SidecarAudienceMode::Project,
+            "Solo access cannot be changed through project enrollment"
+        );
         let audience = SidecarAudienceConfirmPayload {
-            epoch: view
-                .mls_context
-                .as_ref()
-                .filter(|_| target.mode == arkret_sdk::SidecarAudienceMode::Solo)
-                .map(|c| c.epoch),
+            epoch: None,
             expected_audience_revision: view.audience_state.audience_revision,
             participant_authority: target.clone(),
             encryption_mode: view.sidecar.encryption_mode,
@@ -249,6 +268,35 @@ pub(crate) fn is_plaintext(view: &arkret_sdk::SidecarView) -> bool {
         && view.mls_context.is_none()
 }
 
+fn audience_confirmed(
+    store: &crate::state::LocalStateStore,
+    view: &arkret_sdk::SidecarView,
+) -> bool {
+    if view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Project {
+        return matches!(
+            PersonalSidecarEnrollment::from_view(view, Vec::new(), String::new(), store),
+            Ok(None)
+        );
+    }
+    let id = view.sidecar.id.as_str();
+    let Ok((_, histories)) = store.verified_sidecar_inputs(id) else {
+        return false;
+    };
+    let Some(row) = histories.get(id).and_then(|rows| {
+        rows.iter()
+            .rev()
+            .find(|row| row.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)
+    }) else {
+        return false;
+    };
+    row.event.actor_id.as_account_id() == Some(&view.sidecar.controller_account_id)
+        && row.event.executed_by.is_none()
+        && row.event.applet_id.is_none()
+        && serde_json::to_value(&row.event.payload)
+            .and_then(serde_json::from_value)
+            .is_ok_and(|payload| garth::sidecar_solo::matches_confirmation(view, &payload))
+}
+
 /// A cold start never enables plaintext by absence of local MLS keys.
 /// Require the complete independent stream, its signed protection mode and
 /// a matching audience in addition to the current endpoint's admission.
@@ -262,10 +310,8 @@ pub(crate) fn host_ready(
         || view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
         || view.sidecar.state != arkret_sdk::SidecarState::Active
         || store.active_authority().as_ref() != Some(&view.sidecar.controller_account_id)
-        || !matches!(
-            PersonalSidecarEnrollment::from_view(view, Vec::new(), String::new(), store),
-            Ok(None)
-        )
+        || view.audience_state.confirmation_pending
+        || !audience_confirmed(store, view)
     {
         return false;
     }
@@ -1048,6 +1094,7 @@ mod tests {
             }),
             native_mls_ready: true,
             plaintext_ready: false,
+            audience_revision_floor: 0,
             reviewed_audience_revision: None,
             reviewed_audience: None,
             effective_endpoints: vec![],
@@ -1087,6 +1134,22 @@ mod tests {
             &sidecar_view_state_account_data_key(&account_data_namespace_key(), candidate).unwrap(),
             candidate,
         )
+    }
+
+    #[test]
+    fn retiring_audience_closes_old_sends_and_rejects_late_views() {
+        let mut open = session(false);
+        let old_trace = open.trace_id.clone();
+        open.reviewed_audience_revision = Some(5);
+        open.retire_audience(6);
+        assert_ne!(open.trace_id, old_trace);
+        assert!(!open.membership_ready());
+        assert!(open.reviewed_audience_revision.is_none());
+        assert!(open.addressed_agent_ids.is_empty());
+        assert!(!open.accepts_audience_revision(5));
+        assert!(open.accepts_audience_revision(6));
+        open.retire_audience(4);
+        assert!(!open.accepts_audience_revision(5));
     }
 
     #[test]
@@ -1432,8 +1495,8 @@ mod tests {
             controller_account_id: controller_account(),
             sidecar_id: session.sidecar_id.clone(),
             source_strand_id: session.source_strand_id.clone(),
-            exchange_id: "exchange-01964137000000000008".to_owned(),
-            request_context: exchange_request_context(session),
+            exchange_id: Some("exchange-01964137000000000008".to_owned()),
+            request_context: Some(exchange_request_context(session)),
             message_id: "msg:019f0000-0000-7000-8000-0000000000aa".to_owned(),
             local_operation_id: "op:019f0000-0000-7000-8000-0000000000ab".to_owned(),
         }

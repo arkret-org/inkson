@@ -3061,6 +3061,33 @@ pub fn chinese_translations() -> TranslationDict {
     dict.set("sidecar.action.solo_begin", "切换为仅自己");
     dict.set("sidecar.action.solo_pending", "已发起独用（等待换钥确认）");
     dict.set("sidecar.action.solo_failed", "无法切换为独用");
+    dict.set("sidecar.action.resume_review", "核对项目协作名单");
+    dict.set("sidecar.action.resume_confirm", "按此名单恢复协作");
+    dict.set("sidecar.action.resume_cancel", "取消核对");
+    dict.set("sidecar.action.resume_protection", "私人空间 {private} 将与项目 {project} 恢复协作，继续使用 MLS 加密。Agent 权限默认关闭，独用期历史仍保密。");
+    dict.set(
+        "sidecar.action.resume_empty",
+        "没有要加入的 Agent，仍会更新群组密钥。",
+    );
+    dict.set(
+        "sidecar.action.resume_recipient",
+        "{agent} · {station} · 准入世代 {generation}",
+    );
+    dict.set(
+        "sidecar.action.resume_pending",
+        "已提交确认，等待换钥和设备准入。",
+    );
+    dict.set(
+        "sidecar.action.resume_accepted",
+        "站点已确认协作名单，正在核对本机密钥。",
+    );
+    dict.set(
+        "sidecar.note.placeholder",
+        "独用笔记，仅本人设备可读，MLS 加密",
+    );
+    dict.set("sidecar.note.send", "保存独用笔记");
+    dict.set("sidecar.note.saved", "已保存独用笔记。");
+    dict.set("sidecar.note.refresh", "笔记已接纳，等待私人历史同步。");
     dict.set("sidecar.action.pin", "置顶");
     dict.set("sidecar.action.unpin", "取消置顶");
     dict.set("agents.content_capabilities", "内容权限");

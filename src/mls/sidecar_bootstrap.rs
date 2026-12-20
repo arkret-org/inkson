@@ -317,98 +317,10 @@ async fn ensure_sidecar_mls_genesis(
 }
 
 type ReconciliationGuard = std::rc::Rc<dyn Fn() -> anyhow::Result<()>>;
-type EndpointCut = Vec<(
-    arkret_sdk::ActorId,
-    arkret_sdk::MlsEndpointIdentity,
-    Option<arkret_sdk::EventId>,
-)>;
-
-#[derive(Debug, PartialEq)]
-enum SidecarRepairPlan {
-    Noop,
-    Remove(Vec<u32>),
-    Refresh,
-}
-
-fn sidecar_repair_plan(
-    authority: &arkret_sdk::AccountId,
-    device: &arkret_sdk::DeviceId,
-    leaves: &[arkret_sdk::MlsVerifiedLeafBinding],
-    expected: &EndpointCut,
-    accepted: &arkret_sdk::MlsGovernanceBindingPayload,
-    next: &arkret_sdk::MlsGovernanceBindingPayload,
-) -> anyhow::Result<SidecarRepairPlan> {
-    anyhow::ensure!(
-        accepted.effective_scope() == next.effective_scope()
-            && matches!(next.effective_scope(), arkret_sdk::ScopeRef::Realm { .. })
-            && next.participant_authority_digest().is_some(),
-        "Sidecar repair crossed its signed native scope"
-    );
-    let matches = |leaf: &arkret_sdk::MlsVerifiedLeafBinding| {
-        expected.iter().any(|(actor, endpoint, authorization)| {
-            leaf.actor_id == *actor
-                && leaf.endpoint == *endpoint
-                && leaf.device_authorize_event_id == *authorization
-        })
-    };
-    for leaf in leaves {
-        if let arkret_sdk::MlsEndpointIdentity::AgentRuntime { agent_id, .. } = &leaf.endpoint {
-            anyhow::ensure!(
-                leaf.actor_id.as_account_id().is_some_and(|account| {
-                    account.station_id == authority.station_id && account.principal_id == *agent_id
-                }),
-                "Sidecar Agent leaf differs from its complete controller-Station identity"
-            );
-        }
-    }
-    let author = arkret_sdk::ActorId::account(authority.clone());
-    let author_endpoint = arkret_sdk::MlsEndpointIdentity::human_device(
-        authority.principal_id.clone(),
-        device.clone(),
-    );
-    anyhow::ensure!(
-        leaves.iter().any(|leaf| leaf.actor_id == author
-            && leaf.endpoint == author_endpoint
-            && matches(leaf)),
-        "Sidecar repair requires its exact currently authorized author leaf"
-    );
-    let mut removed = leaves
-        .iter()
-        .filter(|leaf| !matches(leaf))
-        .map(|leaf| leaf.leaf_index)
-        .collect::<Vec<_>>();
-    removed.sort_unstable();
-    removed.dedup();
-    if !removed.is_empty() {
-        return Ok(SidecarRepairPlan::Remove(removed));
-    }
-    // Missing leaves belong to the existing Add lane. A SelfUpdate must never
-    // turn an incomplete roster into apparent current authority.
-    if expected.iter().any(|(actor, endpoint, authorization)| {
-        !leaves.iter().any(|leaf| {
-            leaf.actor_id == *actor
-                && leaf.endpoint == *endpoint
-                && leaf.device_authorize_event_id == *authorization
-        })
-    }) {
-        return Ok(SidecarRepairPlan::Noop);
-    }
-    let old = accepted
-        .sidecar_binding()
-        .ok_or_else(|| anyhow::anyhow!("accepted Sidecar MLS binding is missing"))?;
-    let new = next
-        .sidecar_binding()
-        .ok_or_else(|| anyhow::anyhow!("fresh Sidecar MLS binding is missing"))?;
-    Ok(
-        if old == new && accepted.key_access_revision() == next.key_access_revision() {
-            SidecarRepairPlan::Noop
-        } else {
-            SidecarRepairPlan::Refresh
-        },
-    )
-}
+use garth::sidecar_roster::{EndpointCut, SidecarRepairPlan, sidecar_repair_plan};
 
 fn stage_sidecar_repair(
+    mode: arkret_sdk::SidecarAudienceMode,
     store: &crate::state::LocalStateStore,
     secure: &dyn crate::secure_key_store::SecureKeyStore,
     scope: &arkret_sdk::ScopeRef,
@@ -424,6 +336,7 @@ fn stage_sidecar_repair(
     let secret = crate::mls::runtime::load_device_checkpoint_secret(secure, authority, device)?;
     let group = crate::mls::persistence::restore_envelope(&checkpoint, &secret, checkpoint.epoch)?;
     let plan = sidecar_repair_plan(
+        mode,
         authority,
         device,
         &group.verified_leaf_bindings()?,
@@ -449,15 +362,22 @@ async fn reconcile_existing_sidecar_leaves(
     state: &StateStoreHandle,
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
-    sidecar_id: &arkret_sdk::RealmId,
+    target: &arkret_sdk::SidecarView,
+    verify_only: bool,
     guard: &ReconciliationGuard,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<arkret_sdk::MlsGovernanceBindingPayload>> {
+    let sidecar_id = &target.sidecar.id;
     guard()?;
     let request_epoch = crate::identity::device_directory::session_cache_epoch();
     let http = api.sdk_http_client()?;
     let view = garth::sidecar_query::get(&http, authority, sidecar_id, None).await?;
     guard()?;
     genesis_binding(&view, authority)?;
+    anyhow::ensure!(
+        view.participant_authority == target.participant_authority
+            && view.audience_state.audience_revision == target.audience_state.audience_revision,
+        "Sidecar transition changed before roster verification"
+    );
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar_id.clone(),
     };
@@ -557,7 +477,12 @@ async fn reconcile_existing_sidecar_leaves(
             && after
                 .mls_context
                 .as_ref()
-                .is_some_and(|c| c.epoch == current.epoch),
+                .is_some_and(|c| c.epoch == current.epoch
+                    && c.genesis_event_ref == current.genesis_event_ref
+                    && view
+                        .mls_context
+                        .as_ref()
+                        .is_some_and(|before| before.genesis_event_ref == c.genesis_event_ref)),
         "Sidecar authority cut changed during roster repair"
     );
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -575,60 +500,66 @@ async fn reconcile_existing_sidecar_leaves(
         view.participant_authority.digest()?,
     )?;
     trace_preparation_stage("roster_history_check_started");
-    let staged = state.read(
-        |store| -> anyhow::Result<Option<crate::mls::runtime::StagedMlsCommit>> {
-            let checkpoint = store
-                .mls_checkpoint_for_scope(&scope)
-                .ok_or_else(|| anyhow::anyhow!("Sidecar repair has no private checkpoint"))?;
-            anyhow::ensure!(
-                checkpoint.epoch == current.epoch
-                    && checkpoint.group_state_event_id.as_ref()
-                        == Some(&current.current_mls_commit_event_ref),
-                "Sidecar repair private base differs from signed current"
-            );
-            crate::mls::persistence::restore_envelope(&checkpoint, &secret, current.epoch)?;
-            let (_, history) = store.verified_sidecar_inputs(view.sidecar.id.as_str())?;
-            let full = history
-                .get(sidecar_id.as_str())
-                .and_then(|rows| {
-                    rows.iter().find(|row| {
-                        row.event.event_id == current.current_mls_commit_event_ref
-                            && row.event.scope_ref == scope
-                    })
+    let (staged, accepted) = state.read(|store| -> anyhow::Result<_> {
+        let checkpoint = store
+            .mls_checkpoint_for_scope(&scope)
+            .ok_or_else(|| anyhow::anyhow!("Sidecar repair has no private checkpoint"))?;
+        anyhow::ensure!(
+            checkpoint.epoch == current.epoch
+                && checkpoint.group_state_event_id.as_ref()
+                    == Some(&current.current_mls_commit_event_ref),
+            "Sidecar repair private base differs from signed current"
+        );
+        crate::mls::persistence::restore_envelope(&checkpoint, &secret, current.epoch)?;
+        let (_, history) = store.verified_sidecar_inputs(view.sidecar.id.as_str())?;
+        let full = history
+            .get(sidecar_id.as_str())
+            .and_then(|rows| {
+                rows.iter().find(|row| {
+                    row.event.event_id == current.current_mls_commit_event_ref
+                        && row.event.scope_ref == scope
                 })
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Sidecar repair lacks the exact verified accepted MLS Event")
-                })?;
-            let accepted = match full.event.kind {
-                arkret_sdk::EventKind::MlsGenesis => {
-                    serde_json::from_value::<arkret_sdk::MlsGenesisPayload>(serde_json::to_value(
-                        &full.event.payload,
-                    )?)?
-                    .governance_binding
-                }
-                arkret_sdk::EventKind::MlsCommit => {
-                    serde_json::from_value::<arkret_sdk::MlsCommitPayload>(serde_json::to_value(
-                        &full.event.payload,
-                    )?)?
-                    .governance_binding()
-                    .clone()
-                }
-                _ => anyhow::bail!("Sidecar current MLS Event has another kind"),
-            };
-            stage_sidecar_repair(
-                store,
-                secure.as_ref(),
-                &scope,
-                authority,
-                device,
-                &expected,
-                &accepted,
-                &binding,
-            )
-        },
-    )?;
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!("Sidecar repair lacks the exact verified accepted MLS Event")
+            })?;
+        let accepted = match full.event.kind {
+            arkret_sdk::EventKind::MlsGenesis => {
+                serde_json::from_value::<arkret_sdk::MlsGenesisPayload>(serde_json::to_value(
+                    &full.event.payload,
+                )?)?
+                .governance_binding
+            }
+            arkret_sdk::EventKind::MlsCommit => {
+                serde_json::from_value::<arkret_sdk::MlsCommitPayload>(serde_json::to_value(
+                    &full.event.payload,
+                )?)?
+                .governance_binding()
+                .clone()
+            }
+            _ => anyhow::bail!("Sidecar current MLS Event has another kind"),
+        };
+        let staged = stage_sidecar_repair(
+            view.participant_authority.mode,
+            store,
+            secure.as_ref(),
+            &scope,
+            authority,
+            device,
+            &expected,
+            &accepted,
+            &binding,
+        )?;
+        Ok((staged, accepted))
+    })?;
     trace_preparation_stage("roster_history_check_finished");
-    let Some(staged) = staged else { return Ok(()) };
+    let Some(staged) = staged else {
+        return Ok(Some(accepted));
+    };
+    anyhow::ensure!(
+        !verify_only,
+        "Solo rotation is not yet reflected in verified history"
+    );
     guard()?;
     let operation = state
         .read(|store| {
@@ -655,7 +586,7 @@ async fn reconcile_existing_sidecar_leaves(
         )
         .await?;
     guard()?;
-    Ok(())
+    Ok(None)
 }
 
 /// Withdraw obsolete endpoints, rotate the access cut, and add missing endpoints through the
@@ -789,8 +720,71 @@ async fn reconcile_sidecar_mls_attempt(
     );
     guard()?;
     trace_preparation_stage("roster_repair_started");
-    reconcile_existing_sidecar_leaves(api, state, authority, device, &view.sidecar.id, &guard)
+    let accepted =
+        reconcile_existing_sidecar_leaves(api, state, authority, device, &view, false, &guard)
+            .await?;
+    if view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo {
+        // Never enter the Add lane during a solo rotation. Re-read the signed
+        // current and private checkpoint after a write, including after restart.
+        let accepted = match accepted {
+            Some(binding) => binding,
+            None => reconcile_existing_sidecar_leaves(
+                api, state, authority, device, &view, true, &guard,
+            )
+            .await?
+            .context("Solo rotation lacks a verified current binding")?,
+        };
+        guard()?;
+        let read = || {
+            garth::sidecar_query::get(
+                &http,
+                authority,
+                &view.sidecar.id,
+                Some(view.sidecar.source_realm_id.as_str()),
+            )
+        };
+        let latest = read().await?;
+        guard()?;
+        anyhow::ensure!(
+            latest.participant_authority == view.participant_authority
+                && latest.audience_state.audience_revision == view.audience_state.audience_revision
+                && latest.mls_context.as_ref().map(|m| &m.genesis_event_ref)
+                    == view.mls_context.as_ref().map(|m| &m.genesis_event_ref),
+            "Solo intent changed during rotation"
+        );
+        let Some(intent) = garth::sidecar_solo::confirmation(&latest, &accepted)? else {
+            return Ok(latest);
+        };
+        let operation = crate::operation::LocalOperation::new(intent);
+        let progress = submitter.submit_sdk_event(&operation).await?;
+        guard()?;
+        anyhow::ensure!(
+            progress.is_committed(),
+            "Solo confirmation awaiting durable acceptance"
+        );
+        crate::realm_events_engine::refresh_sidecar_history(
+            &http,
+            authority,
+            crate::identity::device_directory::session_cache_epoch(),
+            &view.sidecar.id,
+            state.clone(),
+            || guard().is_ok(),
+        )
         .await?;
+        guard()?;
+        let confirmed = read().await?;
+        guard()?;
+        anyhow::ensure!(
+            confirmed.participant_authority == latest.participant_authority
+                && !confirmed.audience_state.confirmation_pending
+                && confirmed
+                    .mls_context
+                    .as_ref()
+                    .is_some_and(|m| m.epoch == accepted.next_epoch()),
+            "Solo confirmation is not yet effective"
+        );
+        return Ok(confirmed);
+    }
     trace_preparation_stage("roster_repair_finished");
     guard()?;
     view = garth::sidecar_query::get(
@@ -1050,8 +1044,7 @@ async fn reconcile_sidecar_mls_attempt(
             .await?;
         guard()?;
     }
-    reconcile_existing_sidecar_leaves(api, state, authority, device, &view.sidecar.id, &guard)
-        .await?;
+    reconcile_existing_sidecar_leaves(api, state, authority, device, &view, false, &guard).await?;
     guard()?;
     // A controller current read reports actual recipient consume/readiness;
     // local staging or a successful Commit never substitutes for that gate.
@@ -1401,6 +1394,105 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn solo_rotation_removes_every_agent_and_revoked_device_without_adding_missing_devices() {
+        let f = fixture_with_revoked_device(true);
+        let mode = arkret_sdk::SidecarAudienceMode::Solo;
+        let realm_id = f.scope.realm_id().unwrap().clone();
+        let target = arkret_sdk::SidecarParticipantAuthorityPreimage {
+            domain: arkret_sdk::SIDECAR_PARTICIPANT_AUTHORITY_DOMAIN.into(),
+            realm_id: realm_id.clone(),
+            source_realm_id: arkret_sdk::RealmId::from_event_id(&event(51)),
+            controller_account_id: f.authority.clone(),
+            controller_join_event_ref: None,
+            desired_agents: None,
+            mode,
+            solo_intent_event_ref: Some(event(88)),
+        };
+        let next = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+            realm_id,
+            Some(f.base.clone()),
+            3,
+            4,
+            0,
+            target.digest().unwrap(),
+        )
+        .unwrap();
+        let mut expected = f.expected.clone();
+        let owner = ActorId::account(f.authority.clone());
+        expected.retain(|(actor, ..)| actor == &owner);
+        expected.push((
+            owner.clone(),
+            arkret_sdk::MlsEndpointIdentity::human_device(
+                f.authority.principal_id.clone(),
+                DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000a8").unwrap(),
+            ),
+            Some(event(89)),
+        ));
+        let mut leaves = f.owner.verified_leaf_bindings().unwrap();
+        let plan = |leaves: &[arkret_sdk::MlsVerifiedLeafBinding], allowed: &EndpointCut| {
+            sidecar_repair_plan(
+                mode,
+                &f.authority,
+                &f.device,
+                leaves,
+                allowed,
+                &f.accepted,
+                &next,
+            )
+        };
+        assert!(plan(&leaves, &f.expected).is_err());
+        assert_eq!(
+            plan(&leaves, &expected).unwrap(),
+            SidecarRepairPlan::Remove(vec![1, 2, 3])
+        );
+        leaves.retain(|leaf| leaf.leaf_index == 0);
+        assert_eq!(
+            plan(&leaves, &expected).unwrap(),
+            SidecarRepairPlan::Refresh
+        );
+        let staged = stage_sidecar_repair(
+            mode,
+            &f.state,
+            &f.secure,
+            &f.scope,
+            &f.authority,
+            &f.device,
+            &expected,
+            &f.accepted,
+            &next,
+        )
+        .unwrap()
+        .unwrap();
+        let secret =
+            crate::mls::runtime::load_device_checkpoint_secret(&f.secure, &f.authority, &f.device)
+                .unwrap();
+        let mut recovered =
+            crate::mls::persistence::restore_envelope(&staged.staged_checkpoint, &secret, 3)
+                .unwrap();
+        let accepted = fixture::accepted_mls_commit_with_binding(
+            owner.clone(),
+            &staged.envelope,
+            next,
+            90,
+            staged.public_material.clone(),
+        );
+        let previous = recovered.verified_leaf_bindings().unwrap();
+        recovered
+            .install_recovered_own_commit(&accepted, &f.base)
+            .unwrap();
+        crate::mls::governance_proof::install_post_transition_leaf_bindings(
+            &mut recovered,
+            &previous,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(recovered.epoch(), 4);
+        let roster = recovered.verified_leaf_bindings().unwrap();
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0].actor_id, owner);
+    }
+
+    #[test]
     pub(crate) fn sidecar_repair_actual_remove_rotates_and_excludes_paused_endpoint_after_restart()
     {
         let mut f = fixture();
@@ -1413,6 +1505,7 @@ pub(crate) mod tests {
             3,
         );
         let staged = stage_sidecar_repair(
+            arkret_sdk::SidecarAudienceMode::Project,
             &f.state,
             &f.secure,
             &f.scope,
@@ -1537,6 +1630,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             sidecar_repair_plan(
+                arkret_sdk::SidecarAudienceMode::Project,
                 &f.authority,
                 &f.device,
                 &leaves,
@@ -1548,6 +1642,7 @@ pub(crate) mod tests {
             SidecarRepairPlan::Remove(vec![1, 3])
         );
         let staged = stage_sidecar_repair(
+            arkret_sdk::SidecarAudienceMode::Project,
             &f.state,
             &f.secure,
             &f.scope,
@@ -1661,6 +1756,7 @@ pub(crate) mod tests {
         );
         assert!(
             stage_sidecar_repair(
+                arkret_sdk::SidecarAudienceMode::Project,
                 &f.state,
                 &f.secure,
                 &f.scope,
@@ -1685,6 +1781,7 @@ pub(crate) mod tests {
         );
         assert!(
             stage_sidecar_repair(
+                arkret_sdk::SidecarAudienceMode::Project,
                 &f.state,
                 &f.secure,
                 &f.scope,
@@ -1698,6 +1795,7 @@ pub(crate) mod tests {
         );
         assert!(
             sidecar_repair_plan(
+                arkret_sdk::SidecarAudienceMode::Project,
                 &account("other"),
                 &f.device,
                 &leaves,
@@ -1735,6 +1833,7 @@ pub(crate) mod tests {
             3,
         );
         let staged = stage_sidecar_repair(
+            arkret_sdk::SidecarAudienceMode::Project,
             &f.state,
             &f.secure,
             &f.scope,
@@ -1852,6 +1951,7 @@ pub(crate) mod tests {
             .collect::<EndpointCut>();
         assert!(
             stage_sidecar_repair(
+                arkret_sdk::SidecarAudienceMode::Project,
                 &f.state,
                 &f.secure,
                 &f.scope,
@@ -1883,6 +1983,7 @@ pub(crate) mod tests {
         );
         assert!(
             stage_sidecar_repair(
+                arkret_sdk::SidecarAudienceMode::Project,
                 &f.state,
                 &f.secure,
                 &f.scope,

@@ -207,7 +207,10 @@ pub(super) fn sidecar_reconciliation(
         }
         running.cancel();
         { let next_value = key.clone(); seen.revise(|value| *value = next_value); };
-        if credential.is_empty() || session.membership_ready() {
+        let solo = session.reviewed_audience.as_ref().is_some_and(|cut| {
+            cut.mode == arkret_sdk::SidecarAudienceMode::Solo
+        });
+        if credential.is_empty() || (session.membership_ready() && !solo) {
             return;
         }
         let generation_stamp=context.session_generation.get_untracked();let account_stamp=context.active_account.get_untracked();
@@ -240,7 +243,10 @@ pub(super) fn sidecar_reconciliation(
                     let view = garth::sidecar_query::get(
                         &api.sdk_http_client()?, &authority, &session.sidecar_id, Some(&realm_id),
                     ).await?;
-                    if prepared || crate::sidecar::is_plaintext(&view) {
+                    anyhow::ensure!(is_current() && session.accepts_audience_revision(view.audience_state.audience_revision),
+                        "Private audience transition has not reached this read yet");
+                    let solo = view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo;
+                    if !solo && (prepared || crate::sidecar::is_plaintext(&view)) {
                         Ok::<_, anyhow::Error>(view)
                     } else {
                         crate::mls::sidecar_bootstrap::reconcile_sidecar_mls(
@@ -260,6 +266,16 @@ pub(super) fn sidecar_reconciliation(
                         let Some(mut open) = hosted.get_untracked().clone() else {
                             return;
                         };
+                        if !open.accepts_audience_revision(view.audience_state.audience_revision) {
+                            prepared = false;
+                            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
+                            continue;
+                        }
+                        open.audience_revision_floor = view.audience_state.audience_revision;
+                        if view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo {
+                            open.addressed_agent_ids.clear();
+                            open.addressed_agent_label.clear();
+                        }
                         open.native_mls_ready =
                             state_store.read(|store|crate::sidecar::native_mls_ready_for_view(store,&view));
                         let ready=state_store.read(|store|crate::sidecar::host_ready(store,&view));
@@ -385,7 +401,11 @@ pub(super) fn sidecar_restore(
                             && session.sidecar_id == candidate.id
                             && session.matches_route(&realm_id, &strand_id)
                     });
-                    let last_addressed = if existing.is_some() {
+                    if existing.as_ref().is_some_and(|open| !open.accepts_audience_revision(view.audience_state.audience_revision)) {
+                        return Ok(());
+                    }
+                    let solo = view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo;
+                    let last_addressed = if existing.is_some() || solo {
                         Vec::new()
                     } else {
                         crate::sidecar::cached_sidecar_exchange_projections(
@@ -429,12 +449,18 @@ pub(super) fn sidecar_restore(
                             mls_context: view.mls_context.clone(),
                             native_mls_ready: false,
                             plaintext_ready:false,
+                            audience_revision_floor: view.audience_state.audience_revision,
                             reviewed_audience_revision:None,
                             reviewed_audience:None,
                             effective_endpoints:vec![],
                             migrated_draft: String::new(),
                             opened_at: crate::clock::now_utc(),
                         });
+                    session.audience_revision_floor = view.audience_state.audience_revision;
+                    if solo {
+                        session.addressed_agent_ids.clear();
+                        session.addressed_agent_label.clear();
+                    }
                     session.access_readiness = view.access_readiness;
 
                     let ready=crate::sidecar::host_ready(store,&view);

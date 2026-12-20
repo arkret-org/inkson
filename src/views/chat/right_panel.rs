@@ -1,5 +1,8 @@
 use std::rc::Rc;
 
+mod project_resume;
+mod solo_notes;
+
 use super::*;
 use crate::presentation::widgets::{empty, paragraph, plain, reactive_distinct};
 use crate::presentation::{InksonContext, View};
@@ -236,9 +239,6 @@ pub(super) fn users_panel(
         let attach_ctx = access_context.clone();
         let attach_scope = access_scope.clone();
         let attach_session = session.clone();
-        let solo_ctx = access_context.clone();
-        let solo_scope = access_scope.clone();
-        let solo_session = session.clone();
         let pin_ctx = access_context.clone();
         let pin_session = session.clone();
         let controls = Box::new(
@@ -316,70 +316,6 @@ pub(super) fn users_panel(
                 sapid::button()
                     .unstyled()
                     .variant(sapid::ButtonVariant::Secondary)
-                    .class("btn btn-secondary sidecar-solo-button")
-                    .label(access_context.translated(scope, "sidecar.action.solo_begin"))
-                    .enabled(scope.bond(move || !action_busy.get()))
-                    .on_press(move || {
-                        let Some(owner) = solo_scope.upgrade() else {
-                            return;
-                        };
-                        let ctx = solo_ctx.clone();
-                        let session = solo_session.clone();
-                        let Some(account) = ctx.active_account.get_untracked() else {
-                            return;
-                        };
-                        action_busy.revise(|b| *b = true);
-                        let base = ctx.base_url.get_untracked();
-                        let token = ctx.token.get_untracked();
-                        let authority = account.authority.clone();
-                        let sidecar_id = session.sidecar_id.clone();
-                        let _ = owner.spawn(async move {
-                            let res = crate::transport::auth::with_event_submitter(
-                                &base,
-                                token,
-                                move |submitter| async move {
-                                    let view = garth::sidecar_query::get(
-                                        submitter.http(),
-                                        &authority,
-                                        &sidecar_id,
-                                        Some(&session.source_realm_id),
-                                    )
-                                    .await?;
-                                    let operation =
-                                        super::sidecar_actions::build_solo_begin_operation(
-                                            arkret_sdk::ActorId::account(authority),
-                                            sidecar_id,
-                                            view.audience_state.audience_revision,
-                                        )?;
-                                    let draft =
-                                        submitter.author_for_direct_submission(&operation).await?;
-                                    let submission = submitter
-                                        .prepare_initial_submissions(std::slice::from_ref(&draft))
-                                        .await?
-                                        .pop()
-                                        .ok_or_else(|| {
-                                            anyhow::anyhow!("missing Sidecar solo submission")
-                                        })?;
-                                    let publication = submitter.verify_publication(submission)?;
-                                    let outcome =
-                                        submitter.http().submit_event(&publication).await?;
-                                    crate::ephemeral::ensure_authority_accepted(outcome)?;
-                                    Ok(())
-                                },
-                            )
-                            .await;
-                            action_busy.revise(|b| *b = false);
-                            action_status.revise(|s| {
-                                *s = match res {
-                                    Ok(()) => crate::i18n::tr("sidecar.action.solo_pending"),
-                                    Err(err) => err.display(),
-                                };
-                            });
-                        });
-                    }),
-                sapid::button()
-                    .unstyled()
-                    .variant(sapid::ButtonVariant::Secondary)
                     .class("btn btn-secondary sidecar-pin-button")
                     .label(scope.bond({
                         let ctx = access_context.clone();
@@ -424,9 +360,15 @@ pub(super) fn users_panel(
                 paragraph("muted sidecar-action-status", msg)
             }
         });
+        let project = session
+            .reviewed_audience
+            .as_ref()
+            .is_some_and(|cut| cut.mode == arkret_sdk::SidecarAudienceMode::Project);
         let mut children = vec![
-            controls,
+            if project { controls } else { empty() },
             status_line,
+            project_resume::panel(scope, access_context.clone(), session.clone(), action_busy),
+            solo_notes::panel(scope, access_context.clone(), session.clone(), action_busy),
             subhead("Sidecar members"),
             Box::new(view().class("sidecar-access-row").fill((
                 view().fill((
@@ -442,7 +384,7 @@ pub(super) fn users_panel(
                 text().class("badge success").content("Active"),
             ))) as View,
         ];
-        for agent in agents {
+        for agent in agents.into_iter().filter(|_| project) {
             let id = agent.principal_id.to_string();
             let slug = agent
                 .agent_metadata
@@ -474,7 +416,9 @@ pub(super) fn users_panel(
             ));
         }
         children.extend([
-            paragraph("event info","Sidecar access is derived from your eligible Agents. The badge marks the Agent addressed by the current message."),
+            if project {
+                paragraph("event info","Sidecar access is derived from your eligible Agents. The badge marks the Agent addressed by the current message.")
+            } else { empty() },
             subhead("Encryption"),detail("Profile",security.unwrap_or_else(||"Opening".into()),""),
             detail("Membership reconciliation",if session.membership_ready(){"Complete"}else{"Pending"},""),
             detail("Private access",if session.membership_ready() {"Ready"} else {"Pending"}.to_owned(),""),

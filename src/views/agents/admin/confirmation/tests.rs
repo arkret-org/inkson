@@ -14,6 +14,37 @@ const RESPONSE: &str = "agent-key-candidate";
 
 #[test]
 fn selecting_permissions_retires_the_old_response_and_only_a_matching_signature_can_confirm() {
+    exercise_confirmation(
+        |state| {
+            let now = crate::clock::now_utc_millis();
+            let claim = arkret_signatures::agent::build_agent_runtime_key_claim(
+                &ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
+                AccountId::new(
+                    state.agent_id.clone(),
+                    state.controller_account_id.station_id.clone(),
+                ),
+                state.controller_account_id.clone(),
+                state.principal_control_realm_id.clone(),
+                None,
+                now - SignedDuration::from_secs(10),
+                now + SignedDuration::from_secs(300),
+            )
+            .unwrap();
+            serde_json::to_string(&claim).unwrap()
+        },
+        |pending| {
+            let request = pending.request().candidate.clone();
+            let signature =
+                sign_endpoint_input(&request.signing_input().unwrap(), &[7; 32]).unwrap();
+            serde_json::to_string(&request.with_candidate_pop(signature).unwrap()).unwrap()
+        },
+    );
+}
+
+fn exercise_confirmation(
+    import: impl FnOnce(&KeyState) -> String,
+    respond: impl Fn(&PendingRuntimeKey) -> String + 'static,
+) {
     let (app, context, _dir) = harness();
     let scope = app.scope();
     let presets = scope.cage(Vec::new());
@@ -51,18 +82,8 @@ fn selecting_permissions_retires_the_old_response_and_only_a_matching_signature_
         current_key_authorization: None,
         control_commit_id: StreamCommitId::from_digest([3; 32]),
     };
+    let raw = import(&state);
     let now = crate::clock::now_utc_millis();
-    let claim = arkret_signatures::agent::build_agent_runtime_key_claim(
-        &ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
-        AccountId::new(state.agent_id.clone(), controller.station_id.clone()),
-        controller.clone(),
-        state.principal_control_realm_id.clone(),
-        None,
-        now - SignedDuration::from_secs(10),
-        now + SignedDuration::from_secs(300),
-    )
-    .unwrap();
-    let raw = serde_json::to_string(&claim).unwrap();
     let selected = scope.bond(move || {
         requested_scope_for_presets(&controller.principal_id, &presets.get(), &services.get())
     });
@@ -95,13 +116,8 @@ fn selecting_permissions_retires_the_old_response_and_only_a_matching_signature_
                 expires_at: now + SignedDuration::from_hours(1),
             };
             let pending = verified.candidate(&state, proposal, now).unwrap();
-            let request = pending.request().candidate.clone();
-            let signature =
-                sign_endpoint_input(&request.signing_input().unwrap(), &[7; 32]).unwrap();
-            let response = request.with_candidate_pop(signature).unwrap();
-            responses
-                .borrow_mut()
-                .push(serde_json::to_string(&response).unwrap());
+            responses.borrow_mut().push(respond(&pending));
+            let reviewed_state = state.clone();
             let submitted = submitted.clone();
             view(
                 owner,
@@ -110,6 +126,11 @@ fn selecting_permissions_retires_the_old_response_and_only_a_matching_signature_
                 owner.bond(move || busy.get()),
                 move || services.revise(Vec::clear),
                 move |approval| {
+                    let at = crate::clock::now_utc_millis();
+                    approval.proof_for_issuance(&reviewed_state, at).unwrap();
+                    let mut stale = reviewed_state.clone();
+                    stale.control_commit_id = StreamCommitId::from_digest([4; 32]);
+                    assert!(approval.proof_for_issuance(&stale, at).is_err());
                     submitted
                         .borrow_mut()
                         .push(approval.verified().scope().clone())
@@ -171,3 +192,6 @@ fn selecting_permissions_retires_the_old_response_and_only_a_matching_signature_
     choose(AgentGrantPreset::ALL.len());
     assert!(!enabled(&app, class(&app, SUBMIT)));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod savfox;

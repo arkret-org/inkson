@@ -1,11 +1,10 @@
 //! Explicit Sidecar context attachment (`ak.sidecar.context.attach`),
-//! solo-mode transition (`ak.sidecar.solo.begin`), and cross-device view-state
+//! and cross-device view-state
 //! synchronization (`ak.sidecar.view_state.v1`).
 
 use arkret_sdk::{
     AccountId, ActorId, DeviceId, EventId, Hlc, RealmId, ScopeRef, SidecarContextAttachPayload,
-    SidecarContextRef, SidecarSoloBeginPayload, SidecarStrandContextRef, SidecarViewState,
-    StrandId, event_spec,
+    SidecarContextRef, SidecarStrandContextRef, SidecarViewState, StrandId, event_spec,
 };
 
 use crate::operation::{LocalOperation, TypedOperationBuilder};
@@ -40,28 +39,6 @@ pub(super) fn build_explicit_context_attach_operation(
     };
     payload.validate()?;
     TypedOperationBuilder::new_for_actor::<event_spec::SidecarContextAttach>(
-        ScopeRef::Realm {
-            realm_id: sidecar_id,
-        },
-        actor,
-        payload,
-    )
-    .build_sdk_event("inkson")
-}
-
-/// Build an explicit `ak.sidecar.solo.begin` operation targeting an existing
-/// private Sidecar Realm. Distinct from context attachment: switching to solo
-/// pauses project collaboration until non-owner leaves are removed, rekeyed,
-/// and confirmed by the controller.
-pub(super) fn build_solo_begin_operation(
-    actor: ActorId,
-    sidecar_id: RealmId,
-    expected_audience_revision: u64,
-) -> anyhow::Result<LocalOperation> {
-    let payload = SidecarSoloBeginPayload {
-        expected_audience_revision,
-    };
-    TypedOperationBuilder::new_for_actor::<event_spec::SidecarSoloBegin>(
         ScopeRef::Realm {
             realm_id: sidecar_id,
         },
@@ -161,13 +138,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v2.kind(), &arkret_sdk::EventKind::SidecarContextAttach);
-    }
-
-    #[test]
-    fn solo_begin_is_distinct_operation_with_expected_audience_revision() {
-        let (_, actor, _, sidecar, ..) = fixture_ids();
-        let op = build_solo_begin_operation(actor, sidecar, 4).unwrap();
-        assert_eq!(op.kind(), &arkret_sdk::EventKind::SidecarSoloBegin);
     }
 
     #[test]
