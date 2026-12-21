@@ -1,7 +1,7 @@
 //! Private G-escrowed MLS join timeout compensation (`ak.mls_join_timeout_compensation.v1`).
 use arkret_wire::{EventAdmissionSubmission, KeyPackageClaimAttestation, StreamCommit};
 use garth::mls::timeout_compensation;
-use garth::mls::timeout_compensation::EscrowDelivery as Delivery;
+use garth::mls::timeout_compensation::verify_allocation;
 
 use super::*;
 
@@ -64,9 +64,16 @@ pub(crate) async fn require_escrow(
         )
         .await?;
     }
-    let delivery = read::<Delivery>(&store, &slot("confirmed-escrow", receipt)?)?
+    let delivery = read::<EventAdmissionSubmission>(&store, &slot("confirmed-escrow", receipt)?)?
         .context("waiting for private governance Station escrow")?;
-    delivery.verify_allocation(receipt, join, claim, leaf, crate::clock::now_utc())?;
+    verify_allocation(
+        &delivery,
+        receipt,
+        join,
+        claim,
+        leaf,
+        crate::clock::now_utc(),
+    )?;
     Ok(())
 }
 
@@ -158,15 +165,16 @@ pub async fn sign_compensation(
         now,
     )?;
     let key = slot("author-compensation", &receipt)?;
-    if let Some(saved) = read::<Delivery>(&local, &key)? {
-        saved.verify_allocation(
+    if let Some(saved) = read::<EventAdmissionSubmission>(&local, &key)? {
+        verify_allocation(
+            &saved,
             &receipt,
             &params.join_commit_id,
             &params.claim_attestation,
             leaf,
             crate::clock::now_utc(),
         )?;
-        ensure!(saved.submission.event == event, "different original");
+        ensure!(saved.event == event, "different original");
         return Ok(serde_json::to_string_pretty(&saved)?);
     }
     let signed = signer.sign_raw(&compensation.signing_bytes()?)?;
@@ -175,10 +183,7 @@ pub async fn sign_compensation(
     let mut submission = EventAdmissionSubmission::new(event);
     submission.mls_join_admission_receipt = Some(receipt);
     submission.mls_join_timeout_compensation = Some(Box::new(compensation));
-    let delivery = Delivery {
-        submission,
-        claim_attestation: params.claim_attestation,
-    };
+    submission.post_join_claim_attestation = Some(Box::new(params.claim_attestation));
     let public = arkret_sdk::canonical::base64url_decode(
         signer
             .public_key_base64url()
@@ -186,9 +191,9 @@ pub async fn sign_compensation(
     )?
     .try_into()
     .map_err(|_| anyhow::anyhow!("invalid author key"))?;
-    arkret_sdk::verify_mls_join_delegation_author(&delivery.submission, &public, now)?;
-    save(&local, &key, &delivery).await?;
-    Ok(serde_json::to_string_pretty(&delivery)?)
+    arkret_sdk::verify_mls_join_delegation_author(&submission, &public, now)?;
+    save(&local, &key, &submission).await?;
+    Ok(serde_json::to_string_pretty(&submission)?)
 }
 
 /// First submit the original reservation. A package cannot be claimed before J.
@@ -265,9 +270,8 @@ pub async fn confirm_escrow(
     escrow_json: &str,
     join_json: &str,
 ) -> anyhow::Result<()> {
-    let delivery: Delivery = serde_json::from_str(escrow_json)?;
+    let submission: EventAdmissionSubmission = serde_json::from_str(escrow_json)?;
     let join: StreamCommit = serde_json::from_str(join_json)?;
-    let submission = &delivery.submission;
     let receipt = submission
         .mls_join_admission_receipt
         .as_deref()
@@ -286,7 +290,8 @@ pub async fn confirm_escrow(
             && pending.join_commit_id == join.commit_id,
         "different accepted membership"
     );
-    delivery.verify_allocation(
+    verify_allocation(
+        &submission,
         receipt,
         &join.commit_id,
         &pending.claim_attestation,
@@ -306,8 +311,8 @@ pub async fn confirm_escrow(
         None,
     )
     .await?;
-    arkret_sdk::verify_mls_join_delegation_author(submission, &public, crate::clock::now_utc())?;
-    save(&store, &slot("confirmed-escrow", receipt)?, &delivery).await
+    arkret_sdk::verify_mls_join_delegation_author(&submission, &public, crate::clock::now_utc())?;
+    save(&store, &slot("confirmed-escrow", receipt)?, &submission).await
 }
 
 async fn submit(
@@ -405,7 +410,7 @@ mod tests {
             input
         );
         assert!(
-            read::<Delivery>(&store, &slot("confirmed-escrow", &receipt).unwrap())
+            read::<EventAdmissionSubmission>(&store, &slot("confirmed-escrow", &receipt).unwrap())
                 .unwrap()
                 .is_none()
         );

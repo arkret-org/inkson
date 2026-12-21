@@ -86,7 +86,7 @@ fn non_minimal_reaction_never_forces_commit_and_persists_in_place() {
     let target = arkret_sdk::MessageId::from_event_id(
         &arkret_sdk::EventId::new("ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM").unwrap(),
     );
-    let _sealed = encrypt_reaction_with_device_snapshot(
+    let sealed = encrypt_reaction_with_device_snapshot(
         &mut state,
         &secure,
         realm,
@@ -97,6 +97,9 @@ fn non_minimal_reaction_never_forces_commit_and_persists_in_place() {
         "👍",
     )
     .unwrap();
+    let envelope =
+        arkret_sdk::mls::encrypted_envelope_from_payload(&sealed.encrypted_payload).unwrap();
+    assert_eq!(envelope.content_type, "application/json");
     // Same epoch persisted in place (no skew), epoch clock carried forward.
     let after = state.mls_checkpoint_for(realm).unwrap();
     assert_eq!(after.epoch, base_epoch);

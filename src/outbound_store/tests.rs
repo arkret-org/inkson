@@ -2478,6 +2478,7 @@ fn fixture_submission(nth: usize) -> garth::QueuedSubmission {
             recovery_policy_approval: None,
             mls_group_state_material: None,
             mls_join_admission_receipt: None,
+            post_join_claim_attestation: None,
             mls_join_timeout_compensation: None,
             request_attestation: None,
             event,

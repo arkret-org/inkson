@@ -25,7 +25,7 @@ fn reaction_routing_tag_from_key(
 }
 
 /// Content type for the encrypted real-emoji payload of a reaction.
-pub const REACTION_ENCRYPTED_CONTENT_TYPE: &str = "application/vnd.arkret.reaction+json";
+pub const REACTION_ENCRYPTED_CONTENT_TYPE: &str = "application/json";
 
 /// Result of sealing an E2EE reaction: the plaintext routing tag for the
 /// wire `reaction_payload.key`, plus the structured encrypted payload that
