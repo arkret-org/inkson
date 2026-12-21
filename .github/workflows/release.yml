@@ -55,21 +55,21 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-org/arkret-rust-sdk
-          ref: ${{ github.ref_type == 'tag' && 'b7ce903e8b6506bd8c98162f6bf2afc6f262d932' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && 'ee06a07ed8a95a7ca7b2f3ddaed90ed1ba20a599' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout arkret
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret-org/arkret
-          ref: ${{ github.ref_type == 'tag' && '857f40e8b78e8945f2a911b80c075118bad3c572' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && '562c77e49b5e8f2c3f4d938a408ac1b64caa2d74' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout garth
         uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/garth
           path: arkret-org/garth
-          ref: ${{ github.ref_type == 'tag' && '5c4fae0a8ac762832951b9a7a95514af7052e0ec' || 'main' }}
+          ref: ${{ github.ref_type == 'tag' && '97f2c90f7dabf6243760bbd75b300f7a0df1e5ef' || 'main' }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout chime
         uses: actions/checkout@v7
