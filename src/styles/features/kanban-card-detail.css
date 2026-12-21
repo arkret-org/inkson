@@ -19,11 +19,11 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--border, var(--ak-line));
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-solid, var(--surface, var(--ak-surface)));
-  color: var(--text, var(--ak-ink));
-  box-shadow: var(--shadow-lg, var(--ak-shadow));
+  background: var(--surface-solid, var(--surface, var(--surface-solid)));
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
 }
 .card-detail-overlay.is-docked {
   align-items: stretch;
@@ -71,8 +71,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border, var(--ak-line));
-  background: var(--surface-solid, var(--surface, var(--ak-surface)));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-solid, var(--surface, var(--surface-solid)));
 }
 .card-detail-title-block {
   min-width: 0;
@@ -135,9 +135,9 @@
   min-width: 220px;
   overflow: hidden;
   padding: 4px 0;
-  border: 1px solid var(--border, var(--ak-line));
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-solid, var(--surface, var(--ak-surface)));
+  background: var(--surface-solid, var(--surface, var(--surface-solid)));
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.28);
 }
 .card-detail-action-menu.is-editing {
@@ -151,7 +151,7 @@
   gap: 5px;
 }
 .card-detail-action-menu-field label {
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 12px;
   font-weight: 800;
 }
@@ -169,7 +169,7 @@
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   box-shadow: none;
   text-align: left;
 }
@@ -209,7 +209,7 @@
   gap: 14px;
   padding: 18px;
   overflow: auto;
-  border-left: 1px solid var(--border, var(--ak-line));
+  border-left: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-2) 58%, transparent);
 }
 .card-detail-section {
@@ -226,7 +226,7 @@
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 13px;
   font-weight: 800;
 }
@@ -255,19 +255,19 @@
 .card-detail-description {
   margin: 0;
   max-width: 72ch;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   line-height: 1.58;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .card-detail-summary {
   max-width: 72ch;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .card-detail-empty {
-  color: var(--text-3, var(--ak-muted));
+  color: var(--text-3, var(--text-2));
   font-size: 13px;
   display: grid;
   gap: 10px;
@@ -287,22 +287,22 @@
   gap: 8px;
   padding: 6px 8px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-2, var(--ak-bg-soft)) 70%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
   font-size: 13px;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
 }
 .card-detail-actor-dot {
   width: 8px;
   height: 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text-2, var(--ak-muted)) 60%, transparent);
+  background: color-mix(in srgb, var(--text-2) 60%, transparent);
 }
 .card-detail-actor-dot.participant {
-  background: var(--accent, var(--ak-brand));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--ak-brand)) 25%, transparent);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .card-detail-actor-row.participant {
-  background: color-mix(in srgb, var(--accent, var(--ak-brand)) 8%, var(--surface-2, var(--ak-bg-soft)) 70%);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-2) 70%);
 }
 .card-detail-actor-row.participant-agent-row {
   --sidebar-icon-track: 20px;
@@ -331,7 +331,7 @@
   cursor: pointer;
 }
 .card-detail-actor-mention-button:focus-visible {
-  outline: 2px solid var(--accent, var(--ak-brand));
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
   border-radius: 5px;
 }
@@ -341,7 +341,7 @@
   white-space: nowrap;
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
 }
 .card-detail-tabs-section {
   min-height: 0;
@@ -352,7 +352,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  border-bottom: 1px solid var(--border, var(--ak-line));
+  border-bottom: 1px solid var(--border);
 }
 .card-detail-tab {
   min-height: 36px;
@@ -361,22 +361,22 @@
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 13px;
   font-weight: 800;
   box-shadow: none;
 }
 .card-detail-tab.active {
-  border-bottom-color: var(--accent, var(--ak-brand));
-  color: var(--text, var(--ak-ink));
+  border-bottom-color: var(--accent);
+  color: var(--text);
   background: transparent;
 }
 .card-detail-tab:hover {
-  color: var(--text, var(--ak-ink));
-  background: color-mix(in srgb, var(--accent, var(--ak-brand)) 8%, transparent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .card-detail-tab:focus-visible {
-  outline: 2px solid var(--accent, var(--ak-brand));
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .card-detail-synthesis-panel,
@@ -417,30 +417,30 @@
   padding: 10px 12px;
   border: 1px solid transparent;
   border-radius: 8px;
-  border-left: 2px solid color-mix(in srgb, var(--accent, var(--ak-brand)) 72%, var(--border, var(--ak-line)));
+  border-left: 2px solid color-mix(in srgb, var(--accent) 72%, var(--border));
 }
 .card-synthesis-entry.is-latest {
-  background: color-mix(in srgb, var(--surface-2, var(--ak-bg-soft)) 54%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 54%, transparent);
 }
 .card-synthesis-entry.is-history {
-  border-color: color-mix(in srgb, var(--warning) 54%, var(--border, var(--ak-line)));
+  border-color: color-mix(in srgb, var(--warning) 54%, var(--border));
   border-left-color: var(--warning);
-  background: color-mix(in srgb, var(--warning-soft) 34%, var(--surface, var(--ak-surface)));
+  background: color-mix(in srgb, var(--warning-soft) 34%, var(--surface, var(--surface-solid)));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 14%, transparent);
 }
 .card-synthesis-entry.is-own {
-  border-color: color-mix(in srgb, var(--accent, var(--ak-brand)) 58%, var(--border, var(--ak-line)));
-  border-left-color: color-mix(in srgb, var(--accent, var(--ak-brand)) 88%, var(--accent-2, var(--accent, var(--ak-brand))));
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+  border-left-color: color-mix(in srgb, var(--accent) 88%, var(--accent-2, var(--accent)));
   background:
     linear-gradient(180deg,
-      color-mix(in srgb, var(--accent-soft, rgba(245, 158, 11, 0.14)) 42%, var(--surface-2, var(--ak-bg-soft))),
+      color-mix(in srgb, var(--accent-soft, rgba(245, 158, 11, 0.14)) 42%, var(--surface-2)),
       color-mix(in srgb, var(--accent-soft, rgba(245, 158, 11, 0.14)) 28%, transparent));
   box-shadow:
-    inset 3px 0 0 color-mix(in srgb, var(--accent, var(--ak-brand)) 82%, var(--accent-2, var(--accent, var(--ak-brand)))),
+    inset 3px 0 0 color-mix(in srgb, var(--accent) 82%, var(--accent-2, var(--accent))),
     var(--shadow-xs, none);
 }
 .card-synthesis-entry.is-own .card-synthesis-entry-head {
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
 }
 .card-synthesis-entry-head {
   position: relative;
@@ -448,7 +448,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 12px;
 }
 .card-synthesis-entry-edit {
@@ -475,10 +475,10 @@
   border: 0;
   cursor: pointer;
   color: var(--text-on-accent);
-  background: var(--accent, var(--ak-brand));
+  background: var(--accent);
 }
 .card-synthesis-latest-button {
-  background: color-mix(in srgb, var(--accent, var(--ak-brand)) 84%, var(--surface-inv) 10%);
+  background: color-mix(in srgb, var(--accent) 84%, var(--surface-inv) 10%);
 }
 .card-synthesis-history-trigger:hover,
 .card-synthesis-history-trigger:focus-visible,
@@ -497,14 +497,14 @@
   gap: 4px;
   padding: 6px;
   overflow-y: auto;
-  border: 1px solid var(--border, var(--ak-line));
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--surface-solid, var(--surface, var(--ak-surface)));
+  background: var(--surface-solid, var(--surface, var(--surface-solid)));
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.28);
 }
 .card-synthesis-history-title {
   padding: 4px 6px 6px;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 12px;
   font-weight: 850;
 }
@@ -516,7 +516,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   text-align: left;
   cursor: pointer;
   box-shadow: none;
@@ -524,8 +524,8 @@
 .card-synthesis-history-item:hover,
 .card-synthesis-history-item:focus-visible,
 .card-synthesis-history-item.active {
-  border-color: color-mix(in srgb, var(--accent, var(--ak-brand)) 42%, var(--border, var(--ak-line)));
-  background: color-mix(in srgb, var(--accent-soft, rgba(245, 158, 11, 0.14)) 38%, var(--surface, var(--ak-surface)));
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft, rgba(245, 158, 11, 0.14)) 38%, var(--surface, var(--surface-solid)));
 }
 .card-synthesis-history-meta {
   min-width: 0;
@@ -540,15 +540,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 12px;
 }
 .card-synthesis-author {
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-weight: 800;
 }
 .card-synthesis-time {
-  color: var(--text-3, var(--ak-muted));
+  color: var(--text-3, var(--text-2));
 }
 .card-synthesis-body {
   max-width: 72ch;
@@ -570,7 +570,7 @@
   align-items: start;
 }
 .card-detail-field-list dt {
-  color: var(--text-3, var(--ak-muted));
+  color: var(--text-3, var(--text-2));
   font-size: 12px;
   font-weight: 750;
 }
@@ -591,9 +591,9 @@
   box-sizing: border-box;
   min-height: 0;
   padding: 12px;
-  border: 1px solid var(--border, var(--ak-line));
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-2, var(--ak-bg-soft)) 62%, transparent);
+  background: color-mix(in srgb, var(--surface-2) 62%, transparent);
 }
 .card-detail-tabs-section .card-detail-edit-form,
 .card-synthesis-entry .card-detail-edit-form {
@@ -612,10 +612,10 @@
 }
 .card-detail-edit-status {
   padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border, var(--ak-line)));
+  border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
   border-radius: 8px;
   background: color-mix(in srgb, var(--warning-soft) 28%, transparent);
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -674,7 +674,7 @@
   }
   .card-detail-sidebar {
     border-left: 0;
-    border-top: 1px solid var(--border, var(--ak-line));
+    border-top: 1px solid var(--border);
   }
 }
 .card-detail-title-block {
@@ -751,7 +751,7 @@
 }
 .assignee-picker-option.secondary:not(:disabled):hover,
 .assignee-picker-option.secondary:focus-visible {
-  background: var(--surface-2, var(--ak-panel));
+  background: var(--surface-2);
 }
 .assignee-picker-option.secondary.selected {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));

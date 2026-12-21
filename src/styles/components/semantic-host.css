@@ -236,11 +236,11 @@ html, body, #app { min-width: 0; min-height: 100%; }
 
 /* Settings and remaining page migration: Kanban semantic surface aliases. */
 .card-detail-surface{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;height:100%;}
-.card-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border,var(--ak-line));background:var(--surface-solid,var(--surface));}
+.card-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border);background:var(--surface-solid,var(--surface));}
 .card-detail-head-actions{display:flex;align-items:center;gap:8px;}
 .card-detail-icon-button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:1px solid var(--border);border-radius:8px;background:transparent;color:inherit;}
 .card-detail-head h2{margin:0;font-size:22px;line-height:1.18;overflow-wrap:anywhere;}
-.card-detail-field-label{color:var(--text-3,var(--ak-muted));font-size:12px;font-weight:750;}
+.card-detail-field-label{color:var(--text-3,var(--text-2));font-size:12px;font-weight:750;}
 .card-detail-field-list>.card-detail-field>:last-child{min-width:0;margin:0;overflow-wrap:anywhere;font-weight:700;}
 .card-detail-sidebar-content{display:grid;align-content:start;gap:14px;min-width:0;}
 .card-detail-sidebar[style*="display: block"]{display:grid!important;}

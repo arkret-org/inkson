@@ -10,8 +10,8 @@
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--ak-surface-raised);
-  box-shadow: var(--ak-shadow-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
   backdrop-filter: blur(16px);
 }
 

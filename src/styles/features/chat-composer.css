@@ -10,11 +10,11 @@
   /* The card family (`.event` / `.metric`, components/surfaces.css) shares
    * this frame; the composer carries its own copy because it is the only
    * surface of the three that a feature then overrides. */
-  border-color: var(--ak-line);
+  border-color: var(--border);
   border-radius: var(--radius-lg);
-  background: var(--ak-surface);
-  color: var(--ak-ink);
-  box-shadow: var(--ak-shadow-sm);
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
 }
 .composer textarea { min-height: 88px; resize: vertical; }
 

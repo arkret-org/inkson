@@ -105,7 +105,7 @@
 .board-list-compose { align-items: center; gap: 6px; }
 .board-select-label {
   flex: 0 0 auto;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
@@ -279,7 +279,7 @@
 
 .board-column-title .entity-title {
   min-width: 0;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-size: 15px;
   font-weight: 800;
   line-height: 1.2;
@@ -291,9 +291,9 @@
   min-width: 0;
   flex: 1 1 auto;
   padding: 2px 6px;
-  border: 1px solid var(--accent, var(--ak-accent));
+  border: 1px solid var(--accent);
   border-radius: 6px;
-  background: var(--surface-1, var(--ak-surface));
+  background: var(--surface-1, var(--surface-solid));
   font-size: 15px;
   font-weight: 800;
   line-height: 1.2;
@@ -418,7 +418,7 @@
   border: 0;
   background: transparent;
   box-shadow: none;
-  color: var(--text-2, var(--ak-muted));
+  color: var(--text-2);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
@@ -434,7 +434,7 @@
   background: transparent;
 }
 .kanban-inline-action:disabled {
-  color: var(--text-3, var(--ak-muted));
+  color: var(--text-3, var(--text-2));
   cursor: not-allowed;
   opacity: 0.38;
   text-decoration: none;
@@ -476,7 +476,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--text-3, var(--ak-muted));
+  color: var(--text-3, var(--text-2));
   cursor: pointer;
 }
 .card-archive-button .ui-icon { width: 14px; height: 14px; }
@@ -491,7 +491,7 @@
 .board-card-title {
   display: block;
   min-width: 0;
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-size: 13px;
   font-weight: 700;
   line-height: 1.4;
@@ -537,10 +537,10 @@
   min-width: 0;
 }
 .board-card-composer-card {
-  border: 1px solid var(--ak-line, var(--border));
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--ak-surface, var(--surface));
-  box-shadow: var(--ak-shadow-sm, none);
+  background: var(--surface-solid, var(--surface));
+  box-shadow: var(--shadow-sm, none);
   overflow: hidden;
 }
 .board-card-composer-input {
@@ -554,7 +554,7 @@
   resize: vertical;
   overflow-y: auto;
   background: transparent;
-  color: var(--ak-ink, var(--text));
+  color: var(--text);
   font: inherit;
   font-size: 14px;
   line-height: 1.35;
@@ -563,7 +563,7 @@
   word-break: break-word;
 }
 .board-card-composer-input::placeholder {
-  color: var(--ak-muted, var(--text-3));
+  color: var(--text-2, var(--text-3));
 }
 .board-card-composer-actions {
   display: flex;

@@ -23,7 +23,7 @@
   gap: 10px;
   padding-top: 14px;
   margin-top: 4px;
-  border-top: 1px solid var(--ak-line);
+  border-top: 1px solid var(--border);
 }
 .setup-column {
   display: grid;
@@ -93,7 +93,7 @@
   align-content: start;
 }
 .setup-field label {
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-size: 13px;
   font-weight: 700;
 }
@@ -133,7 +133,7 @@
   gap: 12px;
 }
 .setup-summary-row strong {
-  color: var(--text, var(--ak-ink));
+  color: var(--text);
   font-size: 13px;
 }
 .setup-summary-row span {
@@ -202,7 +202,7 @@
 .setup-step > .setup-step-subtitle { grid-row: 2; color: inherit; opacity: .72; font-size: 11px; font-weight: 600; }
 .setup-field > .sapid-field-label.is-required::after { content: " *" / ""; color: var(--danger); }
 .setup-axis-title { font-size: 12px; font-weight: 700; color: var(--text-2); margin: 0; }
-.setup-summary-label { color: var(--text, var(--ak-ink)); font-size: 13px; font-weight: 700; }
+.setup-summary-label { color: var(--text); font-size: 13px; font-weight: 700; }
 .setup-advanced > .sapid-collapsible-trigger {
   display: flex;
   align-items: center;

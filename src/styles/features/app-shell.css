@@ -11,41 +11,17 @@
 .shell.rtl .realm-tree-node-button, .shell.rtl input, .shell.rtl textarea { text-align: right; }
 .main { padding: 24px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 16px; min-width: 0; }
 .panel { border-left: 1px solid var(--border); background: var(--surface-2); padding: 22px; display: grid; gap: 16px; align-content: start; overflow: auto; min-width: 0; }
-/* App theme layer: calm security-oriented palette shared by all views.
- * The --ak-* tokens below are legacy aliases kept for existing
- * consumers (workflow/board/card views); they now re-point at the
- * canonical theme tokens from app_overrides/theme-shell-overrides.css
- * so both light and dark themes resolve from one palette. */
 .shell {
-  --ak-bg: var(--bg);
-  --ak-bg-soft: var(--surface-2);
-  --ak-bg-end: var(--bg-elev);
-  --ak-surface: var(--surface-solid);
-  --ak-surface-raised: var(--surface);
-  --ak-ink: var(--text);
-  --ak-muted: var(--text-2);
-  --ak-line: var(--border);
-  --ak-line-strong: var(--border-strong);
-  --ak-brand: var(--accent);
-  --ak-brand-strong: var(--accent-strong);
-  --ak-teal: var(--accent-2);
-  --ak-green: var(--success);
-  --ak-amber: var(--warning);
-  --ak-red: var(--danger);
-  --ak-nav: var(--nav-bg);
-  --ak-nav-soft: var(--nav-bg-2);
-  --ak-shadow-sm: var(--shadow-sm);
-  --ak-shadow: var(--shadow-lg);
-  background: linear-gradient(135deg, var(--ak-bg) 0%, var(--ak-bg-soft) 64%, var(--ak-bg-end) 100%);
-  color: var(--ak-ink);
+  background: linear-gradient(135deg, var(--bg) 0%, var(--surface-2) 64%, var(--bg-elev) 100%);
+  color: var(--text);
 }
 .main {
   background: transparent;
 }
 .panel {
-  border-color: var(--ak-line);
-  background: var(--ak-surface-raised);
-  color: var(--ak-ink);
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
 }
 /* Arkret design implementation layer. */
 .shell {

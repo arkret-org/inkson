@@ -2,7 +2,7 @@
  * nav items, realm tree, row menus, server switcher, resize handle.
  */
 .sidebar {
-  background: var(--ak-nav);
+  background: var(--nav-bg);
   color: var(--nav-text);
   display: grid;
   border-right: 1px solid var(--nav-border);
@@ -30,8 +30,8 @@
   display: grid;
   place-items: center;
   color: var(--text-on-accent);
-  background: linear-gradient(135deg, var(--ak-brand-strong), var(--ak-teal));
-  box-shadow: 0 12px 30px color-mix(in srgb, var(--ak-brand-strong) 24%, transparent);
+  background: linear-gradient(135deg, var(--accent-strong), var(--accent-2));
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--accent-strong) 24%, transparent);
 }
 .status {
   border: 1px solid var(--nav-border);
@@ -41,14 +41,14 @@
   overflow-wrap: anywhere;
   border-color: var(--nav-border);
   background: var(--nav-soft);
-  box-shadow: var(--ak-shadow-sm);
+  box-shadow: var(--shadow-sm);
 }
 .realm-tree-node-button {
   border: 1px solid var(--nav-border);
   border-radius: var(--radius-lg);
   padding: 12px;
   color: var(--nav-text);
-  background: var(--ak-nav-soft);
+  background: var(--nav-bg-2);
   text-align: left;
   cursor: pointer;
   border-color: var(--nav-border);
