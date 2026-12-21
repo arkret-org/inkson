@@ -366,10 +366,10 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                 }
                 let request: arkret_models_crypto::KeysQueryRequestBody =
                     serde_json::from_slice(&request[header_end..header_end + length]).unwrap();
-                assert_eq!(request.device_keys.len(), 1);
-                assert_eq!(request.device_keys[0].account_id, query_account);
+                assert_eq!(request.device_key_selectors.len(), 1);
+                assert_eq!(request.device_key_selectors[0].account_id, query_account);
                 assert_eq!(
-                    request.device_keys[0].device_ids,
+                    request.device_key_selectors[0].device_ids,
                     vec![query_device.clone()]
                 );
                 if query > 0 {

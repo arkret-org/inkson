@@ -128,7 +128,14 @@ fn install_authenticated(scope: &Scope, context: Rc<InksonContext>) {
                     session,
                     |submitter| async move {
                         crate::scheduled_send::dispatch_due_scheduled_sends(
-                            &submitter, &authority, &store,
+                            &submitter,
+                            &authority,
+                            &store,
+                            || {
+                                last_error.revise(|value| {
+                                    *value = Some(crate::i18n::tr("chat.scheduled_send.rejected"))
+                                });
+                            },
                         )
                         .await
                     },

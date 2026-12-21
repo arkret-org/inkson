@@ -536,6 +536,18 @@ fn shared_pin_projection_reads_the_authorized_current_without_event_history() {
     );
 }
 
+fn revision_context() -> arkret_wire::MessageCreationContext {
+    arkret_wire::MessageCreationContext {
+        strand_id: arkret_sdk::StrandId::new(
+            "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19".to_owned(),
+        )
+        .unwrap(),
+        created_by: serde_json::from_value(serde_json::json!({"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}}))
+            .unwrap(),
+        created_at: "2026-09-08T00:00:00.000Z".parse().unwrap(),
+    }
+}
+
 /// `message_revise_payload` registers exactly one target carrier, `message_id`.
 /// An `ak:event:` create token handed to the builder is retyped to
 /// `ak:message:` (`common-fields.md` §6.0) rather than written verbatim, so the
@@ -546,6 +558,7 @@ fn chat_message_revise_operation_retypes_event_target_to_message_id() {
         "ak:realm:AcLZB9aC8iMR8iBq1sUbB77yPclZIvptyHtZVgiszdI5",
         "ak:did_core:web:bob.example",
         "ak:event:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo",
+        revision_context(),
         "edited",
     )
     .expect("builds");
@@ -578,6 +591,7 @@ fn chat_message_revise_operation_addresses_message_target_via_message_id() {
         "ak:realm:AcLZB9aC8iMR8iBq1sUbB77yPclZIvptyHtZVgiszdI5",
         "ak:did_core:web:bob.example",
         "ak:message:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo",
+        revision_context(),
         "edited",
     )
     .expect("builds");
@@ -606,6 +620,7 @@ fn chat_message_revise_operation_uses_only_the_registered_message_target() {
         "ak:realm:AcLZB9aC8iMR8iBq1sUbB77yPclZIvptyHtZVgiszdI5",
         "ak:did_core:web:bob.example",
         "ak:message:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo",
+        revision_context(),
         content,
     )
     .expect("builds");

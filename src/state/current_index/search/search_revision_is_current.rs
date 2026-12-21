@@ -1,3 +1,5 @@
+use arkret_sdk::EventPayloadExt as _;
+
 use super::*;
 
 impl CurrentIndex {
@@ -158,31 +160,24 @@ impl CurrentIndex {
             reject_search_candidate!(9);
         };
 
-        let create_id = match full.event.kind {
-            EventKind::MessageCreate => full.event.event_id.clone(),
-            _ => target(full)?
-                .ok_or_else(|| anyhow::anyhow!("search Message operation has no target"))?
-                .event_id(),
+        let strand_id = &match full.event.kind {
+            EventKind::MessageCreate => {
+                let payload = full
+                    .event
+                    .typed_payload::<arkret_sdk::event_spec::MessageCreate>()?;
+                if payload.track_name != "discussion" {
+                    reject_search_candidate!(15);
+                }
+                payload.strand_id
+            }
+            EventKind::MessageRevise => {
+                full.event
+                    .typed_payload::<arkret_sdk::event_spec::MessageRevise>()?
+                    .creation_context
+                    .strand_id
+            }
+            _ => reject_search_candidate!(14),
         };
-        let record = self
-            .latest::<SearchRecord>(
-                &format!(
-                    "{}search/{}/",
-                    self.prefix,
-                    MessageId::from_event_id(&create_id)
-                ),
-                generation,
-            )
-            .await?;
-        let Some(create) = record.and_then(|r| r.create) else {
-            reject_search_candidate!(14);
-        };
-        let payload: arkret_sdk::MessageCreatePayload =
-            serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
-        let strand_id = &payload.strand_id;
-        if payload.track_name != "discussion" {
-            reject_search_candidate!(15);
-        }
         let Some(strand) = self
             .read_strand_at_generation(realm, strand_id, generation)
             .await?

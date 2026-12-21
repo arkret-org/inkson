@@ -253,7 +253,7 @@ impl Builder {
                 stream_ref: source_authorization.commit.stream_ref.clone(),
                 stream_position: 1,
             },
-            revision: CurrentRevision {
+            revision_anchor: CurrentRevision {
                 commit_id: source_authorization.commit.commit_id.clone(),
                 stream_position: 1,
             },

@@ -130,16 +130,7 @@ async fn search_retention_policy_and_validity_boundaries_use_the_same_durable_cu
                 .read_search_page(&fixture.actor, None, check.now)
                 .await
                 .unwrap();
-            assert_eq!(
-                page.rows,
-                if check.visible {
-                    vec![fixture.message.clone()]
-                } else {
-                    vec![]
-                },
-                "{scenario} {}",
-                check.now
-            );
+            assert_eq!(page.rows, check.expected, "{scenario} {}", check.now);
             assert_eq!(
                 page.recheck_at, check.recheck_at,
                 "{scenario} {}",
@@ -1288,7 +1279,7 @@ pub(crate) async fn install_search_revision(
             ("ak.message.create".into(), json!(original.event.payload)),
             (
                 "ak.message.revise".into(),
-                json!({"message_id":MessageId::from_event_id(&original.event.event_id),"content":{"kind":"ak.content.text","format":"plain","body":"current replacement needle"}}),
+                json!({"message_id":MessageId::from_event_id(&original.event.event_id),"creation_context":{"strand_id":original.event.payload.get("strand_id"),"created_at":original.event.created_at,"created_by":original.event.actor_id},"content":{"kind":"ak.content.text","format":"plain","body":"current replacement needle"}}),
             ),
         ],
         "alice.example",
@@ -1643,7 +1634,7 @@ async fn search_current_index_uses_latest_committed_revision_and_redaction() {
     let create = &originals[0];
     let message = MessageId::from_event_id(&create.event.event_id);
     let create_payload = serde_json::to_value(&create.event.payload).unwrap();
-    let revise = json!({"message_id":message,"content":{"kind":"ak.content.text","format":"plain","body":"latest replacement needle"}});
+    let revise = json!({"message_id":message,"creation_context":{"strand_id":create_payload["strand_id"],"created_at":create.event.created_at,"created_by":create.event.actor_id},"content":{"kind":"ak.content.text","format":"plain","body":"latest replacement needle"}});
     let redact = json!({"message_id":message});
     let (_, _, later) = verified_realm_fixture_as(
         "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI"

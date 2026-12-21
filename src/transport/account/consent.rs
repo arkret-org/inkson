@@ -287,7 +287,7 @@ pub(super) fn account_data_holder() -> anyhow::Result<(arkret_sdk::Did, arkret_s
 }
 
 /// Build and sign the `ak.account_data.set` the endpoint now requires.
-pub(super) async fn account_data_set_submission(
+pub(crate) async fn account_data_set_submission(
     submitter: &EventSubmitter,
     type_key: &str,
     value: Option<Value>,

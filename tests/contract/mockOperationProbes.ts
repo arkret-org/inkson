@@ -91,7 +91,7 @@ export async function operationProbe(operation: MockOperation, handler: Handler)
       request.postData = {stream_ref: {kind: "realm", realm_id: DEMO_REALM}}; break;
     case "ak.self.signal.command.send.v1":
       request.postData = {signals: []}; break;
-    case "ak.self.keys.read.lookup.v1": request.postData = { device_keys: [{ account_id: CURRENT_ACCOUNT_ID, device_ids: ["ak:device:01964137-0000-7000-8000-0000000000a1"] }] }; break;
+    case "ak.self.keys.read.lookup.v1": request.postData = { device_key_selectors: [{ account_id: CURRENT_ACCOUNT_ID, device_ids: ["ak:device:01964137-0000-7000-8000-0000000000a1"] }] }; break;
     case "ak.self.direct_conversation.read.resolve.v1": request.postData = { peer: { kind: "human", account_id: BOB_ACCOUNT_ID } }; break;
     case "ak.self.account.current_principal.resource.get.v1": break;
     case "ak.self.current_state.read.exact.v1":

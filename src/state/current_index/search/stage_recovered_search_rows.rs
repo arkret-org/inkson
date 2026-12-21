@@ -1,3 +1,5 @@
+use arkret_sdk::EventPayloadExt as _;
+
 use super::*;
 
 impl CurrentIndex {
@@ -354,16 +356,9 @@ impl CurrentIndex {
                 continue;
             }
             used += size;
-            let Some(create) = record.create else {
-                #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-                {
-                    rejected[21] += 1;
-                }
+            let Some(carrier) = record.revision.as_ref().or(record.create.as_ref()) else {
                 continue;
             };
-            // A disclosed current can advance before its signed original is
-            // delivered. Never promote the cached prefix to the current body.
-            let carrier = record.revision.as_ref().unwrap_or(&create);
             if record.redacted
                 || !self
                     .search_revision_is_current(
@@ -380,9 +375,32 @@ impl CurrentIndex {
                 }
                 continue;
             }
+            if let (Some(create), Some(revision)) = (&record.create, &record.revision) {
+                let context = revision
+                    .event
+                    .typed_payload::<arkret_sdk::event_spec::MessageRevise>()?
+                    .creation_context;
+                if revision.commit.stream_position <= create.commit.stream_position
+                    || context.created_by != create.event.actor_id
+                    || context.created_at != create.event.created_at
+                    || context.strand_id
+                        != create
+                            .event
+                            .typed_payload::<arkret_sdk::event_spec::MessageCreate>()?
+                            .strand_id
+                {
+                    #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+                    {
+                        rejected[24] += 1;
+                    }
+                    continue;
+                }
+            }
+            // Evaluate the visible replacement independently. A retained but
+            // undisclosable create cannot contribute its body or block a later edit.
             if !self
                 .search_visible(
-                    &create,
+                    carrier,
                     actor,
                     generation,
                     now,
@@ -397,34 +415,26 @@ impl CurrentIndex {
             {
                 continue;
             }
-            if let Some(revision) = record.revision {
-                if revision.commit.stream_position <= create.commit.stream_position
-                    || !self
-                        .search_visible(
-                            &revision,
-                            actor,
-                            generation,
-                            now,
-                            &mut recheck_at,
-                            #[cfg(all(
-                                target_arch = "wasm32",
-                                feature = "wasm-localstorage-secrets-test"
-                            ))]
-                            &mut rejected,
-                        )
-                        .await?
-                {
-                    #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-                    if revision.commit.stream_position <= create.commit.stream_position {
-                        rejected[24] += 1;
-                    }
-                    continue;
-                }
-                rows.push(create);
-                rows.push(revision);
-            } else {
-                rows.push(create);
+            if record.revision.is_some()
+                && let Some(create) = record.create.as_ref()
+                && self
+                    .search_visible(
+                        create,
+                        actor,
+                        generation,
+                        now,
+                        &mut recheck_at,
+                        #[cfg(all(
+                            target_arch = "wasm32",
+                            feature = "wasm-localstorage-secrets-test"
+                        ))]
+                        &mut rejected,
+                    )
+                    .await?
+            {
+                rows.push(create.clone());
             }
+            rows.push(carrier.clone());
         }
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         tracing::warn!(phase = "index_search_gates", scanned_entries, returned_rows = rows.len(), rejected = ?rejected,

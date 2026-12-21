@@ -107,7 +107,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.self.mls.join_receipt.command.issue.v1",
   "ak.self.mls.removal_target.read.resolve.v1",
   "ak.self.endpoint_reconfirmation.command.register.v1",
-  "ak.self.endpoint_reconfirmation.command.exchange.v1",
+  "ak.gate.station.endpoint_reconfirmation.command.exchange.v1",
   "ak.self.keys.keypackages.command.consume.v1",
   "ak.self.keys.keypackages.command.revoke.v1",
   "ak.self.media_service_binding.read.resolve.v1",

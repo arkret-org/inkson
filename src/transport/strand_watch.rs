@@ -326,10 +326,10 @@ mod tests {
         let selector = json!({"kind":"strand_watch","strand_id":strand,"watcher_actor_id":request.watcher_actor_id});
         let current = match value {
             None => {
-                json!({"status":"never_written","realm_id":realm,"governance_generation":bundle.current_assertion.current_generation.to_string(),"stream_head":bundle.current_assertion.realm_stream_head,"selector":selector})
+                json!({"status":"never_written","realm_id":realm,"governance_generation":bundle.current_assertion.current_generation.to_string(),"effective_stream_head":bundle.current_assertion.realm_stream_head,"selector":selector})
             }
             Some(value) => {
-                json!({"status":"current","realm_id":realm,"governance_generation":bundle.current_assertion.current_generation.to_string(),"stream_head":bundle.current_assertion.realm_stream_head,"current_state":{
+                json!({"status":"present","realm_id":realm,"governance_generation":bundle.current_assertion.current_generation.to_string(),"effective_stream_head":bundle.current_assertion.realm_stream_head,"current_state":{
                 "selector":selector,
                 "revision":{"commit_id":rows[0].commit.commit_id,"stream_position":rows[0].commit.stream_position},"value":value}})
             }
@@ -392,7 +392,7 @@ mod tests {
         assert!(payload_from_current(&request, &current, None).is_err());
         let (request, current, _) = observation(None);
         let mut wire = serde_json::to_value(current).unwrap();
-        wire["stream_head"]["stream_ref"] = json!({"kind":"realm","realm_id":"ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"});
+        wire["effective_stream_head"]["stream_ref"] = json!({"kind":"realm","realm_id":"ak:realm:AQJmSg1s9QyzppFeJL40dN92YVHZeLdBBt3UWHa9XNOD"});
         let foreign: StrandWatchObservation = serde_json::from_value(wire).unwrap();
         assert!(payload_from_current(&request, &foreign, None).is_err());
     }

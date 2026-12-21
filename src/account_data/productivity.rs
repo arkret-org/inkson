@@ -38,12 +38,18 @@ pub fn validate_scheduled_send_value(value: &arkret_sdk::ScheduledSendValue) -> 
 }
 
 pub fn build_scheduled_send_value(
+    executor_device_id: arkret_sdk::DeviceId,
     scheduled_send_id: &str,
     send_at: &str,
     message_payload: arkret_sdk::MessageCreatePayload,
     updated_hlc: &str,
 ) -> anyhow::Result<arkret_sdk::ScheduledSendValue> {
     let value = arkret_sdk::ScheduledSendValue {
+        executor_device_id,
+        dispatch_state:
+            arkret_models_collaboration::objects::productivity::ScheduledSendDispatchState::Pending,
+        candidate_event_id: None,
+        candidate_message_id: None,
         scheduled_send_id: arkret_identifiers::ScheduledSendId::new(scheduled_send_id.to_owned())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?,
         send_at: send_at.to_owned(),
@@ -93,6 +99,12 @@ pub fn merge_scheduled_send_values(
     if canonical_sha256(&local)? == canonical_sha256(remote)? {
         return Ok(local);
     }
+    anyhow::ensure!(
+        local.executor_device_id == remote.executor_device_id
+            && local.candidate_event_id.is_none()
+            && remote.candidate_event_id.is_none(),
+        "scheduled_send merge cannot change executor or a frozen dispatch"
+    );
     match arkret_sdk::compare_hlc(&local.updated_hlc, &remote.updated_hlc)? {
         Ordering::Less => Ok(remote.clone()),
         Ordering::Greater => Ok(local),

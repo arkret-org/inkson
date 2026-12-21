@@ -268,66 +268,18 @@ fn payload_proof_signer_round_trips_and_rejects_tampering() {
     let verify = arkret_sdk::signatures::verify_ed25519_detached_jws_payload_proof;
     verify(&proof, binding, &key).unwrap();
     assert!(verify(&proof, b"changed binding", &key).is_err());
-    let kid_jws = signer
-        .detached_jws_over_payload_with_kid(proof.verification_method.as_str(), binding)
-        .unwrap();
-    proof.signature = Some(kid_jws.rsplit_once("..").unwrap().1.to_owned());
-    assert!(verify(&proof, binding, &key).is_err());
-    proof.signature = None;
-    proof.jws = Some(signer.detached_jws_over_payload(binding).unwrap());
+    proof.jws = Some(format!(
+        "eyJhbGciOiJFZERTQSJ9..{}",
+        proof.signature.take().unwrap()
+    ));
     assert!(verify(&proof, binding, &key).is_err());
 }
 
 #[test]
-fn detached_jws_over_payload_with_kid_signs_standard_jws_input() {
-    use base64::Engine;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    use ed25519_dalek::{Signature, SigningKey, Verifier as _};
-
-    let _g = reset();
-    let seed = [10u8; 32];
-    let signer = build_ed25519_signer(seed, "did:web:jws.example");
-    let payload = canonical_json_bytes(&json!({
-        "purpose": "session_grant_refresh",
-        "challenge": "challenge-1",
-    }))
-    .unwrap();
-    let kid = "did:web:jws.example#ak:device:01964137-0000-7000-8000-000000000001";
-
-    let jws = signer
-        .detached_jws_over_payload_with_kid(kid, &payload)
-        .expect("detached jws");
-    let parts: Vec<&str> = jws.split('.').collect();
-    assert_eq!(parts.len(), 3);
-    assert!(parts[1].is_empty());
-    let header: serde_json::Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).expect("header b64"))
-            .expect("header json");
-    assert_eq!(header, json!({"alg": "Ed25519", "kid": kid}));
-
-    let signing_input = format!("{}.{}", parts[0], URL_SAFE_NO_PAD.encode(&payload));
-    let signature =
-        Signature::from_slice(&URL_SAFE_NO_PAD.decode(parts[2]).expect("signature b64"))
-            .expect("signature");
-    SigningKey::from_bytes(&seed)
-        .verifying_key()
-        .verify(signing_input.as_bytes(), &signature)
-        .expect("signature verifies over JWS signing input");
-}
-
-/// The kid-bearing payload signature binds the exact verification method
-/// it was produced under, and verifies against that method's key.
-///
-/// The SDK used to ship a frozen-descriptor verifier for this shape. That
-/// descriptor was part of the removed notary model, so the binding is
-/// checked here against the JWS itself: protected header, payload digest,
-/// and the signature over the standard JWS signing input.
-#[test]
-fn kid_bound_payload_signature_names_and_verifies_its_verification_method() {
+fn native_payload_signature_names_and_verifies_its_verification_method() {
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use ed25519_dalek::Verifier as _;
-
     let seed = [21_u8; 32];
     let principal = Did::new("did:webvh:z6mkfixture:principal.example".to_owned()).unwrap();
     let verification_method = DidUrl::new(format!("{principal}#{TEST_DEVICE_ID}")).unwrap();
@@ -338,12 +290,7 @@ fn kid_bound_payload_signature_names_and_verifies_its_verification_method() {
         verification_method: verification_method.clone(),
     };
     let canonical_body = br#"{"realm_id":"fixture"}"#;
-    let signature = signer
-        .sign_payload_with_kid_and_digest_suite(
-            canonical_body,
-            arkret_sdk::canonical::DigestSuite::Sha256,
-        )
-        .unwrap();
+    let signature = signer.sign_payload(canonical_body).unwrap();
 
     assert_eq!(signature.verification_method, verification_method);
     assert_eq!(
@@ -351,31 +298,17 @@ fn kid_bound_payload_signature_names_and_verifies_its_verification_method() {
         arkret_sdk::canonical::digest(arkret_sdk::canonical::DigestSuite::Sha256, canonical_body)
     );
 
-    let parts: Vec<&str> = signature.jws.split('.').collect();
-    assert_eq!(parts.len(), 3);
-    assert!(parts[1].is_empty(), "the payload segment stays detached");
-    let header: serde_json::Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).expect("header b64"))
-            .expect("header json");
-    assert_eq!(
-        header,
-        json!({"alg": "Ed25519", "kid": verification_method.as_str()}),
-        "a kid-bound signature names the exact method it was frozen against"
-    );
-
-    let signing_input = format!("{}.{}", parts[0], URL_SAFE_NO_PAD.encode(canonical_body));
-    let raw = URL_SAFE_NO_PAD.decode(parts[2]).expect("signature b64");
+    let raw = URL_SAFE_NO_PAD
+        .decode(signature.signature)
+        .expect("signature b64");
     let raw: [u8; 64] = raw
         .as_slice()
         .try_into()
         .expect("Ed25519 signature is 64 bytes");
     SigningKey::from_bytes(&seed)
         .verifying_key()
-        .verify(
-            signing_input.as_bytes(),
-            &ed25519_dalek::Signature::from_bytes(&raw),
-        )
-        .expect("the JWS verifies under the key the kid names");
+        .verify(canonical_body, &ed25519_dalek::Signature::from_bytes(&raw))
+        .expect("native signature verifies");
 }
 
 #[test]

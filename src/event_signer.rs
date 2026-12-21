@@ -190,7 +190,7 @@ pub struct InksonEventSigner {
     mode_tag: &'static str,
     /// Local seed-backed signers can also produce raw Ed25519 signatures
     /// over canonical JSON bytes. Event proofs still go through the SDK
-    /// detached-JWS signer held in `inner`.
+    /// native signer held in `inner`.
     raw_signing_key: Option<SigningKey>,
     verification_public_key: arkret_sdk::signatures::PublicKeyMaterial,
     /// Wall-clock timestamp of the most recent successful sign call.
@@ -217,20 +217,21 @@ impl PayloadSigner for InksonPayloadSignerAdapter<'_> {
         &self.verification_method
     }
 
-    fn sign_payload(&self, canonical_bytes: &[u8]) -> Result<PayloadSignature, WireError> {
-        let signature = self
-            .owner
+    fn sign_raw(&self, bytes: &[u8]) -> Result<[u8; 64], WireError> {
+        self.owner
             .inner
-            .sign(canonical_bytes)
-            .map_err(|error| WireError::Protocol(error.to_string()))?;
+            .sign(bytes)
+            .map_err(|error| WireError::Protocol(error.to_string()))?
+            .try_into()
+            .map_err(|_| WireError::Protocol("expected a 64-byte native signature".into()))
+    }
+
+    fn sign_payload(&self, canonical_bytes: &[u8]) -> Result<PayloadSignature, WireError> {
         Ok(PayloadSignature {
             verification_method: self.verification_method.clone(),
             payload_digest: Hash::new(arkret_sdk::canonical::sha256_digest(canonical_bytes))?,
             created_at: crate::clock::now_utc(),
-            jws: arkret_sdk::signatures::proof::ed25519_detached_jws_from_signature(
-                &signature, None,
-            )
-            .map_err(|error| WireError::Protocol(error.to_string()))?,
+            signature: arkret_sdk::base64url_encode(self.sign_raw(canonical_bytes)?),
         })
     }
 }
@@ -259,31 +260,6 @@ impl SdkEventSigner for InksonPayloadSignerAdapter<'_> {
 
     fn verification_method(&self) -> &str {
         self.verification_method.as_str()
-    }
-}
-
-impl InksonPayloadSignerAdapter<'_> {
-    /// Sign under the exact frozen verification method, binding it as the
-    /// protected-header `kid`.
-    #[cfg(test)]
-    pub(crate) fn sign_payload_with_kid_and_digest_suite(
-        &self,
-        canonical_bytes: &[u8],
-        digest_suite: arkret_sdk::canonical::DigestSuite,
-    ) -> Result<PayloadSignature, WireError> {
-        let jws = self
-            .owner
-            .detached_jws_over_payload_with_kid(self.verification_method.as_str(), canonical_bytes)
-            .map_err(|error| WireError::Protocol(error.to_string()))?;
-        Ok(PayloadSignature {
-            verification_method: self.verification_method.clone(),
-            payload_digest: Hash::new(arkret_sdk::canonical::digest(
-                digest_suite,
-                canonical_bytes,
-            ))?,
-            created_at: crate::clock::now_utc(),
-            jws,
-        })
     }
 }
 
@@ -578,86 +554,11 @@ impl InksonEventSigner {
         Ok(())
     }
 
-    /// Sign a control-plane payload using an algorithm-only JWS header.
-    pub fn detached_jws_over(&self, bytes: &[u8]) -> Result<String, EventSignerError> {
-        let signature = self
-            .inner
-            .sign(bytes)
-            .map_err(|err| EventSignerError::Backend(err.to_string()))?;
-        if let Ok(mut guard) = self.last_signed_at.lock() {
-            *guard = Some(crate::clock::now_utc());
-        }
-        arkret_sdk::signatures::proof::ed25519_detached_jws_from_signature(&signature, None)
-            .map_err(|error| EventSignerError::Encoding(error.to_string()))
-    }
-
-    /// Sign the canonical binding transcript of a PayloadProof and return the
-    /// 86-char unpadded base64url Ed25519 signature (`0801` bare `signature`
-    /// carrier, omitting `jws`).
     pub fn ed25519_payload_proof_signature(
         &self,
         payload: &[u8],
     ) -> Result<String, EventSignerError> {
-        let signing_input =
-            arkret_sdk::signatures::proof::ed25519_detached_jws_signing_input(payload, None)
-                .map_err(|error| EventSignerError::Encoding(error.to_string()))?;
-        let Some(signing_key) = &self.raw_signing_key else {
-            return Err(EventSignerError::RawSigningUnavailable);
-        };
-        let signature = signing_key.sign(signing_input.as_bytes()).to_bytes();
-        if let Ok(mut guard) = self.last_signed_at.lock() {
-            *guard = Some(crate::clock::now_utc());
-        }
-        Ok(arkret_sdk::base64url_encode(signature))
-    }
-
-    /// Sign the canonical binding transcript of a PayloadProof. Its outer
-    /// verification_method already identifies the key, so the protected header
-    /// carries only the algorithm. Sign the RFC 7515 input, not raw bytes.
-    pub fn detached_jws_over_payload(&self, payload: &[u8]) -> Result<String, EventSignerError> {
-        let signing_input =
-            arkret_sdk::signatures::proof::ed25519_detached_jws_signing_input(payload, None)
-                .map_err(|error| EventSignerError::Encoding(error.to_string()))?;
-        let Some(signing_key) = &self.raw_signing_key else {
-            return Err(EventSignerError::RawSigningUnavailable);
-        };
-        let signature = signing_key.sign(signing_input.as_bytes()).to_bytes();
-        if let Ok(mut guard) = self.last_signed_at.lock() {
-            *guard = Some(crate::clock::now_utc());
-        }
-        arkret_sdk::signatures::proof::ed25519_detached_jws_from_signature(&signature, None)
-            .map_err(|error| EventSignerError::Encoding(error.to_string()))
-    }
-
-    /// Produce a detached compact JWS (`<b64u header>..<b64u signature>`) with a
-    /// `kid` protected-header claim. Unlike [`Self::detached_jws_over`], this
-    /// follows RFC 7515 signing input rules and signs
-    /// `b64u(header) "." b64u(payload)`. The session-grant refresh endpoint
-    /// verifies this shape against the Station's authorized device
-    /// key.
-    pub fn detached_jws_over_payload_with_kid(
-        &self,
-        kid: &str,
-        payload: &[u8],
-    ) -> Result<String, EventSignerError> {
-        let kid = kid.trim();
-        if kid.is_empty() {
-            return Err(EventSignerError::Encoding(
-                "detached JWS kid must not be empty".to_owned(),
-            ));
-        }
-        let signing_input =
-            arkret_sdk::signatures::proof::ed25519_detached_jws_signing_input(payload, Some(kid))
-                .map_err(|error| EventSignerError::Encoding(error.to_string()))?;
-        let Some(signing_key) = &self.raw_signing_key else {
-            return Err(EventSignerError::RawSigningUnavailable);
-        };
-        let signature = signing_key.sign(signing_input.as_bytes()).to_bytes();
-        if let Ok(mut guard) = self.last_signed_at.lock() {
-            *guard = Some(crate::clock::now_utc());
-        }
-        arkret_sdk::signatures::proof::ed25519_detached_jws_from_signature(&signature, Some(kid))
-            .map_err(|error| EventSignerError::Encoding(error.to_string()))
+        Ok(arkret_sdk::base64url_encode(self.sign_raw(payload)?))
     }
 
     pub(crate) fn verification_method_for_sdk_event(

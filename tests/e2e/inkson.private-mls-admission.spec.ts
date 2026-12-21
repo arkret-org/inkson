@@ -50,8 +50,7 @@ test("private admission exports and reimports the same device-signed invitation 
     actor_id: CURRENT_ACCOUNT_ACTOR_ID,
     payload: { invite_id: DEMO_INVITE_ID },
     producer_proof: {
-      event_digest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
-      jws: expect.stringMatching(/^[-\w]+\.\.[-\w]+$/),
+      signature: expect.stringMatching(/^[-\w]{86}$/),
     },
   });
 

@@ -1714,7 +1714,7 @@
       "mock_test": null
     },
     {
-      "operation_id": "ak.self.endpoint_reconfirmation.command.exchange.v1",
+      "operation_id": "ak.gate.station.endpoint_reconfirmation.command.exchange.v1",
       "verification_need": "native_authority",
       "reason": "The exact pre-registered endpoint must present current generation and independently verified holder proof. The exchange has durable one-time and session authorization effects that a browser mock cannot establish.",
       "normative_documents": [

@@ -38,6 +38,7 @@ pub fn message_revise_content(
     realm_id: &str,
     actor: &str,
     target_ref: &str,
+    creation_context: arkret_wire::MessageCreationContext,
     content: arkret_sdk::ContentBlock,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let message_id = message_id_from_target_ref(target_ref)?;
@@ -45,6 +46,7 @@ pub fn message_revise_content(
         participant_authority_digest: None,
         audience_revision: None,
         message_id: message_id.clone(),
+        creation_context,
         track_name: None,
         content: Some(content),
         encrypted_content: None,

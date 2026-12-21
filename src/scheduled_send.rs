@@ -61,8 +61,15 @@ pub(crate) async fn prepare_scheduled_send_plan(
             .map_err(|error| anyhow::anyhow!(error.to_string()))?,
         None => arkret_identifiers::ScheduledSendId::new_v7_at(crate::clock::now_unix_ms()),
     };
+    let scope = crate::secure_key_store::active_device_seed_scope()
+        .ok_or_else(|| anyhow::anyhow!("missing scheduled-send device"))?;
+    anyhow::ensure!(
+        &scope.authority == authority,
+        "scheduled plan account changed"
+    );
     let hlc = crate::signing_stamp::issue_station_scoped_hlc(&authority.station_id).await?;
     let value = crate::account_data::build_scheduled_send_value(
+        scope.device_id,
         scheduled_send_id.as_str(),
         send_at,
         message_payload,
@@ -292,6 +299,13 @@ pub(crate) async fn change_plan(
     let result = account::update_account_data_with_conditional_merge(submitter, &key, |snapshot| {
         fence.check()?;
         let current = snapshot_plan(authority, &key, snapshot)?;
+        anyhow::ensure!(
+            current
+                .as_ref()
+                .is_none_or(|v| v.candidate_event_id.is_none()),
+            "{}",
+            crate::i18n::tr("chat.scheduled_send.frozen")
+        );
         if current.is_none() && replacement.is_none() {
             return Ok(AccountDataMergeDecision::Delete);
         }
@@ -306,7 +320,17 @@ pub(crate) async fn change_plan(
                     prepared.account_data_key == key,
                     "scheduled plan key mismatch"
                 );
+                anyhow::ensure!(
+                    prepared.value.candidate_event_id.is_none()
+                        && fence.signer.device_id()
+                            == Some(prepared.value.executor_device_id.as_str()),
+                    "invalid scheduled send executor"
+                );
                 if let Some(old) = current.as_ref() {
+                    anyhow::ensure!(
+                        old.executor_device_id == prepared.value.executor_device_id,
+                        "cannot reassign an active executor"
+                    );
                     anyhow::ensure!(
                         arkret_sdk::compare_hlc(&prepared.value.updated_hlc, &old.updated_hlc)?
                             == std::cmp::Ordering::Greater,
@@ -356,17 +380,29 @@ fn stage_plan(
     });
 }
 
-/// Retire a dispatched plan: delete the account-data entry through the CAS
-/// binding and drop the local staging. Spec §4 makes the plan
-/// principal-private state, so retirement is the account-data delete.
 async fn retire_scheduled_send_plan(
     submitter: &EventSubmitter,
     state_store: &crate::runtime::input::StateStoreHandle,
-    account_data_key: &str,
-    scheduled_send_id: &str,
+    key: &str,
+    revision: u64,
+    confirmed: &arkret_sdk::ScheduledSendValue,
+    fence: &crate::transport::auth::AuthoringSessionFence,
 ) -> anyhow::Result<()> {
-    crate::transport::account::cancel_scheduled_send_plan(submitter, scheduled_send_id).await?;
-    state_store.write(|store| store.remove_scheduled_send_account_data_entry(account_data_key));
+    use crate::transport::account::{self, AccountDataMergeDecision};
+    account::update_account_data_with_conditional_merge(submitter, key, |snapshot| {
+        fence.check()?;
+        let current = snapshot_plan(submitter.authority()?, key, snapshot)?;
+        anyhow::ensure!(
+            current.is_none()
+                || (snapshot.revision == revision
+                    && serde_json::to_value(current.as_ref())? == serde_json::to_value(confirmed)?),
+            "scheduled dispatch changed before cleanup"
+        );
+        Ok(AccountDataMergeDecision::Delete)
+    })
+    .await?;
+    fence.check()?;
+    stage_plan(state_store, key, None);
     Ok(())
 }
 
@@ -377,6 +413,7 @@ pub(crate) async fn dispatch_due_scheduled_sends(
     submitter: &EventSubmitter,
     authority: &arkret_sdk::AccountId,
     state_store: &crate::runtime::input::StateStoreHandle,
+    on_rejected: impl Fn(),
 ) -> anyhow::Result<usize> {
     if submitter.authority()? != authority {
         anyhow::bail!(
@@ -405,7 +442,16 @@ pub(crate) async fn dispatch_due_scheduled_sends(
     }
     let mut dispatched = 0usize;
     for plan in due {
-        match dispatch_due_plan(submitter, authority, actor_id, state_store, &plan).await {
+        match dispatch_due_plan(
+            submitter,
+            authority,
+            actor_id,
+            state_store,
+            &plan,
+            &on_rejected,
+        )
+        .await
+        {
             Ok(true) => dispatched += 1,
             Ok(false) => {}
             Err(error) => {
@@ -436,6 +482,7 @@ async fn dispatch_due_plan(
     actor_id: &str,
     state_store: &crate::runtime::input::StateStoreHandle,
     plan: &DueScheduledSendPlan,
+    on_rejected: &impl Fn(),
 ) -> anyhow::Result<bool> {
     let scheduled_send_id = plan.value.scheduled_send_id.clone();
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
@@ -452,121 +499,170 @@ async fn dispatch_due_plan(
         )?,
         crate::event_submit::InksonHostClock,
     );
-    let existing = outbound
-        .store()
-        .scheduled_dispatch(&scheduled_send_id)
-        .await?;
-    if let Some(existing) = existing {
-        if existing.status == garth::SendQueueStatus::Committed {
+    use crate::transport::account;
+    let store = outbound.store();
+    let key = &plan.account_data_key;
+    let mut snapshot = account::account_data_snapshot(submitter.http(), key).await?;
+    fence.check()?;
+    let current = snapshot_plan(authority, key, &snapshot)?;
+    stage_plan(state_store, key, snapshot.entry.clone());
+    if current
+        .as_ref()
+        .is_none_or(|v| v.candidate_event_id.is_none())
+    {
+        store
+            .discard_unsubmitted_candidate(&scheduled_send_id, snapshot.revision)
+            .await?;
+    }
+    let Some(mut current) = current_due_plan(current, crate::clock::now_utc())? else {
+        return Ok(false);
+    };
+    let executor = current.executor_device_id.clone();
+    if fence.signer.device_id() != Some(executor.as_str()) {
+        return Ok(false);
+    }
+    let existing = store.scheduled_dispatch(&scheduled_send_id).await?;
+    let submission = if let Some(item) = existing {
+        anyhow::ensure!(
+            current.matches_dispatch(&scheduled_send_id, &executor, item.event_id()),
+            "scheduled queue differs from confirmed plan"
+        );
+        let committed = item.status == garth::SendQueueStatus::Committed;
+        let rejected = matches!(
+            item.submission.state,
+            garth::SubmissionState::Rejected {
+                status: arkret_wire::AuthorityRejectionStatus::Rejected,
+                ..
+            }
+        );
+        if committed || rejected {
+            if rejected {
+                fence.check()?;
+                on_rejected();
+            }
             retire_scheduled_send_plan(
                 submitter,
                 state_store,
-                &plan.account_data_key,
-                scheduled_send_id.as_str(),
+                key,
+                snapshot.revision,
+                &current,
+                &fence,
             )
             .await?;
-            return Ok(true);
+            if rejected {
+                tracing::warn!(%scheduled_send_id,"scheduled message rejected by authority");
+            }
+            return Ok(committed);
         }
-        if matches!(
-            &existing.submission.state,
+        if !matches!(
+            item.submission.state,
             garth::SubmissionState::Rejected {
                 status: arkret_wire::AuthorityRejectionStatus::RetryableUnavailable,
                 ..
             }
         ) {
-            // A retryable Station answer reopens the same binding; it never
-            // sends this tick's possibly edited plan to the authoring engine.
-            if submitter
-                .submit_scheduled_send_event(scheduled_send_id.clone(), existing.submission)
-                .await
-                .is_ok()
-            {
-                retire_scheduled_send_plan(
+            return Ok(false);
+        }
+        item.submission
+    } else {
+        let candidate = match store.scheduled_candidate(&scheduled_send_id, None).await? {
+            Some(c) => c,
+            None if current.candidate_event_id.is_some() => return Ok(false),
+            None => {
+                fence.check()?;
+                let state = state_store.read(|store| store.load());
+                let Some(realm) = scheduled_send_target_realm(&state, &current) else {
+                    return Ok(false);
+                };
+                let operation = scheduled_send_operation(&current, &realm, actor_id)?;
+                let signed = submitter.author_for_direct_submission(&operation).await?;
+                let submission = crate::event_submit::event_submission(&signed)?;
+                let hlc =
+                    crate::signing_stamp::issue_station_scoped_hlc(&authority.station_id).await?;
+                let proposal =
+                    current.dispatch_proposal(&executor, submission.event_id.clone(), hlc)?;
+                let content = crate::account_data::encrypt_account_data_value(
+                    authority,
+                    key,
+                    &crate::account_data::scheduled_send_account_data_value(&proposal)?,
+                )?;
+                fence.check()?;
+                let lock_event = account::account_data_set_submission(
                     submitter,
-                    state_store,
-                    &plan.account_data_key,
-                    scheduled_send_id.as_str(),
+                    key,
+                    Some(content),
+                    snapshot.revision,
                 )
                 .await?;
-                return Ok(true);
+                fence.check()?;
+                let candidate = crate::outbound_store::ScheduledCandidate {
+                    pending_revision: snapshot.revision,
+                    executor: executor.clone(),
+                    message_id: arkret_sdk::MessageId::from_event_id(&submission.event_id),
+                    submission,
+                    lock_event,
+                };
+                let Some(saved) = store
+                    .scheduled_candidate(&scheduled_send_id, Some(candidate))
+                    .await?
+                else {
+                    return Ok(false);
+                };
+                saved
             }
-            return Ok(false);
-        }
-        if existing.status.is_terminal() {
-            tracing::warn!(
-                scheduled_send_id = %scheduled_send_id,
-                status = ?existing.status,
-                "scheduled-send dispatch reached a terminal non-committed state"
+        };
+        anyhow::ensure!(
+            candidate.executor == executor
+                && candidate.message_id
+                    == arkret_sdk::MessageId::from_event_id(&candidate.submission.event_id),
+            "scheduled candidate identity changed"
+        );
+        if current.candidate_event_id.is_none() {
+            anyhow::ensure!(
+                snapshot.revision == candidate.pending_revision,
+                "scheduled dispatch revision changed"
             );
-            return Ok(false);
+            fence.check()?;
+            let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(candidate.lock_event);
+            let result = submitter
+                .http()
+                .submit_actor_private_event(&submitter.verify_publication(body)?)
+                .await?;
+            anyhow::ensure!(
+                matches!(result, arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet{revision,..} if Some(revision)==snapshot.revision.checked_add(1)),
+                "scheduled lock not confirmed"
+            );
+            snapshot = account::account_data_snapshot(submitter.http(), key).await?;
+            fence.check()?;
+            current = snapshot_plan(authority, key, &snapshot)?
+                .ok_or_else(|| anyhow::anyhow!("scheduled lock no longer present"))?;
+            stage_plan(state_store, key, snapshot.entry.clone());
         }
-        // The frozen dispatch record is still in flight; the drain above owns
-        // its byte-exact retry.
-        return Ok(false);
-    }
-
-    // Only unfrozen plans consult the current revision. Frozen bytes always win.
-    let key = &plan.account_data_key;
-    let snapshot = crate::transport::account::account_data_snapshot(submitter.http(), key).await?;
-    let current = snapshot_plan(authority, key, &snapshot)?;
+        anyhow::ensure!(
+            Some(snapshot.revision) == candidate.pending_revision.checked_add(1)
+                && current.matches_dispatch(
+                    &scheduled_send_id,
+                    &executor,
+                    &candidate.submission.event_id
+                ),
+            "scheduled dispatch not confirmed for the frozen candidate"
+        );
+        candidate.submission
+    };
     fence.check()?;
-    stage_plan(state_store, key, snapshot.entry);
-    let Some(current) = current_due_plan(current, crate::clock::now_utc())? else {
-        return Ok(false);
-    };
-    let plan = DueScheduledSendPlan {
-        account_data_key: key.clone(),
-        value: current,
-    };
-    let state = state_store.read(|store| store.load());
-    let Some(realm_id) = scheduled_send_target_realm(&state, &plan.value) else {
-        tracing::warn!(scheduled_send_id = %scheduled_send_id, "scheduled-send target Realm is not resolved");
-        return Ok(false);
-    };
-    let operation = scheduled_send_operation(&plan.value, &realm_id, actor_id)?;
-    let submission = outbound
-        .store()
-        .resolve_scheduled_dispatch(scheduled_send_id.clone(), || async {
-            fence
-                .check()
-                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-            let signed = submitter
-                .author_for_direct_submission(&operation)
-                .await
-                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-            fence
-                .check()
-                .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-            crate::event_submit::event_submission(&signed)
-                .map_err(|error| garth::Error::Protocol(error.to_string()))
-        })
+    submitter
+        .submit_scheduled_send_event(scheduled_send_id, submission)
         .await?;
-    match submitter
-        .submit_scheduled_send_event(scheduled_send_id.clone(), submission)
-        .await
-    {
-        Ok(_) => {
-            retire_scheduled_send_plan(
-                submitter,
-                state_store,
-                &plan.account_data_key,
-                scheduled_send_id.as_str(),
-            )
-            .await?;
-            Ok(true)
-        }
-        Err(error) => {
-            // `DurablyQueuedError` means the signed bytes are frozen in the
-            // durable queue and the authority result is pending; the plan stays
-            // so the next tick can observe the queue item reaching `Committed`.
-            tracing::debug!(
-                scheduled_send_id = %scheduled_send_id,
-                error = %format!("{error:#}"),
-                "scheduled-send dispatch is durably queued"
-            );
-            Ok(false)
-        }
-    }
+    retire_scheduled_send_plan(
+        submitter,
+        state_store,
+        key,
+        snapshot.revision,
+        &current,
+        &fence,
+    )
+    .await?;
+    Ok(true)
 }
 
 /// Build the dispatch write for one plan, pinned to the plan's own `send_at`.
@@ -647,6 +743,8 @@ mod tests {
             arkret_sdk::ContentBlock::text("scheduled hello"),
         );
         crate::account_data::build_scheduled_send_value(
+            arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+                .unwrap(),
             "ak:scheduled_send:01904100-0000-7000-8000-000000000003",
             send_at,
             payload,

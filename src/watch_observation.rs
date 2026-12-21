@@ -24,13 +24,16 @@ pub(crate) enum StrandWatchObservation {
         realm_id: RealmId,
         #[serde(with = "arkret_sdk::canonical::serde_helpers::uint64_decimal")]
         governance_generation: u64,
+        #[serde(rename = "effective_stream_head")]
         stream_head: CommitStreamHead,
         selector: StrandWatchCurrentSelector,
     },
+    #[serde(rename = "present")]
     Current {
         realm_id: RealmId,
         #[serde(with = "arkret_sdk::canonical::serde_helpers::uint64_decimal")]
         governance_generation: u64,
+        #[serde(rename = "effective_stream_head")]
         stream_head: CommitStreamHead,
         current_state: CurrentStrandWatch,
     },

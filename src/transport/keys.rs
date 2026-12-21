@@ -26,7 +26,7 @@ pub async fn query_keys(
     let device_id = arkret_sdk::DeviceId::new(device_id.to_owned())
         .map_err(|err| anyhow::anyhow!("invalid device_id `{device_id}`: {err}"))?;
     let body = arkret_models_crypto::KeysQueryRequestBody {
-        device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
+        device_key_selectors: vec![arkret_models_crypto::QueryAccountDeviceSelector {
             account_id: account_id.clone(),
             device_ids: vec![device_id.clone()],
         }],

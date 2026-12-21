@@ -52,7 +52,7 @@ pub fn state_projection(snapshot: &RealmStateSnapshot) -> RealmStateSnapshot {
     state
 }
 
-fn state_pages(snapshot: &RealmStateSnapshot) -> String {
+pub(super) fn state_pages(snapshot: &RealmStateSnapshot) -> String {
     let state = state_projection(snapshot);
     let pages = state.compact_pages().unwrap();
     serde_json::to_string(&json!({"manifest":state,"pages":pages})).unwrap()
@@ -156,7 +156,7 @@ pub struct DisclosureStep {
 
 pub struct PolicyCheck {
     pub now: arkret_canonical::Timestamp,
-    pub visible: bool,
+    pub expected: Vec<CommittedEventFullView>,
     pub recheck_at: Option<arkret_canonical::Timestamp>,
 }
 
@@ -234,14 +234,21 @@ pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {
             .into_iter()
             .map(|(now, visible, next)| PolicyCheck {
                 now: at(now),
-                visible,
+                expected: visible
+                    .then(|| fixture.message.clone())
+                    .into_iter()
+                    .collect(),
                 recheck_at: next.map(at),
             })
             .collect()
         } else {
             vec![PolicyCheck {
                 now: at(20),
-                visible: matches!(scenario, "allow" | "other_action" | "other_strand"),
+                expected: match scenario {
+                    "allow" | "other_action" | "other_strand" => vec![fixture.message.clone()],
+                    "history_floor" => vec![fixture.originals.last().unwrap().clone()],
+                    _ => vec![],
+                },
                 recheck_at: None,
             }]
         };
@@ -300,10 +307,11 @@ pub fn event_redaction_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
             },
         }];
         fixture.redact_event_current(&target, preserve);
-        let expected = if scenario == "other_event" {
-            originals
-        } else {
-            vec![]
+        // Cropping a create cannot withdraw an independently visible signed replacement.
+        let expected = match scenario {
+            "other_event" => originals,
+            "revised_create" => vec![originals.last().unwrap().clone()],
+            _ => vec![],
         };
         for full in [false, true, true] {
             steps.push(DisclosureStep {
@@ -378,7 +386,13 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
             steps.push(DisclosureStep {
                 frame: frame.to_string(),
                 snapshot: state_pages(&fixture.snapshot),
-                expected: if visible { expected.clone() } else { vec![] },
+                expected: if visible {
+                    expected.clone()
+                } else if scenario == "revised_create" {
+                    vec![expected.last().unwrap().clone()]
+                } else {
+                    vec![]
+                },
             });
         };
         if scenario == "withheld_first" {
@@ -584,7 +598,7 @@ impl Fixture {
                 .unwrap(),
         );
         let event = SignedEventFixtureBuilder::new("ak.message.revise", self.message.event.scope_ref.clone(), self.actor.clone(),
-            json!({"message_id":MessageId::from_event_id(&self.message.event.event_id),"content":{"kind":"ak.content.text","format":"plain","body":"revised private realm needle"}}))
+            json!({"message_id":MessageId::from_event_id(&self.message.event.event_id),"creation_context":{"strand_id":self.message.event.payload["strand_id"],"created_by":self.message.event.actor_id,"created_at":self.message.event.created_at},"content":{"kind":"ak.content.text","format":"plain","body":"revised private realm needle"}}))
             .with_created_at(at(6)).sign_verifiable(&signer).unwrap().expect_verifiable();
         let previous = self
             .originals

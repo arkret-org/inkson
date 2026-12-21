@@ -492,6 +492,7 @@ impl InksonOutboundStore {
         .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn resolve_scheduled_dispatch<F, Fut>(
         &self,
         id: arkret_identifiers::ScheduledSendId,
@@ -512,7 +513,25 @@ impl InksonOutboundStore {
         if let Some(existing) = self.scheduled_dispatch(&id).await? {
             return Ok(existing.submission);
         }
-        self.freeze_scheduled_dispatch(id, author().await?).await
+        let submission = author().await?;
+        // Exercise the same durable boundary as the production CAS. This
+        // offline store test only needs a serializable signed request.
+        let candidate = ScheduledCandidate {
+            pending_revision: 1,
+            executor: arkret_sdk::DeviceId::new(
+                "ak:device:01904100-0000-7000-8000-000000000003".to_owned(),
+            )
+            .unwrap(),
+            message_id: arkret_sdk::MessageId::from_event_id(&submission.event_id),
+            lock_event: submission.primary_event().clone(),
+            submission,
+        };
+        let stored = self
+            .scheduled_candidate(&id, Some(candidate))
+            .await?
+            .unwrap();
+        assert!(self.scheduled_dispatch(&id).await?.is_none());
+        self.freeze_scheduled_dispatch(id, stored.submission).await
     }
 
     pub(crate) async fn freeze_scheduled_dispatch(
@@ -520,16 +539,36 @@ impl InksonOutboundStore {
         id: arkret_identifiers::ScheduledSendId,
         submission: garth::QueuedSubmission,
     ) -> garth::Result<garth::QueuedSubmission> {
-        self.mutate_dispatches(|queue, dispatches| {
+        self.mutate_state(|state| {
+            let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
+                items: std::mem::take(&mut state.items),
+            });
+            let dispatches = &mut state.scheduled_dispatches;
             if let Some(event_id) = dispatches.get(&id) {
-                return queue
+                let existing = queue
                     .items()
                     .iter()
                     .find(|item| item.event_id() == event_id)
                     .map(|item| item.submission.clone())
                     .ok_or_else(|| {
                         garth::Error::Storage("scheduled dispatch lost its frozen Event".to_owned())
-                    });
+                    })?;
+                if existing.request != submission.request {
+                    return Err(garth::Error::Protocol(
+                        "scheduled dispatch changed its frozen request".into(),
+                    ));
+                }
+                state.items = queue.into_snapshot().items;
+                return Ok(existing);
+            }
+            if let Some(candidate) = state.scheduled_candidates.remove(&id) {
+                if candidate.submission.request != submission.request {
+                    return Err(garth::Error::Protocol(
+                        "scheduled candidate changed its frozen request".into(),
+                    ));
+                }
+            } else {
+                return Err(garth::Error::Protocol("scheduled candidate missing".into()));
             }
             let event_id = submission.event_id.clone();
             queue.enqueue_with_local_operation(
@@ -538,6 +577,7 @@ impl InksonOutboundStore {
                 Some(id.to_string()),
             )?;
             dispatches.insert(id, event_id);
+            state.items = queue.into_snapshot().items;
             Ok(submission)
         })
         .await

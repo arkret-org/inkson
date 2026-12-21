@@ -176,7 +176,7 @@ def validate(corpus, manifest, fixture_digest=None):
 
 def accept(output: Path, log: Path, result: Path):
     run = read(result)
-    assert run["exit_code"] == 0 and PRODUCER_TEST in run["command"], "only a completed native producer may update the corpus"
+    assert run["exit_code"] == 0 and f"realm_actor_control::{PRODUCER_TEST}" in run["command"], "only a completed native producer may update the corpus"
     summaries = re.findall(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored", log.read_text(encoding="utf-8"))
     assert summaries == [("1", "0", "0")], "a nonempty exact native contract must pass"
     corpus = read(output)

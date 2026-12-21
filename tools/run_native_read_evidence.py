@@ -28,9 +28,11 @@ def source_files():
         "arkret-rust-sdk/crates/mls/src/roster_authority.rs",
         "arkret-rust-sdk/crates/identity/src/service_resolution_evidence.rs",
         "bridges/crates/runtime/src/web.rs",
-        "coland/crates/storage-postgres/tests/realm_actor_control.rs",
-        "coland/crates/test-support/src/pcr_genesis.rs",
-        "coland/crates/test-support/src/device_authorization_history.rs",
+        "cotest/joint/realm-bot-consumer/Cargo.toml",
+        "cotest/joint/realm-bot-consumer/Cargo.lock",
+        "cotest/scripts/run-native-rust-tests.py",
+        "coland/crates/storage-postgres/src/test_fixtures/pcr_genesis.rs",
+        "coland/crates/storage-postgres/src/test_fixtures/device_authorization_history.rs",
         "coland/crates/services/src/authority_commit.rs",
         "coland/crates/storage-postgres/src/authority_commit.rs",
         "coland/crates/storage-postgres/src/actor_profiles.rs",
@@ -47,7 +49,7 @@ def source_files():
         "coland/crates/http/src/state/replica_anchor.rs",
     ]
     files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
-              (ROOT / "coland/crates/storage-postgres/tests/support").rglob("*.rs")]
+              (ROOT / "cotest/joint/realm-bot-consumer/tests").rglob("*.rs")]
     files += [str(path.relative_to(ROOT)).replace("\\", "/") for path in
               (ROOT / "arkret/spec/v1/artifacts").rglob("*.json")]
     files.append("arkret/spec/v1/artifacts/openapi/arkret-service-api.openapi.yaml")
@@ -56,7 +58,7 @@ def source_files():
     for repository, crates in (
         ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-kernel", "models-crypto", "models-identity",
             "models-collaboration", "models-discovery", "models-applet", "identity", "signatures", "mls", "sdk", "http-client",
-            "policy", "test-kit", "bootstrap", "event-draft", "egress-reqwest")),
+            "policy", "test-kit", "event-draft", "egress-reqwest")),
         ("coland", ("contracts", "domain", "storage", "storage-postgres", "services", "http", "test-support")),
         ("bridges", ("runtime",)),
     ):
@@ -80,15 +82,15 @@ def main():
     before = {path: digest(ROOT / path) for path in source_files()}
     env = {**os.environ, "ARKRET_NATIVE_READ_EVIDENCE_OUTPUT": str(corpus), "PYTHONUTF8": "1"}
     metadata = subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
-        cwd=ROOT / "coland", env=env, capture_output=True, text=True, encoding="utf-8", timeout=1800)
+        cwd=ROOT / "cotest/joint/realm-bot-consumer", env=env, capture_output=True, text=True, encoding="utf-8", timeout=1800)
     assert metadata.returncode == 0, metadata.stderr
-    (output / "coland-metadata.json").write_text(metadata.stdout, encoding="utf-8", newline="\n")
+    (output / "producer-metadata.json").write_text(metadata.stdout, encoding="utf-8", newline="\n")
     command = [sys.executable, "-B", str(ROOT / "cotest/scripts/run-native-rust-tests.py"), "--",
-        "cargo", "test", "--locked", "-p", "coland-storage-postgres", "--features", "test-support",
-        "--test", "realm_actor_control", PRODUCER_TEST, "--", "--exact", "--nocapture"]
+        "cargo", "test", "--locked", "-p", "cotest-realm-bot-consumer",
+        "--test", "realm_bot_consumer", f"realm_actor_control::{PRODUCER_TEST}", "--", "--exact", "--nocapture"]
     started = time.monotonic()
     with log.open("w", encoding="utf-8", newline="\n") as stream:
-        completed = subprocess.run(command, cwd=ROOT / "coland", env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=7200)
+        completed = subprocess.run(command, cwd=ROOT / "cotest/joint/realm-bot-consumer", env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=7200)
     after = {path: digest(ROOT / path) for path in source_files()}
     record = {"command": command, "exit_code": completed.returncode, "seconds": time.monotonic() - started,
         "source_sha256": before, "source_unchanged": before == after,

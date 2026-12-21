@@ -204,6 +204,27 @@ impl ChatController {
             };
             return;
         }
+        let Some(creation_context) = self
+            .messages
+            .get_untracked()
+            .iter()
+            .find(|message| {
+                message.id == message_id
+                    && !message.redacted
+                    && message.realm_id == context.selected_realm_id
+            })
+            .and_then(|message| {
+                Some(arkret_wire::MessageCreationContext {
+                    strand_id: arkret_sdk::StrandId::new(message.strand_id.clone()).ok()?,
+                    created_by: message.actor_id.clone()?,
+                    created_at: message.created_at?,
+                })
+            })
+        else {
+            self.status_msg
+                .revise(|value| *value = "Original message context unavailable".to_owned());
+            return;
+        };
         self.messages.revise(|values| {
             if let Some(message) = values.iter_mut().find(|message| message.id == message_id) {
                 message.revisions.push(message.body.clone());
@@ -245,6 +266,7 @@ impl ChatController {
                     &realm_id,
                     actor.as_str(),
                     &target_ref,
+                    creation_context,
                     content_block,
                 ) {
                     Ok(operation) => match authed_api_with_sync(&base_url, api_token, wait_for) {

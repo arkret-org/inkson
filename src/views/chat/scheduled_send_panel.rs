@@ -33,6 +33,8 @@ fn plan_body_preview(value: &arkret_sdk::ScheduledSendValue) -> String {
 /// which the SDK value does not implement.
 #[derive(Clone, PartialEq)]
 struct ScheduledSendPlanView {
+    frozen: bool,
+    executor: arkret_sdk::DeviceId,
     scheduled_send_id: String,
     updated_hlc: String,
     strand_id: String,
@@ -43,6 +45,8 @@ struct ScheduledSendPlanView {
 impl ScheduledSendPlanView {
     fn from_plan(plan: &crate::scheduled_send::DueScheduledSendPlan) -> Self {
         Self {
+            frozen: plan.value.candidate_event_id.is_some(),
+            executor: plan.value.executor_device_id.clone(),
             scheduled_send_id: plan.value.scheduled_send_id.to_string(),
             updated_hlc: plan.value.updated_hlc.clone(),
             strand_id: plan.value.message_payload.strand_id.to_string(),
@@ -249,6 +253,18 @@ pub(super) fn scheduled_send_panel(
             );
         }
         let children=plans.into_iter().map(|plan|{
+            if plan.frozen {
+                let status = if plan.executor == device_id {
+                    "chat.scheduled_send.frozen"
+                } else {
+                    "chat.scheduled_send.unknown"
+                };
+                return block("scheduled-send-row",vec![
+                    paragraph("scheduled-send-at",plan.send_at.clone()),
+                    paragraph("scheduled-send-body",plan.body.clone()),
+                    paragraph("scheduled-send-frozen",rows_app.translated(scope,status)),
+                ]);
+            }
             let plan_id=plan.scheduled_send_id.clone();let plan_hlc=plan.updated_hlc.clone();let editing_id=plan_id.clone();
             let phase=scope.bond(move||editing_plan_id.get().as_deref()==Some(editing_id.as_str()));
             let state_store=state_store.clone();let authority=authority.clone();let device_id=device_id.clone();let base_url=base_url.clone();let app=rows_app.clone();

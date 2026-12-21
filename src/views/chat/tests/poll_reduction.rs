@@ -101,6 +101,8 @@ fn verified_page_with_edit(
             _ => 2,
         };
         let target = arkret_sdk::MessageId::from_event_id(&rows[target_index].event.event_id);
+        let context = json!({"strand_id":STRAND,"created_at":rows[target_index].event.created_at,
+            "created_by":rows[target_index].event.actor_id});
         let (kind, payload) = match edit {
             "close" | "close_pending_target" | "close_nonpoll" => (
                 "ak.poll.close",
@@ -108,11 +110,11 @@ fn verified_page_with_edit(
             ),
             "revise" => (
                 "ak.message.revise",
-                json!({"message_id":target,"content":response_payload(&poll,"yes",None)["content"]}),
+                json!({"message_id":target,"creation_context":context,"content":response_payload(&poll,"yes",None)["content"]}),
             ),
             "nonpoll" | "definition_revise" => (
                 "ak.message.revise",
-                json!({"message_id":target,"content":{"kind":"ak.content.text","body":"Vote withdrawn"}}),
+                json!({"message_id":target,"creation_context":context,"content":{"kind":"ak.content.text","body":"Vote withdrawn"}}),
             ),
             _ => ("ak.message.redact", json!({"message_id":target})),
         };

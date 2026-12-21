@@ -4,7 +4,7 @@
 //!
 //! # Signing
 //!
-//! All envelopes are produced with `producer_proof: None`. The detached JWS
+//! All envelopes are produced with `producer_proof: None`. The native Ed25519
 //! proof is attached through the SDK event signing path before submit. There is
 //! NO placeholder proof: a submit without an installed signer is rejected
 //! locally with `no active signer configured` rather than shipped to the

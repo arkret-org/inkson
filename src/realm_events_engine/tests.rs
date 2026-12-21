@@ -1450,6 +1450,7 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
         &mut rows[message_index],
         json!({
             "message_id": message_id,
+            "creation_context":{"strand_id":strand_id,"created_by":items.last().unwrap().event.actor_id,"created_at":items.last().unwrap().event.created_at},
             "content": {"kind": "ak.content.text", "body": "edited", "format": "plain"}
         }),
     );
@@ -2181,6 +2182,19 @@ async fn verified_native_sidecar_prefix_survives_restart_and_requires_the_signed
     .unwrap()
     .commit
     .stream_position;
+    let stream_kind = serde_json::to_value(&stream).unwrap()["kind"].clone();
+    let position = |candidate: &arkret_sdk::RealmStateSnapshot| {
+        candidate
+            .visible_stream_heads
+            .iter()
+            .find(|head| head.stream_ref == stream)
+            .unwrap()
+            .stream_position
+    };
+    let missing_position = position(&missing_tail);
+    let next_position = position(&snapshot);
+    assert_eq!(missing_position.checked_sub(prior_position), Some(2));
+    assert_eq!(next_position.checked_sub(prior_position), Some(1));
     assert!(!reopened.has_pending_sidecar_history(sidecar.as_str()));
     let missing_before = serde_json::to_value(reopened.load()).unwrap();
     let mut missing_staged = false;
@@ -2221,7 +2235,7 @@ async fn verified_native_sidecar_prefix_survives_restart_and_requires_the_signed
         "SYNC_CHECKPOINT_CASE {}",
         json!({
             "case_id":"sidecar_missing_tail_does_not_install_newer_current_or_checkpoint", "assertions":5,
-            "stream_kind":"sidecar", "candidate_position":missing_tail.visible_stream_heads.iter().find(|head| head.stream_ref == stream).unwrap().stream_position,
+            "stream_kind":stream_kind, "candidate_position":missing_position,
             "prior_position":prior_position, "durable":missing_result.is_ok(),
             "checkpoint_advanced":missing_reload.load().sync_cursor != before_new_cut.sync_cursor
         })
@@ -2371,7 +2385,7 @@ async fn verified_native_sidecar_prefix_survives_restart_and_requires_the_signed
         "SYNC_CHECKPOINT_CASE {}",
         json!({
             "case_id":"sidecar_projection_transaction_failure_preserves_prior_cut", "assertions":6,
-            "stream_kind":"sidecar", "candidate_position":snapshot.visible_stream_heads.iter().find(|head| head.stream_ref == stream).unwrap().stream_position,
+            "stream_kind":stream_kind, "candidate_position":next_position,
             "prior_position":prior_position, "durable":failed_cut.is_ok(),
             "checkpoint_advanced":serde_json::to_value(failed_reload.load()).unwrap()["sync_cursor"] != failed_before["sync_cursor"]
         })
@@ -2418,7 +2432,7 @@ async fn verified_native_sidecar_prefix_survives_restart_and_requires_the_signed
         "SYNC_CHECKPOINT_CASE {}",
         json!({
             "case_id":"sidecar_history_current_projection_same_cut_before_checkpoint", "assertions":4,
-            "stream_kind":"sidecar", "candidate_position":snapshot.visible_stream_heads.iter().find(|head| head.stream_ref == stream).unwrap().stream_position,
+            "stream_kind":stream_kind, "candidate_position":next_position,
             "prior_position":prior_position, "durable":installed.is_ok(),
             "checkpoint_advanced":atomic_reload.load().sync_cursor != atomic_before.sync_cursor
         })

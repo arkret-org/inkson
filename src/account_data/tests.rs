@@ -945,6 +945,8 @@ fn scheduled_send_test_payload() -> arkret_sdk::MessageCreatePayload {
 #[test]
 fn scheduled_send_plan_value_round_trips() {
     let value = build_scheduled_send_value(
+        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+            .unwrap(),
         "ak:scheduled_send:01904100-0000-7000-8000-000000000003",
         "2026-08-19T08:30:00.000Z",
         scheduled_send_test_payload(),
@@ -953,6 +955,19 @@ fn scheduled_send_plan_value_round_trips() {
     .unwrap();
     let wire = scheduled_send_account_data_value(&value).unwrap();
     assert_eq!(wire["kind"], "scheduled_send");
+    assert_eq!(wire["dispatch_state"], "pending");
+    assert_eq!(
+        wire["executor_device_id"],
+        value.executor_device_id.as_str()
+    );
+    assert!(wire.get("candidate_event_id").is_none());
+    assert!(wire.get("candidate_message_id").is_none());
+    let mut unassigned = wire.clone();
+    unassigned
+        .as_object_mut()
+        .unwrap()
+        .remove("executor_device_id");
+    assert!(scheduled_send_value_from_account_data(&unassigned).is_err());
     assert_eq!(
         wire["scheduled_send_id"].as_str().unwrap(),
         "ak:scheduled_send:01904100-0000-7000-8000-000000000003"
@@ -973,6 +988,8 @@ fn scheduled_send_json(value: &arkret_sdk::ScheduledSendValue) -> serde_json::Va
 fn scheduled_send_plan_rejects_preminted_event_identity() {
     let mut wire = scheduled_send_account_data_value(
         &build_scheduled_send_value(
+            arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+                .unwrap(),
             "ak:scheduled_send:01904100-0000-7000-8000-000000000003",
             "2026-08-19T08:30:00.000Z",
             scheduled_send_test_payload(),
@@ -989,6 +1006,8 @@ fn scheduled_send_plan_rejects_preminted_event_identity() {
 
     assert!(
         build_scheduled_send_value(
+            arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+                .unwrap(),
             "ak:scheduled_send:01904100-0000-7000-8000-000000000003",
             "2026-08-19 08:30",
             scheduled_send_test_payload(),
@@ -1002,6 +1021,8 @@ fn scheduled_send_plan_rejects_preminted_event_identity() {
 #[test]
 fn scheduled_send_merge_is_hlc_last_writer_wins_within_one_plan() {
     let older = build_scheduled_send_value(
+        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+            .unwrap(),
         "ak:scheduled_send:01904100-0000-7000-8000-000000000003",
         "2026-08-19T08:30:00.000Z",
         scheduled_send_test_payload(),
@@ -1009,6 +1030,8 @@ fn scheduled_send_merge_is_hlc_last_writer_wins_within_one_plan() {
     )
     .unwrap();
     let newer = build_scheduled_send_value(
+        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+            .unwrap(),
         "ak:scheduled_send:01904100-0000-7000-8000-000000000003",
         "2026-08-19T09:30:00.000Z",
         scheduled_send_test_payload(),
@@ -1031,7 +1054,14 @@ fn scheduled_send_merge_is_hlc_last_writer_wins_within_one_plan() {
         scheduled_send_json(&newer)
     );
 
+    let mut reassigned = newer.clone();
+    reassigned.executor_device_id =
+        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000004".to_owned())
+            .unwrap();
+    assert!(merge_scheduled_send_values(reassigned, Some(&older)).is_err());
     let foreign = build_scheduled_send_value(
+        arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000003".to_owned())
+            .unwrap(),
         "ak:scheduled_send:01904100-0000-7000-8000-000000000004",
         "2026-08-19T09:30:00.000Z",
         scheduled_send_test_payload(),

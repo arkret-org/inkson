@@ -69,6 +69,9 @@ impl<'a> BlobEndpoints<'a> {
                 None
             },
         )?;
+        // Replay the identity of this durable intent, even after restart.
+        // Equal bytes from independent attachments must not share a key.
+        let options = attachment_upload_options(&object.id)?;
         #[cfg(not(target_arch = "wasm32"))]
         let outcome = {
             let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -101,7 +104,7 @@ impl<'a> BlobEndpoints<'a> {
             );
             self.transport
                 .http()
-                .blob_upload_stream(&metadata, stream)
+                .blob_upload_stream_with_options(&metadata, stream, &options)
                 .await?
         };
         #[cfg(target_arch = "wasm32")]
@@ -120,7 +123,7 @@ impl<'a> BlobEndpoints<'a> {
             }
             self.transport
                 .http()
-                .blob_upload_browser_blob(&metadata, &blob)
+                .blob_upload_browser_blob_with_options(&metadata, &blob, &options)
                 .await?
         };
         anyhow::ensure!(
@@ -368,4 +371,33 @@ mod tests {
         }
         assert!(verify_content_addressed_blob_bytes("ak:blob:unknown:abcd", bytes).is_err());
     }
+}
+
+fn attachment_upload_options(
+    intent: &str,
+) -> anyhow::Result<arkret_sdk::http_client::ClientRequestOptions> {
+    anyhow::ensure!(
+        !intent.trim().is_empty(),
+        "missing durable attachment intent"
+    );
+    let digest = arkret_sdk::canonical::sha256_digest(intent.as_bytes());
+    Ok(
+        arkret_sdk::http_client::ClientRequestOptions::new().idempotency_key(format!(
+            "inkson-attachment-{}",
+            digest.trim_start_matches("sha256:")
+        )),
+    )
+}
+
+#[test]
+fn attachment_retry_preserves_identity_across_transports() {
+    let key = |id| {
+        attachment_upload_options(id)
+            .unwrap()
+            .idempotency_key
+            .unwrap()
+    };
+    assert_eq!(key("upload-a"), key("upload-a"));
+    assert_ne!(key("upload-a"), key("upload-b"));
+    assert!(attachment_upload_options("").is_err());
 }

@@ -24,7 +24,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     let id = authority("account-scope-removal");
     let actor = serde_json::to_string(&fixture.actor).unwrap();
     let now = search_realm::at(20).format_rfc3339(false);
-    let snapshot = serde_json::to_string(&fixture.snapshot).unwrap();
+    let snapshot = search_realm::state_pages(&fixture.snapshot);
     let expected = serde_json::to_string(&vec![fixture.message.clone()]).unwrap();
     let index = CurrentIndexHarness::open(&id, 0).await.unwrap();
     index
@@ -35,7 +35,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     index
         .commit_account_scope_change(
             1,
-            &search_realm::account_scope_removal_frame(&&fixture.snapshot.realm_id),
+            &search_realm::account_scope_removal_frame(&fixture.snapshot.realm_id),
         )
         .await
         .unwrap();
@@ -54,7 +54,7 @@ async fn account_scope_removal_requires_fresh_current_without_mixing_list_and_st
     reopened
         .commit_account_scope_change(
             2,
-            &search_realm::account_scope_rejoin_frame(&&fixture.snapshot.realm_id),
+            &search_realm::account_scope_rejoin_frame(&fixture.snapshot.realm_id),
         )
         .await
         .unwrap();
@@ -76,7 +76,7 @@ async fn search_retention_policy_and_validity_boundaries_survive_restart() {
             .commit_snapshot(
                 0,
                 &fixture.frame(true),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -84,11 +84,7 @@ async fn search_retention_policy_and_validity_boundaries_survive_restart() {
         for check in checks {
             let reopened = CurrentIndexHarness::open(&id, 1).await.unwrap();
             let now = check.now.format_rfc3339(false);
-            let expected = if check.visible {
-                vec![fixture.message.clone()]
-            } else {
-                vec![]
-            };
+            let expected = check.expected;
             assert_eq!(
                 reopened.search(&actor, &now).await.unwrap(),
                 serde_json::to_string(&expected).unwrap(),
@@ -180,7 +176,7 @@ async fn search_revision_current_advance_waits_for_exact_original_across_restart
         .commit_snapshot(
             0,
             &fixture.frame(true),
-            &serde_json::to_string(&fixture.snapshot).unwrap(),
+            &search_realm::state_pages(&fixture.snapshot),
         )
         .await
         .unwrap();
@@ -193,7 +189,7 @@ async fn search_revision_current_advance_waits_for_exact_original_across_restart
         .commit_snapshot(
             1,
             &fixture.frame(false),
-            &serde_json::to_string(&fixture.snapshot).unwrap(),
+            &search_realm::state_pages(&fixture.snapshot),
         )
         .await
         .unwrap();
@@ -203,7 +199,7 @@ async fn search_revision_current_advance_waits_for_exact_original_across_restart
         .commit_snapshot(
             2,
             &fixture.frame(true),
-            &serde_json::to_string(&fixture.snapshot).unwrap(),
+            &search_realm::state_pages(&fixture.snapshot),
         )
         .await
         .unwrap();
@@ -215,7 +211,7 @@ async fn search_revision_current_advance_waits_for_exact_original_across_restart
         .commit_snapshot(
             3,
             &fixture.frame(true),
-            &serde_json::to_string(&fixture.snapshot).unwrap(),
+            &search_realm::state_pages(&fixture.snapshot),
         )
         .await
         .unwrap();
@@ -251,7 +247,7 @@ async fn search_revision_current_requires_exact_carrier_evidence() {
                 .commit_snapshot(
                     0,
                     &fixture.frame(true),
-                    &serde_json::to_string(&fixture.snapshot).unwrap(),
+                    &search_realm::state_pages(&fixture.snapshot),
                 )
                 .await;
             let actor = serde_json::to_string(&fixture.actor).unwrap();
@@ -288,7 +284,7 @@ async fn search_current_message_redaction_is_terminal_without_history_and_scrubs
             .commit_snapshot(
                 0,
                 &fixture.frame(scenario != "redaction_first"),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -305,7 +301,7 @@ async fn search_current_message_redaction_is_terminal_without_history_and_scrubs
             .commit_snapshot(
                 1,
                 &fixture.frame(false),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -313,7 +309,7 @@ async fn search_current_message_redaction_is_terminal_without_history_and_scrubs
             .commit_snapshot(
                 2,
                 &fixture.frame(true),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -350,7 +346,7 @@ async fn search_current_message_redaction_is_terminal_without_history_and_scrubs
             .commit_snapshot(
                 3,
                 &fixture.frame(true),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -383,7 +379,7 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
             .commit_snapshot(
                 0,
                 &fixture.frame(true),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -409,7 +405,7 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
                 .commit_snapshot(
                     1,
                     &fixture.frame(false),
-                    &serde_json::to_string(&fixture.snapshot).unwrap()
+                    &search_realm::state_pages(&fixture.snapshot)
                 )
                 .await
                 .is_err(),
@@ -435,7 +431,7 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
             .commit_snapshot(
                 0,
                 &fixture.frame(true),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -447,14 +443,16 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
         );
         fixture.change(scenario);
         if matches!(scenario, "wrong_id" | "wrong_realm" | "wrong_schema") {
-            assert!(serde_json::to_value(&fixture.snapshot).is_err());
+            assert!(
+                serde_json::to_value(search_realm::state_projection(&fixture.snapshot)).is_err()
+            );
             continue;
         }
         index
             .commit_snapshot(
                 1,
                 &fixture.frame(false),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();
@@ -507,7 +505,7 @@ async fn search_authorization_context_uses_one_complete_cut_on_cold_reopen() {
             .commit_snapshot(
                 1,
                 &fixture.frame(true),
-                &serde_json::to_string(&fixture.snapshot).unwrap(),
+                &search_realm::state_pages(&fixture.snapshot),
             )
             .await
             .unwrap();

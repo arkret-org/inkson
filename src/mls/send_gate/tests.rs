@@ -216,6 +216,7 @@ fn only_message_content_and_encrypted_reactions_are_gated() {
         EventKind::MessageRevise,
         json!({
             "message_id": arkret_sdk::MessageId::from_event_id(&event(3)),
+            "creation_context": {"strand_id":STRAND,"created_by":actor(),"created_at":"2026-05-22T10:00:00.000Z"},
             "content": {"kind": "ak.content.text", "body": "revised"}
         }),
         Some(ApplicationBody::Plaintext),
@@ -276,6 +277,7 @@ fn encrypted_message_revise_and_reaction_preserve_all_epoch_references() {
             payload["track_name"] = json!("discussion");
         } else {
             payload["message_id"] = json!(arkret_sdk::MessageId::from_event_id(&event(3)));
+            payload["creation_context"] = json!({"strand_id":STRAND,"created_by":actor(),"created_at":"2026-05-22T10:00:00.000Z"});
         }
         let body = ApplicationBody::Encrypted(vec![envelope.clone(), envelope]);
         assert_payload_body(kind, payload, Some(body.clone()));

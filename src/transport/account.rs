@@ -600,17 +600,6 @@ pub(crate) async fn delete_account_data_event(
     anyhow::bail!("account_data delete CAS single-recompute budget exhausted")
 }
 
-/// Cancel a scheduled-send plan by deleting its account-data entry through
-/// the same CAS binding (spec §4: a plan is principal-private state, so
-/// cancellation is the account-data delete, not a shared Event).
-pub async fn cancel_scheduled_send_plan(
-    submitter: &EventSubmitter,
-    scheduled_send_id: &str,
-) -> anyhow::Result<()> {
-    let key = crate::account_data::scheduled_send_account_data_key(scheduled_send_id)?;
-    delete_account_data(submitter, &key).await
-}
-
 pub async fn submit_read_cursor_advance(
     submitter: &EventSubmitter,
     marker: &crate::state::ReadMarkerRecord,
@@ -678,8 +667,9 @@ mod tests;
 mod consent;
 #[cfg(test)]
 use consent::account_data_conflict_snapshot;
-use consent::account_data_set_submission;
-pub(crate) use consent::{account_data_snapshot, read_consent_edit, replace_consent};
+pub(crate) use consent::{
+    account_data_set_submission, account_data_snapshot, read_consent_edit, replace_consent,
+};
 pub use consent::{request_consent, submit_did_operation};
 
 mod conversations;

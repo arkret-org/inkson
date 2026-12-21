@@ -473,8 +473,14 @@ fn reactions_use_active_current_without_historical_add_or_epoch_plaintext() {
             .unwrap()
             .is_none()
     );
-    let hidden = RealmCurrentView::new(REALM, vec![reaction.clone()], true).unwrap();
-    assert!(hidden.message_reactions(&target, &scope).unwrap().is_none());
+    let recovery = RealmCurrentView::new(REALM, vec![reaction.clone()], true).unwrap();
+    let recovered = recovery
+        .message_reactions(&target, &scope)
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].actor_id, actor);
+    assert_eq!(recovered[0].source.stream_position, 2);
     let redacted = RealmCurrentView::new(
         REALM,
         vec![

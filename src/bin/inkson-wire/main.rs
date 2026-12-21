@@ -513,29 +513,25 @@ fn service_resolution(input: Value) -> Result<arkret_sdk::AuthenticatedServiceRe
 fn mimi_provider_directory(mut input: Value) -> Result<Value> {
     let authority = mock_service_authority()?;
     input["service_id"] = serde_json::to_value(&authority.service_id)?;
-    input["proof"] = serde_json::to_value(arkret_wire::PayloadProof {
-        signature: None,
-        verification_method: authority.verification_method,
-        payload_digest: None,
-        created_at: arkret_canonical::Timestamp::now(),
-        domain: None,
-        audience: None,
-        proof_purpose: None,
-        jws: None,
-    })?;
+    input["proof"] = json!({
+        "verification_method": authority.verification_method,
+        "created_at": arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
+        "payload_digest": arkret_sdk::canonical::sha256_digest(b""),
+        "signature": arkret_sdk::base64url_encode([0u8;64])
+    });
     let mut directory: arkret_models_collaboration::objects::interop::ProviderDirectory =
         serde_json::from_value(input)?;
-    directory.proof.0.payload_digest = Some(directory.payload_digest()?);
+    directory.proof.payload_digest = directory.payload_digest()?;
     let bytes = directory.proof_binding_bytes()?;
-    directory.proof.0.jws = Some(arkret_sdk::signatures::sign_ed25519_detached_jws(
-        &authority.signing_key,
-        &bytes,
-    )?);
+    directory.proof.signature = arkret_wire::Base64UrlString::new(
+        arkret_signatures::sign_native_ed25519(&authority.signing_key, &bytes),
+    )
+    .map_err(anyhow::Error::msg)?;
     directory.validate()?;
     arkret_sdk::signatures::service_resolution::verify_service_payload_proof(
         &authority.service_id,
         &authority.resolution.normalized_did_document,
-        &directory.proof.0,
+        &serde_json::from_value(serde_json::to_value(&directory.proof)?)?,
         &bytes,
     )?;
     serde_json::to_value(directory).context("serialize the signed own Station MIMI directory")

@@ -845,10 +845,7 @@ fn sign_ed25519_attaches_typed_proof() {
             .signature
             .as_deref()
             .is_some_and(|sig| !sig.is_empty())
-            || proof
-                .jws
-                .as_deref()
-                .is_some_and(|jws| jws.matches('.').count() == 2)
+            && proof.jws.is_none()
     );
     assert!(event.require_proof().is_ok());
     // Attaching the proof does not move the identity it committed to.
@@ -1119,6 +1116,15 @@ fn message_revise_builder_uses_content_payload_schema() {
         "ak:realm:AXKJvMpMFIFTD9GYNEzOeImU-2ytvLCtsCq3Mrq9-Ci8",
         "did:web:alice.example",
         message_id,
+        arkret_wire::MessageCreationContext {
+            strand_id: arkret_sdk::StrandId::new(
+                "ak:strand:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19".to_owned(),
+            )
+            .unwrap(),
+            created_by: serde_json::from_value(serde_json::json!({"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:principal.example"}}))
+                .unwrap(),
+            created_at: "2026-09-08T00:00:00.000Z".parse().unwrap(),
+        },
         arkret_sdk::ContentBlock::text("updated body"),
     )
     .expect("builds")

@@ -1131,7 +1131,7 @@ export async function mockArkretApi(
           created_at: "2026-04-28T12:00:00.000Z",
           domain: "ak.handle_claim_proof.v1",
           proof_purpose: "issuer_attestation",
-          jws: "e30..c2ln",
+          signature: "A".repeat(86),
         },
         {
           verification_method: `${CURRENT_STATION_DID}#handle-claim-key`,
@@ -1139,7 +1139,7 @@ export async function mockArkretApi(
           created_at: "2026-04-28T12:00:00.000Z",
           domain: "ak.handle_claim_proof.v1",
           proof_purpose: "holder_acceptance",
-          jws: "e30..c2ln",
+          signature: "A".repeat(86),
         },
       ],
     },
@@ -3228,8 +3228,8 @@ export async function mockArkretApi(
         string,
         unknown
       >;
-      expect(Array.isArray(body.device_keys)).toBe(true);
-      const requestedDeviceKeys = body.device_keys as Array<{
+      expect(Array.isArray(body.device_key_selectors)).toBe(true);
+      const requestedDeviceKeys = body.device_key_selectors as Array<{
         account_id: { principal_id: string; station_id: string };
         device_ids: string[];
       }>;

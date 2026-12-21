@@ -43,6 +43,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Scheduled message change not confirmed.",
     );
     dict.set(
+        "chat.scheduled_send.rejected",
+        "A scheduled message was rejected. Check the conversation before sending again.",
+    );
+    dict.set(
+        "chat.scheduled_send.unknown",
+        "Send outcome unknown. Check message history before sending another copy.",
+    );
+    dict.set(
         "chat.scheduled_send.frozen",
         "This message is already queued and cannot be changed.",
     );

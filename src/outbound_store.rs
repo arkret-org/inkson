@@ -170,6 +170,9 @@ struct DurableOutboundState {
     mls_rejection_cleanup_intents: std::collections::BTreeMap<arkret_sdk::EventId, String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     scheduled_dispatches: ScheduledDispatches,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    scheduled_candidates:
+        std::collections::BTreeMap<arkret_identifiers::ScheduledSendId, ScheduledCandidate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     creator_bootstrap_records: Vec<MlsCreatorBootstrapRecord>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -1186,3 +1189,55 @@ pub mod test_api {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+/// The account CAS and its candidate are durable together. These records
+/// deliberately live outside the send queue until the CAS is confirmed.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ScheduledCandidate {
+    pub pending_revision: u64,
+    pub executor: arkret_sdk::DeviceId,
+    pub message_id: arkret_sdk::MessageId,
+    pub submission: garth::QueuedSubmission,
+    pub lock_event: arkret_wire::Event,
+}
+
+impl InksonOutboundStore {
+    pub(crate) async fn scheduled_candidate(
+        &self,
+        id: &arkret_identifiers::ScheduledSendId,
+        proposed: Option<ScheduledCandidate>,
+    ) -> garth::Result<Option<ScheduledCandidate>> {
+        self.mutate_state(|state| {
+            if state.scheduled_dispatches.contains_key(id) {
+                return Ok(None);
+            }
+            if let Some(candidate) = proposed {
+                state
+                    .scheduled_candidates
+                    .entry(id.clone())
+                    .or_insert(candidate);
+            }
+            Ok(state.scheduled_candidates.get(id).cloned())
+        })
+        .await
+    }
+
+    pub(crate) async fn discard_unsubmitted_candidate(
+        &self,
+        id: &arkret_identifiers::ScheduledSendId,
+        revision: u64,
+    ) -> garth::Result<()> {
+        self.mutate_state(|state| {
+            if state
+                .scheduled_candidates
+                .get(id)
+                .is_some_and(|c| c.pending_revision < revision)
+            {
+                state.scheduled_candidates.remove(id);
+            }
+            Ok(())
+        })
+        .await
+    }
+}

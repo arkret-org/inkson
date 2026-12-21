@@ -15,7 +15,8 @@ test("the account fixture serves a native signed directory and never invents pro
   expect(directory.mimi.features).toEqual([...directory.mimi.features].sort());
   expect(directory.proof.payload_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
   expect(directory.proof.payload_digest).not.toBe(`sha256:${"0".repeat(64)}`);
-  expect(directory.proof.jws.split("..")[1].length).toBeGreaterThan(80);
+  expect(directory.proof.jws).toBeUndefined();
+  expect(Buffer.from(directory.proof.signature, "base64url")).toHaveLength(64);
   expect(Math.abs(Date.now() - Date.parse(directory.proof.created_at))).toBeLessThan(30_000);
   for (const path of [
     "key-material", "identifiers/query", "consent/request", "consent/update", "proxy-download",

@@ -25,7 +25,7 @@ pub(super) fn fold_event_list_into_chat_messages(
     for (event, proof) in ordinary_events.iter().zip(ordinary_proofs) {
         let candidates = message_candidates(event);
         let revision_target_ref = message_revision_target_ref_from_candidates(&candidates);
-        let Some(message) = chat_message_from_event_with_proof(
+        let Some(mut message) = chat_message_from_event_with_proof(
             realm_id,
             event,
             state_store,
@@ -36,6 +36,34 @@ pub(super) fn fold_event_list_into_chat_messages(
             continue;
         };
         if let Some(target_ref) = revision_target_ref {
+            if !message.redacted {
+                let Some(envelope) = candidates.iter().find(|row| {
+                    message_kind_is_revise(row)
+                        && row.get("producer_proof").is_some_and(Value::is_object)
+                }) else {
+                    continue;
+                };
+                let Ok(revision) = serde_json::from_value::<arkret_sdk::MessageRevisePayload>(
+                    envelope["payload"].clone(),
+                ) else {
+                    continue;
+                };
+                let context = revision.creation_context;
+                if proof != ChatProofVerdict::Verified || revision.message_id.as_str() != target_ref
+                {
+                    continue;
+                }
+                message.sender = crate::models::actor_presentation_id(&context.created_by);
+                message.actor_id = Some(context.created_by);
+                message.strand_id = context.strand_id.to_string();
+                message.created_at = Some(context.created_at);
+                message.timestamp = context
+                    .created_at
+                    .utc_datetime()
+                    .strftime("%H:%M")
+                    .to_string();
+                message.edited = true;
+            }
             pending_revisions
                 .entry(canonical_message_revision_target(&target_ref))
                 .or_default()
@@ -45,18 +73,19 @@ pub(super) fn fold_event_list_into_chat_messages(
         push_or_merge_create_message(&mut durable_messages, message);
     }
     pending_revisions.retain(|target_ref, revisions| {
-        !fold_revision_group(&mut durable_messages, target_ref, std::mem::take(revisions))
+        !fold_revision_group(&mut durable_messages, target_ref, revisions.clone())
     });
     merge_chat_messages(&mut messages, durable_messages);
     for (target_ref, revisions) in pending_revisions {
         if !fold_revision_group(&mut messages, &target_ref, revisions.clone())
-            && let Some(revision) = revisions.into_iter().find(|revision| revision.redacted)
+            && let Some(mut revision) = revisions.into_iter().last()
         {
-            // Account sync projects one logical row per message_id. When the
-            // latest row is a server-folded redacted revision, its original
-            // create may therefore be absent from this batch. The tombstone is
-            // still self-contained and must survive as the message's durable
-            // row; a later create/backfill copy will dedupe by protocol id.
+            // A verified replacement above the history floor is self-contained.
+            // Keep its own Event ID for decryption and the stable Message ID for
+            // further edits. Never reconstruct the hidden create's content.
+            revision.revision_source = arkret_sdk::EventId::new(revision.id.clone())
+                .ok()
+                .map(|id| id.event_digest());
             push_or_merge_create_message(&mut messages, revision);
         }
     }

@@ -253,12 +253,8 @@ impl RealmCurrentView {
         if !self.complete_cut {
             return Ok(None);
         }
-        let target_selector = CurrentSelector::MessageRevision {
-            message_id: message.clone(),
-        };
-        if entry_for(&self.entries, &target_selector).is_none() {
-            return Ok(None);
-        }
+        // The caller supplies a verified visible message. Recovery pages
+        // carry its reaction set but never its message_revision row.
         let stream = arkret_sdk::StreamRef::from_scope(scope, scope.realm_id().cloned())?;
         if entry_for(
             &self.entries,

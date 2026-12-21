@@ -444,7 +444,11 @@ impl Builder {
                         && original.event.require_realm_id().unwrap()
                             == full.event.require_realm_id().unwrap()
                         && original.event.scope_ref == full.event.scope_ref
-                        && original.event.actor_id == full.event.actor_id),
+                        && original.event.actor_id == full.event.actor_id
+                        && revision.creation_context.created_by == original.event.actor_id
+                        && revision.creation_context.created_at == original.event.created_at
+                        && original.event.payload.get("strand_id")
+                            == Some(&json!(revision.creation_context.strand_id))),
                     "fixture edit requires the author's original Message in the same scope"
                 );
                 self.row(

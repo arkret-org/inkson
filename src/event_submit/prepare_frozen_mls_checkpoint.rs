@@ -213,10 +213,6 @@ impl EventSubmitter {
             SelfAuthoritySubmitRequestBody::DirectConversationFounding(value) => {
                 value.events.iter().map(|event| &event.event).collect()
             }
-
-            SelfAuthoritySubmitRequestBody::MembershipCompensation(value) => {
-                vec![&value.event_submission.event]
-            }
         };
         let standard = self.outbound(OutboundLane::Standard)?.store().clone();
         for event in events {

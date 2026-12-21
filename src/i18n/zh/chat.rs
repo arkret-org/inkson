@@ -31,6 +31,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.scheduled_send.pending", "正在同步定时消息…");
     dict.set("chat.scheduled_send.failed", "未确认定时消息更改。");
     dict.set(
+        "chat.scheduled_send.rejected",
+        "定时消息被拒绝。请核对讨论记录后再发送。",
+    );
+    dict.set(
+        "chat.scheduled_send.unknown",
+        "发送结果未知。请先核对消息记录，再决定是否另发。",
+    );
+    dict.set(
         "chat.scheduled_send.frozen",
         "消息已进入发送队列，无法再更改。",
     );

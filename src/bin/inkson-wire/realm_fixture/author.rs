@@ -34,7 +34,19 @@ impl Builder {
                 stream_position: last.commit.stream_position,
                 commit_id: last.commit.commit_id.clone(),
             }],
-            current_state_entries: self.rows,
+            current_state_entries: self
+                .rows
+                .into_iter()
+                .filter(|row| {
+                    !matches!(
+                        row,
+                        CurrentState::Value {
+                            selector: CurrentSelector::MessageRevision { .. },
+                            ..
+                        }
+                    )
+                })
+                .collect(),
             retention_and_history_floor: arkret_wire::RetentionAndHistoryFloor {
                 history_access: self
                     .events

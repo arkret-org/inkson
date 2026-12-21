@@ -610,8 +610,22 @@ fn chat_messages_fold_revision_chain_into_latest_message() {
             }
         }),
     ];
+    let context = json!({"strand_id":events[0]["payload"]["strand_id"],"created_by":events[0]["actor_id"],"created_at":events[0]["created_at"]});
+    for revision in &mut events[1..] {
+        revision["payload"]["creation_context"] = context.clone();
+    }
     sign_chat_fixtures(&mut events);
 
+    let recovered = chat_messages_from_events_with_sidecar(
+        "ak:realm:ARqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0",
+        &events[2..],
+        None,
+        None,
+    );
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].body, "v3");
+    assert!(recovered[0].revisions.is_empty());
+    assert_eq!(recovered[0].timestamp, "10:00");
     let messages = chat_messages_from_events_with_sidecar(
         "ak:realm:ARqX99K03QXK2MTH4KkLKdcUAjZEYYcxENCdxK3f6nN0",
         &events,
@@ -730,6 +744,10 @@ fn message_revisions_follow_accepted_commit_order() {
             "payload": {"message_id": message_id, "content": {"kind": "ak.content.text", "body": "branch b"}}
         }),
     ];
+    let context = json!({"strand_id":events[0]["payload"]["strand_id"],"created_by":events[0]["actor_id"],"created_at":events[0]["created_at"]});
+    for revision in &mut events[1..] {
+        revision["payload"]["creation_context"] = context.clone();
+    }
     sign_chat_fixtures(&mut events);
     let mut reversed = events.clone();
     reversed.reverse();
@@ -797,10 +815,15 @@ fn chat_messages_keep_folded_timeline_revision_over_older_backfill_create() {
             "created_at": "2026-07-07T05:58:23.000Z",
             "payload": {
                 "content": {"kind": "ak.content.text", "body": "edited body"},
-                "target_ref": message_id
+                "message_id": message_id
             }
         }),
     ];
+    events[2]["payload"]["creation_context"] = json!({
+        "strand_id": events[1]["payload"]["strand_id"],
+        "created_by": events[1]["actor_id"],
+        "created_at": events[1]["created_at"]
+    });
     sign_chat_fixtures(&mut events);
 
     let messages = chat_messages_from_events_with_sidecar(
@@ -940,6 +963,7 @@ fn chat_messages_fold_nested_server_redacted_revision_tombstone_into_root_tombst
             "producer_proof": null
         }),
     ];
+    events[1]["payload"]["creation_context"] = json!({"strand_id":events[0]["payload"]["strand_id"],"created_by":events[0]["actor_id"],"created_at":events[0]["created_at"]});
     sign_chat_fixtures(&mut events);
 
     let messages = chat_messages_from_events_with_sidecar(
@@ -1270,14 +1294,15 @@ fn committed_create_revision_redaction_folds_in_any_arrival_order() {
         "track_name": "discussion",
         "content": {"kind": "ak.content.text", "body": "original"}
     });
-    let create_id = fixture::committed_event::verified_realm_item(
+    let create = fixture::committed_event::verified_realm_item(
         realm.clone(),
         arkret_sdk::EventKind::MessageCreate.as_str(),
         create_payload.clone(),
     )
-    .event
-    .event_id;
+    .event;
+    let create_id = create.event_id;
     let message_id = arkret_sdk::MessageId::from_event_id(&create_id);
+    let context = json!({"strand_id":create_payload["strand_id"],"created_by":create.actor_id,"created_at":create.created_at});
     let committed = fixture::committed_event::verified_realm_items(
         realm.clone(),
         vec![
@@ -1289,7 +1314,7 @@ fn committed_create_revision_redaction_folds_in_any_arrival_order() {
                 arkret_sdk::EventKind::MessageRevise.as_str().to_owned(),
                 json!({
                     "message_id": message_id,
-                    "track_name": "discussion",
+                    "creation_context": context,
                     "content": {"kind": "ak.content.text", "body": "edited"}
                 }),
             ),

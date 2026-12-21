@@ -400,6 +400,7 @@ test("settings avatar upload fails closed before profile publication without dur
 
   const upload = await uploadRequest;
   expect(upload.headers()["content-type"]).toContain("multipart/form-data");
+  expect(upload.headers()["idempotency-key"]).toMatch(/\S+/);
   expect(upload.postDataBuffer()?.length ?? 0).toBeGreaterThan(100);
   expect(upload.postData() ?? "").toContain("Content-Type: image/jpeg");
 
@@ -831,17 +832,11 @@ test("agent deactivation submits controller-signed lifecycle without revoke bund
   expect(body.authorization_lease).toBeUndefined();
   expect(body.control_proposal_ack).toBeUndefined();
   const proof = body.event.producer_proof;
-  expect(proof.kind).toBe("detached_jws");
+  expect(proof.jws).toBeUndefined();
   expect(proof.verification_method).toBe(
     `${CURRENT_PRINCIPAL_DID}#ak:device:01964137-0000-7000-8000-0000000000a1`,
   );
-  expect(proof.event_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
-  const [protectedHeader, detachedPayload, signature] = proof.jws.split(".");
-  expect(JSON.parse(Buffer.from(protectedHeader, "base64url").toString())).toEqual({
-    alg: "Ed25519",
-  });
-  expect(detachedPayload).toBe("");
-  expect(Buffer.from(signature, "base64url")).toHaveLength(64);
+  expect(Buffer.from(proof.signature, "base64url")).toHaveLength(64);
   expect(body.event.actor_id).toEqual({
     kind: "account",
     account_id: CURRENT_ASSISTANT_ACCOUNT_ID,

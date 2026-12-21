@@ -1230,6 +1230,7 @@ pub(super) fn exact_current(input: Value) -> Result<Value> {
                 governance_generation,
                 effective_stream_head: stream_head,
                 attribution: None,
+                carrier_event_ref: None,
                 current_state: ExactCurrentState::StrandWatch(current_state),
             },
             StrandWatchObservation::NeverWritten {
