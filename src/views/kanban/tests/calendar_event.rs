@@ -779,12 +779,12 @@ fn calendar_overlay_does_not_invent_a_schedule_source_from_one_update() {
     let event_id =
         arkret_sdk::EventId::from_digest(arkret_sdk::canonical::DigestSuite::Sha256, [9_u8; 32]);
     let accepted = RawOperationRecord {
-        operation_id: "ak:operation:0196419b-0000-7000-8000-00000000ca11".to_owned(),
+        operation_id: "0196419b-0000-7000-8000-00000000ca11".to_owned(),
         realm_id: Some(TEST_REALM_ID.to_owned()),
         received_at: arkret_canonical::Timestamp::now(),
         payload: json!({
             "kind": "ak.strand.update",
-            "operation_id": "ak:operation:0196419b-0000-7000-8000-00000000ca11",
+            "operation_id": "0196419b-0000-7000-8000-00000000ca11",
             "event_id": event_id,
             "write_state": "synced",
             "body": {

@@ -1268,7 +1268,7 @@ fn remote_strand_update_events_overlay_detail_fields_on_projection() {
     }];
     let events = vec![json!({
         "event_id": "ak:event:AZUYAeUiTiKHqTOGKrrTfa2xZPZj09T6IRYuDuCNc9ZQ",
-        "operation_id": "ak:operation:0196419b-0000-7000-8000-00000000f001",
+        "operation_id": "0196419b-0000-7000-8000-00000000f001",
         "event_kind": "ak.strand.update",
         "actor_id": "ak:did_core:web:alice.example",
         "created_at": "2026-05-22T10:00:00.000Z",
@@ -1336,7 +1336,7 @@ fn remote_encrypted_strand_update_overlay_marks_private_fields_locked() {
     });
     let events = vec![json!({
         "event_id": "ak:event:AYiSAxDIS8PlP8d9iucotDVTdZ9-CahOJVw2Km3R38HU",
-        "operation_id": "ak:operation:0196419b-0000-7000-8000-00000000f002",
+        "operation_id": "0196419b-0000-7000-8000-00000000f002",
         "event_kind": "ak.strand.update",
         "actor_id": "ak:did_core:web:alice.example",
         "created_at": "2026-05-22T10:00:00.000Z",
@@ -1397,7 +1397,7 @@ fn non_spec_strand_patch_paths_are_ignored_by_the_local_overlay() {
     }];
     let events = vec![json!({
         "event_id": "ak:event:AZUYAeUiTiKHqTOGKrrTfa2xZPZj09T6IRYuDuCNc9ZQ",
-        "operation_id": "ak:operation:0196419b-0000-7000-8000-00000000f004",
+        "operation_id": "0196419b-0000-7000-8000-00000000f004",
         "event_kind": "ak.strand.update",
         "actor_id": "ak:did_core:web:alice.example",
         "created_at": "2026-05-22T10:00:00.000Z",

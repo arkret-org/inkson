@@ -212,8 +212,13 @@ pub async fn search_realms(
         .map(validate_cursor)
         .transpose()?
         .map(|cursor| cursor.into_string());
+    let query = query.trim();
+    anyhow::ensure!(
+        (1..=128).contains(&query.chars().count()),
+        "Directory search requires 1 to 128 nonblank query characters"
+    );
     let body = arkret_models_discovery::DirectorySearchRealmsRequestBody {
-        query: (!query.trim().is_empty()).then(|| query.trim().to_owned()),
+        query: query.to_owned(),
         limit: Some(20),
         cursor,
     };

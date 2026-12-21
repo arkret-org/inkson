@@ -49,7 +49,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "applets.audit.widget_ref",
         "Public Widget ref to invalidate",
     );
-    dict.set("applets.audit.operation", "Revoke operation");
+    dict.set("applets.audit.revoke_plan_digest", "Revoke plan digest");
     dict.set("applets.audit.step", "Effect and status");
     dict.set(
         "applets.audit.review_revoke",

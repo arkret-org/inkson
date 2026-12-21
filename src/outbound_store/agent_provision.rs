@@ -7,7 +7,7 @@ impl InksonOutboundStore {
     pub(crate) async fn agent_provision_record(
         &self,
         authority: &arkret_sdk::AccountId,
-        operation_id: &arkret_sdk::ProtocolOperationId,
+        operation_id: &arkret_sdk::LocalOperationId,
     ) -> garth::Result<ProvisionCeremony> {
         self.check_agent_ceremony_vault(authority)?;
         self.mutate_state(|state| {
@@ -314,7 +314,7 @@ mod tests {
             authority,
             device_id: arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000011").unwrap(),
             controller_did: controller, principal_endpoint: endpoint.to_owned(),
-            operation_id: arkret_sdk::ProtocolOperationId::new(format!("ak:operation:agent.provision.{nonce}")).unwrap(),
+            operation_id: arkret_sdk::LocalOperationId::new(nonce.clone()).unwrap(),
             idempotency_key: arkret_sdk::IdempotencyKey::new(nonce).unwrap(), slug: "journal-agent".to_owned(),
             requested_scope: serde_json::from_value(serde_json::json!({"actions":["ak.self.agent.resource.get.v1"],"resources":[{"kind":"operation","operation":"ak.self.agent.resource.get.v1"}]})).unwrap(),
             avatar_blob_ref: None, inception, keys, authored: None, outcome: None,

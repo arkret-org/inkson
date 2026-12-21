@@ -252,7 +252,7 @@ fn fixture_with_mode(
     let stream = StreamRef::from_scope(&scope, None).unwrap();
     let mut rows = Vec::<arkret_sdk::CommittedEventFullView>::new();
     // The private founding unit occupies positions 0 and 1. The first
-    // source-context attachment starts its own version chain at position 2.
+    // source-context attachment starts its own revision chain at position 2.
     for position in 0..5 {
         let event = if position == 0 {
             create.clone()
@@ -339,7 +339,7 @@ fn fixture_with_mode(
                 .expect_verifiable()
         } else {
             let mut payload = serde_json::json!({
-            "source_context_ref":{"kind":"strand","strand_id":strand_id},"version":position - 1});
+            "source_context_ref":{"kind":"strand","strand_id":strand_id},"revision":position - 1});
             if position > 2 {
                 payload["predecessor_event_id"] =
                     serde_json::json!(rows.last().unwrap().event.event_id);
@@ -965,6 +965,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         issued_at: f.rows[3].event.created_at,
     };
     let mut view = arkret_sdk::SidecarView {
+        current_permissions: None,
         audience_state: unsigned
             .into_authenticated_view(
                 &audience

@@ -538,7 +538,7 @@ impl DurableOutboundState {
                 }
                 _ => None,
             }
-            .map(|key| format!("ak:operation:{}", key.as_uuid()));
+            .map(|key| key.as_uuid().to_string());
             queue.enqueue_with_local_operation(submission, crate::clock::now_utc(), owner)?;
         }
         self.items = queue.into_snapshot().items;

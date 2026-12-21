@@ -40,7 +40,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.audit.planned_revoke", "计划撤销的 Grant 与版本");
     dict.set("applets.audit.affected_actor", "受影响主体");
     dict.set("applets.audit.widget_ref", "计划失效的公开 Widget 引用");
-    dict.set("applets.audit.operation", "撤销操作");
+    dict.set("applets.audit.revoke_plan_digest", "撤销计划摘要");
     dict.set("applets.audit.step", "逐项效果与状态");
     dict.set(
         "applets.audit.review_revoke",

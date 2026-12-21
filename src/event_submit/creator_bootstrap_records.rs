@@ -86,7 +86,7 @@ impl EventSubmitter {
             .clone();
         let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
-            idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id.strip_prefix("ak:operation:").ok_or_else(|| anyhow::anyhow!("bootstrap operation must be a canonical OperationId"))?))?,
+            idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id))?,
             events: self.prepare_initial_submissions(&events).await?,
         };
         let submission = QueuedSubmission::realm_bootstrap(unit)?;
@@ -258,7 +258,7 @@ impl EventSubmitter {
         let idempotency_key = arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
             crate::clock::now_unix_ms(),
         ))?;
-        let local_operation_id = format!("ak:operation:{}", idempotency_key.as_uuid());
+        let local_operation_id = idempotency_key.as_uuid().to_string();
         let unit = arkret_models_kernel::authority_commit::DirectConversationFoundingUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::DirectConversationFoundingUnitKind::DirectConversationFounding,
             idempotency_key,

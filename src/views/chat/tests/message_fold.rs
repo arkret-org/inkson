@@ -158,7 +158,7 @@ fn restores_messages_from_local_raw_operations() {
     let realm = committed.event.require_realm_id().unwrap().clone();
     let state = ClientLocalState {
         raw_operations: vec![crate::state::RawOperationRecord {
-            operation_id: "ak:operation:local".to_owned(),
+            operation_id: "01904100-0000-7000-8000-000000000103".to_owned(),
             realm_id: Some(realm.to_string()),
             received_at: arkret_canonical::Timestamp::now(),
             payload: serde_json::to_value(&committed.event).unwrap(),
@@ -189,7 +189,7 @@ fn restores_canonical_actor_id_from_local_raw_operations() {
         verified_chat_create(&realm, "local.host:users:alice", "canonical local message");
     let state = ClientLocalState {
         raw_operations: vec![crate::state::RawOperationRecord {
-            operation_id: "ak:operation:local".to_owned(),
+            operation_id: "01904100-0000-7000-8000-000000000103".to_owned(),
             realm_id: Some(realm.to_string()),
             received_at: arkret_canonical::Timestamp::now(),
             payload: serde_json::to_value(&committed.event).unwrap(),
