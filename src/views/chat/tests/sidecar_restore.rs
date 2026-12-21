@@ -48,7 +48,7 @@ fn rebuild_restores_authors_own_encrypted_message_from_sidecar() {
 
     let state = ClientLocalState {
         raw_operations: vec![crate::state::RawOperationRecord {
-            operation_id: "enc".to_owned(),
+            operation_id: "01904100-0000-7000-8000-000000000102".to_owned(),
             realm_id: Some("ak:realm:ATwcYH9whQqNBoigPl_CUBVI-Uq5clybecpwS8awgc1Q".to_owned()),
             received_at: arkret_canonical::Timestamp::now(),
             payload: event,

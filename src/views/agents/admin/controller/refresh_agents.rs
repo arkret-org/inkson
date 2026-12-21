@@ -451,9 +451,7 @@ impl AgentAdminController {
                         original
                     } else {
                         let nonce = crate::operation::uuid_v7();
-                        let operation_id = match arkret_sdk::ProtocolOpaqueId::new(format!(
-                            "agent.provision.{nonce}"
-                        )) {
+                        let operation_id = match arkret_sdk::LocalOperationId::new(nonce.clone()) {
                             Ok(value) => value,
                             Err(error) => {
                                 last_op_status.revise(|value|{let next=format!("Create failed: operation id: {error}");*value=next;});

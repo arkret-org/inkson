@@ -795,7 +795,7 @@ impl RealmMembersController {
                 });
                 self.state_store.write(|store| {
                     store.append_raw_operation(
-                        format!("{}", crate::operation::uuid_v7()),
+                        crate::operation::uuid_v7(),
                         Some(realm_id),
                         json!({
                             "kind": event_kind_str::INVITE_CANCEL,

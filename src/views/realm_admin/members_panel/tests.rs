@@ -951,8 +951,8 @@ fn mention_state_from_entries(
         )
         .unwrap(),
         participation_entries: entries.to_vec(),
-        has_more: false,
         next_cursor: None,
+        has_more: false,
     };
     let controller = arkret_sdk::AccountId::new(
         arkret_sdk::DidCoreId::new("ak:did_core:web:owner.example").unwrap(),

@@ -161,7 +161,7 @@ fn peer_request() -> (arkret_sdk::Event, ContactProducerSigner) {
 }
 
 #[test]
-fn first_contact_write_requires_explicit_absence_and_later_versions_preserve_the_head() {
+fn first_contact_write_requires_explicit_absence_and_later_revisions_preserve_the_head() {
     let mut state = json!({
         "trust_domain": domain(),
         "peer": {"kind":"human","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:station.example"}},
@@ -349,7 +349,7 @@ async fn lost_commit_response_retries_original_and_session_switch_aborts() {
 }
 
 #[test]
-fn compact_contact_result_requires_matching_branch_head_version_and_local_signature() {
+fn compact_contact_result_requires_matching_branch_head_revision_and_local_signature() {
     let signer = local_signer();
     for kind in [
         arkret_wire::event_kind_str::CONTACT_REQUESTED,

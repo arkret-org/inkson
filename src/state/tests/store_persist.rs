@@ -25,7 +25,7 @@ fn local_state_store_tracks_cursor_operations_and_projections() {
     let mut store = LocalStateStore::with_path(path);
     store.save_sync_cursor("sx:next");
     store.append_raw_operation(
-        "local-01",
+        "01904100-0000-7000-8000-000000000101",
         Some("ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned()),
         serde_json::json!({"type": "ak.message.create"}),
     );
@@ -36,7 +36,10 @@ fn local_state_store_tracks_cursor_operations_and_projections() {
 
     let state = store.load();
     assert_eq!(state.sync_cursor.as_deref(), Some("sx:next"));
-    assert_eq!(state.raw_operations[0].operation_id, "local-01");
+    assert_eq!(
+        state.raw_operations[0].operation_id,
+        "01904100-0000-7000-8000-000000000101"
+    );
     assert_eq!(
         state.realm_tree_projections["ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE"]["name"],
         "Demo"

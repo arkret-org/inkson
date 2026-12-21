@@ -98,7 +98,7 @@ pub(super) struct AgentAdminController {
     /// coordinates. A second click must not start a competing ceremony against
     /// the same Controller PCR authoring slot.
     pub(super) provision_in_flight: Cage<bool>,
-    pub(super) provision_operation_id: Cage<Option<arkret_sdk::ProtocolOpaqueId>>,
+    pub(super) provision_operation_id: Cage<Option<arkret_sdk::LocalOperationId>>,
     pub(super) deactivate_dialog_open: Cage<bool>,
     pub(super) deactivate_confirm: Cage<String>,
     pub(super) key_auth_state: Cage<RuntimeKeyOpState>,

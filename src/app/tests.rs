@@ -87,7 +87,7 @@ fn direct_route_resolves_agent_peer_independently_of_reply_participation() {
             "state": "accepted",
             "next_prepare_input": {
                 "contact_round_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "version": 2,
+                "revision": 2,
                 "predecessor_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
             },
             "granted_to_peer_scopes": ["direct_message"],

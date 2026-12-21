@@ -210,6 +210,10 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
             }
             if let Some(outcome) = outcome {
                 rows.push(row("applets.audit.receipt", text(&outcome.status)));
+                rows.push(row(
+                    "applets.audit.revoke_plan_digest",
+                    outcome.revoke_plan_digest.to_string(),
+                ));
                 for step in &outcome.steps {
                     let value = match step {
                         AppletRevokeStep::SubmittedEvent(step) => format!(
