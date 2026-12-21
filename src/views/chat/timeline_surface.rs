@@ -195,6 +195,9 @@ pub(super) fn chat_timeline(
                     ..window.end.min(rows.len()).max(window.start.min(rows.len()))]
                     .to_vec()
             });
+            // Keep explicit file demand across virtual row eviction, scoped
+            // to this account, device, Realm and Strand.
+            let file_requests = super::attachment_renderer::FileRequests::default();
             let row_app = app.clone();
             let items = each(selected)
                 .key(|row| row.id.clone())
@@ -202,9 +205,11 @@ pub(super) fn chat_timeline(
                     let row = each_row.value;
                     let index = each_row.index;
                     let app = row_app.clone();
+                    let requests = file_requests.clone();
                     widget(move |scope| {
                         message_row::message_row(
                             scope,
+                            requests.clone(),
                             app.clone(),
                             controller,
                             row,
@@ -244,6 +249,9 @@ pub(super) fn chat_timeline(
         #[cfg(not(target_arch = "wasm32"))]
         let messages: View = {
             let count = scope.bond(move || rows.get().len());
+            // Keep explicit file demand across virtual row eviction, scoped
+            // to this account, device, Realm and Strand.
+            let file_requests = super::attachment_renderer::FileRequests::default();
             let row_app = app.clone();
             let saved_key = key.clone();
             let inspect_key = key.clone();
@@ -256,6 +264,7 @@ pub(super) fn chat_timeline(
                 move |index| rows.get_untracked()[index].id.clone(),
                 move |index, id| {
                     let app = row_app.clone();
+                    let requests = file_requests.clone();
                     widget(move |scope| {
                         let row = scope.cage(rows.get_untracked()[index.get_untracked()].clone());
                         let expected = id.clone();
@@ -268,6 +277,7 @@ pub(super) fn chat_timeline(
                         });
                         message_row::message_row(
                             scope,
+                            requests.clone(),
                             app.clone(),
                             controller,
                             row,

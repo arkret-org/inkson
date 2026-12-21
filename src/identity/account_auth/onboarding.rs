@@ -1,5 +1,7 @@
 //! Server-authoritative onboarding reconciliation.
 
+use anyhow::Context as _;
+
 use crate::state::{LocalStateStore, PendingAccountHandoff, PendingPrincipalRegistrationStage};
 
 /// Authenticated client for one pending account handoff.
@@ -53,12 +55,15 @@ fn account_client(
     let account_base = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(
         &handoff.gate_account_base_url,
     )?;
-    Ok(arkret_sdk::http_client::ClientBuilder::new(account_base)
-        .allow_insecure_localhost()
-        .auth(arkret_sdk::http_client::Auth::Dpop(
-            dpop.sdk_account_handoff_auth(grant),
-        ))
-        .build()?)
+    Ok(crate::identity::session_refresh::station_client_builder(
+        &handoff.station_url,
+        account_base,
+    )?
+    .allow_insecure_localhost()
+    .auth(arkret_sdk::http_client::Auth::Dpop(
+        dpop.sdk_account_handoff_auth(grant),
+    ))
+    .build()?)
 }
 
 pub async fn refresh_pending_onboarding(
@@ -70,13 +75,15 @@ pub async fn refresh_pending_onboarding(
     let pending_device_id = arkret_sdk::DeviceId::new(handoff.device_id.clone())?;
     let pending_store = crate::secure_key_store::PendingLocalStore::new(pending_device_id.clone());
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let pending_dpop = state_store.write(|store| {
-        super::grant_dpop::load_or_recover_pending_device_key_with_secure_store(
-            store,
-            secure_store.as_ref(),
-            &pending_store,
-        )
-    })?;
+    let pending_dpop = state_store
+        .write(|store| {
+            super::grant_dpop::load_or_recover_pending_device_key_with_secure_store(
+                store,
+                secure_store.as_ref(),
+                &pending_store,
+            )
+        })
+        .context("Load the pending holder")?;
     let dpop = match pending_dpop {
         Some(dpop) => dpop,
         None => {
@@ -109,12 +116,17 @@ pub async fn refresh_pending_onboarding(
     };
     let grant = super::load_account_handoff_grant(&handoff)?
         .ok_or_else(|| anyhow::anyhow!("account handoff credential is unavailable"))?;
-    let snapshot = account_client(&handoff, &dpop, grant)?
+    let snapshot = account_client(&handoff, &dpop, grant)
+        .context("Configure the onboarding client")?
         .auth_account_onboarding_state()
-        .await?;
+        .await
+        .context("Read the account onboarding snapshot")?;
     snapshot.validate()?;
-    let reconciled = reconcile_onboarding_state(handoff, snapshot)?;
-    state_store.write(|store| persist_reconciled_handoff(store, reconciled))
+    let reconciled = reconcile_onboarding_state(handoff, snapshot)
+        .context("Reconcile the onboarding snapshot")?;
+    state_store
+        .write(|store| persist_reconciled_handoff(store, reconciled))
+        .context("Save the reconciled handoff")
 }
 
 fn reconcile_onboarding_state(

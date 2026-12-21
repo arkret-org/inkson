@@ -254,6 +254,7 @@ fn entries(
 
 pub(super) fn message_row(
     scope: &Scope,
+    file_requests: super::attachment_renderer::FileRequests,
     app: Rc<crate::presentation::InksonContext>,
     controller: ChatController,
     row: Cage<ChatMessage>,
@@ -269,6 +270,7 @@ pub(super) fn message_row(
     crate::presentation::widgets::reactive_distinct(phase, move |scope, (private, redacted)| {
         row_surface(
             scope,
+            file_requests.clone(),
             app.clone(),
             controller,
             row,
@@ -283,6 +285,7 @@ pub(super) fn message_row(
 
 fn row_surface(
     scope: &Scope,
+    file_requests: super::attachment_renderer::FileRequests,
     app: Rc<crate::presentation::InksonContext>,
     controller: ChatController,
     row: Cage<ChatMessage>,
@@ -641,7 +644,6 @@ fn row_surface(
             base: context.base_url,
         }
     });
-    let file_requests = super::attachment_renderer::FileRequests::default();
     let body_app = app.clone();
     let body = reactive_distinct(body_state, move |scope, state: BodyState| {
         if state.suspended {

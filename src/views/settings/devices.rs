@@ -312,8 +312,20 @@ impl DevicePage {
         });
         if let Some(scope) = page_owner.upgrade() {
             spawn(&scope, async move {
+                let current = account
+                    .as_ref()
+                    .map(|active| (active.authority.to_string(), active.device_id.to_string()));
                 let result = with_authed_sdk_client(&base, api_token, |http| async move {
-                    crate::transport::keys::list_devices(&http).await
+                    let view = crate::transport::keys::list_devices(&http).await?;
+                    // The viewer lists devices but carries no proof of signing authority.
+                    // Refresh the verified entry before rendering a cold settings page.
+                    if let Some((authority, device)) = current {
+                        crate::identity::device_directory::resolve_device_signing_key_with_http(
+                            &http, &authority, &device,
+                        )
+                        .await?;
+                    }
+                    Ok(view)
                 })
                 .await;
                 if !context.session_matches(generation, &account) {

@@ -8,18 +8,32 @@ use crate::attachments::received::ReadFailure;
 // an unfinished explicit file request, never the verified bytes or a grant.
 type FileRequest = (u64, arkret_sdk::EventId, arkret_sdk::BlobRef);
 #[derive(Clone, Default)]
-pub(super) struct FileRequests(std::rc::Rc<std::cell::RefCell<Vec<FileRequest>>>);
+pub(super) struct FileRequests(std::rc::Rc<std::cell::RefCell<Vec<(FileRequest, bool)>>>);
 impl FileRequests {
     fn begin(&self, key: &FileRequest) {
         let mut items = self.0.borrow_mut();
-        if !items.contains(key) {
-            items.push(key.clone());
+        if !items.iter().any(|(k, _)| k == key) {
+            items.push((key.clone(), false));
+        }
+    }
+
+    // A row rebuild must not retry a refused original on the user's behalf.
+    fn waiting_for_retry(&self, key: &FileRequest) -> bool {
+        self.0
+            .borrow()
+            .iter()
+            .any(|(k, waiting)| k == key && *waiting)
+    }
+
+    fn set_waiting(&self, key: &FileRequest, waiting: bool) {
+        if let Some((_, value)) = self.0.borrow_mut().iter_mut().find(|(k, _)| k == key) {
+            *value = waiting;
         }
     }
 
     fn take(&self, key: &FileRequest) -> bool {
         let mut pending = self.0.borrow_mut();
-        if let Some(i) = pending.iter().position(|v| v == key) {
+        if let Some(i) = pending.iter().position(|(v, _)| v == key) {
             pending.swap_remove(i);
             true
         } else {
@@ -552,7 +566,7 @@ pub(super) fn attachment_on_demand(
     let requested = scope.cage(
         pending
             .as_ref()
-            .is_some_and(|(requests, key)| requests.0.borrow().contains(key)),
+            .is_some_and(|(requests, key)| requests.0.borrow().iter().any(|(k, _)| k == key)),
     );
     let name = attachment_name(content).to_owned();
     let prefix = (kind == ContentBlockKind::LongText).then(|| content.body.clone());
@@ -616,7 +630,9 @@ fn verified_attachment(
             .state_store
             .read(|store| store.historical_content_rosters.content_key_revision())
     });
+    let current_request = pending.clone();
     let loaded = resource(scope, move || {
+        let current_request = current_request.clone();
         let _ = key_revision.get();
         let generation = request_context.session_generation.get();
         let account = request_context.active_account.get();
@@ -628,6 +644,12 @@ fn verified_attachment(
         async move {
             if !context.session_matches(generation, &account) {
                 return Ok(Err(ReadFailure::Failed));
+            }
+            if current_request
+                .as_ref()
+                .is_some_and(|(requests, key)| requests.waiting_for_retry(key))
+            {
+                return Ok(Err(ReadFailure::OriginalUnavailable));
             }
             let artifact = load_verified_attachment(context.clone(), &source, &descriptor)
                 .await
@@ -675,6 +697,12 @@ fn verified_attachment(
             Ok(artifact) => artifact,
             Err(error) => {
                 let retry = retry.clone();
+                let pending = pending.clone();
+                if error == ReadFailure::OriginalUnavailable
+                    && let Some((requests, key)) = &pending
+                {
+                    requests.set_waiting(key, true);
+                }
                 let (class, key, can_retry) = match error {
                     ReadFailure::WaitingMaterial => (
                         "badge attachment-waiting-material",
@@ -717,7 +745,12 @@ fn verified_attachment(
                         context.translated(scope, "common.retry"),
                         "secondary attachment-retry",
                         true,
-                        move || retry.reload(),
+                        move || {
+                            if let Some((requests, key)) = &pending {
+                                requests.set_waiting(key, false);
+                            }
+                            retry.reload();
+                        },
                     ));
                 }
                 return super::native::block("attachment-failure", children);
@@ -1077,6 +1110,7 @@ fn artifact_save_control(
         account: context.active_account.get_untracked(),
         context,
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let active = Rc::new(std::cell::RefCell::new(None::<glory::core::TaskToken>));
     let save = move || {
         if busy.get_untracked() {
@@ -1086,35 +1120,47 @@ fn artifact_save_control(
             status.revise(|value| *value = error.to_string());
             return;
         }
-        let Some(scope) = fence.owner.upgrade() else {
-            return;
-        };
-        busy.revise(|value| *value = true);
-        status.revise(String::clear);
-        let artifact = artifact.clone();
-        let name = filename.clone();
-        let current = fence.clone();
-        let task = scope.spawn(async move {
-            let result = save_artifact(artifact, name, &current, open_media).await;
-            if current.current().is_ok() {
-                let _ = status.try_revise(|value| {
-                    *value = result
-                        .err()
-                        .map(|error| error.to_string())
-                        .unwrap_or_default()
-                });
-                let _ = busy.try_revise(|value| *value = false);
-            }
-        });
-        match task {
-            Ok(task) => {
-                if let Some(previous) = active.borrow_mut().replace(task) {
-                    previous.cancel();
+        // The browser already owns the verified object URL. Dispatch while the
+        // requesting row is live, before a render can cancel a deferred task.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = open_media;
+            let result =
+                crate::components::platform_io::download_artifact(&artifact.url, &filename);
+            status.revise(|value| *value = result.err().map(|e| e.to_string()).unwrap_or_default());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(scope) = fence.owner.upgrade() else {
+                return;
+            };
+            busy.revise(|value| *value = true);
+            status.revise(String::clear);
+            let artifact = artifact.clone();
+            let name = filename.clone();
+            let current = fence.clone();
+            let task = scope.spawn(async move {
+                let result = save_artifact(artifact, name, &current, open_media).await;
+                if current.current().is_ok() {
+                    let _ = status.try_revise(|value| {
+                        *value = result
+                            .err()
+                            .map(|error| error.to_string())
+                            .unwrap_or_default()
+                    });
+                    let _ = busy.try_revise(|value| *value = false);
                 }
-            }
-            Err(error) => {
-                busy.revise(|value| *value = false);
-                status.revise(|value| *value = error.to_string());
+            });
+            match task {
+                Ok(task) => {
+                    if let Some(previous) = active.borrow_mut().replace(task) {
+                        previous.cancel();
+                    }
+                }
+                Err(error) => {
+                    busy.revise(|value| *value = false);
+                    status.revise(|value| *value = error.to_string());
+                }
             }
         }
     };
@@ -1138,17 +1184,6 @@ fn artifact_save_control(
             crate::presentation::widgets::paragraph("muted", status),
         ],
     )
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn save_artifact(
-    artifact: Rc<crate::attachments::artifact::Artifact>,
-    name: String,
-    fence: &ArtifactSaveFence,
-    _open_media: bool,
-) -> anyhow::Result<()> {
-    fence.current()?;
-    crate::components::platform_io::download_artifact(&artifact.url, &name)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1249,7 +1284,12 @@ mod demand_tests {
         );
         requests.begin(&key);
         requests.begin(&key);
+        requests.set_waiting(&key, true);
         let rebuilt = requests.clone();
+        assert!(rebuilt.waiting_for_retry(&key));
+        assert!(!rebuilt.waiting_for_retry(&(2, key.1.clone(), key.2.clone())));
+        rebuilt.set_waiting(&key, false);
+        assert!(!requests.waiting_for_retry(&key));
         assert!(!rebuilt.take(&(2, key.1.clone(), key.2.clone())));
         assert!(!rebuilt.take(&(
             1,
