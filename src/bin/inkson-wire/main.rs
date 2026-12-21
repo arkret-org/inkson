@@ -204,7 +204,7 @@ fn contact_request_sign(input: Value) -> Result<Value> {
     );
     let payload = arkret_sdk::ContactRequestedPayload {
         trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:server.local")?,
-        version: 1,
+        revision: 1,
         predecessor_event_ref: None,
         peer: input.peer,
         granted_to_peer_scopes: input.granted_to_peer_scopes,
@@ -320,7 +320,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
         .introduction_evidence
         .context("first request needs introduction evidence")?;
     anyhow::ensure!(
-        payload.version == 1
+        payload.revision == 1
             && payload.predecessor_event_ref.is_none()
             && payload.initial_contact_round_id.is_none()
             && payload.trust_domain_id.as_str() == "ak:trust_domain:server.local"
@@ -346,7 +346,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
             holder,
             peer: payload.peer,
             trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:server.local")?,
-            version: 1,
+            revision: 1,
             predecessor_event_ref: None,
             initial_contact_round_id: None,
             request_event_ref: event.event_id.clone(),

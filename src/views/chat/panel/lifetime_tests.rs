@@ -604,6 +604,7 @@ async fn attachment_reader_mounts_on_image_visibility_or_explicit_long_text_dema
                 context.clone(),
                 &block,
                 scope.bond(move || visible.get()),
+                None,
                 move |_, requested| {
                     super::super::native::button("Close", "mounted-reader", true, move || {
                         requested.revise(|value| *value = false)

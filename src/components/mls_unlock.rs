@@ -618,6 +618,24 @@ mod retry_tests {
     }
 
     #[tokio::test]
+    async fn unlock_retries_stop_at_budget_and_never_shorten_a_server_floor() {
+        for (hint, expected) in [(None, arkret_retry::SPEC_MAX_RETRIES), (Some(300_001), 0)] {
+            let mut waits = 0;
+            let result = mls_unlock_fetch_with_retry::<(), _, _, _, _>(
+                || std::future::ready(Err(rate_limit(hint))),
+                |delay| {
+                    assert!(delay >= arkret_retry::SPEC_INITIAL_DELAY * (1 << waits));
+                    waits += 1;
+                    std::future::ready(())
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(waits, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn rate_limit_waits_then_resumes_but_terminal_errors_stop() {
         for (hint, expected) in [(Some(250), 1_000), (None, 1_000), (Some(5_000), 5_000)] {
             let mut results = std::collections::VecDeque::from([Err(rate_limit(hint)), Ok(7_u32)]);

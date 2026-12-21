@@ -326,7 +326,7 @@ fn contact_row_invite_gate_uses_directional_contact_scopes() {
                 "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             )
             .unwrap(),
-            version: 2,
+            revision: 2,
             predecessor_event_ref: arkret_sdk::EventId::new(
                 "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
             )

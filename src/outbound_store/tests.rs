@@ -2478,8 +2478,8 @@ fn fixture_submission(nth: usize) -> garth::QueuedSubmission {
             recovery_policy_approval: None,
             mls_group_state_material: None,
             mls_join_admission_receipt: None,
-            post_join_claim_attestation: None,
             mls_join_timeout_compensation: None,
+            post_join_claim_attestation: None,
             request_attestation: None,
             event,
             approval_signatures: None,
@@ -3099,10 +3099,7 @@ async fn recovery_select_classifier_and_durable_queues_cover_timeout_rejection_a
         device_id,
         controller_did: controller,
         principal_endpoint: endpoint.to_owned(),
-        operation_id: arkret_sdk::ProtocolOperationId::new(format!(
-            "ak:operation:agent.0806.{nonce}"
-        ))
-        .unwrap(),
+        operation_id: arkret_sdk::ProtocolOpaqueId::new(format!("agent.0806.{nonce}")).unwrap(),
         idempotency_key: arkret_sdk::IdempotencyKey::new(nonce).unwrap(),
         slug: "agent-0806".to_owned(),
         avatar_blob_ref: None,

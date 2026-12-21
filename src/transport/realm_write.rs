@@ -110,7 +110,7 @@ pub async fn create_realm(
     // facets use the staged authority root, and creator membership is the
     // final explicit slot in the same atomic unit.
     let idempotency_key =
-        arkret_sdk::OperationId::new_v7_at(crate::clock::now_unix_ms()).into_string();
+        arkret_sdk::LocalOperationId::new_v7_at(crate::clock::now_unix_ms()).into_string();
     let committed = submitter
         .submit_realm_bootstrap_durable(steps, idempotency_key, mls_creator_device)
         .await?;

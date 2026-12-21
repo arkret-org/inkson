@@ -213,10 +213,11 @@ pub async fn search_realms(
         .transpose()?
         .map(|cursor| cursor.into_string());
     let body = arkret_models_discovery::DirectorySearchRealmsRequestBody {
-        query: (!query.trim().is_empty()).then(|| query.trim().to_owned()),
+        query: query.trim().to_owned(),
         limit: Some(20),
         cursor,
     };
+    body.validate()?;
     http.directory_search_realms(&body)
         .await
         .map_err(anyhow::Error::from)

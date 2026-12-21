@@ -260,7 +260,9 @@ async fn submit_mls_admission_for_invitee(
         Some(&binding),
     )
     .map_err(|err| anyhow::anyhow!(err))?;
-    let next_epoch = admission.staged_checkpoint.epoch;
+    // The checkpoint still has a pending Commit. The exported candidate tree
+    // is already merged at the next epoch authenticated by this binding.
+    let next_epoch = binding.next_epoch();
     if let Some(super::private_admission::ClaimAuthority::Join(receipt)) =
         private_claim.as_ref().map(|entry| &entry.authority)
         && receipt.reservation.post_join_claim_max_count == Some(1)

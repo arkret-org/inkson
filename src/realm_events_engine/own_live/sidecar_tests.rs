@@ -965,6 +965,7 @@ async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_ad
         issued_at: f.rows[3].event.created_at,
     };
     let mut view = arkret_sdk::SidecarView {
+        current_permissions: None,
         audience_state: unsigned
             .into_authenticated_view(
                 &audience

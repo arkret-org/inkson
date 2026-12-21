@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use arkret_sdk::http_client::{Auth, ClientBuilder};
+use arkret_sdk::http_client::Auth;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use garth::{

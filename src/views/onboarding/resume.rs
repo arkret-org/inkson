@@ -240,12 +240,15 @@ pub(super) async fn issue_recovery_session_transport(
     let account_base = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(
         &handoff.gate_account_base_url,
     )?;
-    let account_http = arkret_sdk::http_client::ClientBuilder::new(account_base)
-        .allow_insecure_localhost()
-        .auth(arkret_sdk::http_client::Auth::Dpop(
-            holder.sdk_account_handoff_auth(handoff_grant),
-        ))
-        .build()?;
+    let account_http = crate::identity::session_refresh::station_client_builder(
+        &handoff.station_url,
+        account_base,
+    )?
+    .allow_insecure_localhost()
+    .auth(arkret_sdk::http_client::Auth::Dpop(
+        holder.sdk_account_handoff_auth(handoff_grant),
+    ))
+    .build()?;
     let principal_id = handoff
         .bound_principal_id
         .as_ref()
@@ -356,12 +359,15 @@ pub(super) async fn issue_recovery_completion_grant(
     let account_base = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(
         &authority.gate_account_base_url,
     )?;
-    let account_http = arkret_sdk::http_client::ClientBuilder::new(account_base)
-        .allow_insecure_localhost()
-        .auth(arkret_sdk::http_client::Auth::Dpop(
-            holder.sdk_account_handoff_auth(account_handoff_grant),
-        ))
-        .build()?;
+    let account_http = crate::identity::session_refresh::station_client_builder(
+        &handoff.station_url,
+        account_base,
+    )?
+    .allow_insecure_localhost()
+    .auth(arkret_sdk::http_client::Auth::Dpop(
+        holder.sdk_account_handoff_auth(account_handoff_grant),
+    ))
+    .build()?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let workflow = crate::fresh_device_recovery::FreshDeviceRecovery::new(
         crate::security_transaction::security_transaction_engine(

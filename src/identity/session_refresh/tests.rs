@@ -557,11 +557,11 @@ fn authenticated_factory_only_enables_local_discovery_for_explicit_test_station_
             Url::parse(&format!("https://coland-server1.{namespace}:24630/")).unwrap();
         #[cfg(feature = "wasm-localstorage-secrets-test")]
         assert_eq!(
-            factory.loopback_service_discovery_scope(),
+            loopback_service_discovery_scope(&factory.station_url),
             Some((namespace, 24630))
         );
         #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
-        assert_eq!(factory.loopback_service_discovery_scope(), None);
+        assert_eq!(loopback_service_discovery_scope(&factory.station_url), None);
         let state = test_grant_state();
         #[cfg(feature = "wasm-localstorage-secrets-test")]
         {
@@ -592,7 +592,7 @@ fn authenticated_factory_only_enables_local_discovery_for_explicit_test_station_
         "https://user:secret@coland-server1.localhost:24630/",
     ] {
         factory.station_url = Url::parse(station).unwrap();
-        assert_eq!(factory.loopback_service_discovery_scope(), None);
+        assert_eq!(loopback_service_discovery_scope(&factory.station_url), None);
     }
 }
 

@@ -10,8 +10,29 @@ from unittest.mock import Mock, patch
 import sdk_registry as dev
 
 
+class ArtifactSelectionTests(unittest.TestCase):
+    def test_explicit_spec_is_checked_without_rewriting_the_sdk(self):
+        with tempfile.TemporaryDirectory() as root:
+            artifacts = Path(root).resolve()
+            registry = artifacts / "registry/contract-registry.json"
+            registry.parent.mkdir()
+            registry.write_text("{}")
+            with patch.dict(dev.os.environ, {"ARKRET_SPEC_ARTIFACTS": str(artifacts)}):
+                self.assertEqual(dev.spec_registry_path(Path("workspace")), registry)
+                with patch.object(dev, "SPEC_REGISTRY", registry), patch.object(
+                    dev, "run_sdk_generator", side_effect=RuntimeError("stale")
+                ) as run:
+                    with self.assertRaisesRegex(RuntimeError, "stale"):
+                        dev.ensure_registry_alignment()
+                    self.assertEqual(run.call_count, 1)
+                    self.assertIn("-Check", run.call_args.args)
+
+
 class RegistryRepairTests(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(dev.os.environ, {"ARKRET_SPEC_ARTIFACTS": ""})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)

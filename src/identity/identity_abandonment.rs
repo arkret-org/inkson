@@ -51,12 +51,15 @@ fn account_client(
     let account_base = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(
         &handoff.gate_account_base_url,
     )?;
-    Ok(arkret_sdk::http_client::ClientBuilder::new(account_base)
-        .allow_insecure_localhost()
-        .auth(arkret_sdk::http_client::Auth::Dpop(
-            dpop.sdk_account_handoff_auth(grant),
-        ))
-        .build()?)
+    Ok(crate::identity::session_refresh::station_client_builder(
+        &handoff.station_url,
+        account_base,
+    )?
+    .allow_insecure_localhost()
+    .auth(arkret_sdk::http_client::Auth::Dpop(
+        dpop.sdk_account_handoff_auth(grant),
+    ))
+    .build()?)
 }
 
 /// Freeze the explicit local command before any network call. This is not

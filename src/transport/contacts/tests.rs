@@ -31,7 +31,7 @@ fn receipt_for(
                 account_id: event.actor_id.as_account_id().unwrap().clone(),
             },
             peer: serde_json::from_value(event.payload["peer"].clone()).unwrap(),
-            version: 1,
+            revision: 1,
             predecessor_event_ref: None,
             initial_contact_round_id: None,
             request_event_ref: event.event_id.clone(),
@@ -61,7 +61,7 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
     let peer = ContactPeer::Human {
         account_id: crate::test_support::authority("did:web:bob.example"),
     };
-    let mut payload = json!({"trust_domain_id":domain(),"peer":peer,"version":1});
+    let mut payload = json!({"trust_domain_id":domain(),"peer":peer,"revision":1});
     if kind != arkret_wire::event_kind_str::CONTACT_TOMBSTONE
         && kind != arkret_wire::event_kind_str::CONTACT_REJECTED
     {
@@ -91,7 +91,7 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
         }
         payload["contact_round_id"] = json!(round_id());
         payload["initial_contact_round_id"] = json!(round_id());
-        payload["version"] = json!(2);
+        payload["revision"] = json!(2);
         payload["predecessor_event_id"] =
             json!(event(arkret_wire::event_kind_str::CONTACT_REQUESTED).event_id);
     }
@@ -170,14 +170,14 @@ fn first_contact_write_requires_explicit_absence_and_later_versions_preserve_the
     let make =
         |value: &serde_json::Value| direction(&serde_json::from_value(value.clone()).unwrap());
     let first = make(&state).unwrap();
-    assert_eq!(first.version, 1);
+    assert_eq!(first.revision, 1);
     assert!(first.predecessor.is_none());
     state["state"] = json!("written_pending");
     assert!(make(&state).is_err());
     let predecessor = event(arkret_wire::event_kind_str::CONTACT_REJECTED).event_id;
-    state["own_direction_head"] = json!({"version":6,"head_event_id":predecessor});
+    state["own_direction_head"] = json!({"revision":6,"head_event_id":predecessor});
     let next = make(&state).unwrap();
-    assert_eq!(next.version, 7);
+    assert_eq!(next.revision, 7);
     assert_eq!(next.predecessor, Some(predecessor));
     state["state"] = json!("never_written");
     assert!(make(&state).is_err());
@@ -221,7 +221,7 @@ fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
 fn accepted(event: &arkret_sdk::Event) -> ContactOperationResponseBody {
     use ContactAcceptedResponseBody as Accepted;
     let head_event_id = event.event_id.clone();
-    let version = event.payload["version"].as_u64().unwrap();
+    let revision = event.payload["revision"].as_u64().unwrap();
     let acceptance_receipt_digest = round_id();
     let outcome = match event.kind {
         arkret_sdk::EventKind::ContactRequested => Accepted::Request {
@@ -230,18 +230,18 @@ fn accepted(event: &arkret_sdk::Event) -> ContactOperationResponseBody {
         arkret_sdk::EventKind::ContactAccepted => Accepted::Response {
             acceptance_receipt_digest,
             head_event_id,
-            version,
+            revision,
         },
         arkret_sdk::EventKind::ContactRejected => Accepted::Reject {
             acceptance_receipt_digest,
         },
         arkret_sdk::EventKind::ContactScopeUpdate => Accepted::ScopeUpdate {
             head_event_id,
-            version,
+            revision,
         },
         arkret_sdk::EventKind::ContactTombstone => Accepted::Tombstone {
             head_event_id,
-            version,
+            revision,
         },
         _ => panic!("invalid test event"),
     };
@@ -371,7 +371,7 @@ fn compact_contact_result_requires_matching_branch_head_version_and_local_signat
         no_proof.producer_proof = None;
         assert!(validate_contact_commit_outcome(&result, &no_proof, &signer).is_err());
         let mut changed = original.clone();
-        changed.payload.insert("version".into(), json!(42));
+        changed.payload.insert("revision".into(), json!(42));
         assert!(validate_contact_commit_outcome(&result, &changed, &signer).is_err());
         let other = if kind == arkret_wire::event_kind_str::CONTACT_REQUESTED {
             event(arkret_wire::event_kind_str::CONTACT_REJECTED)
@@ -381,7 +381,7 @@ fn compact_contact_result_requires_matching_branch_head_version_and_local_signat
         assert!(validate_contact_commit_outcome(&accepted(&other), &original, &signer).is_err());
         let mut wire = serde_json::to_value(&result).unwrap();
         if wire.get("head_event_id").is_some() {
-            wire["version"] = json!(777);
+            wire["revision"] = json!(777);
             assert!(
                 validate_contact_commit_outcome(
                     &serde_json::from_value(wire.clone()).unwrap(),
@@ -390,7 +390,7 @@ fn compact_contact_result_requires_matching_branch_head_version_and_local_signat
                 )
                 .is_err()
             );
-            wire["version"] = original.payload["version"].clone();
+            wire["revision"] = original.payload["revision"].clone();
             wire["head_event_id"] = json!(other.event_id);
             assert!(
                 validate_contact_commit_outcome(

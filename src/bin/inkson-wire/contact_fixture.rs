@@ -281,7 +281,7 @@ fn verify_material(material: &Material) -> Result<Value> {
             && f.response_lineage.contact_round_id.as_ref() == Some(&f.round.contact_round_id)
             && f.response_lineage.issuer == material.responder
             && f.response_lineage.peer == material.requester
-            && f.response_lineage.version == 1
+            && f.response_lineage.revision == 1
             && f.response_lineage.predecessor_event_ref.is_none()
             && f.response_lineage.producer_signer == response_receipt.producer_signer
             && f.response_lineage.granted_to_peer_scopes
@@ -477,7 +477,7 @@ pub fn operation(input: Value) -> Result<Value> {
         PeerContactSubmitRequestBody::Response {
             response_receipt, ..
         } => ContactAcceptedResponseBody::Response {
-            version: response_receipt.version,
+            revision: response_receipt.revision,
             head_event_id: event_id,
             acceptance_receipt_digest: arkret_sdk::Hash::new(
                 arkret_sdk::canonical::canonical_sha256(&response_receipt)?,
@@ -492,13 +492,13 @@ pub fn operation(input: Value) -> Result<Value> {
         }
         PeerContactSubmitRequestBody::ScopeUpdate { lineage, .. } => {
             ContactAcceptedResponseBody::ScopeUpdate {
-                version: lineage.version,
+                revision: lineage.revision,
                 head_event_id: event_id,
             }
         }
         PeerContactSubmitRequestBody::Tombstone { lineage, .. } => {
             ContactAcceptedResponseBody::Tombstone {
-                version: lineage.version,
+                revision: lineage.revision,
                 head_event_id: event_id,
             }
         }

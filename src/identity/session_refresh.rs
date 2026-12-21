@@ -115,37 +115,8 @@ impl InksonAuthenticatedTransportFactory {
         Ok(())
     }
 
-    fn loopback_service_discovery_scope(&self) -> Option<(&'static str, u16)> {
-        // The joint test fixture explicitly enables this feature. Production
-        // sessions never infer egress permission from debug assertions or DIDs.
-        #[cfg(feature = "wasm-localstorage-secrets-test")]
-        if self.station_url.scheme() == "https"
-            && self.station_url.username().is_empty()
-            && self.station_url.password().is_none()
-            && self.station_url.fragment().is_none()
-        {
-            let host = self.station_url.host_str().unwrap_or_default();
-            let namespace = ["localhost", "local.host"].into_iter().find(|namespace| {
-                host == *namespace
-                    || host
-                        .strip_suffix(*namespace)
-                        .is_some_and(|prefix| prefix.ends_with('.'))
-            });
-            if let Some(namespace) = namespace {
-                return Some((namespace, self.station_url.port_or_known_default()?));
-            }
-        }
-        None
-    }
-
     fn service_discovery_builder(&self, base_url: Url) -> garth::Result<ClientBuilder> {
-        let builder = ClientBuilder::new(base_url);
-        if let Some((namespace, port)) = self.loopback_service_discovery_scope() {
-            return builder
-                .loopback_service_discovery(namespace, port)
-                .map_err(Into::into);
-        }
-        Ok(builder)
+        station_client_builder(self.station_url.as_str(), base_url)
     }
 
     fn build_principal_client(
@@ -730,6 +701,45 @@ fn load_session_holder(
     .context("session grant has no durable DPoP holder key")
 }
 
+fn loopback_service_discovery_scope(_station_url: &Url) -> Option<(&'static str, u16)> {
+    // The joint test fixture explicitly enables this feature. Production
+    // sessions never infer egress permission from debug assertions or DIDs.
+    #[cfg(feature = "wasm-localstorage-secrets-test")]
+    if _station_url.scheme() == "https"
+        && _station_url.username().is_empty()
+        && _station_url.password().is_none()
+        && _station_url.fragment().is_none()
+    {
+        let host = _station_url.host_str().unwrap_or_default();
+        let namespace = ["localhost", "local.host"].into_iter().find(|namespace| {
+            host == *namespace
+                || host
+                    .strip_suffix(*namespace)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+        });
+        if let Some(namespace) = namespace {
+            return Some((namespace, _station_url.port_or_known_default()?));
+        }
+    }
+    None
+}
+
+/// Keep discovery limited to the namespace and port of the selected Station.
+/// An advertised Account Authority endpoint cannot widen this scope.
+pub(crate) fn station_client_builder(station: &str, base_url: Url) -> garth::Result<ClientBuilder> {
+    let builder = ClientBuilder::new(base_url);
+    if let Some((namespace, port)) = Url::parse(station)
+        .ok()
+        .as_ref()
+        .and_then(loopback_service_discovery_scope)
+    {
+        return builder
+            .loopback_service_discovery(namespace, port)
+            .map_err(Into::into);
+    }
+    Ok(builder)
+}
+
 /// Bind the request and its DPoP credential to the same refreshed grant.
 pub(crate) async fn prepare_session_revoke(
     account: &crate::config::ActiveAccountContext,
@@ -745,7 +755,7 @@ pub(crate) async fn prepare_session_revoke(
     );
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let holder = load_session_holder(&grant, secure.as_ref())?;
-    let client = ClientBuilder::new(sdk_base_url_from_gate_account_base_url(&gate)?)
+    let client = station_client_builder(station, sdk_base_url_from_gate_account_base_url(&gate)?)?
         .allow_insecure_localhost()
         .auth(Auth::Dpop(holder.sdk_dpop_auth_for_access_token(
             grant.session_grant.as_str().to_owned(),

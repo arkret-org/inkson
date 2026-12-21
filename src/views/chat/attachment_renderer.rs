@@ -4,7 +4,49 @@ use arkret_models_crypto::{EncryptedAttachment, EncryptedAttachmentGroupStateRef
 use super::*;
 use crate::attachments::received::ReadFailure;
 
+// A row can rebuild its body while the timeline catches up. Remember only
+// an unfinished explicit file request, never the verified bytes or a grant.
+type FileRequest = (u64, arkret_sdk::EventId, arkret_sdk::BlobRef);
+#[derive(Clone, Default)]
+pub(super) struct FileRequests(std::rc::Rc<std::cell::RefCell<Vec<FileRequest>>>);
+impl FileRequests {
+    fn begin(&self, key: &FileRequest) {
+        let mut items = self.0.borrow_mut();
+        if !items.contains(key) {
+            items.push(key.clone());
+        }
+    }
+
+    fn take(&self, key: &FileRequest) -> bool {
+        let mut pending = self.0.borrow_mut();
+        if let Some(i) = pending.iter().position(|v| v == key) {
+            pending.swap_remove(i);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn attachment_name(content: &arkret_sdk::ContentBlock) -> &str {
+    use arkret_sdk::ContentBlockKind;
+    content
+        .extra
+        .get("filename")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| match content.kind {
+            ContentBlockKind::Image | ContentBlockKind::Audio | ContentBlockKind::Video
+                if !content.body.is_empty() =>
+            {
+                &content.body
+            }
+            _ => "attachment",
+        })
+}
+
 pub(super) fn render_protocol_content(
+    requests: &FileRequests,
     scope: &Scope,
     context: Rc<crate::presentation::InksonContext>,
     source: &AuthenticatedMessageContent,
@@ -23,6 +65,7 @@ pub(super) fn render_protocol_content(
                 .iter()
                 .map(|part| {
                     render_protocol_content(
+                        requests,
                         scope,
                         context.clone(),
                         &AuthenticatedMessageContent {
@@ -72,6 +115,7 @@ pub(super) fn render_protocol_content(
                     arkret_sdk::ContentBlock::from_value(entry["snapshot_content"].clone())
                 {
                     rows.push(render_protocol_content(
+                        requests,
                         scope,
                         context.clone(),
                         &AuthenticatedMessageContent {
@@ -99,11 +143,22 @@ pub(super) fn render_protocol_content(
             }
             let reader_source = source.clone();
             let reader = context.clone();
+            let pending = (content.kind == arkret_sdk::ContentBlockKind::File).then(|| {
+                (
+                    requests.clone(),
+                    (
+                        context.session_generation.get_untracked(),
+                        source.source.clone(),
+                        descriptor.blob_ref().clone(),
+                    ),
+                )
+            });
             return attachment_on_demand(
                 scope,
                 context,
                 content,
                 image_visible,
+                pending.clone(),
                 move |scope, requested| {
                     verified_attachment(
                         scope,
@@ -111,6 +166,7 @@ pub(super) fn render_protocol_content(
                         reader_source.clone(),
                         descriptor.clone(),
                         requested,
+                        pending.clone(),
                     )
                 },
             );
@@ -171,6 +227,7 @@ pub(super) fn render_protocol_content(
                 context,
                 content,
                 image_visible,
+                None,
                 move |scope, _| {
                     crate::content::render_blocks(
                         scope,
@@ -484,6 +541,7 @@ pub(super) fn attachment_on_demand(
     context: Rc<crate::presentation::InksonContext>,
     content: &arkret_sdk::ContentBlock,
     image_visible: Bond<bool>,
+    pending: Option<(FileRequests, FileRequest)>,
     render: impl Fn(&Scope, Cage<bool>) -> View + 'static,
 ) -> View {
     use arkret_sdk::ContentBlockKind;
@@ -491,13 +549,12 @@ pub(super) fn attachment_on_demand(
     use crate::presentation::widgets::{paragraph, reactive_distinct};
     let kind = content.kind.clone();
     let is_image = kind == ContentBlockKind::Image;
-    let requested = scope.cage(false);
-    let name = content
-        .extra
-        .get("filename")
-        .and_then(Value::as_str)
-        .unwrap_or("attachment")
-        .to_owned();
+    let requested = scope.cage(
+        pending
+            .as_ref()
+            .is_some_and(|(requests, key)| requests.0.borrow().contains(key)),
+    );
+    let name = attachment_name(content).to_owned();
     let prefix = (kind == ContentBlockKind::LongText).then(|| content.body.clone());
     let demand = scope.bond(move || requested.get() || (is_image && image_visible.get()));
     reactive_distinct(demand, move |scope, loading| {
@@ -525,11 +582,15 @@ pub(super) fn attachment_on_demand(
             }
             _ => name.clone().into(),
         };
+        let pending = pending.clone();
         children.push(super::native::button(
             label,
             "secondary attachment-open",
             true,
             move || {
+                if let Some((requests, key)) = &pending {
+                    requests.begin(key);
+                }
                 requested.revise(|value| *value = true);
             },
         ));
@@ -543,6 +604,7 @@ fn verified_attachment(
     source: AuthenticatedMessageContent,
     descriptor: EncryptedAttachment,
     requested: Cage<bool>,
+    pending: Option<(FileRequests, FileRequest)>,
 ) -> View {
     use crate::presentation::widgets::{paragraph, reactive_distinct, resource};
     let request_context = context.clone();
@@ -576,13 +638,7 @@ fn verified_attachment(
             Ok(artifact)
         }
     });
-    let name = source
-        .content
-        .extra
-        .get("filename")
-        .and_then(Value::as_str)
-        .unwrap_or("attachment")
-        .to_owned();
+    let name = attachment_name(&source.content).to_owned();
     let retry = loaded.clone();
     let file_requested = std::cell::Cell::new(
         requested.get_untracked()
@@ -598,11 +654,15 @@ fn verified_attachment(
         let Some(result) = result else {
             let mut views = vec![paragraph("attachment-loading", "Verifying attachment…")];
             if requested.get_untracked() {
+                let pending = pending.clone();
                 views.push(super::native::button(
                     context.translated(scope, "common.cancel"),
                     "secondary attachment-cancel",
                     true,
                     move || {
+                        if let Some((requests, key)) = &pending {
+                            requests.take(key);
+                        }
                         requested.revise(|value| *value = false);
                     },
                 ));
@@ -626,9 +686,11 @@ fn verified_attachment(
                         "content.attachment.no_key",
                         true,
                     ),
-                    ReadFailure::OriginalUnavailable => {
-                        ("attachment-error", "content.attachment.no_original", true)
-                    }
+                    ReadFailure::OriginalUnavailable => (
+                        "attachment-error attachment-original-unavailable",
+                        "content.attachment.no_original",
+                        true,
+                    ),
                     ReadFailure::BlobUnavailable => {
                         ("attachment-error", "content.attachment.no_blob", true)
                     }
@@ -637,7 +699,11 @@ fn verified_attachment(
                         "content.attachment.access_denied",
                         false,
                     ),
-                    ReadFailure::Failed => ("attachment-error", "content.attachment.failed", true),
+                    ReadFailure::Failed => (
+                        "attachment-error attachment-verification-failed",
+                        "content.attachment.failed",
+                        true,
+                    ),
                 };
                 let message = crate::i18n::tr(key);
                 let mut children: Vec<View> = vec![Box::new(
@@ -694,7 +760,10 @@ fn verified_attachment(
                 name.clone(),
                 false,
                 name.clone(),
-                file_requested.replace(false),
+                file_requested.replace(false)
+                    && pending
+                        .as_ref()
+                        .is_none_or(|(requests, key)| requests.take(key)),
             ),
         }
     });
@@ -1136,3 +1205,58 @@ async fn save_artifact(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod reader_tests;
+
+#[cfg(test)]
+mod demand_tests {
+    use arkret_sdk::{ContentBlock, ContentBlockKind, DigestSuite};
+
+    use super::*;
+    #[test]
+    fn media_names_use_the_authenticated_body_but_text_is_never_a_filename() {
+        for kind in [
+            ContentBlockKind::Image,
+            ContentBlockKind::Audio,
+            ContentBlockKind::Video,
+        ] {
+            assert_eq!(
+                attachment_name(&ContentBlock::new(kind, "media.png")),
+                "media.png"
+            );
+        }
+        assert_eq!(
+            attachment_name(&ContentBlock::new(
+                ContentBlockKind::LongText,
+                "private prefix"
+            )),
+            "attachment"
+        );
+        assert_eq!(
+            attachment_name(
+                &ContentBlock::new(ContentBlockKind::File, "body")
+                    .with_field("filename", serde_json::json!("document.bin"))
+            ),
+            "document.bin"
+        );
+    }
+
+    #[test]
+    fn file_demand_survives_body_rebuild_once_and_cannot_cross_sessions_or_events() {
+        let requests = FileRequests::default();
+        let key = (
+            1,
+            arkret_sdk::EventId::from_digest(DigestSuite::Sha256, [1; 32]),
+            arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "44".repeat(32))).unwrap(),
+        );
+        requests.begin(&key);
+        requests.begin(&key);
+        let rebuilt = requests.clone();
+        assert!(!rebuilt.take(&(2, key.1.clone(), key.2.clone())));
+        assert!(!rebuilt.take(&(
+            1,
+            arkret_sdk::EventId::from_digest(DigestSuite::Sha256, [2; 32]),
+            key.2.clone()
+        )));
+        assert!(rebuilt.take(&key));
+        assert!(!requests.take(&key));
+    }
+}

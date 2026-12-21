@@ -41,7 +41,7 @@ pub(super) enum ContactCommand {
 }
 
 struct Direction {
-    version: u64,
+    revision: u64,
     predecessor: Option<arkret_sdk::EventId>,
     first: Option<arkret_sdk::Hash>,
 }
@@ -67,14 +67,14 @@ fn direction(prestate: &ContactPrestateResponseBody) -> anyhow::Result<Direction
             "missing own Contact head"
         );
         return Ok(Direction {
-            version: 1,
+            revision: 1,
             predecessor: None,
             first: None,
         });
     };
     anyhow::ensure!(
         !matches!(prestate.state, State::NeverWritten)
-            && (1..9_007_199_254_740_991).contains(&head.version),
+            && (1..9_007_199_254_740_991).contains(&head.revision),
         "invalid Contact head"
     );
     if let Some(active) = active {
@@ -91,7 +91,7 @@ fn direction(prestate: &ContactPrestateResponseBody) -> anyhow::Result<Direction
         );
     }
     Ok(Direction {
-        version: head.version + 1,
+        revision: head.revision + 1,
         predecessor: Some(head.head_event_id.clone()),
         first: head.first_round_id.clone(),
     })
@@ -124,7 +124,7 @@ pub(super) async fn submit_command(
         "Contact prestate changed the domain or peer"
     );
     let Direction {
-        version,
+        revision,
         predecessor: predecessor_event_ref,
         first: initial_contact_round_id,
     } = direction(&state)?;
@@ -162,7 +162,7 @@ pub(super) async fn submit_command(
                 arkret_sdk::ContactRequestedPayload {
                     trust_domain_id,
                     initial_contact_round_id,
-                    version,
+                    revision,
                     predecessor_event_ref,
                     peer,
                     granted_to_peer_scopes: scopes,
@@ -202,7 +202,7 @@ pub(super) async fn submit_command(
                     arkret_sdk::ContactAcceptedPayload {
                         trust_domain_id,
                         initial_contact_round_id,
-                        version,
+                        revision,
                         predecessor_event_ref,
                         peer,
                         contact_round_id,
@@ -217,7 +217,7 @@ pub(super) async fn submit_command(
                     arkret_sdk::ContactRejectedPayload {
                         trust_domain_id,
                         initial_contact_round_id,
-                        version,
+                        revision,
                         predecessor_event_ref,
                         peer,
                         request_event_ref: request,
@@ -240,7 +240,7 @@ pub(super) async fn submit_command(
                     initial_contact_round_id: active.first_round_id,
                     peer,
                     contact_round_id: active.current_round_id,
-                    version,
+                    revision,
                     predecessor_event_ref: predecessor_event_ref
                         .ok_or_else(|| anyhow::anyhow!("missing scope predecessor"))?,
                     granted_to_peer_scopes: scopes,
@@ -258,7 +258,7 @@ pub(super) async fn submit_command(
                     initial_contact_round_id: active.first_round_id,
                     peer,
                     contact_round_id: active.current_round_id,
-                    version,
+                    revision,
                     predecessor_event_ref: predecessor_event_ref
                         .ok_or_else(|| anyhow::anyhow!("missing tombstone predecessor"))?,
                     reason: None,
@@ -520,28 +520,28 @@ fn validate_contact_commit_outcome(
         Accepted::Reject { .. } => (Kind::Reject, None),
         Accepted::Response {
             head_event_id,
-            version,
+            revision,
             ..
-        } => (Kind::Response, Some((head_event_id, version))),
+        } => (Kind::Response, Some((head_event_id, revision))),
         Accepted::ScopeUpdate {
             head_event_id,
-            version,
-        } => (Kind::ScopeUpdate, Some((head_event_id, version))),
+            revision,
+        } => (Kind::ScopeUpdate, Some((head_event_id, revision))),
         Accepted::Tombstone {
             head_event_id,
-            version,
-        } => (Kind::Tombstone, Some((head_event_id, version))),
+            revision,
+        } => (Kind::Tombstone, Some((head_event_id, revision))),
     };
     anyhow::ensure!(kind == expected, "Contact result changed operation branch");
-    if let Some((head, version)) = head {
+    if let Some((head, revision)) = head {
         anyhow::ensure!(
             head == &event.event_id
                 && event
                     .payload
-                    .get("version")
+                    .get("revision")
                     .and_then(serde_json::Value::as_u64)
-                    == Some(*version),
-            "Contact result changed the signed head or direction version"
+                    == Some(*revision),
+            "Contact result changed the signed head or direction revision"
         );
     }
     Ok(())

@@ -10,15 +10,15 @@ import threading
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE_ROOT = PROJECT_ROOT.parent
-SPEC_REGISTRY = (
-    WORKSPACE_ROOT
-    / "arkret"
-    / "spec"
-    / "v1"
-    / "artifacts"
-    / "registry"
-    / "contract-registry.json"
-)
+
+def spec_registry_path(workspace: Path) -> Path:
+    """Use the same explicitly selected artifacts as the SDK conformance reader."""
+    selected = os.environ.get("ARKRET_SPEC_ARTIFACTS")
+    artifacts = Path(selected).resolve() if selected else workspace / "arkret/spec/v1/artifacts"
+    return artifacts / "registry/contract-registry.json"
+
+
+SPEC_REGISTRY = spec_registry_path(WORKSPACE_ROOT)
 SDK_EVENT_KINDS = (
     WORKSPACE_ROOT
     / "arkret-rust-sdk"
@@ -60,7 +60,10 @@ def ensure_registry_alignment() -> None:
         require_registry_alignment()
         return
     except (FileNotFoundError, RuntimeError):
-        pass
+        # An explicitly selected fixture set is read-only for this client.
+        # Never rewrite a shared SDK to match a separate verification checkout.
+        if os.environ.get("ARKRET_SPEC_ARTIFACTS"):
+            raise
 
     print("[inkson-dev] SDK registry missing or stale; synchronizing from the local spec", flush=True)
     output = run_sdk_generator("sync-spec.ps1")

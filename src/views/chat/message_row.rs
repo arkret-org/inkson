@@ -641,6 +641,7 @@ fn row_surface(
             base: context.base_url,
         }
     });
+    let file_requests = super::attachment_renderer::FileRequests::default();
     let body_app = app.clone();
     let body = reactive_distinct(body_state, move |scope, state: BodyState| {
         if state.suspended {
@@ -690,6 +691,7 @@ fn row_surface(
                 None
             };
             let text = super::attachment_renderer::render_protocol_content(
+                &file_requests,
                 scope,
                 body_app.clone(),
                 &source,

@@ -451,8 +451,8 @@ impl AgentAdminController {
                         original
                     } else {
                         let nonce = crate::operation::uuid_v7();
-                        let operation_id = match arkret_sdk::ProtocolOperationId::new(format!(
-                            "ak:operation:agent.provision.{nonce}"
+                        let operation_id = match arkret_sdk::ProtocolOpaqueId::new(format!(
+                            "agent.provision.{nonce}"
                         )) {
                             Ok(value) => value,
                             Err(error) => {

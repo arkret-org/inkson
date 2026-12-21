@@ -1291,7 +1291,7 @@ mod durable_inbox_tests {
     fn canonical_event_backfill_replaces_accepted_optimistic_alias_row() {
         let path = temp_path();
         let realm_id = "ak:realm:AeEFmfOZxsx5kLi2kpOJu8m7TFXZ_G8E4019rUp4wmT6";
-        let operation_alias = "ak:operation:01904100-0000-7000-8000-000000000099";
+        let operation_alias = "01904100-0000-7000-8000-000000000099";
         let event_id = "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
         let temporary_target = "ak:space:AaDn_ypTG8vV4ToKfz6JtG2xnepF9QDlafPZCT-UYPyR";
         let canonical_target = "ak:space:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
@@ -1377,7 +1377,7 @@ mod durable_inbox_tests {
     fn canonical_event_alias_reconciles_pre_fix_optimistic_row_without_receipt_id() {
         let path = temp_path();
         let realm_id = "ak:realm:AeEFmfOZxsx5kLi2kpOJu8m7TFXZ_G8E4019rUp4wmT6";
-        let operation_alias = "ak:operation:01904100-0000-7000-8000-000000000098";
+        let operation_alias = "01904100-0000-7000-8000-000000000098";
         let event_id = "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
         let mut store = LocalStateStore::with_path(&path);
         store.upsert_raw_operation(
@@ -1426,7 +1426,7 @@ mod durable_inbox_tests {
     fn canonical_event_merge_preserves_draft_target_handle() {
         let path = temp_path();
         let realm_id = "ak:realm:AeEFmfOZxsx5kLi2kpOJu8m7TFXZ_G8E4019rUp4wmT6";
-        let operation_alias = "ak:operation:01904100-0000-7000-8000-000000000097";
+        let operation_alias = "01904100-0000-7000-8000-000000000097";
         let event_id = "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
         let temporary_target = "ak:space:AaDn_ypTG8vV4ToKfz6JtG2xnepF9QDlafPZCT-UYPyR";
         let canonical_target = "ak:space:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";

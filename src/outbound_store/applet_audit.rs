@@ -254,7 +254,7 @@ impl InksonOutboundStore {
                     outcome: Some(new), ..
                 },
             ) = (&saved.attempt, &next.attempt)
-                && (old.operation_id != new.operation_id
+                && (old.revoke_plan_digest != new.revoke_plan_digest
                     || old
                         .revoked_refs
                         .iter()
@@ -368,10 +368,6 @@ mod tests {
             unreachable!()
         };
         *outcome = Some(AppletRevokeResponseBody {
-            operation_id: arkret_wire::ProtocolOperationId::new(arkret_wire::new_prefixed_uuid7(
-                "ak:operation:",
-            ))
-            .unwrap(),
             revoke_plan_digest: request.revoke_plan_digest.clone(),
             status: AppletRevokeSagaStatus::PartiallyCompleted,
             steps: vec![arkret_models_applet::AppletRevokeStep::LocalEffect(

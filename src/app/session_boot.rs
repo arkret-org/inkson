@@ -447,6 +447,13 @@ pub(super) async fn inject_test_session_grant(
         );
         return None;
     };
+    if crate::station_connection::bind_test_session_station(server_url, &fixture_account_id)
+        .await
+        .is_err()
+    {
+        tracing::warn!("test session injection refused: Station trust could not be established");
+        return None;
+    }
     if let Err(error) = state_store.write(|store| store.switch_active_account(&configured_account))
     {
         tracing::warn!(

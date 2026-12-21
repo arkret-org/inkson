@@ -878,11 +878,15 @@ pub(super) async fn finish_oidc_callback(
     let principal_audience =
         arkret_sdk::DidCoreId::new(scaffold.principal_audience.trim().to_owned())
             .map_err(|error| format!("invalid Station audience core_id: {error}"))?;
-    let http = ClientBuilder::new(sdk_base_url.clone())
-        .allow_insecure_localhost()
-        .auth(Auth::Dpop(dpop_handle.sdk_dpop_proof_only_auth()))
-        .build()
-        .map_err(|error| format!("Build Account Authority OIDC client failed: {error}"))?;
+    let http = crate::identity::session_refresh::station_client_builder(
+        &station_url,
+        sdk_base_url.clone(),
+    )
+    .map_err(|error| format!("Build Account Authority OIDC client failed: {error}"))?
+    .allow_insecure_localhost()
+    .auth(Auth::Dpop(dpop_handle.sdk_dpop_proof_only_auth()))
+    .build()
+    .map_err(|error| format!("Build Account Authority OIDC client failed: {error}"))?;
     let realm_authority_handoff_request_body = garth::oidc_account_handoff_request(
         OidcAccountHandoffInput {
             request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
@@ -1246,13 +1250,15 @@ pub(crate) async fn issue_bound_handoff_session(
                 .to_string(),
         );
     }
-    let http = ClientBuilder::new(sdk_base_url.clone())
-        .allow_insecure_localhost()
-        .auth(Auth::Dpop(
-            dpop_handle.sdk_account_handoff_auth(handoff_grant.to_owned()),
-        ))
-        .build()
-        .map_err(|error| format!("Build Account Authority handoff client: {error}"))?;
+    let http =
+        crate::identity::session_refresh::station_client_builder(station_url, sdk_base_url.clone())
+            .map_err(|error| format!("Build Account Authority handoff client: {error}"))?
+            .allow_insecure_localhost()
+            .auth(Auth::Dpop(
+                dpop_handle.sdk_account_handoff_auth(handoff_grant.to_owned()),
+            ))
+            .build()
+            .map_err(|error| format!("Build Account Authority handoff client: {error}"))?;
     let session_engine = SessionEngine::new(http);
     if let Err(first_error) = session_engine
         .login_request(request.clone(), garth::SystemClock)

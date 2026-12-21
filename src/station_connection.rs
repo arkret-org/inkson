@@ -106,6 +106,24 @@ async fn description(base_url: &str, fresh: bool) -> anyhow::Result<ServiceDescr
     Ok(result.description.clone())
 }
 
+/// A seeded joint browser skips the login discovery screen. Bind its
+/// configured Station before installing credentials, never on a result read.
+#[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+pub(crate) async fn bind_test_session_station(
+    server: &str,
+    account: &arkret_sdk::AccountId,
+) -> anyhow::Result<()> {
+    let base = crate::config::validate_server_url(server)?;
+    let description =
+        arkret_sdk::http_client::station_connection::fetch_station_description(&base, true).await?;
+    anyhow::ensure!(
+        description.service_id == account.station_id,
+        "test session belongs to a different Station"
+    );
+    let binding = StationConnectionBinding::from_description(&base, &description, true)?;
+    compare_and_store(&binding, None).await
+}
+
 /// Read the connection previously accepted by the host. Reading a result must
 /// never discover or replace its own trust anchor.
 pub(crate) async fn load_accepted(base_url: &str) -> anyhow::Result<StationConnectionBinding> {

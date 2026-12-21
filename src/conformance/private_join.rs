@@ -56,6 +56,27 @@ fn transport(host: &NativeAccountHost) -> crate::transport::TransportClient {
 }
 
 /// Drive the normal Realm admission pass with the native host's authenticated account.
+pub async fn stage_join_claim(
+    host: &NativeAccountHost,
+    realm: &arkret_sdk::RealmId,
+) -> anyhow::Result<()> {
+    let outcome = crate::mls::admission_reconcile::reconcile_account_mls_admissions(
+        &transport(host),
+        &host.state_store_handle(),
+        realm.to_string(),
+        &host.active_account_context(),
+    )
+    .await?;
+    anyhow::ensure!(
+        outcome.admitted == 0 && outcome.deferred == 1,
+        "expected admission to wait for escrow, got {} admitted and {} deferred",
+        outcome.admitted,
+        outcome.deferred
+    );
+    Ok(())
+}
+
+/// Drive the normal Realm admission pass with the native host's authenticated account.
 pub async fn admit_joined_members(
     host: &NativeAccountHost,
     realm: &arkret_sdk::RealmId,

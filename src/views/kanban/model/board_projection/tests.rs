@@ -709,8 +709,8 @@ fn accepted_create_identity_migration_dedupes_list_and_card_backfill() {
     let canonical_list = LIST_B;
     let temporary_card = "ak:strand:AaDn_ypTG8vV4ToKfz6JtG2xnepF9QDlafPZCT-UYPyR";
     let canonical_card = "ak:strand:AfHHAbZEhEweHE9b7WfITgHFGzMsezbGka7mm16yesUQ";
-    let list_operation_alias = "ak:operation:01904100-0000-7000-8000-000000000091";
-    let card_operation_alias = "ak:operation:01904100-0000-7000-8000-000000000092";
+    let list_operation_alias = "01904100-0000-7000-8000-000000000091";
+    let card_operation_alias = "01904100-0000-7000-8000-000000000092";
     let canonical_list_create = space_create_event(canonical_list, "list", "Todo", Some(BOARD));
     let canonical_card_create = strand_create_event(
         canonical_card,

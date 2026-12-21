@@ -34,6 +34,74 @@ fn test_delivery(page: usize) -> arkret_models_kernel::device_messages::Recipien
 }
 
 #[tokio::test]
+async fn device_backfill_never_acks_across_a_broken_chain() {
+    use std::cell::Cell;
+    for (lost, token) in [(Some(true), Some("gap")), (None, None), (None, Some(""))] {
+        let pages = Cell::new(0);
+        let saved = Cell::new(0);
+        let confirmed = RefCell::new(Vec::new());
+        let result: anyhow::Result<()> = garth::device_delivery::drain_device_pages(
+            garth::device_delivery::DurableWindow::default(),
+            async |_| {
+                let n = pages.get() + 1;
+                pages.set(n);
+                assert!(n <= 2);
+                Ok(crate::models::DeviceMessagesGetResponseBody {
+                    deliveries: vec![test_delivery(n)],
+                    acknowledgement_token: if n == 1 {
+                        Some("prefix".into())
+                    } else {
+                        token.map(str::to_owned)
+                    },
+                    next_cursor: Some(format!("ak:cursor:{n}")),
+                    has_more: true,
+                    lost: if n == 1 { None } else { lost },
+                })
+            },
+            async |_| {
+                saved.set(saved.get() + 1);
+                Ok(())
+            },
+            async |t| {
+                confirmed.borrow_mut().push(t.to_owned());
+                Ok(())
+            },
+        )
+        .await;
+        assert!(result.unwrap_err().is::<garth::Error>());
+        assert_eq!((pages.get(), saved.get()), (2, 1));
+        assert_eq!(*confirmed.borrow(), ["prefix"]);
+    }
+}
+
+#[tokio::test]
+async fn device_backfill_stops_at_cycles_and_page_cap_without_acking_empty_pages() {
+    use std::cell::Cell;
+    for cycle in [true, false] {
+        let pages = Cell::new(0);
+        let result: anyhow::Result<()> = garth::device_delivery::drain_device_pages(
+            garth::device_delivery::DurableWindow::default(),
+            async |_| {
+                let n = pages.get() + 1;
+                pages.set(n);
+                Ok(crate::models::DeviceMessagesGetResponseBody {
+                    deliveries: vec![],
+                    acknowledgement_token: None,
+                    next_cursor: Some(format!("ak:cursor:{}", if cycle { n % 2 } else { n })),
+                    has_more: true,
+                    lost: None,
+                })
+            },
+            async |_| panic!("empty page"),
+            async |_| panic!("no token"),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(pages.get(), if cycle { 3 } else { 32 });
+    }
+}
+
+#[tokio::test]
 async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates() {
     use std::cell::Cell;
     for failure in [

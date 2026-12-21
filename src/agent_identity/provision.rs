@@ -2,7 +2,7 @@
 
 use arkret_sdk::{
     AccountId, AgentKeyScope, AgentProvisionComplete, AgentProvisionRequestBody, DeviceId, Did,
-    IdempotencyKey, ProtocolOperationId,
+    IdempotencyKey, ProtocolOpaqueId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +40,7 @@ pub(crate) struct ProvisionCeremony {
     pub(crate) device_id: DeviceId,
     pub(crate) controller_did: Did,
     pub(crate) principal_endpoint: String,
-    pub(crate) operation_id: ProtocolOperationId,
+    pub(crate) operation_id: ProtocolOpaqueId,
     pub(crate) idempotency_key: IdempotencyKey,
     pub(crate) slug: String,
     pub(crate) avatar_blob_ref: Option<arkret_sdk::BlobRef>,

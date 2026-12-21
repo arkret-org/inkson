@@ -1,4 +1,4 @@
-use arkret_sdk::http_client::{Auth, ClientBuilder, ClientRequestOptions};
+use arkret_sdk::http_client::{Auth, ClientRequestOptions};
 use url::Url;
 
 #[derive(Clone)]
@@ -64,7 +64,11 @@ pub struct TransportClient {
 impl TransportClient {
     pub fn new(base_url: &str, context: RequestContext) -> anyhow::Result<Self> {
         let base_url = crate::config::validate_server_url(base_url)?;
-        let mut builder = ClientBuilder::new(base_url.clone()).allow_insecure_localhost();
+        let mut builder = crate::identity::session_refresh::station_client_builder(
+            base_url.as_str(),
+            base_url.clone(),
+        )?
+        .allow_insecure_localhost();
         if let Some(auth) = context.auth() {
             builder = builder.auth(auth);
         }
