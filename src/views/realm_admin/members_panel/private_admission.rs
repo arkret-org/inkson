@@ -13,9 +13,6 @@ enum Operation {
     Sign,
     Issue,
     Leaf,
-    ExportClaim,
-    SignCompensation,
-    Escrow,
     Publish,
 }
 
@@ -31,9 +28,6 @@ const OPERATIONS: &[(Operation, &str)] = &[
     (Operation::Leaf, "mls.private.leaf"),
     (Operation::Renew, "mls.private.renew"),
     (Operation::Publish, "mls.private.publish"),
-    (Operation::ExportClaim, "mls.private.export_claim"),
-    (Operation::SignCompensation, "mls.private.sign_compensation"),
-    (Operation::Escrow, "mls.private.escrow"),
 ];
 
 pub(crate) fn panel(context: Rc<InksonContext>, selected_realm: Option<String>) -> View {
@@ -146,7 +140,6 @@ fn form(
 ) -> View {
     let original = scope.cage(String::new());
     let material = scope.cage(String::new());
-    let coordinates = scope.cage(String::new());
     let message = scope.cage(String::new());
     let busy = scope.cage(false);
     let exported = scope.cage(None::<(u64, &'static str, String)>);
@@ -165,21 +158,11 @@ fn form(
             ("mls.private.event", original),
             ("mls.private.input_reservation", material),
         ],
-        Operation::SignCompensation => &[
-            ("mls.private.event", original),
-            ("mls.private.input_receipt", material),
-            ("mls.private.compensation_input", coordinates),
-        ],
         Operation::EndPreparation => &[("mls.private.end_original", original)],
         Operation::Renew => &[("mls.private.event", original)],
         Operation::Publish => &[
             ("mls.private.event", original),
             ("mls.private.input_receipt", material),
-        ],
-        Operation::ExportClaim => &[("mls.private.input_receipt", material)],
-        Operation::Escrow => &[
-            ("mls.private.input_submission", original),
-            ("mls.private.input_join", material),
         ],
         Operation::Leaf => &[("mls.private.input_leaf", material)],
     };
@@ -208,7 +191,6 @@ fn form(
             exported.revise(|v| *v = None);
             let event = original.get_untracked();
             let input = material.get_untracked();
-            let compensation_input = coordinates.get_untracked();
             let base = ctx.base_url.get_untracked();
             let token = ctx.token.get_untracked();
             let realm = realm_id.get_untracked();
@@ -263,32 +245,9 @@ fn form(
                                 "mls-join-admission-receipt.json",
                                 admission::issue(&http, &device, &realm, &event, &input).await?,
                             )),
-                            Operation::SignCompensation => Some((
-                                "mls-timeout-submission.json",
-                                admission::custody::sign_compensation(
-                                    &http,
-                                    &device,
-                                    &realm,
-                                    &event,
-                                    &input,
-                                    &compensation_input,
-                                )
-                                .await?,
-                            )),
                             Operation::Publish => {
                                 admission::custody::publish(&http, &device, &realm, &event, &input)
                                     .await?;
-                                None
-                            }
-                            Operation::ExportClaim => Some((
-                                "mls-claim-candidate.json",
-                                admission::custody::export_claim(&device, &realm, &input)?,
-                            )),
-                            Operation::Escrow => {
-                                admission::custody::confirm_escrow(
-                                    &http, &device, &realm, &event, &input,
-                                )
-                                .await?;
                                 None
                             }
                             Operation::Renew => {
@@ -324,7 +283,6 @@ fn form(
                             .revise(|v| *v = output.map(|(name, json)| (generation, name, json)));
                         match operation {
                             Operation::Publish => "mls.private.accepted",
-                            Operation::Escrow => "mls.private.escrowed",
                             _ => "mls.private.saved",
                         }
                     }

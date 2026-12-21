@@ -286,7 +286,7 @@ fn validate_current_index_manifest(
     value: &Value,
 ) -> anyhow::Result<()> {
     if super::private_account_data_key_prefix(key)
-        == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST_V1)
+        == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST)
     {
         let manifest: arkret_models_collaboration::objects::productivity::EncryptedIndexManifest =
             serde_json::from_value(value.clone())?;
@@ -298,7 +298,7 @@ fn validate_current_index_manifest(
 #[cfg(test)]
 fn validate_index_manifest(secret: &[u8; 32], key: &str, value: &Value) -> anyhow::Result<()> {
     if super::private_account_data_key_prefix(key)
-        == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST_V1)
+        == Some(arkret_wire::AccountDataKey::SEARCH_INDEX_MANIFEST)
     {
         let manifest: arkret_models_collaboration::objects::productivity::EncryptedIndexManifest =
             serde_json::from_value(value.clone())?;
@@ -360,8 +360,8 @@ fn account_index_preserves_both_upload_references_for_the_chat_scope() {
     )
     .unwrap();
     let manifest = serde_json::json!({"scope_ref":scope,"index_generation":1,"updated_hlc":"2026-01-01T00:00:00.000Z",
-        "shards":[{"shard_key":"first_opaque_key_0001","blob_ref":format!("ak:blob:sha256:{}","14".repeat(32))},
-        {"shard_key":"second_opaque_key_0002","blob_ref":format!("ak:blob:blake3:{}","23".repeat(32))}]});
+        "shards":[{"shard_key":"first_opaque_key_0001","format_id":"test-v1","key_base64url":arkret_sdk::base64url_encode([1u8;32]),"nonce_base64url":arkret_sdk::base64url_encode([1u8;24]),"blob_ref":format!("ak:blob:sha256:{}","14".repeat(32))},
+        {"shard_key":"second_opaque_key_0002","format_id":"test-v1","key_base64url":arkret_sdk::base64url_encode([2u8;32]),"nonce_base64url":arkret_sdk::base64url_encode([2u8;24]),"blob_ref":format!("ak:blob:blake3:{}","23".repeat(32))}]});
     let actor = arkret_sdk::ActorId::account(crate::test_support::authority_at_station(
         "ak:did_core:web:alice.example",
         crate::test_support::SERVER_STATION_ID,

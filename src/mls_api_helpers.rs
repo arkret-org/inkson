@@ -184,7 +184,7 @@ pub(crate) fn mls_key_package_record_upload_entry(
     arkret_sdk::mls_key_package_record_upload_entry(record).map_err(anyhow::Error::msg)
 }
 
-pub(crate) fn generate_mls_claim_request_id() -> anyhow::Result<String> {
+pub(crate) fn generate_mls_claim_request_token() -> anyhow::Result<String> {
     crate::random::base64url_token(24, "generate MLS KeyPackage claim request id")
 }
 
@@ -210,7 +210,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
     requester_device_authorize_event_id: &arkret_sdk::EventId,
     source_id: &str,
     destination_id: &str,
-    claim_request_id: &str,
+    claim_request_token: &str,
     target_device_id: Option<&str>,
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
@@ -238,7 +238,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
         },
         source_id,
         destination_id,
-        claim_request_id,
+        claim_request_token,
         target_device_id,
         mls_group_id,
         target_agent,
@@ -264,7 +264,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     requester_authority: ClaimRequester<'_>,
     source_id: &str,
     destination_id: &str,
-    claim_request_id: &str,
+    claim_request_token: &str,
     target_device_id: Option<&str>,
     mls_group_id: &str,
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
@@ -321,8 +321,10 @@ fn build_mls_keypackage_claim_request_with_requester(
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
-        claim_request_id: arkret_sdk::Base64UrlString::new(claim_request_id.trim().to_owned())
-            .map_err(anyhow::Error::msg)?,
+        claim_request_token: arkret_sdk::Base64UrlString::new(
+            claim_request_token.trim().to_owned(),
+        )
+        .map_err(anyhow::Error::msg)?,
         target_account_id,
         requester_account_id,
 
@@ -401,7 +403,7 @@ fn build_mls_keypackage_claim_request_with_requester(
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,
-        claim_request_id: unsigned.claim_request_id,
+        claim_request_token: unsigned.claim_request_token,
         target_account_id: unsigned.target_account_id,
         requester_account_id: unsigned.requester_account_id,
 

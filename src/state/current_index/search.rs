@@ -70,6 +70,10 @@ impl super::super::LocalStateStore {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct SearchRecord {
+    // Locally derived evidence only. A gap or a hidden successor ends
+    // the proof, and any advance of the signed head invalidates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovered: Option<(arkret_sdk::StreamCommitId, arkret_sdk::StreamCommitId)>,
     create: Option<CommittedEventFullView>,
     revision: Option<CommittedEventFullView>,
     redacted: bool,

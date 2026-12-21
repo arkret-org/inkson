@@ -392,7 +392,7 @@ async fn changed_realm_projection_resolves_agent_reply_without_an_account_frame(
                 key: arkret_sdk::ResolvedSignerKey {
                     public_key_base64url: entry.public_key_base64url,
                     authorization_ref: entry.authorization_ref,
-                    revision: entry.revision,
+                    revision_anchor: entry.revision,
                     governance_generation: entry.governance_generation,
                 },
                 accepted_at: entry.accepted_at,

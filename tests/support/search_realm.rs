@@ -30,14 +30,46 @@ fn signature(value: &Value, context: DetachedSignatureContext) -> DetachedObject
     .unwrap()
 }
 
+pub fn state_projection(snapshot: &RealmStateSnapshot) -> RealmStateSnapshot {
+    let mut state = snapshot.clone();
+    state.current_state_entries.retain(|row| {
+        !matches!(
+            row,
+            CurrentState::Value {
+                selector: CurrentSelector::MessageRevision { .. },
+                ..
+            }
+        )
+    });
+    state.current_state_entries.sort_by_key(|row| {
+        let CurrentState::Value { selector, .. } = row;
+        let sel = serde_json::to_value(selector).unwrap();
+        (
+            sel["kind"].as_str().unwrap().to_string(),
+            canonical::canonical_json_bytes(&sel).unwrap(),
+        )
+    });
+    state
+}
+
+fn state_pages(snapshot: &RealmStateSnapshot) -> String {
+    let state = state_projection(snapshot);
+    let pages = state.compact_pages().unwrap();
+    serde_json::to_string(&json!({"manifest":state,"pages":pages})).unwrap()
+}
+
 pub fn seal(snapshot: &mut RealmStateSnapshot) {
-    let mut identity = serde_json::to_value(&*snapshot).unwrap();
+    // The local account frame also carries exact-read test rows. Sign only
+    // the state projection that can appear on a snapshot page.
+    let mut state = state_projection(snapshot);
+    let mut identity = serde_json::to_value(&state).unwrap();
     identity.as_object_mut().unwrap().remove("signature");
     identity.as_object_mut().unwrap().remove("snapshot_id");
     snapshot.snapshot_id = RealmSnapshotId::from_digest(canonical::sha256_bytes(
         canonical::canonical_json_bytes(&identity).unwrap(),
     ));
-    let unsigned = canonical::canonical::unsigned_value(&*snapshot, &["signature"]).unwrap();
+    state.snapshot_id = snapshot.snapshot_id.clone();
+    let unsigned = canonical::canonical::unsigned_value(&state, &["signature"]).unwrap();
     snapshot.signature = signature(&unsigned, DetachedSignatureContext::RealmSnapshot);
     arkret_signatures::detached_object::verify_detached_object_signature(
         &snapshot.signature,
@@ -260,7 +292,7 @@ pub fn event_redaction_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         };
         let mut steps = vec![DisclosureStep {
             frame: fixture.frame(scenario != "redaction_first"),
-            snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
+            snapshot: state_pages(&fixture.snapshot),
             expected: if scenario == "redaction_first" {
                 vec![]
             } else {
@@ -276,7 +308,7 @@ pub fn event_redaction_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         for full in [false, true, true] {
             steps.push(DisclosureStep {
                 frame: fixture.frame(full),
-                snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
+                snapshot: state_pages(&fixture.snapshot),
                 expected: expected.clone(),
             });
         }
@@ -294,7 +326,7 @@ pub fn event_redaction_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         seal(&mut fixture.snapshot);
         steps.push(DisclosureStep {
             frame: fixture.frame(true),
-            snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
+            snapshot: state_pages(&fixture.snapshot),
             expected,
         });
         cases.push((scenario, steps));
@@ -341,10 +373,11 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         let mut steps = Vec::new();
         let mut push = |views: Vec<CommittedEventView>, visible: bool| {
             let mut frame: Value = serde_json::from_str(&fixture.frame(false)).unwrap();
-            frame["realms"][fixture.snapshot.realm_id.as_str()]["committed_events"] = json!(views);
+            frame["realms_page"][fixture.snapshot.realm_id.as_str()]["committed_events"] =
+                json!(views);
             steps.push(DisclosureStep {
                 frame: frame.to_string(),
-                snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
+                snapshot: state_pages(&fixture.snapshot),
                 expected: if visible { expected.clone() } else { vec![] },
             });
         };
@@ -387,7 +420,7 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         let mut frame: Value = serde_json::from_str(&fixture.frame(true)).unwrap();
         steps.push(DisclosureStep {
             frame: frame.to_string(),
-            snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
+            snapshot: state_pages(&fixture.snapshot),
             expected: vec![],
         });
         // Even a later disclosure under a readable floor cannot undo redaction.
@@ -404,7 +437,7 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         frame = serde_json::from_str(&fixture.frame(true)).unwrap();
         steps.push(DisclosureStep {
             frame: frame.to_string(),
-            snapshot: serde_json::to_string(&fixture.snapshot).unwrap(),
+            snapshot: state_pages(&fixture.snapshot),
             expected: vec![],
         });
         cases.push((scenario, steps));
@@ -740,7 +773,7 @@ impl Fixture {
 
     pub fn frame(&self, include_originals: bool) -> String {
         let realm = self.snapshot.realm_id.to_string();
-        json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:{
+        json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{realm:{
             "current":{"realm_id":&self.snapshot.realm_id,"governance_generation":"0","stream_heads":self.snapshot.visible_stream_heads,"entries":self.snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&self.snapshot.realm_id).unwrap()).collect::<Vec<_>>()},
             "committed_events":if include_originals { self.originals.clone() } else { vec![] }
         }}}).to_string()
@@ -830,7 +863,7 @@ impl SearchAuthorizationCase {
 
     pub fn cached_originals_frame(&self) -> String {
         let mut frame: Value = serde_json::from_str(&self.fixture.frame(true)).unwrap();
-        frame["realms"][self.fixture.snapshot.realm_id.as_str()]
+        frame["realms_page"][self.fixture.snapshot.realm_id.as_str()]
             .as_object_mut()
             .unwrap()
             .remove("current");

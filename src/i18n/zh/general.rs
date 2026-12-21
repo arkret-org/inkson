@@ -639,15 +639,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.received", "接收时间");
     dict.set("diagnostics.payload", "记录数据");
     dict.set("diagnostics.no_signer", "未配置");
-    dict.set("mls.private.sign_compensation", "签署入群超时补偿");
     dict.set("mls.private.publish", "凭已签回执提交成员事件");
-    dict.set("mls.private.escrow", "我确认治理站已完成私有托管");
-    dict.set("mls.private.escrowed", "治理站已接纳超时补偿");
-    dict.set(
-        "mls.private.input_join",
-        "治理站私有托管命令成功后返回的原入群提交",
-    );
-    dict.set("mls.private.export_claim", "导出已签领取证明与候选树");
     dict.set("mls.private.accepted", "成员事件已接纳");
     dict.set("mls.private.settings", "导出我的提交设备和已验证群状态");
     dict.set("mls.private.realm", "Realm 标识");
@@ -660,10 +652,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("mls.private.sign_leaf", "签署首叶或替换叶授权");
     dict.set("mls.private.endpoint", "导出本设备的授权端点");
     dict.set("mls.private.successor", "接手设备端点（留空使用提交设备）");
-    dict.set(
-        "mls.private.compensation_input",
-        "提交设备导出的已签领取证明与候选树（JSON）",
-    );
     dict.set("mls.private.end", "结束本设备上的入群准备");
     dict.set(
         "mls.private.end_original",

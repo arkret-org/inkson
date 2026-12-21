@@ -928,7 +928,7 @@ fn clear_account_scoped_preserves_device_level_and_session_grant_state() {
     store.save_plain_local_data("theme", "night");
     store.ensure_cached_loaded();
     store.cached.saved_account_data.insert(
-        "ak.saved.v1:test".to_owned(),
+        "ak.saved_item.test".to_owned(),
         serde_json::json!({ "kind": "saved_item" }),
     );
     // Device-level state that MUST survive. ensure_local_identity

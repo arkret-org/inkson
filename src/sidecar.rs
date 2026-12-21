@@ -432,8 +432,8 @@ fn sidecar_view_state_account_data_key_for_context(
     let controller_account_key =
         arkret_sdk::derive_account_data_key(account_data_namespace_key, controller_account_id)?;
     Ok(format!(
-        "{}:{controller_account_key}:{realm_id}:{strand_id}",
-        arkret_sdk::AccountDataKey::SIDECAR_VIEW_STATE_V1
+        "{}.{controller_account_key}.{realm_id}.{strand_id}",
+        arkret_sdk::AccountDataKey::SIDECAR_VIEW_STATE
     ))
 }
 
@@ -589,8 +589,8 @@ pub fn ingest_sidecar_view_state_account_data(
     entry: &impl serde::Serialize,
 ) -> anyhow::Result<bool> {
     if !account_data_key.starts_with(&format!(
-        "{}:",
-        arkret_sdk::AccountDataKey::SIDECAR_VIEW_STATE_V1
+        "{}.",
+        arkret_sdk::AccountDataKey::SIDECAR_VIEW_STATE
     )) {
         return Ok(false);
     }

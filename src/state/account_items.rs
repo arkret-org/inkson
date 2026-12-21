@@ -495,7 +495,9 @@ impl super::ClientLocalState {
             Some(&old.verified_sidecar_current),
             Some(&self.verified_sidecar_current),
             |changes, p, a, b| {
-                changes.scalar(p, a, b)?;
+                let previous = a.map(|row| sidecar_storage::Ref(row));
+                let incoming = b.map(|row| sidecar_storage::Ref(row));
+                changes.scalar(p, previous.as_ref(), incoming.as_ref())?;
                 Ok(())
             },
         )?;
@@ -1074,5 +1076,40 @@ impl<V: Clone> Lookup<V> for imbl::OrdMap<String, V> {
 impl<T: PartialEq, const N: usize> PartialEq<[T; N]> for Shared<Vec<T>> {
     fn eq(&self, other: &[T; N]) -> bool {
         self.as_slice() == other
+    }
+}
+
+// Both full account persistence and the incremental log must retain
+// the validated pages. The network serializer emits only the manifest.
+pub(super) mod sidecar_storage {
+    use arkret_sdk::RealmStateSnapshot;
+
+    use super::*;
+    type Entries = imbl::OrdMap<String, Shared<RealmStateSnapshot>>;
+    #[derive(Serialize, PartialEq)]
+    #[serde(transparent)]
+    pub(super) struct Ref<'a>(
+        #[serde(serialize_with = "arkret_wire::stored_snapshot::serialize")]
+        pub(super)  &'a RealmStateSnapshot,
+    );
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct Stored(
+        #[serde(deserialize_with = "arkret_wire::stored_snapshot::deserialize")] RealmStateSnapshot,
+    );
+    pub(crate) fn serialize<S: serde::Serializer>(
+        entries: &Entries,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(entries.iter().map(|(k, v)| (k, Ref(v))))
+    }
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Entries, D::Error> {
+        let entries = std::collections::BTreeMap::<String, Stored>::deserialize(deserializer)?;
+        Ok(entries
+            .into_iter()
+            .map(|(key, value)| (key, Shared::<RealmStateSnapshot>::from(value.0)))
+            .collect())
     }
 }

@@ -174,7 +174,7 @@ pub fn build_key_backup_unlock_proof(
             );
             (
                 arkret_sdk::KeyBackupUnlockAuthority::CurrentDevice {
-                    challenge_id: challenge.challenge_id.clone(),
+                    challenge_token: challenge.challenge_token.clone(),
                 },
                 challenge.challenge.clone(),
                 challenge.expires_at,
@@ -445,7 +445,7 @@ pub fn build_key_backup_delete_request(
     }
     let body = arkret_sdk::KeysBackupsDeleteRequestBody {
         request_id,
-        challenge_id: challenge.challenge_id.clone(),
+        challenge_token: challenge.challenge_token.clone(),
         reason,
         proof,
     };
@@ -882,7 +882,7 @@ mod tests {
         let now = crate::clock::now_utc_canonical();
         let challenge = arkret_sdk::KeysBackupsUnlockChallenge {
             content_history: None,
-            challenge_id: arkret_sdk::Base64UrlString::new("A".repeat(22)).unwrap(),
+            challenge_token: arkret_sdk::Base64UrlString::new("A".repeat(22)).unwrap(),
             challenge: arkret_sdk::Base64UrlString::new("A".repeat(43)).unwrap(),
             operation: "ak.self.keys.backup.command.unlock.v1".to_owned(),
             account_id: account.clone(),
@@ -1213,7 +1213,7 @@ mod tests {
         )
         .unwrap();
         let challenge = arkret_sdk::KeysBackupsDeleteChallenge {
-            challenge_id: arkret_sdk::Base64UrlString::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap(),
+            challenge_token: arkret_sdk::Base64UrlString::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap(),
             challenge: arkret_sdk::Base64UrlString::new("A".repeat(43)).unwrap(),
             operation: arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1
                 .to_owned(),

@@ -916,7 +916,7 @@ impl VerifiedAccountFrame {
         frame: &arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame,
     ) -> arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame {
         let mut product = frame.clone();
-        if let Some(realms) = product.realms.as_mut() {
+        if let Some(realms) = product.realms_page.as_mut() {
             for (realm, entry) in &mut realms.entries {
                 if !self.current_snapshots.contains_key(realm)
                     && crate::state::current_index::current_reads_preview_stream(

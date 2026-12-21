@@ -40,7 +40,7 @@ fn since_join_member_roster_uses_authoritative_typed_projection_without_state_ev
         sidecar_admissions: None,
         kind: arkret_sdk::sync::AccountSubscribeFrameKind::Delta,
         cursor: Some("ak:cursor:YWNjb3VudA".to_owned()),
-        realms: Some(arkret_sdk::sync::AccountSubscribeRealms {
+        realms_page: Some(arkret_sdk::sync::AccountSubscribeRealms {
             entries: std::collections::BTreeMap::from([(realm_id.as_str().to_owned(), entry)]),
         }),
         to_device: None,

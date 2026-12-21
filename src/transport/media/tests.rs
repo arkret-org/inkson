@@ -123,6 +123,8 @@ fn grant_snapshot(
         revoked_at: None,
     };
     arkret_sdk::EffectiveGrantSnapshot {
+        has_more: false,
+        next_cursor: None,
         grants: vec![arkret_sdk::EffectiveCapabilityGrantView {
             grant,
             revision: revision(8),

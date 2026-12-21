@@ -48,10 +48,10 @@ pub(crate) fn push_read_receipt_account_data(
         &state_store.read(|store| store.read_receipt_strand_display_overrides()),
     );
     let body =
-        match encrypted_account_data_value(AccountDataKey::READ_RECEIPT_PREFERENCES, &plaintext) {
+        match encrypted_account_data_value(AccountDataKey::READ_RECEIPT_PREFERENCE, &plaintext) {
             Ok(body) => body,
             Err(error) => {
-                tracing::warn!(%error, "ak.read_receipt.preferences encryption failed");
+                tracing::warn!(%error, "ak.read_receipt.preference encryption failed");
                 return;
             }
         };
@@ -61,7 +61,7 @@ pub(crate) fn push_read_receipt_account_data(
             match with_event_submitter(&base_url, api_token, |sub| async move {
                 crate::transport::account::set_account_data(
                     &sub,
-                    AccountDataKey::READ_RECEIPT_PREFERENCES,
+                    AccountDataKey::READ_RECEIPT_PREFERENCE,
                     body,
                 )
                 .await

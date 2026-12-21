@@ -32,7 +32,7 @@ async fn cold_complete_current_cut_does_not_refetch_display_lists() {
         let heads = json!([{"stream_ref":{"kind":"realm","realm_id":realm},
         "stream_position":1,"commit_id":commit}]);
         let frame = serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:YQ",
-        "realms":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
+        "realms_page":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
             "stream_heads":heads,"entries":[]},
             "baseline":{"snapshot_cursor":"ak:cursor:YQ","cut_revision":1,
                 "coverage":{"realm_id":realm,"stream_heads":heads,

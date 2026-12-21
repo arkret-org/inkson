@@ -102,7 +102,7 @@ async fn request_id(local: &UserLocalStore, key: &str) -> anyhow::Result<String>
     if let Some(id) = read(local, key)? {
         return Ok(id);
     }
-    let id = crate::mls_api_helpers::generate_mls_claim_request_id()?;
+    let id = crate::mls_api_helpers::generate_mls_claim_request_token()?;
     save(local, key, &id).await?;
     Ok(id)
 }
@@ -254,6 +254,9 @@ pub async fn sign_reservation(
         issued_at: now,
         expires_at: now + jiff::SignedDuration::from_mins(5),
         post_join_claim_max_count: Some(1),
+        timeout_authorization: Some(
+            arkret_wire::MlsTimeoutAuthorization::LeaveIfNoAdmittedAddAndNoActiveLeaf,
+        ),
     };
     reservation.verify_member_event(&event)?;
     save(&local, &slot("original", &digest)?, &event).await?;
@@ -318,7 +321,7 @@ pub async fn issue(
         event: event.clone(),
         reservation,
         commitment: Box::new(commitment),
-        claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
+        claim_request_token: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
     };
     save(&local, &slot("reserve", &request.reservation)?, &request).await?;
     let response = http.self_mls_issue_join_receipt(&request).await?;
@@ -384,7 +387,7 @@ pub(crate) async fn renew_join_claim(
         commitment: Box::new(receipt.commitment.clone()),
         event,
         reservation: Box::new(reservation.clone()),
-        claim_request_id: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
+        claim_request_token: Base64UrlString::new(id.clone()).map_err(anyhow::Error::msg)?,
     };
     let Response::Issued { admission_receipt } = http.self_mls_issue_join_receipt(&command).await?
     else {
@@ -657,7 +660,7 @@ pub(crate) async fn freeze_claim(
         "claim belongs to another account or device"
     );
     let local = local(&scope)?;
-    let key = slot("signed-claim", &body.claim_request_id)?;
+    let key = slot("signed-claim", &body.claim_request_token)?;
     if let Some(saved) = read::<arkret_sdk::KeyPackagesClaimRequestBody>(&local, &key)? {
         saved.validate_shape()?;
         let mut fields = body.unsigned_request();

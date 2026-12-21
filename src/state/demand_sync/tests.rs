@@ -498,7 +498,7 @@ fn invalidation_rejects_old_detail_completion() {
     apply(
         &mut store,
         &frame(
-            json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{REALM:{"baseline":detail_baseline("ak:cursor:cw", 2, false)}}}),
+            json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{REALM:{"baseline":detail_baseline("ak:cursor:cw", 2, false)}}}),
         ),
     );
     apply(
@@ -510,10 +510,10 @@ fn invalidation_rejects_old_detail_completion() {
     let accepted = apply(
         &mut store,
         &frame(
-            json!({"kind":"delta","cursor":"ak:cursor:Yw","realms":{REALM:{"baseline":detail_baseline("ak:cursor:cw", 2, true)}}}),
+            json!({"kind":"delta","cursor":"ak:cursor:Yw","realms_page":{REALM:{"baseline":detail_baseline("ak:cursor:cw", 2, true)}}}),
         ),
     );
-    assert!(accepted.realms.unwrap().entries.is_empty());
+    assert!(accepted.realms_page.unwrap().entries.is_empty());
     assert!(store.realm_detail_invalidated(REALM));
     assert!(!store.current_product_view_ready(REALM));
 }
@@ -539,7 +539,7 @@ fn completed_detail_is_current_before_optional_product_cells_exist() {
     apply(
         &mut store,
         &frame(
-            json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{REALM:{"baseline":detail_baseline("ak:cursor:cw", 2, true)}}}),
+            json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{REALM:{"baseline":detail_baseline("ak:cursor:cw", 2, true)}}}),
         ),
     );
 

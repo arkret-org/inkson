@@ -92,7 +92,7 @@ async fn signal_strand_reader_requires_complete_cut_and_exact_typed_subject() {
     assert!(forged_row.compact_for_realm(&realm).is_err());
     let mut forged = frame(vec![make_row(1)], Some(baseline(CURSORS[0], 1, true)));
     forged
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -433,7 +433,7 @@ fn page(mut frame: AccountSubscribeFrame, cursor: &str) -> AccountSubscribeFrame
 }
 fn at_generation(mut frame: AccountSubscribeFrame, generation: u64) -> AccountSubscribeFrame {
     frame
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -525,8 +525,10 @@ fn realm_frame(
     if let Some(baseline) = baseline {
         entry["baseline"] = baseline;
     }
-    serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:entry}}))
-        .unwrap()
+    serde_json::from_value(
+        json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{realm:entry}}),
+    )
+    .unwrap()
 }
 fn realm_delta_entry(
     realm: &str,
@@ -669,7 +671,7 @@ async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
     });
     let mut preview = frame(vec![row(1, false)], Some(baseline(CURSORS[0], 1, true)));
     preview
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -682,7 +684,7 @@ async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
     let filtered = stage
         .filtered_frame()
         .unwrap()
-        .realms
+        .realms_page
         .as_ref()
         .unwrap()
         .entries[REALM]
@@ -698,7 +700,7 @@ async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
     window.as_object_mut().unwrap().remove("preview_only");
     window["limited"] = json!(false);
     verified
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -734,7 +736,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
     let batch = |profile: u64, other: u64| -> AccountSubscribeFrame {
         let mut preview = serde_json::to_value(
             &realm_frame(REALM, vec![row(profile, false)], None)
-                .realms
+                .realms_page
                 .unwrap()
                 .entries[REALM],
         )
@@ -750,7 +752,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
                 )],
                 None,
             )
-            .realms
+            .realms_page
             .unwrap()
             .entries[OTHER_REALM],
         )
@@ -759,7 +761,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
         serde_json::from_value(json!({
             "kind":"delta",
             "cursor":"ak:cursor:YQ",
-            "realms":{REALM: preview, OTHER_REALM: sibling}
+            "realms_page":{REALM: preview, OTHER_REALM: sibling}
         }))
         .unwrap()
     };
@@ -774,7 +776,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
         .stage_verified_frame(0, &batch(1, 1), &unresolved)
         .await
         .unwrap();
-    let filtered = stage.filtered_frame().unwrap().realms.clone().unwrap();
+    let filtered = stage.filtered_frame().unwrap().realms_page.clone().unwrap();
     assert!(filtered.entries[REALM].current.is_none());
     assert!(filtered.entries[OTHER_REALM].current.is_some());
     stage.finish();
@@ -1279,7 +1281,7 @@ async fn mls_group_reader_rejects_a_value_for_another_scope() {
         Some(baseline(CURSORS[0], 1, true)),
     );
     candidate
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -1540,7 +1542,7 @@ async fn conflicting_current_coordinates_leave_the_actual_index_and_watermarks_u
             // A live current rollback is rejected; an older frozen page
             // with a different CID may legitimately arrive after a delta.
             conflict
-                .realms
+                .realms_page
                 .as_mut()
                 .unwrap()
                 .entries
@@ -1911,7 +1913,7 @@ async fn frozen_pages_finish_after_live_heads_advance_without_erasing_newer_rows
         let mut frame = frame(rows, coverage);
         frame.cursor = Some(cursor.to_owned());
         frame
-            .realms
+            .realms_page
             .as_mut()
             .unwrap()
             .entries
@@ -2003,7 +2005,7 @@ async fn frozen_pages_finish_after_live_heads_advance_without_erasing_newer_rows
     assert_eq!(store.read_progress(REALM).await.unwrap(), progress);
     let mut changed_page = last.clone();
     changed_page
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -2127,7 +2129,7 @@ async fn reset_and_invalidation_require_fresh_seen_without_waiting_for_completio
     let discarded = &stale
         .filtered_frame()
         .unwrap()
-        .realms
+        .realms_page
         .as_ref()
         .unwrap()
         .entries[REALM];
@@ -2666,7 +2668,7 @@ async fn superseded_current_cut_is_retryable_without_overwriting_or_accepting_a_
         .finish();
     let mut older = frame(vec![row(1, false)], Some(baseline(CURSORS[1], 1, true)));
     older
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -2684,7 +2686,7 @@ async fn superseded_current_cut_is_retryable_without_overwriting_or_accepting_a_
         Some(row(2, false))
     );
     let mut fork = frame(vec![row(2, false)], Some(baseline(CURSORS[1], 2, true)));
-    fork.realms
+    fork.realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -3371,7 +3373,7 @@ async fn current_index_capacity_for_one_hundred_and_thousand_realms() {
             })
             .collect();
         let first: AccountSubscribeFrame = serde_json::from_value(json!({
-            "kind": "delta", "cursor": "ak:cursor:YQ", "realms": entries
+            "kind": "delta", "cursor": "ak:cursor:YQ", "realms_page": entries
         }))
         .unwrap();
         let start = Instant::now();

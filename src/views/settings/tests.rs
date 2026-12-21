@@ -4,7 +4,7 @@ use arkret_wire::AccountDataKey;
 
 use super::*;
 
-/// The canonical `ak.read_receipt.preferences` body shape other devices
+/// The canonical `ak.read_receipt.preference` body shape other devices
 /// read via `/sync` account_data. Locks the SDK/spec field names so a
 /// future rename can't silently desync devices.
 #[test]
@@ -62,8 +62,8 @@ fn build_read_receipt_preferences_body_has_canonical_field_shape() {
 #[test]
 fn read_receipt_account_data_key_matches_spec() {
     assert_eq!(
-        AccountDataKey::READ_RECEIPT_PREFERENCES,
-        "ak.read_receipt.preferences"
+        AccountDataKey::READ_RECEIPT_PREFERENCE,
+        "ak.read_receipt.preference"
     );
 }
 

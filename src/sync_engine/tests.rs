@@ -1178,7 +1178,7 @@ async fn account_response_projects_client_events_and_decodes_realm_payloads() {
     let frame: AccountSubscribeFrame = serde_json::from_value(json!({
         "kind": "delta",
         "cursor": "ak:cursor:YWNjb3VudC1hZGFwdGVy",
-        "realms": {
+        "realms_page": {
             realm_id.as_str(): {
                 "committed_events": accepted.into_iter().map(arkret_sdk::CommittedEventView::Full).collect::<Vec<_>>()
             }
@@ -1231,11 +1231,11 @@ fn account_committed_rows_require_exact_verified_scan_material() {
     );
     let base: AccountSubscribeFrame = serde_json::from_value(json!({
         "kind": "delta", "cursor": "ak:cursor:must-not-advance",
-        "realms": {realm_id.as_str(): {
+        "realms_page": {realm_id.as_str(): {
             "committed_events": accepted.into_iter().map(arkret_sdk::CommittedEventView::Full).collect::<Vec<_>>()
         }}
     })).unwrap();
-    let scanned = base.realms.as_ref().unwrap().entries[realm_id.as_str()]
+    let scanned = base.realms_page.as_ref().unwrap().entries[realm_id.as_str()]
         .committed_events
         .as_ref()
         .unwrap()
@@ -1244,7 +1244,7 @@ fn account_committed_rows_require_exact_verified_scan_material() {
     let mut cases = Vec::new();
     let mut bad_generation = base.clone();
     if let arkret_sdk::CommittedEventView::Full(row) = &mut bad_generation
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -1259,7 +1259,7 @@ fn account_committed_rows_require_exact_verified_scan_material() {
     cases.push(bad_generation);
     let mut bad_signature = base.clone();
     if let arkret_sdk::CommittedEventView::Full(row) = &mut bad_signature
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -1275,7 +1275,7 @@ fn account_committed_rows_require_exact_verified_scan_material() {
     cases.push(bad_signature);
     let mut missing_key = base.clone();
     if let arkret_sdk::CommittedEventView::Full(row) = &mut missing_key
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -1292,7 +1292,7 @@ fn account_committed_rows_require_exact_verified_scan_material() {
     let store = crate::state::isolated_store_for_tests("account-unverified-commits");
     assert!(garth::history_recovery::require_exact_claimed_rows(&scanned, &scanned).is_ok());
     for frame in cases {
-        let claimed = frame.realms.as_ref().unwrap().entries[realm_id.as_str()]
+        let claimed = frame.realms_page.as_ref().unwrap().entries[realm_id.as_str()]
             .committed_events
             .as_ref()
             .unwrap()
@@ -1585,7 +1585,7 @@ fn notification_projection_filters_invites_by_typed_membership() {
             }
         }))
         .unwrap();
-        response.frame.realms = Some(
+        response.frame.realms_page = Some(
             arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeRealms {
                 entries: std::collections::BTreeMap::from([(realm_id.to_string(), entry)]),
             },

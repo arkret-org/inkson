@@ -532,7 +532,7 @@ impl LocalStateStore {
                 }
             }
         }
-        if let Some(realms) = &mut accepted.realms {
+        if let Some(realms) = &mut accepted.realms_page {
             realms.entries.retain(|id, entry| {
                 let state = self
                     .cached

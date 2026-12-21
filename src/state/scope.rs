@@ -753,8 +753,8 @@ impl LocalStateStore {
             .scheduled_send_account_data
             .remove(account_data_key);
         if let Some(scheduled_send_id) = account_data_key
-            .strip_prefix(arkret_sdk::AccountDataKey::SCHEDULED_SEND_V1)
-            .and_then(|rest| rest.strip_prefix(':'))
+            .strip_prefix(arkret_sdk::AccountDataKey::SCHEDULED_SEND)
+            .and_then(|rest| rest.strip_prefix('.'))
         {
             self.cached
                 .scheduled_send_target_realms

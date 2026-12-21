@@ -544,7 +544,7 @@ impl CurrentIndex {
         }
         let mut standalone_entries = standalone.map(|entry| BTreeMap::from([entry]));
         let entries = match &mut filtered {
-            Some(frame) => frame.realms.as_mut().map(|realms| &mut realms.entries),
+            Some(frame) => frame.realms_page.as_mut().map(|realms| &mut realms.entries),
             None => standalone_entries.as_mut(),
         };
         if let Some(entries) = entries {
@@ -562,9 +562,31 @@ impl CurrentIndex {
                     // The fresh signed Snapshot is an independent complete cut.
                     // Account history may lag it; its baseline cannot describe
                     // these newer rows or turn their installation into a discard.
+                    // A snapshot commits state only. Never transfer content
+                    // coordinates across a change in tenure or stream heads.
+                    let mut content = Vec::new();
+                    if current.governance_generation == snapshot.governance_generation
+                        && current.stream_heads == snapshot.visible_stream_heads
+                    {
+                        // A redaction on the signed cut overrides an
+                        // independently delivered revision at the same head.
+                        let removed = snapshot
+                            .current_state_entries
+                            .iter()
+                            .filter_map(|row| match selector_of(row) {
+                                arkret_wire::CurrentSelector::ObjectRedaction { target_ref } => {
+                                    Some(target_ref.as_str())
+                                }
+                                _ => None,
+                            })
+                            .collect::<std::collections::BTreeSet<_>>();
+                        content.extend(current.entries.iter().filter(|entry| matches!(selector_of(entry),
+                            arkret_wire::CurrentSelector::MessageRevision{message_id} if !removed.contains(message_id.as_str()))).cloned());
+                    }
                     current.governance_generation = snapshot.governance_generation;
                     current.stream_heads = snapshot.visible_stream_heads.clone();
                     current.entries = snapshot.current_state_entries.clone();
+                    current.entries.extend(content);
                     incoming.baseline = None;
                 }
                 let mut previous = match progress_updates.remove(realm) {

@@ -585,7 +585,7 @@ mod tests {
             &account.authority,
             [initial, lower, fork, forward.clone()]
                 .into_iter()
-                .map(|s| serde_json::to_value(s).unwrap())
+                .map(|s| crate::test_support::committed_event::snapshot_response(&s))
                 .collect(),
         );
         let response = client.snapshot_head(&sidecar_stream).await.unwrap();

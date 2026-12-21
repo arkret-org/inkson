@@ -185,7 +185,7 @@ async fn admission_current_requires_complete_account_cut_and_pages_full_actor_id
                 "stream_position":701,"commit_id":commit}]);
             for (part, entries) in entries.chunks(69).enumerate() {
                 let frame = serde_json::from_value(json!({"kind":"delta","cursor":if part == 0 {"ak:cursor:YQ"} else {"ak:cursor:Yg"},
-                "realms":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
+                "realms_page":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
                     "stream_heads":heads,"entries":entries},
                     "baseline":{"snapshot_cursor":"ak:cursor:YQ","cut_revision":1,
                         "coverage":{"realm_id":realm,"stream_heads":heads,
@@ -371,7 +371,7 @@ async fn complete_current_membership_does_not_scan_accepted_history() {
     let heads = json!([{"stream_ref":{"kind":"realm","realm_id":realm},
         "stream_position":701,"commit_id":commit}]);
     let frame = serde_json::from_value(json!({"kind":"delta","cursor":"ak:cursor:YQ",
-        "realms":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
+        "realms_page":{realm:{"current":{"realm_id":realm,"governance_generation":"1",
             "stream_heads":heads,"entries":[{
                 "selector":{"kind":"member_state","actor_id":actor},
                     "revision":{"commit_id":commit,"stream_position":701},

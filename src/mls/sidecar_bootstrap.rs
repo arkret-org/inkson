@@ -976,7 +976,7 @@ async fn reconcile_sidecar_mls_attempt(
             current.current_key_access_revision,
             view.participant_authority.digest()?,
         )?;
-        let claim_id = crate::mls_api_helpers::generate_mls_claim_request_id()?;
+        let claim_id = crate::mls_api_helpers::generate_mls_claim_request_token()?;
         let clients = crate::transport::EndpointClients::from_http(http.clone());
         trace_preparation_stage("endpoint_claim_started");
         let outcome = clients

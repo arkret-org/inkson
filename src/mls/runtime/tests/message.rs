@@ -158,7 +158,7 @@ fn coverage_commit_pins_durable_revision_when_product_view_lags() {
         serde_json::to_value(&binding).unwrap()
     );
     assert_eq!(
-        operation.payload()["covers_key_access_revision"],
+        operation.payload()["covered_key_access_revision"],
         json!("7")
     );
     assert_eq!(state.mls_checkpoint_for_scope(&scope), Some(before));
@@ -1165,7 +1165,7 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1,
         )
         .unwrap(),
-        claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
+        claim_request_token: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
         keypackage_ref: arkret_sdk::NonEmptyString::new(package.keypackage_ref.to_string())
             .unwrap(),
         recipient: arkret_sdk::RecipientMlsDurableSigner::Device {

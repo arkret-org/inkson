@@ -233,7 +233,7 @@ impl AccountSyncStep {
         frame: &arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame,
     ) -> arkret_sdk::Result<Self> {
         let entries = frame
-            .realms
+            .realms_page
             .as_ref()
             .map(|realms| realms.entries.clone())
             .unwrap_or_default();

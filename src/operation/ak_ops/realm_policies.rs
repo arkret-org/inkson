@@ -83,8 +83,6 @@ pub fn realm_search_policy_set(
         data_classes,
         index_retention_ms: None,
         revocation_behavior: Some(arkret_sdk::SearchRevocationBehavior::FailClosed),
-        leakage_class: None,
-        token_rotation_cadence_ms: None,
     };
     payload.validate()?;
     Ok(TypedOperationBuilder::new::<

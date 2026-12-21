@@ -45,17 +45,11 @@ fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSele
             serde_json::from_value::<arkret_sdk::SearchPolicy>(value.clone()).is_ok_and(|v| {
                 v.allowed_service_ids.is_empty()
                     && v.index_retention_ms.is_none()
-                    && v.leakage_class.is_none()
-                    && v.token_rotation_cadence_ms.is_none()
                     && v.revocation_behavior
                         != Some(arkret_sdk::SearchRevocationBehavior::DropStale)
-                    && !v
-                        .enabled_profile_refs
-                        .contains(&arkret_sdk::SearchProfileRef::ForwardPrivate)
                     && v.data_classes.iter().all(|class| {
                         matches!(
                             class,
-                            arkret_sdk::SearchDataClass::BlindTokens
                                 | arkret_sdk::SearchDataClass::EncryptedIndex
                         )
                     })
@@ -162,7 +156,7 @@ fn read_asset_privacy_defaults(store: &LocalStateStore, realm_id: &str) -> (Stri
         .unwrap_or_else(|| ("provider_proxy".to_owned(), false, true))
 }
 
-fn read_search_defaults(store: &LocalStateStore, realm_id: &str) -> (bool, bool) {
+fn read_search_defaults(store: &LocalStateStore, realm_id: &str) -> bool {
     store
         .current_product_view()
         .filter(|v| v.realm_id == realm_id)
@@ -174,19 +168,16 @@ fn read_search_defaults(store: &LocalStateStore, realm_id: &str) -> (bool, bool)
                     ..
                 } => {
                     let parsed = serde_json::from_value::<arkret_sdk::SearchPolicy>(value).ok()?;
-                    Some((
+                    Some(
                         parsed
                             .enabled_profile_refs
                             .contains(&arkret_sdk::SearchProfileRef::ClientIndex),
-                        parsed
-                            .enabled_profile_refs
-                            .contains(&arkret_sdk::SearchProfileRef::BlindIndex),
-                    ))
+                    )
                 }
                 _ => None,
             })
         })
-        .unwrap_or((true, false))
+        .unwrap_or(true)
 }
 
 fn read_media_defaults(
@@ -486,11 +477,10 @@ pub(super) fn search_policy_card(
     context: Rc<InksonContext>,
     realm_id: String,
 ) -> View {
-    let (init_client, init_blind) = context
+    let init_client = context
         .state_store
         .read(|store| read_search_defaults(store, &realm_id));
     let client_index = scope.cage(init_client);
-    let blind_index = scope.cage(init_blind);
     let busy = scope.cage(false);
     let status_msg = scope.cage(String::new());
     let weak = scope.downgrade();
@@ -516,10 +506,6 @@ pub(super) fn search_policy_card(
             if client_index.get_untracked() {
                 profiles.push(arkret_sdk::SearchProfileRef::ClientIndex);
                 classes.push(arkret_sdk::SearchDataClass::EncryptedIndex);
-            }
-            if blind_index.get_untracked() {
-                profiles.push(arkret_sdk::SearchProfileRef::BlindIndex);
-                classes.push(arkret_sdk::SearchDataClass::BlindTokens);
             }
             if classes.is_empty() {
                 classes.push(arkret_sdk::SearchDataClass::EncryptedIndex);
@@ -566,15 +552,6 @@ pub(super) fn search_policy_card(
                 client_index,
                 scope.bond(move || !busy.get()),
                 move |v| client_index.revise(|c| *c = v),
-            ),
-            switch_toggle(
-                scope,
-                context,
-                "realm-search-blind-index",
-                "realm_admin.policy.search_blind_index",
-                blind_index,
-                scope.bond(move || !busy.get()),
-                move |v| blind_index.revise(|c| *c = v),
             ),
             widgets::line("actions", vec![save_btn]),
             status(status_msg),

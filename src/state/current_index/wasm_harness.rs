@@ -92,8 +92,10 @@ impl CurrentIndexHarness {
         snapshot: &str,
     ) -> Result<u64, String> {
         let frame = serde_json::from_str(frame).map_err(message)?;
-        let snapshot: arkret_sdk::RealmStateSnapshot =
-            serde_json::from_str(snapshot).map_err(message)?;
+        let snapshot: arkret_sdk::RealmStateSnapshot = arkret_wire::stored_snapshot::deserialize(
+            serde_json::from_str::<serde_json::Value>(snapshot).map_err(message)?,
+        )
+        .map_err(message)?;
         let mut stage = self
             .index
             .stage_current_install(

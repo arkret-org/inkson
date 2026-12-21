@@ -6,6 +6,7 @@ impl CurrentIndex {
         message: &MessageId,
         carrier: &CommittedEventFullView,
         generation: u64,
+        recovered: Option<&(arkret_sdk::StreamCommitId, arkret_sdk::StreamCommitId)>,
     ) -> anyhow::Result<bool> {
         let Some(CurrentState::Value {
             revision, value, ..
@@ -19,7 +20,20 @@ impl CurrentIndex {
             )
             .await?
         else {
-            return Ok(false);
+            let Some((source, head)) = recovered else {
+                return Ok(false);
+            };
+            if *source != carrier.commit.commit_id {
+                return Ok(false);
+            }
+            let realm = carrier.event.require_realm_id()?;
+            let progress = self.progress_at(realm.as_str(), generation).await?;
+            return Ok(progress_is_complete_cut(&progress, &realm)
+                && progress.signed_snapshot.as_ref().is_some_and(|cut| {
+                    cut.stream_heads
+                        .iter()
+                        .any(|h| h.stream_ref == carrier.commit.stream_ref && h.commit_id == *head)
+                }));
         };
         Ok(revision.commit_id == carrier.commit.commit_id
             && revision.stream_position == carrier.commit.stream_position

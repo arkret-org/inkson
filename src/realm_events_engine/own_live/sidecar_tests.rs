@@ -107,7 +107,7 @@ impl PrivateFixture {
 
     fn reads(&self, after: Option<u64>, end: usize, withheld: bool) -> Vec<serde_json::Value> {
         let mut bodies = vec![
-            serde_json::to_value(self.snapshot(end)).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&self.snapshot(end)),
             self.scan(after, end, withheld),
         ];
         if !withheld {
@@ -484,11 +484,9 @@ async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
         .flat_map(|fixture| fixture.reads(None, 2, false))
         .collect::<Vec<_>>();
     bodies.extend(fixtures[0].reads(Some(2), 3, false));
-    bodies.extend(
-        fixtures[1..]
-            .iter()
-            .map(|fixture| serde_json::to_value(fixture.snapshot(2)).unwrap()),
-    );
+    bodies.extend(fixtures[1..].iter().map(|fixture| {
+        crate::test_support::committed_event::snapshot_response(&fixture.snapshot(2))
+    }));
     let observed = Arc::new(Mutex::new(Vec::new()));
     let account = fixtures[0].rows[0]
         .event
@@ -576,7 +574,9 @@ async fn one_account_refreshes_busy_sixty_fifth_and_new_private_streams() {
         match i {
             0 | 63 => bodies.extend(f.reads(Some(2), 3, false)),
             64 => bodies.extend(f.reads(None, 2, false)),
-            _ => bodies.push(serde_json::to_value(f.snapshot(2)).unwrap()),
+            _ => bodies.push(crate::test_support::committed_event::snapshot_response(
+                &f.snapshot(2),
+            )),
         }
     }
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -710,9 +710,13 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
         }
         seal_current_snapshot(&mut rejected);
         if refusal == "superseded" {
-            bodies.push(serde_json::to_value(fixture.snapshot(4)).unwrap());
+            bodies.push(crate::test_support::committed_event::snapshot_response(
+                &fixture.snapshot(4),
+            ));
         }
-        bodies.push(serde_json::to_value(rejected).unwrap());
+        bodies.push(crate::test_support::committed_event::snapshot_response(
+            &rejected,
+        ));
         if !matches!(refusal, "floor" | "floor_flush" | "fork") {
             bodies.push(fixture.scan(Some(2), 3, refusal == "withheld"));
             if refusal != "withheld" {
@@ -872,9 +876,9 @@ pub(in crate::realm_events_engine) async fn verified_prefix() -> (
     };
     let (first, next, missing) = (make_cut(2), make_cut(3), make_cut(4));
     let mut bodies = f.reads(None, 2, false);
-    bodies[0] = serde_json::to_value(&first).unwrap();
+    bodies[0] = crate::test_support::committed_event::snapshot_response(&first);
     let mut after = f.reads(Some(2), 3, false);
-    after[0] = serde_json::to_value(&next).unwrap();
+    after[0] = crate::test_support::committed_event::snapshot_response(&next);
     bodies.extend(after);
     let (client, _, server) = http_for_account_observed(
         bodies,

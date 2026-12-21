@@ -1,6 +1,6 @@
 //! Scheduled-send plan dispatch driver (spec `models/personal-productivity.md` §4).
 //!
-//! A plan lives as encrypted `ak.scheduled_send.v1:<scheduled_send_id>`
+//! A plan lives as encrypted `ak.scheduled_send.<scheduled_send_id>`
 //! account data until its `send_at` passes. This module is the expiry
 //! trigger: it scans the locally staged plan entries, and for every due plan
 //! drives the durable dispatch boundary

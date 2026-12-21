@@ -2692,7 +2692,7 @@ async fn application_authoring_waits_for_detail_even_with_a_complete_durable_cut
         "commit_id": "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq"
     }]);
     let frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
-        "kind": "delta", "cursor": "ak:cursor:YQ", "realms": {REALM: {
+        "kind": "delta", "cursor": "ak:cursor:YQ", "realms_page": {REALM: {
             "current": {"realm_id": REALM, "governance_generation": "1", "stream_heads": heads, "entries": []},
             "baseline": {
                 "snapshot_cursor": "ak:cursor:cw", "cut_revision": 1,

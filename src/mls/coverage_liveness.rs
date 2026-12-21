@@ -335,7 +335,7 @@ mod tests {
         let commit = arkret_sdk::StreamCommitId::from_digest([9; 32]);
         let head = json!([{"stream_ref":scope,"stream_position":1,"commit_id":commit}]);
         let frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
-            "kind":"delta", "cursor":"ak:cursor:YQ", "realms":{REALM:{
+            "kind":"delta", "cursor":"ak:cursor:YQ", "realms_page":{REALM:{
                 "current":{"realm_id":REALM,"governance_generation":"1","stream_heads":head,"entries":[{
                     "selector":{"kind":"mls_group","scope_ref":scope},
                     "revision":{"commit_id":commit,"stream_position":1},

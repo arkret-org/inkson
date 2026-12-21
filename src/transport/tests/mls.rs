@@ -121,7 +121,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
         wire["required_capabilities"],
         json!(arkret_sdk::ARKRET_MLS_KEY_PACKAGE_CAPABILITIES)
     );
-    assert_eq!(wire["claim_request_id"], json!("AAAAAAAAAAAAAAAAAAAAAA"));
+    assert_eq!(wire["claim_request_token"], json!("AAAAAAAAAAAAAAAAAAAAAA"));
     assert!(wire.get("claim_nonce").is_none());
 
     let endpoint = arkret_sdk::MlsEndpointIdentity::agent_runtime(
@@ -353,7 +353,7 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
             device_authorize_event_id,
             model.service_binding.source_id.as_str(),
             model.service_binding.destination_id.as_str(),
-            model.claim_request_id.as_str(),
+            model.claim_request_token.as_str(),
             Some(model.target_device_ids[0].as_str()),
             model.mls_group_id.as_str(),
             None,

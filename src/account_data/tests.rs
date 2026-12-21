@@ -135,7 +135,7 @@ fn realm_remark_key_round_trip() {
     assert_eq!(key, format!("ak.contacts.realm.{realm_id}"));
     assert_eq!(realm_id_from_realm_remark_key(&key), Some(realm_id));
     assert_eq!(
-        realm_id_from_realm_remark_key("ak.read_receipt.preferences"),
+        realm_id_from_realm_remark_key("ak.read_receipt.preference"),
         None
     );
 }
@@ -841,14 +841,14 @@ fn build_account_data_set_emits_canonical_kind() {
     let op = build_account_data_set(
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
-        "ak.read_receipt.preferences",
+        "ak.read_receipt.preference",
         json!({"schema":"ak.schema.account_data_encrypted_value.v1","version":"1.0","aead_profile":"ak.aead.xchacha20_poly1305.v1","key_ref":format!("sha256:{}", "01".repeat(32)),"nonce":"A".repeat(32),"ciphertext":"A".repeat(22)}),
         0,
     )
     .unwrap()
     .build("node");
     assert_eq!(op.kind(), "ak.account_data.set");
-    assert_eq!(op.payload()["key"], "ak.read_receipt.preferences");
+    assert_eq!(op.payload()["key"], "ak.read_receipt.preference");
     assert!(op.payload().get("holder_principal_id").is_none());
     assert_eq!(
         op.payload()["encrypted_payload"]["ciphertext"],
@@ -1114,7 +1114,7 @@ fn notification_inbox_uses_encrypted_account_data() {
 
 #[test]
 fn private_account_data_builders_emit_encrypted_payload() {
-    let key = "ak.scheduled_send.v1:ak:scheduled_send:01904100-0000-7000-8000-000000000003";
+    let key = "ak.scheduled_send.ak:scheduled_send:01904100-0000-7000-8000-000000000003";
     let op = build_private_account_data_set(
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
@@ -1170,7 +1170,7 @@ fn private_account_data_builder_emits_required_server_revision() {
 
 #[test]
 fn generic_builder_does_not_put_private_values_under_body() {
-    let key = "ak.scheduled_send.v1:ak:scheduled_send:01904100-0000-7000-8000-000000000003";
+    let key = "ak.scheduled_send.ak:scheduled_send:01904100-0000-7000-8000-000000000003";
     let op = build_account_data_set(
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
@@ -1192,13 +1192,13 @@ fn build_account_data_tombstone_emits_canonical_payload() {
     let op = build_account_data_tombstone(
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice",
-        "ak.read_receipt.preferences",
+        "ak.read_receipt.preference",
         3,
     )
     .unwrap()
     .build("node");
     assert_eq!(op.kind(), "ak.account_data.set");
-    assert_eq!(op.payload()["key"], "ak.read_receipt.preferences");
+    assert_eq!(op.payload()["key"], "ak.read_receipt.preference");
     assert!(op.payload().get("holder_principal_id").is_none());
     assert_eq!(op.payload()["expected_server_revision"], "3");
     assert!(!op.payload().contains_key("expected_revision"));

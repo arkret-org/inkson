@@ -1056,12 +1056,17 @@ pub fn voluntary_join_context(
         created_at,
         expires_at: created_at + jiff::SignedDuration::from_secs(60),
         nonce,
-        proof: (authority.station_id.as_str() != media_service_id).then(|| {
-            CallVoluntaryJoinProof {
-                verification_method: signer.verification_method().to_owned(),
-                signature: String::new(),
-            }
-        }),
+        proof: (authority.station_id.as_str() != media_service_id)
+            .then(|| -> std::result::Result<_, RtcClientError> {
+                Ok(CallVoluntaryJoinProof {
+                    verification_method: arkret_wire::DidUrl::new(
+                        signer.verification_method().to_owned(),
+                    )
+                    .map_err(|_| RtcClientError::ParticipantBindingInvalid)?,
+                    signature: String::new(),
+                })
+            })
+            .transpose()?,
     });
     if authority.station_id.as_str() == media_service_id {
         return Ok(context);

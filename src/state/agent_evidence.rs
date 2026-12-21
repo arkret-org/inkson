@@ -191,7 +191,7 @@ impl LocalStateStore {
         arkret_sdk::ResolvedSignerKey {
             public_key_base64url: entry.public_key_base64url.clone(),
             authorization_ref: entry.authorization_ref.clone(),
-            revision: entry.revision.clone(),
+            revision_anchor: entry.revision.clone(),
             governance_generation: entry.governance_generation,
         }
         .validate()

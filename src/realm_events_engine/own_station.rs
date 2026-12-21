@@ -170,7 +170,7 @@ pub(super) async fn account_frame(
 ) -> garth::Result<VerifiedAccountFrame> {
     frame.validate().map_err(protocol)?;
     let mut accepted = VerifiedAccountFrame::default();
-    for (realm, entry) in frame.realms.iter().flat_map(|realms| &realms.entries) {
+    for (realm, entry) in frame.realms_page.iter().flat_map(|realms| &realms.entries) {
         // An unavailable entry carries no Realm projection to authenticate.
         // Reading that Realm's snapshot here can stop the Account rail before
         // it reaches the list removal for a former member.

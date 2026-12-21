@@ -426,7 +426,7 @@ fn private_saved_item_uses_saved_account_data_not_pin_event() {
         chat_saved_account_data_item(&namespace_key, target_ref, "01970e589d21-0000-a13f9c2e")
             .expect("saved item");
 
-    assert!(item.account_data_key.starts_with("ak.saved.v1:"));
+    assert!(item.account_data_key.starts_with("ak.saved_item."));
     assert!(!item.account_data_key.contains(target_ref));
     assert!(
         !item

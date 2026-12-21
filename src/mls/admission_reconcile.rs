@@ -177,9 +177,9 @@ async fn submit_mls_admission_for_invitee(
             "ordinary Realm member needs its private admission receipt or leaf allocation"
         );
     }
-    let claim_request_id = match private_claim.as_ref() {
+    let claim_request_token = match private_claim.as_ref() {
         Some(claim) => claim.request_id.clone(),
-        None => crate::mls_api_helpers::generate_mls_claim_request_id()?,
+        None => crate::mls_api_helpers::generate_mls_claim_request_token()?,
     };
     let mls_clients = crate::transport::EndpointClients::from_http(api.sdk_http_client()?);
     let claim_scope = arkret_sdk::ScopeRef::Realm {
@@ -193,7 +193,7 @@ async fn submit_mls_admission_for_invitee(
             actor_id,
             device_id,
             Some(&claim_route.destination_id),
-            &claim_request_id,
+            &claim_request_token,
             target_device_id,
             &group_id,
             target_agent.as_ref(),
@@ -255,7 +255,7 @@ async fn submit_mls_admission_for_invitee(
         actor_id,
         &account.device_id,
         &claim,
-        &claim_request_id,
+        &claim_request_token,
         &claim_receipt,
         Some(&binding),
     )
@@ -267,18 +267,21 @@ async fn submit_mls_admission_for_invitee(
         private_claim.as_ref().map(|entry| &entry.authority)
         && receipt.reservation.post_join_claim_max_count == Some(1)
     {
-        super::private_admission::custody::require_escrow(
-            &device_scope,
+        garth::mls::timeout_compensation::verify_allocation(
             receipt,
             &membership_source
                 .as_ref()
                 .context("missing join")?
                 .commit_id,
             &claim.claim_attestation,
-            &admission.public_material,
+            crate::clock::now_utc(),
+        )?;
+        garth::mls::timeout_compensation::candidate_leaf(
+            &claim.claim_attestation,
+            &admission.public_material.0,
+            &admission.public_material.1,
             next_epoch,
-        )
-        .await?;
+        )?;
         session.check_session_identity()?;
     }
     let invitee_device_id = claim.device_id.clone();

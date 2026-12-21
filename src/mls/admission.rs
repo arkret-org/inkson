@@ -127,7 +127,7 @@ pub(crate) fn build_realm_mls_admission_events_from_claim(
     actor_id: &str,
     device_id: &arkret_sdk::DeviceId,
     claim: &arkret_sdk::KeyPackageClaimRecord,
-    claim_request_id: &str,
+    claim_request_token: &str,
     claim_receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
 ) -> Result<RealmMlsAdmissionEvents, String> {
     build_admission_events_for_scope(
@@ -138,7 +138,7 @@ pub(crate) fn build_realm_mls_admission_events_from_claim(
         actor_id,
         device_id,
         claim,
-        claim_request_id,
+        claim_request_token,
         claim_receipt,
     )
 }
@@ -161,7 +161,7 @@ pub(crate) fn build_admission_events_for_scope(
     actor_id: &str,
     device_id: &arkret_sdk::DeviceId,
     claim: &arkret_sdk::KeyPackageClaimRecord,
-    claim_request_id: &str,
+    claim_request_token: &str,
     claim_receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
 ) -> Result<RealmMlsAdmissionEvents, String> {
     build_admission_events_with_binding(
@@ -172,7 +172,7 @@ pub(crate) fn build_admission_events_for_scope(
         actor_id,
         device_id,
         claim,
-        claim_request_id,
+        claim_request_token,
         claim_receipt,
         None,
     )
@@ -187,7 +187,7 @@ pub(crate) fn build_admission_events_with_binding(
     actor_id: &str,
     device_id: &arkret_sdk::DeviceId,
     claim: &arkret_sdk::KeyPackageClaimRecord,
-    claim_request_id: &str,
+    claim_request_token: &str,
     claim_receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
     pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
 ) -> Result<RealmMlsAdmissionEvents, String> {
@@ -201,7 +201,7 @@ pub(crate) fn build_admission_events_with_binding(
         effective_scope,
         authority,
         claim,
-        claim_request_id,
+        claim_request_token,
         claim_receipt,
     )?;
     let target_actor = crate::mls::governance_proof::claimed_actor_id(claim, claim_receipt)?;
@@ -272,7 +272,7 @@ fn validate_claim_receipt_for_admission(
     effective_scope: &arkret_sdk::ScopeRef,
     authority: &arkret_sdk::AccountId,
     claim: &arkret_sdk::KeyPackageClaimRecord,
-    claim_request_id: &str,
+    claim_request_token: &str,
     receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
 ) -> Result<(), String> {
     // The receipt names the requester as a complete account; it is compared as
@@ -280,7 +280,7 @@ fn validate_claim_receipt_for_admission(
     if claim.claim_attestation.requester_actor_id.as_account_id() != Some(authority)
         || claim.claim_attestation.actor_id.signing_principal_id() != Some(&claim.principal_id)
         || &claim.claim_attestation.intended_scope != effective_scope
-        || claim.claim_attestation.claim_request_id.as_str() != claim_request_id
+        || claim.claim_attestation.claim_request_token.as_str() != claim_request_token
     {
         return Err(
             "KeyPackage claim receipt does not match the exact requester, target, scope, MLS group, and claim request id"
@@ -566,7 +566,7 @@ mod tests {
         claim: &mut arkret_sdk::KeyPackageClaimRecord,
         realm_id: &str,
         requester: &str,
-        claim_request_id: &str,
+        claim_request_token: &str,
     ) -> arkret_sdk::PeerKeyPackageClaimReceipt {
         let intended_realm_id = arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap();
         let mls_group_id = garth::mls::mls_group_id_for_realm(&intended_realm_id)
@@ -577,7 +577,7 @@ mod tests {
             target_membership_commit_id: None,
             target_actor_id: None,
             requester_actor_id: None,
-            claim_request_id: arkret_sdk::Base64UrlString::new(claim_request_id.to_owned())
+            claim_request_token: arkret_sdk::Base64UrlString::new(claim_request_token.to_owned())
                 .unwrap(),
             target_account_id: Some(claim.actor_id.as_account_id().unwrap().clone()),
             intended_scope: arkret_sdk::ScopeRef::Realm {
@@ -613,7 +613,7 @@ mod tests {
         .unwrap();
         let authority = arkret_sdk::DidCoreId::new("ak:did_core:web:ps.example").unwrap();
         let proof = &mut claim.claim_attestation;
-        proof.claim_request_id = request.claim_request_id.clone();
+        proof.claim_request_token = request.claim_request_token.clone();
         proof.request_digest = request_digest.clone();
         proof.requester_actor_id =
             arkret_sdk::ActorId::account(request.requester_account_id.clone().unwrap());
@@ -633,7 +633,7 @@ mod tests {
         .unwrap();
         arkret_sdk::PeerKeyPackageClaimReceipt {
             claim_authority_ref: None,
-            claim_request_id: request.claim_request_id.clone(),
+            claim_request_token: request.claim_request_token.clone(),
             request_digest,
             claims_digest,
             source_id: authority.clone(),
@@ -845,8 +845,8 @@ mod tests {
             &bob_identity.key_package_record().unwrap(),
             "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
         );
-        let claim_request_id = "Y2xhaW0tcmVxdWVzdC0wMTIzNDU2Nzg5";
-        let claim_receipt = self_claim_receipt(&mut claim, REALM, alice, claim_request_id);
+        let claim_request_token = "Y2xhaW0tcmVxdWVzdC0wMTIzNDU2Nzg5";
+        let claim_receipt = self_claim_receipt(&mut claim, REALM, alice, claim_request_token);
         claim.claim_attestation.actor_id =
             arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
                 crate::mls_api_helpers::principal_core_id(alice).unwrap(),
@@ -867,7 +867,7 @@ mod tests {
             alice,
             &alice_device,
             &claim,
-            claim_request_id,
+            claim_request_token,
             &claim_receipt,
         )
         .err()

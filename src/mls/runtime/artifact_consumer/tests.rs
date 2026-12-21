@@ -100,7 +100,7 @@ fn consume_command() -> arkret_sdk::RecipientMlsDurableReceipt {
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )
         .unwrap(),
-        claim_request_id: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
+        claim_request_token: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
         keypackage_ref: arkret_sdk::NonEmptyString::new(format!("sha256:{}", "33".repeat(32)))
             .unwrap(),
         recipient: arkret_sdk::RecipientMlsDurableSigner::Device {
@@ -696,7 +696,7 @@ fn recovery_original_source(
             stream_ref: source.stream_ref,
             stream_position: source.stream_position,
         },
-        revision: arkret_sdk::CurrentRevision {
+        revision_anchor: arkret_sdk::CurrentRevision {
             commit_id: source.commit_id,
             stream_position: source.stream_position,
         },
@@ -896,7 +896,10 @@ fn recovery_responses(
     } else {
         serde_json::to_value(&rows[0]).unwrap()
     };
-    let mut bodies = vec![serde_json::to_value(snapshot).unwrap(), base];
+    let mut bodies = vec![
+        crate::test_support::committed_event::snapshot_response(&snapshot),
+        base,
+    ];
     if !withheld && floor <= 1 {
         let readable = arkret_wire::ReadableFloor {
             oldest_position: floor,

@@ -528,7 +528,7 @@ mod tests {
             "commit_id":arkret_sdk::StreamCommitId::from_digest([0x37;32])}]);
         let make_frame = |cursor: &str, snapshot: &str, cut: u64| {
             serde_json::from_value::<arkret_sdk::sync::AccountSubscribeFrame>(serde_json::json!({
-                "kind":"delta","cursor":cursor,"realms":{REALM:{
+                "kind":"delta","cursor":cursor,"realms_page":{REALM:{
                     "current":{"realm_id":REALM,"governance_generation":"1","stream_heads":head,"entries":[]},
                     "baseline":{"snapshot_cursor":snapshot,"cut_revision":cut,
                         "coverage":{"realm_id":REALM,"stream_heads":head,"complete_for_authorized_streams":true},

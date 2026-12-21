@@ -101,7 +101,7 @@ impl KeysEndpoints<'_> {
     /// accepted-device session supplies the account, so this is the typed
     /// sibling of the short-link resolve rather than a weaker code-only
     /// authorization branch: it returns the same bootstrap plus the target
-    /// proof and candidate PoP, together with the durable `claim_request_id`
+    /// proof and candidate PoP, together with the durable `claim_request_token`
     /// bound to the current device authorization (`0810` §2.1).
     pub async fn device_pairing_claim_code(
         &self,
@@ -144,7 +144,7 @@ impl KeysEndpoints<'_> {
             .read_secret_bytes_durable(&slot)
             .await?
             .ok_or_else(|| anyhow::anyhow!("pending pairing intent disappeared"))?;
-        let claim_request_id = match std::str::from_utf8(&saved)
+        let claim_request_token = match std::str::from_utf8(&saved)
             .ok()
             .and_then(|raw| arkret_wire::RequestId::new(raw).ok())
         {
@@ -167,7 +167,7 @@ impl KeysEndpoints<'_> {
                 candidate
             }
         };
-        let key = arkret_sdk::IdempotencyKey::new(claim_request_id.as_str().to_owned())
+        let key = arkret_sdk::IdempotencyKey::new(claim_request_token.as_str().to_owned())
             .map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             crate::secure_key_store::active_device_seed_scope()
@@ -185,7 +185,7 @@ impl KeysEndpoints<'_> {
             claim.bootstrap.pairing_code == body.pairing_code,
             "claim changed the pairing code"
         );
-        Ok((claim, claim_request_id))
+        Ok((claim, claim_request_token))
     }
 }
 
@@ -441,7 +441,7 @@ impl MlsEndpoints<'_> {
         requester: &str,
         requester_device_id: &str,
         destination_id: Option<&str>,
-        claim_request_id: &str,
+        claim_request_token: &str,
         target_device_id: Option<&str>,
         mls_group_id: &str,
         target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
@@ -472,7 +472,7 @@ impl MlsEndpoints<'_> {
             &requester_device_authorize_event_id,
             source_id.as_str(),
             destination_id,
-            claim_request_id,
+            claim_request_token,
             target_device_id,
             mls_group_id,
             target_agent,

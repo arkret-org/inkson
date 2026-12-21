@@ -130,6 +130,25 @@ impl FixtureStation {
 
     /// Re-address and sign a Snapshot at its own `created_at`.
     pub(crate) fn sign_snapshot(&self, snapshot: &mut arkret_sdk::RealmStateSnapshot) {
+        snapshot.current_state_entries.retain(|entry| {
+            !matches!(
+                entry,
+                arkret_wire::CurrentState::Value {
+                    selector: arkret_wire::CurrentSelector::MessageRevision { .. },
+                    ..
+                }
+            )
+        });
+        snapshot.current_state_entries.sort_by_key(|row| {
+            let arkret_wire::CurrentState::Value { selector, .. } = row;
+            let selector = serde_json::to_value(selector).unwrap();
+            let kind = selector["kind"].as_str().unwrap();
+            (
+                kind.starts_with("realm_actor_"),
+                kind.to_owned(),
+                arkret_sdk::canonical::canonical_json_bytes(&selector).unwrap(),
+            )
+        });
         let mut identity = serde_json::to_value(&*snapshot).unwrap();
         let object = identity.as_object_mut().unwrap();
         object.remove("signature");
@@ -585,4 +604,10 @@ pub(crate) fn agent_endpoint(
         endpoint_bundle_id: bundle.content_id().unwrap(),
         bundle,
     }
+}
+
+pub(crate) fn snapshot_response(snapshot: &arkret_wire::RealmStateSnapshot) -> serde_json::Value {
+    let pages = snapshot.compact_pages().unwrap();
+    assert_eq!(pages.len(), 1);
+    serde_json::json!({"manifest":snapshot,"page":{"snapshot_id":snapshot.snapshot_id,"page_index":0,"entries":pages[0]}})
 }

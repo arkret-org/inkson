@@ -864,7 +864,7 @@ pub struct ClientLocalState {
     #[serde(default)]
     pub(crate) verified_sidecar_history:
         imbl::OrdMap<String, super::account_items::Shared<Vec<arkret_sdk::CommittedEventView>>>,
-    #[serde(default)]
+    #[serde(default, with = "super::account_items::sidecar_storage")]
     pub(crate) verified_sidecar_current:
         imbl::OrdMap<String, super::account_items::Shared<arkret_sdk::RealmStateSnapshot>>,
     /// Durable observed current-head union. This is an anti-rollback watermark,
@@ -884,11 +884,11 @@ pub struct ClientLocalState {
     #[serde(rename = "snapshot_sync")]
     pub realm_state_snapshot_sync: imbl::OrdMap<String, RealmStateSnapshotSyncStatus>,
     /// Principal-private saved-item account-data values, keyed by
-    /// `ak.saved.v1:<collection_key>:<target_key>`.
+    /// `ak.saved_item.<collection_key>.<target_key>`.
     #[serde(default)]
     pub saved_account_data: imbl::OrdMap<String, Value>,
     /// Principal-private scheduled-send plan account-data entry contents,
-    /// keyed by `ak.scheduled_send.v1:<scheduled_send_id>`; values are the
+    /// keyed by `ak.scheduled_send.<scheduled_send_id>`; values are the
     /// encrypted envelopes exactly as the account-data projection carries
     /// them (spec `models/personal-productivity.md` §4).
     #[serde(default)]
@@ -954,7 +954,7 @@ pub struct ClientLocalState {
     pub notification_push_rules: Option<arkret_push::PushRulesConfiguration>,
     /// Read receipt preferences (spec
     /// `discovery/client-preferences.md` §3.6, account-data key
-    /// `ak.read_receipt.preferences`).
+    /// `ak.read_receipt.preference`).
     ///
     /// Send and display preferences resolve independently.
     /// Send and display override maps share the same scope order.

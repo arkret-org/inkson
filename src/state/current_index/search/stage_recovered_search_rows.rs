@@ -14,7 +14,44 @@ impl CurrentIndex {
             ..Default::default()
         };
         self.stage_search_rows(&incoming, None, committed, suffix, writes, targets)
-            .await
+            .await?;
+        // Only a verified, fully disclosed suffix is evidence of the last
+        // carrier. A withheld row might itself have edited any earlier body.
+        let Some(last) = rows.last().map(|v| v.commit()) else {
+            return Ok(());
+        };
+        let mut successor: Option<&arkret_sdk::StreamCommit> = None;
+        let mut seen = std::collections::BTreeSet::new();
+        for row in rows.iter().rev() {
+            let arkret_sdk::CommittedEventView::Full(full) = row else {
+                break;
+            };
+            if let Some(next) = successor
+                && (next.stream_ref != full.commit.stream_ref
+                    || next.previous_commit_ref.as_ref() != Some(&full.commit.commit_id)
+                    || full.commit.stream_position.checked_add(1) != Some(next.stream_position))
+            {
+                break;
+            }
+            successor = Some(&full.commit);
+            let Some(message) = target(full)? else {
+                continue;
+            };
+            if !seen.insert(message.clone()) {
+                continue;
+            }
+            let key = format!("{}search/{message}/{suffix}", self.prefix);
+            let Some(bytes) = writes.get_mut(&key) else {
+                continue;
+            };
+            let mut record: SearchRecord = serde_json::from_slice(bytes)?;
+            if !record.redacted && record.revision.as_ref().or(record.create.as_ref()) == Some(full)
+            {
+                record.recovered = Some((full.commit.commit_id.clone(), last.commit_id.clone()));
+                *bytes = serde_json::to_vec(&record)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn stage_search_disclosure(
@@ -329,7 +366,12 @@ impl CurrentIndex {
             let carrier = record.revision.as_ref().unwrap_or(&create);
             if record.redacted
                 || !self
-                    .search_revision_is_current(&message, carrier, generation)
+                    .search_revision_is_current(
+                        &message,
+                        carrier,
+                        generation,
+                        record.recovered.as_ref(),
+                    )
                     .await?
             {
                 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]

@@ -97,6 +97,7 @@ pub fn encrypt_reaction_with_device_snapshot(
     let routing_key = arkret_sdk::mls::derive_reaction_routing_key(
         &routing_root,
         &arkret_sdk::mls::ReactionRoutingKeyContext {
+            actor_id: arkret_wire::ActorId::account(authority.clone()),
             effective_scope: effective_scope.clone(),
             target_ref: target_ref.clone(),
             routing_window,

@@ -25,7 +25,10 @@ async fn stage_realm_fixture(
             Some(&frame),
             None,
             &Default::default(),
-            &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
+            &BTreeMap::from([(
+                fixture.snapshot.realm_id.to_string(),
+                &realm_fixture::state_projection(&fixture.snapshot),
+            )]),
             &|| Ok(()),
             None,
             None,
@@ -157,7 +160,10 @@ async fn search_event_redaction_never_releases_cached_full_or_creates_a_message_
             let index = super::super::tests::index(&path, generation as u64).await;
             let frame = serde_json::from_str(&step.frame).unwrap();
             let snapshot: arkret_sdk::RealmStateSnapshot =
-                serde_json::from_str(&step.snapshot).unwrap();
+                arkret_wire::stored_snapshot::deserialize(
+                    serde_json::from_str::<serde_json::Value>(&step.snapshot).unwrap(),
+                )
+                .unwrap();
             let mut stage = index
                 .stage_current_install(
                     || Ok(generation as u64),
@@ -190,7 +196,20 @@ async fn search_event_redaction_never_releases_cached_full_or_creates_a_message_
                         1
                     }
                 );
-                stage = self::stage(&index, &snapshot, vec![], generation as u64).await;
+                stage = index
+                    .stage_current_install(
+                        || Ok(generation as u64),
+                        Some(&frame),
+                        None,
+                        &Default::default(),
+                        &BTreeMap::from([(snapshot.realm_id.to_string(), &snapshot)]),
+                        &|| Ok(()),
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
             }
             stage.finish();
             assert_eq!(
@@ -239,7 +258,10 @@ async fn search_disclosure_backfill_recovers_exact_original_without_reopening_ot
             let index = super::super::tests::index(&path, generation as u64).await;
             let frame = serde_json::from_str(&step.frame).unwrap();
             let snapshot: arkret_sdk::RealmStateSnapshot =
-                serde_json::from_str(&step.snapshot).unwrap();
+                arkret_wire::stored_snapshot::deserialize(
+                    serde_json::from_str::<serde_json::Value>(&step.snapshot).unwrap(),
+                )
+                .unwrap();
             index
                 .stage_current_install(
                     || Ok(generation as u64),
@@ -382,7 +404,10 @@ async fn search_revision_current_requires_exact_carrier_evidence() {
                     Some(&frame),
                     None,
                     &Default::default(),
-                    &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
+                    &BTreeMap::from([(
+                        fixture.snapshot.realm_id.to_string(),
+                        &realm_fixture::state_projection(&fixture.snapshot),
+                    )]),
                     &|| Ok(()),
                     None,
                     None,
@@ -581,7 +606,10 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
                     Some(&frame),
                     None,
                     &Default::default(),
-                    &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
+                    &BTreeMap::from([(
+                        fixture.snapshot.realm_id.to_string(),
+                        &realm_fixture::state_projection(&fixture.snapshot)
+                    )]),
                     &|| Ok(()),
                     None,
                     None,
@@ -625,7 +653,10 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
                 Some(&frame),
                 None,
                 &Default::default(),
-                &BTreeMap::from([(realm.clone(), &fixture.snapshot)]),
+                &BTreeMap::from([(
+                    realm.clone(),
+                    &realm_fixture::state_projection(&fixture.snapshot),
+                )]),
                 &|| Ok(()),
                 None,
                 None,
@@ -672,7 +703,7 @@ async fn search_requires_active_strand_and_current_realm_evidence() {
                 Some(&frame),
                 None,
                 &Default::default(),
-                &BTreeMap::from([(realm, &fixture.snapshot)]),
+                &BTreeMap::from([(realm, &realm_fixture::state_projection(&fixture.snapshot))]),
                 &|| Ok(()),
                 None,
                 None,
@@ -742,7 +773,10 @@ async fn search_authorization_context_uses_one_complete_cut_on_cold_reopen() {
                 Some(&frame),
                 None,
                 &Default::default(),
-                &BTreeMap::from([(fixture.snapshot.realm_id.to_string(), &fixture.snapshot)]),
+                &BTreeMap::from([(
+                    fixture.snapshot.realm_id.to_string(),
+                    &realm_fixture::state_projection(&fixture.snapshot),
+                )]),
                 &|| Ok(()),
                 None,
                 None,
@@ -947,7 +981,12 @@ pub(crate) async fn install_search_disclosure(
         .signed_snapshot
         .unwrap()
         .stream_heads;
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    {
+        let mut state = snapshot.clone();
+        FixtureStation::did_web().sign_snapshot(&mut state);
+        snapshot.snapshot_id = state.snapshot_id;
+        snapshot.signature = state.signature;
+    }
     let rows = if full {
         vec![arkret_sdk::CommittedEventView::Full(originals[0].clone())]
     } else {
@@ -1064,7 +1103,12 @@ pub(crate) async fn install_search_field_rule(
     ]);
     snapshot.visible_stream_heads[0].stream_position = full.commit.stream_position;
     snapshot.visible_stream_heads[0].commit_id = full.commit.commit_id.clone();
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    {
+        let mut state = snapshot.clone();
+        FixtureStation::did_web().sign_snapshot(&mut state);
+        snapshot.snapshot_id = state.snapshot_id;
+        snapshot.signature = state.signature;
+    }
     let staged = stage(&index, &snapshot, vec![], store.current_generation()).await;
     store.commit_current_stage_for_test(staged).unwrap();
 }
@@ -1137,7 +1181,12 @@ pub(crate) async fn install_search_policies(
         },
         value: json!(policies.last().unwrap()),
     });
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    {
+        let mut state = snapshot.clone();
+        FixtureStation::did_web().sign_snapshot(&mut state);
+        snapshot.snapshot_id = state.snapshot_id;
+        snapshot.signature = state.signature;
+    }
     let staged = stage(&index, &snapshot, vec![], store.current_generation()).await;
     store.commit_current_stage_for_test(staged).unwrap();
 }
@@ -1215,7 +1264,12 @@ async fn install_current_only_redaction(
                 .unwrap();
         }
     }
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    {
+        let mut state = snapshot.clone();
+        FixtureStation::did_web().sign_snapshot(&mut state);
+        snapshot.snapshot_id = state.snapshot_id;
+        snapshot.signature = state.signature;
+    }
     let staged = stage(&index, &snapshot, vec![], store.current_generation()).await;
     store.commit_current_stage_for_test(staged).unwrap();
 }
@@ -1276,7 +1330,12 @@ pub(crate) async fn install_search_revision(
                 .unwrap();
         }
     }
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    {
+        let mut state = snapshot.clone();
+        FixtureStation::did_web().sign_snapshot(&mut state);
+        snapshot.snapshot_id = state.snapshot_id;
+        snapshot.signature = state.signature;
+    }
     let rows = if include_original {
         vec![arkret_sdk::CommittedEventView::Full(revision.clone())]
     } else {
@@ -1367,7 +1426,12 @@ pub(crate) async fn setup() -> (
         created_at: fixture_time(10),
         signature: bundle.genesis_commit.signature,
     };
-    FixtureStation::did_web().sign_snapshot(&mut snapshot);
+    {
+        let mut state = snapshot.clone();
+        FixtureStation::did_web().sign_snapshot(&mut state);
+        snapshot.snapshot_id = state.snapshot_id;
+        snapshot.signature = state.signature;
+    }
     (directory, index, snapshot, originals, actor)
 }
 
@@ -1378,14 +1442,14 @@ async fn stage(
     generation: u64,
 ) -> CurrentStage {
     let realm = snapshot.realm_id.to_string();
-    let frame = serde_json::from_value(json!({"kind":"delta", "cursor":"ak:cursor:YQ", "realms":{&realm:{"current":{"realm_id":snapshot.realm_id,"governance_generation":"0","stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()},"committed_events":rows}}})).unwrap();
+    let frame = serde_json::from_value(json!({"kind":"delta", "cursor":"ak:cursor:YQ", "realms_page":{&realm:{"current":{"realm_id":snapshot.realm_id,"governance_generation":"0","stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()},"committed_events":rows}}})).unwrap();
     index
         .stage_current_install(
             || Ok(generation),
             Some(&frame),
             None,
             &Default::default(),
-            &BTreeMap::from([(realm, snapshot)]),
+            &BTreeMap::from([(realm, &realm_fixture::state_projection(snapshot))]),
             &|| Ok(()),
             None,
             None,
@@ -1533,7 +1597,12 @@ async fn search_current_index_revocation_floor_and_withheld_suppress_originals()
             assert!(serde_json::to_value(&snapshot).is_err());
             continue;
         }
-        FixtureStation::did_web().sign_snapshot(&mut snapshot);
+        {
+            let mut state = snapshot.clone();
+            FixtureStation::did_web().sign_snapshot(&mut state);
+            snapshot.snapshot_id = state.snapshot_id;
+            snapshot.signature = state.signature;
+        }
         let rows = if scenario == "withheld" {
             vec![
                 serde_json::from_value(
@@ -1608,7 +1677,12 @@ async fn search_current_index_uses_latest_committed_revision_and_redaction() {
                 value: json!(row.event.payload),
             };
         }
-        FixtureStation::did_web().sign_snapshot(&mut snapshot);
+        {
+            let mut state = snapshot.clone();
+            FixtureStation::did_web().sign_snapshot(&mut state);
+            snapshot.snapshot_id = state.snapshot_id;
+            snapshot.signature = state.signature;
+        }
         stage(
             &index,
             &snapshot,

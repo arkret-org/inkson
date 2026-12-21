@@ -556,10 +556,10 @@ mod rotation_fixture {
         if original != first
             || accepted_mls_transition(original)?.next_epoch != basis.epoch
             || before.ratchet_tree_ref() != &basis.public_tree_ref
-            || before.covers_key_access_revision() != basis.covered_key_access_revision
+            || before.covered_key_access_revision() != basis.covered_key_access_revision
             || accepted_mls_transition(next)?.previous_epoch != basis.epoch
             || after.base_group_state_ref() != &first.event.event_id
-            || after.covers_key_access_revision() != basis.current_key_access_revision
+            || after.covered_key_access_revision() != basis.current_key_access_revision
         {
             return Err("Call rotation differs from the installed base or revision".into());
         }
@@ -567,7 +567,7 @@ mod rotation_fixture {
         expected.current_mls_commit_event_ref = next.event.event_id.clone();
         expected.epoch = after.next_epoch();
         expected.public_tree_ref = after.ratchet_tree_ref().clone();
-        expected.covered_key_access_revision = after.covers_key_access_revision();
+        expected.covered_key_access_revision = after.covered_key_access_revision();
         if tail.current != expected {
             return Err("Call rotation current differs from the accepted Commit".into());
         }

@@ -230,7 +230,7 @@ fn creator_acceptance(
             signature: signature(DetachedSignatureContext::RealmAuthorityCurrentAssertion),
         },
     };
-    let snapshot = RealmStateSnapshot {
+    let mut snapshot = RealmStateSnapshot {
         purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
         history_basis: None,
         snapshot_id: RealmSnapshotId::from_digest([3; 32]),
@@ -248,6 +248,13 @@ fn creator_acceptance(
         created_at: time,
         signature: signature(DetachedSignatureContext::RealmSnapshot),
     };
+    let mut unsigned = serde_json::to_value(&snapshot).unwrap();
+    unsigned.as_object_mut().unwrap().remove("snapshot_id");
+    unsigned.as_object_mut().unwrap().remove("signature");
+    snapshot.snapshot_id =
+        arkret_sdk::RealmSnapshotId::from_digest(arkret_sdk::canonical::sha256_bytes(
+            arkret_sdk::canonical::canonical_json_bytes(&unsigned).unwrap(),
+        ));
     (
         arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate::new(
             intent,
@@ -1746,8 +1753,17 @@ async fn creator_native_record_requires_the_original_device_secret_without_plain
     let protected = std::fs::read_to_string(&path).unwrap();
     let opened = creator_protection::open_records(&protected, authority, secrets.as_ref()).unwrap();
     let mut typed_damage: serde_json::Value = serde_json::from_str(&opened).unwrap();
-    typed_damage["creator_bootstrap_records"][0]["genesis_absence"]["visible_stream_heads"] =
-        serde_json::json!([]);
+    // Keep page integrity valid while breaking the binding to this
+    // intent. A malformed manifest is rejected before vault encryption.
+    let manifest = &mut typed_damage["creator_bootstrap_records"][0]["genesis_absence"]["manifest"];
+    manifest["governance_generation"] = serde_json::json!("1");
+    let basis =
+        arkret_sdk::canonical::unsigned_value(&*manifest, &["signature", "snapshot_id"]).unwrap();
+    manifest["snapshot_id"] = serde_json::json!(arkret_sdk::RealmSnapshotId::from_digest(
+        arkret_sdk::canonical::sha256_bytes(
+            arkret_sdk::canonical::canonical_json_bytes(&basis).unwrap()
+        )
+    ));
     let encoded_damage = creator_protection::protect_records(
         &serde_json::to_string(&typed_damage).unwrap(),
         authority,
@@ -2478,8 +2494,6 @@ fn fixture_submission(nth: usize) -> garth::QueuedSubmission {
             recovery_policy_approval: None,
             mls_group_state_material: None,
             mls_join_admission_receipt: None,
-            post_join_claim_attestation: None,
-            mls_join_timeout_compensation: None,
             request_attestation: None,
             event,
             approval_signatures: None,

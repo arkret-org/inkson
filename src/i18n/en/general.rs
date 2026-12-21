@@ -830,28 +830,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.payload", "Recorded data");
     dict.set("diagnostics.no_signer", "Not configured");
     dict.set(
-        "mls.private.sign_compensation",
-        "Sign join timeout compensation",
-    );
-    dict.set(
         "mls.private.publish",
         "Submit membership with signed receipt",
-    );
-    dict.set(
-        "mls.private.escrow",
-        "I confirm the governance Station completed private escrow",
-    );
-    dict.set(
-        "mls.private.escrowed",
-        "Governance Station accepted the timeout compensation",
-    );
-    dict.set(
-        "mls.private.input_join",
-        "Original join commit returned by the successful private escrow command",
-    );
-    dict.set(
-        "mls.private.export_claim",
-        "Export the signed claim and candidate tree",
     );
     dict.set("mls.private.accepted", "Membership accepted");
     dict.set(
@@ -879,10 +859,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "mls.private.successor",
         "Successor device endpoint (optional, defaults to the committer)",
-    );
-    dict.set(
-        "mls.private.compensation_input",
-        "Signed claim and candidate tree from the committer (JSON)",
     );
     dict.set("mls.private.end", "End local preparation");
     dict.set(

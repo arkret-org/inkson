@@ -652,11 +652,13 @@ async fn own_station_genesis_persists_role_without_readable_position_zero() {
         let account = event.actor_id.as_account_id().unwrap().clone();
         let (client, server) = crate::transport::own_station_results::test_http::client(
             &account,
-            vec![serde_json::to_value(&snapshot).unwrap()],
+            vec![crate::test_support::committed_event::snapshot_response(
+                &snapshot,
+            )],
         );
         let frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
             "kind": "delta", "cursor": "ak:cursor:YQ",
-            "realms": {realm.as_str(): {"current": {
+            "realms_page": {realm.as_str(): {"current": {
                 "realm_id": realm, "governance_generation": "0",
                 "stream_heads": snapshot.visible_stream_heads,
                 "entries": snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>(),
@@ -1551,7 +1553,7 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
 }
 
 #[test]
-fn signed_floor_reactions_require_a_visible_typed_target_even_when_empty() {
+fn signed_floor_reactions_require_message_identity_without_a_body_row() {
     let realm_id = arkret_sdk::RealmId::new(REALM_ID).unwrap();
     let creator = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
         arkret_sdk::DidCoreId::new(ACTOR_ID).unwrap(),
@@ -1594,9 +1596,9 @@ fn signed_floor_reactions_require_a_visible_typed_target_even_when_empty() {
             rows,
         )
     };
-    // The target retypes a bootstrap policy Event, not a disclosed
-    // Message current. A trusted empty set cannot reveal or create it.
-    assert!(validate(&rows).is_err());
+    // Pages no longer contain Message bodies. This checks the structural
+    // selector only. The governor must verify target visibility at issuance.
+    assert!(validate(&rows).is_ok());
     let mut unsupported = rows.clone();
     let CurrentState::Value { selector, .. } = unsupported.last_mut().unwrap();
     *selector = arkret_wire::CurrentSelector::MessageReactions {
@@ -2564,7 +2566,10 @@ async fn five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_out
         bundle.current_assertion.signature.created_at,
     );
     station.sign_snapshot(&mut snapshot);
-    let head = (200, json!(snapshot));
+    let head = (
+        200,
+        crate::test_support::committed_event::snapshot_response(&snapshot),
+    );
     let agents: Vec<_> = (0..5)
         .map(|i| crate::test_support::authority(&format!("did:web:agent-{i}.example")))
         .collect();
@@ -2673,7 +2678,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
     };
     let mut frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
         "kind":"delta", "cursor":"ak:cursor:YQ",
-        "realms":{realm_id.as_str():{"current":{
+        "realms_page":{realm_id.as_str():{"current":{
             "realm_id":realm_id, "governance_generation":(snapshot.governance_generation).to_string(),
             "stream_heads":snapshot.visible_stream_heads, "entries":[]
         }}}
@@ -2681,7 +2686,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
     .unwrap();
     let head = &snapshot.visible_stream_heads[0];
     frame
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -2705,9 +2710,13 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
     )]);
     let unresolved = VerifiedAccountFrame::default();
     assert!(
-        unresolved.product_frame(&frame).realms.unwrap().entries[realm_id.as_str()]
-            .current
-            .is_none()
+        unresolved
+            .product_frame(&frame)
+            .realms_page
+            .unwrap()
+            .entries[realm_id.as_str()]
+        .current
+        .is_none()
     );
     let proven = VerifiedAccountFrame {
         current_snapshots: BTreeMap::from([(
@@ -2719,7 +2728,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
         ..Default::default()
     };
     assert!(
-        proven.product_frame(&frame).realms.unwrap().entries[realm_id.as_str()]
+        proven.product_frame(&frame).realms_page.unwrap().entries[realm_id.as_str()]
             .current
             .is_some()
     );
@@ -2749,7 +2758,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
     );
     let mut wrong_cut = frame.clone();
     wrong_cut
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries
@@ -2773,7 +2782,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
     let mut lagging = frame.clone();
     let earlier = &items[items.len() - 2].commit;
     let lagging_head = &mut lagging
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries

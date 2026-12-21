@@ -78,18 +78,18 @@ pub fn private_account_data_key_prefix(key: &str) -> Option<&'static str> {
     }
 
     [
-        arkret_sdk::AccountDataKey::REMINDERS_V1,
-        arkret_sdk::AccountDataKey::SCHEDULED_SEND_V1,
-        arkret_sdk::AccountDataKey::SNOOZE_V1,
-        arkret_sdk::AccountDataKey::SAVED_V1,
-        arkret_sdk::AccountDataKey::DRAFT_V1,
-        arkret_sdk::AccountDataKey::FILE_TRANSFER_V1,
-        arkret_sdk::AccountDataKey::SEARCH_INDEX_MANIFEST_V1,
+        arkret_sdk::AccountDataKey::REMINDER,
+        arkret_sdk::AccountDataKey::SCHEDULED_SEND,
+        arkret_sdk::AccountDataKey::SNOOZE,
+        arkret_sdk::AccountDataKey::SAVED_ITEM,
+        arkret_sdk::AccountDataKey::DRAFT,
+        arkret_sdk::AccountDataKey::FILE_TRANSFER,
+        arkret_sdk::AccountDataKey::SEARCH_INDEX_MANIFEST,
     ]
     .into_iter()
     .find(|prefix| {
         key.strip_prefix(*prefix)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
     })
 }
 

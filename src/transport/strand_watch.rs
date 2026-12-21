@@ -182,6 +182,7 @@ async fn read_once(
         .await?;
     let current = match read.into_value()? {
         ExactCurrentStateReadResponseBody::Present {
+            carrier_event_ref: None,
             governance_generation,
             effective_stream_head,
             current_state: ExactCurrentState::StrandWatch(current_state),

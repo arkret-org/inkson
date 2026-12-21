@@ -11,7 +11,7 @@ pub(super) fn sidecar_view_state_key(
     target_strand_id: &StrandId,
 ) -> String {
     format!(
-        "ak.sidecar.view_state.v1:{}:{}:{}",
+        "ak.sidecar.view_state.{}.{}.{}",
         controller_account_id, target_realm_id, target_strand_id
     )
 }
@@ -72,7 +72,7 @@ mod tests {
         let (controller, dev_a, project, strand) = fixture_ids();
         let dev_b = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000b2").unwrap();
         let key = sidecar_view_state_key(&controller, &project, &strand);
-        assert!(key.starts_with("ak.sidecar.view_state.v1:"));
+        assert!(key.starts_with("ak.sidecar.view_state."));
 
         let mut store = crate::state::isolated_store_for_tests("sidecar-view-state-sync");
         let s1 = build_sidecar_view_state(

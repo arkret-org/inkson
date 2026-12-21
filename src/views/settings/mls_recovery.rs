@@ -846,7 +846,7 @@ fn backup_series_card(scope: &Scope, context: Rc<InksonContext>) -> View {
                                                         "settings.mls_recovery.series_challenge_issued"
                                                     ),
                                                     crate::views::helpers::short_protocol_id(
-                                                        ch.challenge_id.as_str()
+                                                        ch.challenge_token.as_str()
                                                     )
                                                 )
                                             }),

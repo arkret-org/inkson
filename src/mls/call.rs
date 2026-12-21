@@ -356,7 +356,7 @@ async fn admit_next(
         .event_submitter()?
         .with_authority(authority.clone())
         .with_state_store(state.clone());
-    let claim_id = crate::mls_api_helpers::generate_mls_claim_request_id()?;
+    let claim_id = crate::mls_api_helpers::generate_mls_claim_request_token()?;
     let outcome = clients
         .mls()
         .claim_key_package(

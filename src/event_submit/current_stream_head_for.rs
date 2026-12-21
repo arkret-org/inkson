@@ -501,7 +501,7 @@ impl EventSubmitter {
             envelope_digest: arkret_sdk::call_invitation_envelope_digest(&envelope)?,
             expires_at: envelope.expires_at,
             proof: arkret_sdk::CallInvitationProof {
-                verification_method: envelope.proof.verification_method.to_string(),
+                verification_method: envelope.proof.verification_method.clone(),
                 signature: String::new(),
             },
         };

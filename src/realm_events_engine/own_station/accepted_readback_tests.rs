@@ -15,7 +15,7 @@ async fn unavailable_realm_detail_does_not_read_an_inaccessible_snapshot() {
     let (realm, ..) = readback_ids();
     let mut frame: arkret_sdk::sync::AccountSubscribeFrame = serde_json::from_value(json!({
         "kind": "delta", "cursor": "ak:cursor:Yg",
-        "realms": { (realm.as_str()): { "unavailable": { "error_code": "not_found" } } }
+        "realms_page": { (realm.as_str()): { "unavailable": { "error_code": "not_found" } } }
     }))
     .unwrap();
     let proof = account_frame(client.clone(), &frame, &mut Default::default())
@@ -23,13 +23,13 @@ async fn unavailable_realm_detail_does_not_read_an_inaccessible_snapshot() {
         .unwrap();
     assert!(proof.current_snapshots().is_empty());
     assert!(
-        proof.product_frame(&frame).realms.unwrap().entries[realm.as_str()]
+        proof.product_frame(&frame).realms_page.unwrap().entries[realm.as_str()]
             .unavailable
             .is_some()
     );
 
     frame
-        .realms
+        .realms_page
         .as_mut()
         .unwrap()
         .entries

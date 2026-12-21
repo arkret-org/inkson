@@ -55,7 +55,7 @@ fn empty_anchor_set_fails_closed() {
         join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
             kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
             created_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_secs(30)),
-            nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
+            nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:arkret_wire::DidUrl::new("did:web:alice.example#device").unwrap(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
         })),
         realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
         call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
@@ -263,7 +263,7 @@ fn governed_join_request(governance_evidence: Option<MediaGovernanceEvidence>) -
         join_context:Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
             kind:arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
             created_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),expires_at:arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_secs(30)),
-            nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:"did:web:alice.example#device".to_owned(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
+            nonce:arkret_sdk::canonical::base64url_encode([71u8;32]),proof:Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof{verification_method:arkret_wire::DidUrl::new("did:web:alice.example#device").unwrap(),signature:"unused_by_plaintext_policy_gate".to_owned()}),
         })),
         realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
         call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
@@ -357,7 +357,7 @@ fn classify_protocol_error_reads_wire_prefix() {
 fn frame_key_label_matches_spec() {
     assert_eq!(
         arkret_crypto::sframe::FRAME_KEY_LABEL,
-        "ak.rtc-frame-key/v1"
+        "ak.rtc-frame-key-v1"
     );
     assert_eq!(MEDIA_TOKEN_TTL_MAX_SECS, 600);
 }

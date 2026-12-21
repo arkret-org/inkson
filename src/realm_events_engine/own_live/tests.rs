@@ -100,7 +100,7 @@ async fn twenty_queued_hints_use_one_snapshot_and_one_real_scan() {
     // This real HTTP server accepts exactly one snapshot and one scan.
     // A third request fails instead of silently supplying a cached result.
     let (client, _, server) = http(vec![
-        serde_json::to_value(&snapshot).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&snapshot),
         serde_json::json!({"committed_events": rows, "readable_floor": {
             "oldest_position": 0, "floor_commit_id": rows[0].commit().commit_id,
             "floor_reason_code": "stream_start"}, "truncated": false}),
@@ -303,7 +303,7 @@ fn content_burst_fixture_with(
             stream_ref: bundle.genesis_commit.stream_ref.clone(),
             stream_position: 0,
         },
-        revision: arkret_sdk::CurrentRevision {
+        revision_anchor: arkret_sdk::CurrentRevision {
             commit_id: bundle.genesis_commit.commit_id.clone(),
             stream_position: 0,
         },
@@ -393,7 +393,7 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
     let observed = Arc::new(Mutex::new(Vec::new()));
     let (client, _, server) = http_for_account_observed(
         vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"__event_get":original}),
             serde_json::json!({
                 "__scan_request": StreamScanRequestBody {
@@ -487,7 +487,7 @@ async fn twenty_separate_batches_reuse_only_durably_admitted_content_at_the_same
     let (rows, snapshot, key) = content_burst_fixture();
     let realm = snapshot.realm_id.clone();
     let mut bodies = vec![
-        serde_json::to_value(&snapshot).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&snapshot),
         serde_json::json!({
             "committed_events":rows,"readable_floor":{"oldest_position":0,
             "floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false
@@ -572,7 +572,7 @@ async fn hint_coverage_never_adopts_a_concurrent_generation_after_publication() 
     let (rows, snapshot, key) = content_burst_fixture();
     let realm = snapshot.realm_id.clone();
     let mut bodies = vec![
-        serde_json::to_value(&snapshot).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&snapshot),
         serde_json::json!({
             "committed_events":rows,"readable_floor":{"oldest_position":0,
             "floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false
@@ -639,7 +639,9 @@ async fn hint_batch_does_not_scan_or_advance_when_snapshot_does_not_cover_hint()
         let mut hints = HintBatch::default();
         hints.push(&realm, &hint(candidate, 0)).unwrap();
         let snapshot = frozen(std::slice::from_ref(&first));
-        let (client, _, server) = http(vec![serde_json::to_value(&snapshot).unwrap()]);
+        let (client, _, server) = http(vec![
+            crate::test_support::committed_event::snapshot_response(&snapshot),
+        ]);
         let directory = tempfile::tempdir().unwrap();
         let mut local =
             crate::state::LocalStateStore::with_path(directory.path().join("stale.json"));
@@ -921,7 +923,7 @@ pub(super) fn http_for_account_observed(
         .auth(arkret_sdk::http_client::Auth::Bearer("test-grant".into()))
         .build()
         .unwrap();
-    let expected_limit = bodies[0]["visible_stream_heads"][0]["stream_position"]
+    let expected_limit = bodies[0]["manifest"]["visible_stream_heads"][0]["stream_position"]
         .as_u64()
         .unwrap()
         + 1;
@@ -1003,16 +1005,16 @@ pub(super) fn http_for_account_observed(
                         .collect(),
                 })
                 .unwrap();
-            } else if body.get("visible_stream_heads").is_some() {
+            } else if body.get("manifest").is_some() {
                 assert!(
                     headers.starts_with("post /_arkret/self/realm-state-snapshots/head/resolve ")
                 );
                 let request: arkret_wire::SnapshotHeadRequestBody =
                     serde_json::from_slice(&bytes[end..end + len]).unwrap();
-                assert_eq!(request.include_authority_signatures, None);
+                assert_eq!(request.include_authority_signatures, Some(true));
                 let stream = serde_json::to_value(request.stream_ref).unwrap();
                 assert!(
-                    body["visible_stream_heads"]
+                    body["manifest"]["visible_stream_heads"]
                         .as_array()
                         .unwrap()
                         .iter()
@@ -1101,13 +1103,6 @@ fn current_snapshot(rows: &[CommittedEventView], chats: usize) -> arkret_sdk::Re
 }
 
 pub(super) fn seal_current_snapshot(snapshot: &mut arkret_sdk::RealmStateSnapshot) {
-    let mut body = serde_json::to_value(&*snapshot).unwrap();
-    body.as_object_mut().unwrap().remove("snapshot_id");
-    body.as_object_mut().unwrap().remove("signature");
-    snapshot.snapshot_id =
-        arkret_sdk::RealmSnapshotId::from_digest(arkret_sdk::canonical::sha256_bytes(
-            arkret_sdk::canonical::canonical_json_bytes(&body).unwrap(),
-        ));
     crate::test_support::committed_event::FixtureStation::did_web().sign_snapshot(snapshot);
 }
 
@@ -1149,7 +1144,9 @@ async fn bound_snapshot(
     >,
     Arc<Source>,
 ) {
-    let (client, source, server) = http(vec![serde_json::to_value(snapshot).unwrap()]);
+    let (client, source, server) = http(vec![
+        crate::test_support::committed_event::snapshot_response(&snapshot),
+    ]);
     let bound = client
         .snapshot_head(&StreamRef::Realm {
             realm_id: snapshot.realm_id.clone(),
@@ -1185,7 +1182,7 @@ pub(in crate::realm_events_engine) async fn refresh_fixture_accepted_sidecar_cur
     .unwrap();
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":[original],"truncated":true}),
         ],
         account.clone(),
@@ -1232,7 +1229,7 @@ async fn own_live_since_join_bootstrap_persists_current_head_without_historical_
     );
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":[row.clone()],"truncated":true}),
         ],
         account,
@@ -1298,7 +1295,7 @@ async fn own_live_since_join_bootstrap_persists_current_head_without_historical_
     let account = store.lock().unwrap().active_authority().unwrap();
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(&later).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&later),
             serde_json::json!({"committed_events":[row],"truncated":true}),
             serde_json::json!({"committed_events":[next.clone()],"readable_floor":{
                 "oldest_position":3,"floor_commit_id":arkret_sdk::StreamCommitId::from_digest([43;32]),
@@ -1343,7 +1340,7 @@ async fn independent_window_anchor_cannot_skip_existing_live_history() {
         .build();
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":[rows.last().unwrap()],"truncated":true}),
         ],
         account.authority.clone(),
@@ -1384,7 +1381,7 @@ async fn independent_window_anchor_cannot_skip_existing_live_history() {
 
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":[rows[rows.len()-2]],"truncated":true}),
             serde_json::json!({"committed_events":[rows.last().unwrap()],"readable_floor":{
             "oldest_position":0,"floor_commit_id":rows[0].commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false}),
@@ -1461,7 +1458,7 @@ async fn link_join_success_persists_live_start_before_later_tail() {
         .build();
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":[row.clone()],"truncated":true}),
         ],
         account.authority.clone(),
@@ -1574,7 +1571,7 @@ async fn link_join_success_persists_live_start_before_later_tail() {
     seal_current_snapshot(&mut later);
     let (client, _, server) = http_for_account(
         vec![
-            serde_json::to_value(&later).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&later),
             serde_json::json!({"committed_events":[row],"truncated":true}),
             serde_json::json!({"committed_events":[next.clone()],"readable_floor":{
                 "oldest_position":3,"floor_commit_id":arkret_sdk::StreamCommitId::from_digest([43;32]),
@@ -1619,7 +1616,9 @@ async fn late_live_cut_retries_before_arming_without_poisoning_or_cursor_advance
     let mut local = crate::state::LocalStateStore::with_path(directory.path().join("late.json"));
     local.switch_active_account(&account).unwrap();
     local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
-    let (client, _, server) = http(vec![serde_json::to_value(&older).unwrap()]);
+    let (client, _, server) = http(vec![
+        crate::test_support::committed_event::snapshot_response(&older),
+    ]);
     let inflight = client
         .snapshot_head(&arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
@@ -1695,7 +1694,9 @@ async fn account_list_change_refuses_inflight_live_snapshot_without_poisoning_or
     let mut local = crate::state::LocalStateStore::with_path(directory.path().join("late.json"));
     local.switch_active_account(&account).unwrap();
     local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
-    let (client, _, server) = http(vec![serde_json::to_value(&older).unwrap()]);
+    let (client, _, server) = http(vec![
+        crate::test_support::committed_event::snapshot_response(&older),
+    ]);
     let inflight = client
         .snapshot_head(&arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
@@ -1757,7 +1758,7 @@ async fn initial_join_and_activity_do_not_refuse_an_inflight_live_snapshot() {
     local.save_sync_cursor("ak:cursor:dW5jaGFuZ2VkLWFjY291bnQ");
     let fence = local.realm_list_read_fence(realm.as_str());
     let (client, _, server) = http(vec![
-        serde_json::to_value(&snapshot).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&snapshot),
         serde_json::json!({"committed_events":[first.clone()],"readable_floor":{
             "oldest_position":0,"floor_commit_id":first.commit().commit_id,
             "floor_reason_code":"stream_start"},"truncated":false}),
@@ -1837,7 +1838,7 @@ async fn recovered_account_history_is_searchable_without_repeating_frame_rows() 
     let actor = originals[0].event.actor_id.clone();
     let stream = snapshot.visible_stream_heads[0].stream_ref.clone();
     let mut bodies = vec![
-        serde_json::to_value(&snapshot).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&snapshot),
         serde_json::json!({"committed_events": rows, "readable_floor": {
             "oldest_position": 0, "floor_commit_id": rows[0].commit().commit_id,
             "floor_reason_code": "stream_start"}, "truncated": false}),
@@ -1863,7 +1864,7 @@ async fn recovered_account_history_is_searchable_without_repeating_frame_rows() 
         },
     );
     let frame = serde_json::from_value(serde_json::json!({"kind":"delta",
-    "realms":{snapshot.realm_id.as_str():{"current":{
+    "realms_page":{snapshot.realm_id.as_str():{"current":{
         "realm_id":snapshot.realm_id,"governance_generation":"0",
         "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()
     }}}}))
@@ -1908,7 +1909,7 @@ async fn recovered_account_history_is_searchable_without_repeating_frame_rows() 
         stage
             .filtered_frame()
             .unwrap()
-            .realms
+            .realms_page
             .as_ref()
             .unwrap()
             .entries
@@ -1968,7 +1969,7 @@ async fn own_live_current_installs_new_chat_reopens_and_keeps_account_cursor() {
     ] {
         let snapshot = current_snapshot(&rows, chat_count);
         let (client, _, server) = http(vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":rows,"readable_floor":{
                 "oldest_position":0,"floor_commit_id":first.commit().commit_id,
                 "floor_reason_code":"stream_start"},"truncated":false}),
@@ -2130,8 +2131,8 @@ async fn shared_pin_disclosure_advances_only_with_the_same_readers_verified_cut(
     new.current_state_entries.push(narrowed.clone());
     seal_current_snapshot(&mut new);
     let (client, _, server) = http(vec![
-        serde_json::to_value(old).unwrap(),
-        serde_json::to_value(new).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&old),
+        crate::test_support::committed_event::snapshot_response(&new),
     ]);
     let before = client
         .snapshot_head(&arkret_sdk::StreamRef::Realm {
@@ -2393,7 +2394,7 @@ async fn own_live_current_failed_flush_recovers_independently_without_cursor_or_
     let rows = vec![first.clone(), second];
     let snapshot = current_snapshot(&rows, 2);
     let (client, _, server) = http(vec![
-        serde_json::to_value(&snapshot).unwrap(),
+        crate::test_support::committed_event::snapshot_response(&snapshot),
         serde_json::json!({"committed_events":rows,"readable_floor":{
             "oldest_position":0,"floor_commit_id":first.commit().commit_id,
             "floor_reason_code":"stream_start"},"truncated":false}),
@@ -2593,7 +2594,7 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
         }];
         let frame: arkret_sdk::sync::AccountSubscribeFrame =
             serde_json::from_value(serde_json::json!({
-                "kind":"delta", "cursor":"ak:cursor:YQ", "sidecar_windows":[{"window":private_window,"committed_events":[]}],"realms":{realm.as_str():{
+                "kind":"delta", "cursor":"ak:cursor:YQ", "sidecar_windows":[{"window":private_window,"committed_events":[]}],"realms_page":{realm.as_str():{
                     "streams":windows, "committed_events":rows,
                     "current":{"realm_id":realm,"governance_generation":"0",
                         "stream_heads":snapshot.visible_stream_heads,"entries":snapshot.current_state_entries.iter().map(|entry| entry.compact_for_realm(&snapshot.realm_id).unwrap()).collect::<Vec<_>>()}
@@ -2601,8 +2602,8 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
             }))
             .unwrap();
         let mut bodies = vec![
-            serde_json::to_value(&snapshot).unwrap(),
-            serde_json::to_value(&private_cut).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
+            crate::test_support::committed_event::snapshot_response(&private_cut),
             serde_json::json!({"__scan_request": StreamScanRequestBody {
                 stream_ref:private.clone(),
                 direction:arkret_sdk::StreamScanDirection::After(None), limit:6,
@@ -2678,7 +2679,7 @@ async fn failed_second_live_page_does_not_publish_first_page_or_current() {
     let observed = Arc::new(Mutex::new(Vec::new()));
     let (client, _, server) = http_for_account_observed(
         vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({"committed_events":prefix, "readable_floor":{
             "oldest_position":0,"floor_commit_id":floor_commit_id,
             "floor_reason_code":"stream_start"}, "truncated":true}),
@@ -2749,7 +2750,7 @@ async fn actual_live_prefix_keeps_withheld_commit_chain_and_rejects_fork_or_late
         );
         let snapshot = frozen(&[first.clone(), second.clone()]);
         let (client, source, server) = http(vec![
-            serde_json::to_value(&snapshot).unwrap(),
+            crate::test_support::committed_event::snapshot_response(&snapshot),
             serde_json::json!({
             "committed_events":[first,second],"readable_floor":{"oldest_position":0,
             "floor_commit_id":first.commit().commit_id,"floor_reason_code":"stream_start"},"truncated":false}),

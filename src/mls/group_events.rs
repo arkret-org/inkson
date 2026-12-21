@@ -177,7 +177,7 @@ pub(crate) struct MlsCommitBasis {
     base_group_state_ref: arkret_sdk::EventId,
     governance_binding: arkret_sdk::MlsGovernanceBindingPayload,
     commit_envelope: arkret_sdk::MlsCommitEnvelope,
-    covers_key_access_revision: u64,
+    covered_key_access_revision: u64,
     public_refs: (arkret_sdk::BlobRef, arkret_sdk::BlobRef),
 }
 
@@ -187,7 +187,7 @@ impl MlsCommitBasis {
     pub(crate) fn build(self) -> Result<crate::operation::LocalOperation, String> {
         let payload = arkret_sdk::MlsCommitPayload::new(
             self.base_group_state_ref,
-            self.covers_key_access_revision,
+            self.covered_key_access_revision,
             &self.commit_envelope,
             self.governance_binding,
             self.public_refs.0,
@@ -238,7 +238,7 @@ pub(crate) fn mls_commit_basis_from_store(
         actor_id: arkret_sdk::ActorId::account(account.clone()),
         effective_scope,
         base_group_state_ref,
-        covers_key_access_revision: governance_binding.key_access_revision(),
+        covered_key_access_revision: governance_binding.key_access_revision(),
         governance_binding,
         commit_envelope: commit_envelope.clone(),
         public_refs: staged.public_refs()?,
@@ -290,7 +290,7 @@ pub(crate) fn mls_commit_event_with_binding(
         governance_binding: binding.clone(),
         commit_envelope: envelope.clone(),
         public_refs: staged.public_refs()?,
-        covers_key_access_revision: binding.key_access_revision(),
+        covered_key_access_revision: binding.key_access_revision(),
     }
     .build()
 }

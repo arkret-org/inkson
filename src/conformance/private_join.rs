@@ -1,7 +1,5 @@
 pub use crate::components::platform_io::write_private_json;
-pub use crate::mls::private_admission::custody::{
-    confirm_escrow, export_claim, publish, sign_compensation,
-};
+pub use crate::mls::private_admission::custody::publish;
 pub use crate::mls::private_admission::{
     capture_prepared_original, end_preparation, export_endpoint, export_original, issue,
     prepare_original, prepare_settings, sign_reservation,
@@ -53,27 +51,6 @@ fn transport(host: &NativeAccountHost) -> crate::transport::TransportClient {
         host.call_http_client(),
         crate::transport::RequestContext::new(""),
     )
-}
-
-/// Drive the normal Realm admission pass with the native host's authenticated account.
-pub async fn stage_join_claim(
-    host: &NativeAccountHost,
-    realm: &arkret_sdk::RealmId,
-) -> anyhow::Result<()> {
-    let outcome = crate::mls::admission_reconcile::reconcile_account_mls_admissions(
-        &transport(host),
-        &host.state_store_handle(),
-        realm.to_string(),
-        &host.active_account_context(),
-    )
-    .await?;
-    anyhow::ensure!(
-        outcome.admitted == 0 && outcome.deferred == 1,
-        "expected admission to wait for escrow, got {} admitted and {} deferred",
-        outcome.admitted,
-        outcome.deferred
-    );
-    Ok(())
 }
 
 /// Drive the normal Realm admission pass with the native host's authenticated account.
