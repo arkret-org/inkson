@@ -5,11 +5,22 @@ use super::*;
 use crate::attachments::received::ReadFailure;
 
 // A row can rebuild its body while the timeline catches up. Remember only
-// an unfinished explicit file request, never the verified bytes or a grant.
-type FileRequest = (u64, arkret_sdk::EventId, arkret_sdk::BlobRef);
+// explicit intent within this timeline, never verified bytes or a grant.
+// File downloads consume intent once. Long text remains expanded on remount
+// and goes through the same authenticated load again, without a download.
+type FileRequest = (
+    u64,
+    arkret_sdk::EventId,
+    arkret_sdk::BlobRef,
+    arkret_sdk::ContentBlockKind,
+);
 #[derive(Clone, Default)]
 pub(super) struct FileRequests(std::rc::Rc<std::cell::RefCell<Vec<(FileRequest, bool)>>>);
 impl FileRequests {
+    fn requested(&self, key: &FileRequest) -> bool {
+        self.0.borrow().iter().any(|(k, _)| k == key)
+    }
+
     fn begin(&self, key: &FileRequest) {
         let mut items = self.0.borrow_mut();
         if !items.iter().any(|(k, _)| k == key) {
@@ -157,13 +168,18 @@ pub(super) fn render_protocol_content(
             }
             let reader_source = source.clone();
             let reader = context.clone();
-            let pending = (content.kind == arkret_sdk::ContentBlockKind::File).then(|| {
+            let pending = matches!(
+                content.kind,
+                arkret_sdk::ContentBlockKind::File | arkret_sdk::ContentBlockKind::LongText
+            )
+            .then(|| {
                 (
                     requests.clone(),
                     (
                         context.session_generation.get_untracked(),
                         source.source.clone(),
                         descriptor.blob_ref().clone(),
+                        content.kind.clone(),
                     ),
                 )
             });
@@ -566,7 +582,7 @@ pub(super) fn attachment_on_demand(
     let requested = scope.cage(
         pending
             .as_ref()
-            .is_some_and(|(requests, key)| requests.0.borrow().iter().any(|(k, _)| k == key)),
+            .is_some_and(|(requests, key)| requests.requested(key)),
     );
     let name = attachment_name(content).to_owned();
     let prefix = (kind == ContentBlockKind::LongText).then(|| content.body.clone());
@@ -1281,22 +1297,33 @@ mod demand_tests {
             1,
             arkret_sdk::EventId::from_digest(DigestSuite::Sha256, [1; 32]),
             arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "44".repeat(32))).unwrap(),
+            arkret_sdk::ContentBlockKind::File,
         );
         requests.begin(&key);
         requests.begin(&key);
         requests.set_waiting(&key, true);
         let rebuilt = requests.clone();
         assert!(rebuilt.waiting_for_retry(&key));
-        assert!(!rebuilt.waiting_for_retry(&(2, key.1.clone(), key.2.clone())));
+        assert!(!rebuilt.waiting_for_retry(&(2, key.1.clone(), key.2.clone(), key.3.clone())));
         rebuilt.set_waiting(&key, false);
         assert!(!requests.waiting_for_retry(&key));
-        assert!(!rebuilt.take(&(2, key.1.clone(), key.2.clone())));
+        assert!(!rebuilt.take(&(2, key.1.clone(), key.2.clone(), key.3.clone())));
         assert!(!rebuilt.take(&(
             1,
             arkret_sdk::EventId::from_digest(DigestSuite::Sha256, [2; 32]),
-            key.2.clone()
+            key.2.clone(),
+            key.3.clone()
         )));
         assert!(rebuilt.take(&key));
         assert!(!requests.take(&key));
+
+        let mut text = key.clone();
+        text.3 = arkret_sdk::ContentBlockKind::LongText;
+        requests.begin(&text);
+        assert!(rebuilt.requested(&text));
+        assert!(!rebuilt.take(&key));
+        assert!(requests.requested(&text));
+        assert!(rebuilt.take(&text));
+        assert!(!requests.requested(&text));
     }
 }
