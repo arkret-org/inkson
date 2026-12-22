@@ -142,7 +142,16 @@ pub(super) fn strand_tracks_update_payload(
     strand_id: &str,
     patch: arkret_sdk::Patch,
 ) -> anyhow::Result<arkret_sdk::StrandPatchPayload> {
-    strand_object_patch_payload(strand_id, patch)
+    let payload = arkret_sdk::StrandPatchPayload {
+        strand_id: strand_id_value(strand_id)?,
+        patch,
+        expected_state_digest: None,
+        expected_synthesis_commit_id: None,
+        participant_authority_digest: None,
+        audience_revision: None,
+    };
+    payload.validate_tracks_update()?;
+    Ok(payload)
 }
 
 /// Build the canonical `strand_move_payload` body via the SDK strong type.

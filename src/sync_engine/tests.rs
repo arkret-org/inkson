@@ -1527,8 +1527,12 @@ fn sync_state_events_ingest_kanban_strand_updates_as_synced_raw_operations() {
         arkret_sdk::EventKind::StrandUpdate.as_str(),
         json!({
             "strand_id": "ak:strand:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+            "expected_synthesis_commit_id": null,
             "patch": {
-                "synthesis": {"$op": "set", "value": "bob synthesis"}
+                "tracks.synthesis.content": {
+                    "$op": "set",
+                    "value": {"kind": "ak.content.text", "format": "markdown", "body": "bob synthesis"}
+                }
             }
         }),
         "bob.example",
@@ -1548,7 +1552,7 @@ fn sync_state_events_ingest_kanban_strand_updates_as_synced_raw_operations() {
     );
     assert_eq!(state.raw_operations[0].payload["write_state"], "synced");
     assert_eq!(
-        state.raw_operations[0].payload["body"]["patch"]["synthesis"]["value"],
+        state.raw_operations[0].payload["body"]["patch"]["tracks.synthesis.content"]["value"]["body"],
         "bob synthesis"
     );
 }

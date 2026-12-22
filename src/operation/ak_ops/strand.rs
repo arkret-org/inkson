@@ -328,6 +328,14 @@ mod tests {
     }
 
     #[test]
+    fn track_configuration_and_strand_content_have_distinct_patch_paths() {
+        let title = json!({"metadata.title": {"$op": "set", "value": "Title"}});
+        let enabled = json!({"tracks.synthesis.enabled": {"$op": "set", "value": true}});
+        assert!(strand_tracks_update(REALM, ACTOR, STRAND, title).is_err());
+        assert!(strand_update_patch(REALM, ACTOR, STRAND, enabled).is_err());
+    }
+
+    #[test]
     fn strand_track_updates_reject_illegal_zero_track_combination() {
         let enabled = strand_tracks_update_enable(REALM, ACTOR, STRAND, "synthesis")
             .unwrap()

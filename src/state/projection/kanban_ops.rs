@@ -377,7 +377,7 @@ mod tests {
             arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
             json!({
                 "strand_id": "ak:strand:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
-                "patch": {"title": {"$op": "set", "value": "Updated"}}
+                "patch": {"metadata.title": {"$op": "set", "value": "Updated"}}
             }),
         )
         .unwrap();

@@ -1403,7 +1403,7 @@ fn seed_strand_ids_are_valid_object_patch_targets() {
             "ak:realm:AY61QviMxoJ0ALEn5U39bA7Qbi1BxHCrOq4950m2JRjM",
             "ak:did_core:web:acme.example:users:alice",
             strand_id,
-            json!({"tracks.description.content": content_patch_value("demo synthesis")}),
+            json!({"content": content_patch_value("demo description")}),
         )
         .expect("builds")
         .build("inkson");
