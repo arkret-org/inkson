@@ -452,3 +452,98 @@ fn upload_backup_ids_are_formal_typed_ids() {
     let foreign_namespace = backup_id.as_str().replacen("ak:backup:", "ak:event:", 1);
     assert!(arkret_sdk::BackupId::new(foreign_namespace).is_err());
 }
+
+#[tokio::test]
+async fn own_accepted_predecessors_avoid_unlock_but_never_replace_chain_checks() {
+    use crate::secure_key_store::{MemorySecureKeyStore, UserLocalStore};
+
+    let store = MemorySecureKeyStore::default();
+    let (chain, list) = sealed_chain();
+    let account = &list.active_series.account_id;
+    let device = chain[0].signature_proof.device_id.as_ref().unwrap();
+    let scope = UserLocalStore::new(account.clone(), device.clone()).unwrap();
+    let other = UserLocalStore::new(
+        account.clone(),
+        arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000002").unwrap(),
+    )
+    .unwrap();
+    let unlock = || async { anyhow::bail!("429 backup unlock rate limit") };
+    let mut loaded = Vec::new();
+    for (body, summary) in chain.iter().zip(&list.backups) {
+        let mut ack = arkret_sdk::KeysBackupsReplaceResponseBody {
+            status: arkret_sdk::KeyBackupPutStatus::Accepted,
+            backup_id: body.backup_id.clone(),
+            ciphertext_digest: body.ciphertext_digest.clone(),
+        };
+        let mut wrong = ack.clone();
+        wrong.backup_id = chain
+            .iter()
+            .find(|b| b.backup_id != body.backup_id)
+            .unwrap()
+            .backup_id
+            .clone();
+        assert!(
+            super::remember_uploaded_link(&store, account, device.as_str(), body, &wrong)
+                .await
+                .is_err()
+        );
+        wrong.backup_id = ack.backup_id.clone();
+        wrong.ciphertext_digest =
+            arkret_sdk::Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+        assert!(
+            super::remember_uploaded_link(&store, account, device.as_str(), body, &wrong)
+                .await
+                .is_err()
+        );
+        assert!(
+            super::remember_uploaded_link(&store, account, other.device_id().as_str(), body, &ack)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            super::predecessor_bytes(&store, &scope, summary, unlock())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "429 backup unlock rate limit"
+        );
+        for status in [
+            arkret_sdk::KeyBackupPutStatus::Accepted,
+            arkret_sdk::KeyBackupPutStatus::Duplicate,
+        ] {
+            ack.status = status;
+            super::remember_uploaded_link(&store, account, device.as_str(), body, &ack)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            super::predecessor_bytes(&store, &other, summary, unlock())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "429 backup unlock rate limit"
+        );
+        let mut changed = summary.clone();
+        changed.series_sequence += 1;
+        assert!(
+            super::predecessor_bytes(&store, &scope, &changed, async {
+                panic!("mismatch must fail closed")
+            })
+            .await
+            .is_err()
+        );
+        let mut redacted = summary.clone();
+        redacted.contents.clear();
+        let value = super::predecessor_bytes(&store, &scope, &redacted, unlock())
+            .await
+            .unwrap();
+        assert_eq!(value, serde_json::to_value(body).unwrap());
+        loaded.push(serde_json::from_value(value).unwrap());
+    }
+    let summaries: Vec<_> = list.backups.iter().collect();
+    super::verified_full_tail(&loaded, &summaries).unwrap();
+    loaded[1].supersedes_digest =
+        Some(arkret_sdk::Hash::new(format!("sha256:{}", "c".repeat(64))).unwrap());
+    let forged = summary(&loaded[1]);
+    assert!(super::verified_full_tail(&loaded, &[summaries[0], &forged]).is_err());
+}

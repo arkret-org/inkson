@@ -264,7 +264,73 @@ fn ensure_current_tail_signer(
     Ok(())
 }
 
+// Keep the original encrypted envelope separately from unlock receipts. It is
+// only a local source of bytes when appending to the confirmed active series,
+// never proof of publication, an unlock grant, or a recovery-session result.
+fn uploaded_link_key(
+    scope: &crate::secure_key_store::UserLocalStore,
+    id: &arkret_sdk::BackupId,
+) -> String {
+    scope.secret_key(&format!("key_backup.uploaded_link.v1.{}", id.as_str()))
+}
+
+pub(super) async fn remember_uploaded_link(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    account: &arkret_sdk::AccountId,
+    device: &str,
+    body: &arkret_sdk::KeyBackup,
+    accepted: &arkret_sdk::KeysBackupsReplaceResponseBody,
+) -> Result<()> {
+    anyhow::ensure!(
+        accepted.backup_id == body.backup_id
+            && accepted.ciphertext_digest == body.ciphertext_digest,
+        "backup PUT acknowledgement differs from its exact envelope"
+    );
+    let scope = crate::secure_key_store::UserLocalStore::new(
+        account.clone(),
+        arkret_sdk::DeviceId::new(device.to_owned())?,
+    )?;
+    anyhow::ensure!(
+        body.actor_id.as_account_id() == Some(account)
+            && body.signature_proof.device_id.as_ref() == Some(scope.device_id()),
+        "uploaded backup does not belong to this Account and Device"
+    );
+    let key = uploaded_link_key(&scope, &body.backup_id);
+    // A local cache failure cannot undo an accepted PUT. The next append
+    // will obtain the link via the normal holder-bound unlock path instead.
+    if store
+        .store_secret_durable(&key, &serde_json::to_string(body)?)
+        .await
+        .is_err()
+    {
+        tracing::warn!("could not retain encrypted backup predecessor locally");
+    }
+    Ok(())
+}
+
+async fn predecessor_bytes(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    scope: &crate::secure_key_store::UserLocalStore,
+    summary: &arkret_sdk::KeyBackupSummary,
+    unlock: impl Future<Output = Result<Value>>,
+) -> Result<Value> {
+    // Another tab may have appended the link after this tab loaded its store.
+    let key = uploaded_link_key(scope, &summary.backup_id);
+    if let Some(saved) = store.read_secret_bytes_durable(&key).await? {
+        let body: arkret_sdk::KeyBackup = serde_json::from_slice(saved.as_slice())?;
+        anyhow::ensure!(
+            body.actor_id.as_account_id() == Some(scope.authority())
+                && body.signature_proof.device_id.as_ref() == Some(scope.device_id())
+                && crate::key_backup::backup_matches_summary(&body, summary),
+            "saved backup predecessor differs from device or current metadata"
+        );
+        return Ok(serde_json::to_value(body)?);
+    }
+    unlock.await
+}
+
 pub(super) async fn fetch_active_series_tail(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
     api: &crate::transport::TransportClient,
     list_payload: &Value,
     actor_id: &str,
@@ -301,20 +367,24 @@ pub(super) async fn fetch_active_series_tail(
         signer.device_id() == Some(device_id),
         "backup predecessor signer has another device"
     );
+    let scope = crate::secure_key_store::UserLocalStore::new(
+        list.active_series.account_id.clone(),
+        arkret_sdk::DeviceId::new(device_id.to_owned())?,
+    )?;
     let mut bodies = Vec::with_capacity(summaries.len());
     let mut bytes = 0usize;
     for summary in &summaries {
         source.check_session()?;
         ensure_current_tail_signer(&signer)?;
         let metadata = serde_json::to_value(summary)?;
-        let value = crate::key_backup::fetch_key_backup_with_device_unlock_proof_retrying(
+        let unlock = crate::key_backup::fetch_key_backup_with_device_unlock_proof_retrying(
             api,
             &metadata,
             actor_id,
             device_id,
             Some(&signer),
-        )
-        .await?;
+        );
+        let value = predecessor_bytes(store, &scope, summary, unlock).await?;
         source.check_session()?;
         ensure_current_tail_signer(&signer)?;
         bytes = bytes.saturating_add(serde_json::to_vec(&value)?.len());
@@ -375,6 +445,7 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
 
     let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
     let previous_account_backup = fetch_active_series_tail(
+        secure_store,
         api,
         &list_payload,
         actor_id,
@@ -436,9 +507,12 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
     )?;
     let account_series_id = account_body.series_id.to_string();
     basis.check()?;
-    api.put_key_backup(account_backup_id.as_str(), account_body)
+    let accepted = api
+        .put_key_backup(account_backup_id.as_str(), account_body.clone())
         .await
         .map_err(|err| anyhow!("upload account MLS secret backup: {err}"))?;
+    basis.check()?;
+    remember_uploaded_link(secure_store, authority, device_id, &account_body, &accepted).await?;
     basis.check()?;
     if creates_initial_series {
         crate::runtime_helpers::boxed_future(|| {
@@ -515,6 +589,7 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
 
     let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
     let previous_account_backup = fetch_active_series_tail(
+        secure_store,
         api,
         &list_payload,
         actor_id,
@@ -588,9 +663,12 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
         )?;
     let account_series_id = account_body.series_id.to_string();
     basis.check()?;
-    api.put_key_backup(account_backup_id.as_str(), account_body)
+    let accepted = api
+        .put_key_backup(account_backup_id.as_str(), account_body.clone())
         .await
         .map_err(|err| anyhow!("upload recovery-key account MLS secret backup: {err}"))?;
+    basis.check()?;
+    remember_uploaded_link(secure_store, authority, device_id, &account_body, &accepted).await?;
     basis.check()?;
     if creates_initial_series {
         crate::runtime_helpers::boxed_future(|| {

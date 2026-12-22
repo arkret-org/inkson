@@ -658,6 +658,7 @@ pub(crate) async fn ensure_content_root_backup(
                     .await?;
             let state = super::current_basis::state_from_payload(&list)?;
             let previous = super::upload::fetch_active_series_tail(
+                secure,
                 api,
                 &list,
                 account.principal_id.as_str(),
@@ -757,11 +758,9 @@ pub(crate) async fn ensure_content_root_backup(
         let accepted = api
             .put_key_backup(frozen.backup_id.as_str(), frozen.clone())
             .await?;
-        anyhow::ensure!(
-            accepted.backup_id == frozen.backup_id
-                && accepted.ciphertext_digest == frozen.ciphertext_digest,
-            "native root PUT acknowledgement differs from its exact envelope"
-        );
+        fence.check()?;
+        super::upload::remember_uploaded_link(secure, account, device.as_str(), &frozen, &accepted)
+            .await?;
         fence.check()?;
         let list = api.list_key_backups().await?;
         super::upload::ensure_initial_active_series(
