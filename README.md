@@ -147,7 +147,12 @@ The repository includes CI for:
 - `Typos`: spell checking through `crate-ci/typos`.
 - `CI`: Rust format, clippy, tests, and Glory/Sapid Web build on Ubuntu.
 - `Packages` (manual `workflow_dispatch`): native Linux, Windows and macOS artifacts, actual platform startup probes, advisory checks and local signing evidence. Historical renderer receipts describe their original fixed source; a framework migration requires fresh platform evidence.
-- `Docker`: native amd64/arm64 web image builds, hosted-client smoke tests, Trivy scans and SBOM evidence. Successful main/master builds publish `ghcr.io/arkret-org/inkson:latest` and `:sha-<full-commit>`; pull requests only build and verify.
+- `Docker` publishes Linux amd64 and arm64 images to `ghcr.io/arkret-org/inkson`.
+  The current `main` commit publishes `:main` and `:edge`. Each build also
+  publishes `:sha-<full-commit>`. A published GitHub Release such as `v1.2.3`
+  gets `:1.2.3`. Only the highest stable SemVer marked latest on GitHub can
+  update `:latest`. Use `:edge` before the first stable release and pin a digest
+  for reproducible deployments.
 - `Dependabot`: weekly updates for GitHub Actions, Cargo, npm, and Docker.
 
 CI checks out `arkret-rust-sdk`, `garth`, and `chime` next to `inkson` because `Cargo.toml` uses sibling path dependencies. The expected GitHub repository names use those three names under `${OWNER}`.

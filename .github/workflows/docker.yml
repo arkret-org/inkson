@@ -1,6 +1,14 @@
 name: Docker
 
 on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag (empty for a branch snapshot)
+        type: string
+        required: false
   push:
     branches: [main]
 
@@ -8,12 +16,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-${{ github.ref }}
+  group: docker-${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
   # Finish a release already building while newer main commits wait their turn.
   cancel-in-progress: false
 
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag || '' }}
+
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 .ci/test_image_policy.py
+      - name: Resolve the published release or branch commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .ci/image_policy.py prepare
+
   image:
+    needs: prepare
     name: Build and push web image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -33,6 +60,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: inkson
+          ref: ${{ needs.prepare.outputs.sha }}
 
       - name: Checkout arkret-rust-sdk
         uses: actions/checkout@v7
@@ -119,17 +147,20 @@ jobs:
           file: docker-context/inkson/Dockerfile
           push: true
           sbom: true
-          tags: ghcr.io/${{ github.repository }}:sha-${{ github.sha }}-${{ matrix.arch }}
+          tags: ghcr.io/${{ github.repository }}:sha-${{ needs.prepare.outputs.sha }}-${{ matrix.arch }}
           platforms: linux/${{ matrix.arch }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
           cache-from: type=gha,scope=web-${{ matrix.arch }}
           cache-to: type=gha,scope=web-${{ matrix.arch }},mode=max
 
   publish:
+    concurrency:
+      group: publish-images-${{ github.event_name == 'release' || inputs.release_tag != '' }}
+      cancel-in-progress: false
     name: Publish multi-platform web image
-    needs: image
+    needs: [prepare, image]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -141,14 +172,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish manifest
+      - uses: actions/checkout@v7
+      - name: Publish multi-platform tags
         env:
-          REPOSITORY: ${{ github.repository }}
-          SOURCE_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
         run: |
           set -euo pipefail
-          image="ghcr.io/${REPOSITORY,,}"
-          docker buildx imagetools create \
-            --tag "$image:latest" --tag "$image:sha-$SOURCE_SHA" \
-            "$image:sha-${SOURCE_SHA}-amd64" "$image:sha-${SOURCE_SHA}-arm64"
-          docker buildx imagetools inspect "$image:sha-$SOURCE_SHA"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tags=$(python3 .ci/image_policy.py tags)
+          args=()
+          for tag in $tags; do args+=(--tag "$image:$tag"); done
+          sources=("$image:sha-$SOURCE_SHA-amd64" "$image:sha-$SOURCE_SHA-arm64")
+          docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          for tag in $tags; do
+            docker buildx imagetools inspect "$image:$tag" --raw | jq -e '
+              [.manifests[].platform | select(.os == "linux") | .architecture]
+              | contains(["amd64", "arm64"])' >/dev/null
+          done
