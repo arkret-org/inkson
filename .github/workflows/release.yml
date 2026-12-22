@@ -113,11 +113,13 @@ jobs:
         if: matrix.platform == 'android'
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - name: Prepare Android SDK and locked WASM tooling
         if: matrix.platform == 'android'
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
           python .ci/install-wasm-bindgen.py
       - name: Compile bundled Android frontend
         if: matrix.platform == 'android'
