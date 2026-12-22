@@ -73,6 +73,56 @@ fn session_transport(
     TransportClient::from_http(session.client, context)
 }
 
+// Recovery reads can straddle a rotation in another tab. Use the very
+// transport whose returned grant was checked, without a second provider lookup.
+pub(crate) async fn recovery_read_transport(
+    base: &str,
+    holder: &(crate::secure_key_store::ActiveDeviceSeedScope, u64),
+    refresh: bool,
+) -> Result<TransportClient, ApiCallError> {
+    use crate::identity::session_refresh;
+    use crate::secure_key_store::active_device_seed_scope_snapshot;
+
+    let changed = || ApiCallError::Unavailable(anyhow::anyhow!("recovery holder changed"));
+    ensure_self_path_auth_material_ready().await?;
+    if active_device_seed_scope_snapshot().as_ref() != Some(holder) {
+        return Err(changed());
+    }
+    let session = if refresh {
+        session_refresh::refresh_authenticated_session_after_unauthorized(base).await
+    } else {
+        session_refresh::provide_authenticated_session(base).await
+    };
+    if active_device_seed_scope_snapshot().as_ref() != Some(holder) {
+        return Err(changed());
+    }
+    let session = session.map_err(|error| {
+        if refresh && crate::api_error::is_terminal_session_grant_refresh_error(&error) {
+            ApiCallError::AuthExpired(error)
+        } else {
+            provider_error(error)
+        }
+    })?;
+    if !session_refresh::grant_matches_station(&session.grant, base)
+        || !recovery_holder_matches(
+            &holder.0,
+            &session.grant.account_id,
+            &session.grant.device_id,
+        )
+    {
+        return Err(changed());
+    }
+    Ok(session_transport(session, None))
+}
+
+pub(crate) fn recovery_holder_matches(
+    holder: &crate::secure_key_store::ActiveDeviceSeedScope,
+    account: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+) -> bool {
+    holder.authority == *account && holder.device_id == *device
+}
+
 /// Create an authenticated API client through the async session provider.
 ///
 /// View tasks that are already async must use this entry instead of relying on

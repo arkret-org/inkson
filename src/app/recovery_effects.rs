@@ -125,6 +125,84 @@ impl RecoveryCompletionState for OwnedRecoveryCompletionState {
     }
 }
 
+// A 401 on a resource may belong to a transport captured before a sibling
+// rotated the grant. Reconcile through Garth's serialized refresh and rebuild
+// this read once. An ordinary read denial cannot retire the successor grant.
+fn rotation_candidate(error: &anyhow::Error) -> bool {
+    use arkret_sdk::error_codes::ErrorCode;
+    crate::api_error::api_error_status_and_envelope(error).is_some_and(|(status, problem)| {
+        status == reqwest::StatusCode::UNAUTHORIZED
+            && problem.status == status.as_u16()
+            && matches!(
+                problem.code(),
+                ErrorCode::UNAUTHENTICATED | ErrorCode::AUTH_EXPIRED
+            )
+    })
+}
+
+pub(super) async fn recovery_read<T, F, Fut>(
+    base: &str,
+    account: &crate::config::ActiveAccountContext,
+    current: impl Fn() -> bool,
+    read: F,
+) -> Result<T, crate::transport::auth::ApiCallError>
+where
+    F: Fn(TransportClient) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    use crate::secure_key_store::active_device_seed_scope_snapshot;
+    use crate::transport::auth::{ApiCallError, recovery_holder_matches, recovery_read_transport};
+
+    let changed = || ApiCallError::Unavailable(anyhow::anyhow!("recovery session changed"));
+    let holder = active_device_seed_scope_snapshot()
+        .filter(|(scope, _)| recovery_holder_matches(scope, &account.authority, &account.device_id))
+        .ok_or_else(changed)?;
+    let live = || current() && active_device_seed_scope_snapshot().as_ref() == Some(&holder);
+    read_across_rotation(
+        live,
+        |refresh| recovery_read_transport(base, &holder, refresh),
+        read,
+    )
+    .await
+}
+
+async fn read_across_rotation<T, Client, Connect, Read>(
+    live: impl Fn() -> bool,
+    connect: impl Fn(bool) -> Connect,
+    read: impl Fn(Client) -> Read,
+) -> Result<T, crate::transport::auth::ApiCallError>
+where
+    Connect: std::future::Future<Output = Result<Client, crate::transport::auth::ApiCallError>>,
+    Read: std::future::Future<Output = anyhow::Result<T>>,
+{
+    use crate::transport::auth::{ApiCallError, classify_api_call_error};
+    let changed = || ApiCallError::Unavailable(anyhow::anyhow!("recovery session changed"));
+    let mut refresh = false;
+    loop {
+        if !live() {
+            return Err(changed());
+        }
+        let api = connect(refresh).await?;
+        if !live() {
+            return Err(changed());
+        }
+        let result = read(api).await;
+        if !live() {
+            return Err(changed());
+        }
+        match result {
+            Ok(value) => return Ok(value),
+            Err(error) if rotation_candidate(&error) => {
+                if refresh {
+                    return Err(ApiCallError::Unavailable(error));
+                }
+                refresh = true;
+            }
+            Err(error) => return Err(classify_api_call_error(error).await),
+        }
+    }
+}
+
 /// Tracks whether the authenticated account has a server-side recovery path.
 /// The result feeds account-health reminders; transport and session invalidation
 /// stay owned by the mounted session shell instead of route rendering.
@@ -207,8 +285,17 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let remember_device = gate_device.clone();
         let session_coordinator = session_coordinator.clone();
         if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
-            let result =
-                crate::transport::auth::with_authed_api(&base, credential, |api| async move {
+            let current = || {
+                session_coordinator.generation() == coordinator_generation
+                    && session_generation.get_untracked() == ui_session_generation
+                    && account_recovery_detection_key_seen.get_untracked().as_deref()
+                        == Some(detection_key.as_str())
+            };
+            let result = recovery_read(&base, &account, current, |api| {
+                let recovery_material_evidence = recovery_material_evidence.clone();
+                let gate_authority = gate_authority.clone();
+                let gate_device = gate_device.clone();
+                async move {
                     let policy = api.get_recovery_policy().await?;
                     let gate_verification = match recovery_material_evidence.as_ref() {
                         Some(evidence)
@@ -224,9 +311,16 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                         }
                         _ => None,
                     };
-                    Ok::<_, anyhow::Error>((policy, gate_verification))
-                })
-                .await;
+                    match gate_verification {
+                        Some(Err(error)) if rotation_candidate(&error) => Err(error),
+                        verification => Ok((policy, verification)),
+                    }
+                }
+            })
+            .await;
+            if !current() {
+                return;
+            }
             let mut completion_state = OwnedRecoveryCompletionState {
                 account_recovery_configured,
                 account_recovery_detection_key_seen,
@@ -450,6 +544,87 @@ mod tests {
         assert_eq!(signals.configured, None);
         assert_eq!(signals.retry_attempt, 1);
         assert_eq!(signals.detection_key, None);
+    }
+
+    #[test]
+    fn recovery_rejects_another_account_or_device_even_in_the_same_generation() {
+        use crate::transport::auth::recovery_holder_matches;
+        let account = crate::test_support::authority("did:web:alice.example");
+        let other = crate::test_support::authority("did:web:bob.example");
+        let device = |n| {
+            arkret_sdk::DeviceId::new(format!("ak:device:01904100-0000-7000-8000-{n:012}")).unwrap()
+        };
+        let holder = crate::secure_key_store::ActiveDeviceSeedScope {
+            authority: account.clone(),
+            device_id: device(1),
+        };
+        assert!(recovery_holder_matches(&holder, &account, &device(1)));
+        assert!(!recovery_holder_matches(&holder, &other, &device(1)));
+        assert!(!recovery_holder_matches(&holder, &account, &device(2)));
+    }
+
+    #[tokio::test]
+    async fn resource_denial_rebuilds_once_and_rechecks_the_session_before_replay() {
+        use crate::transport::auth::ApiCallError;
+        use std::cell::Cell;
+        use std::future::ready;
+
+        for (switched, denied_again) in [(false, false), (true, false), (false, true)] {
+            let live = Cell::new(true);
+            let reads = Cell::new(0);
+            let result = read_across_rotation(
+                || live.get(),
+                |refresh| {
+                    assert_eq!(refresh, reads.get() == 1);
+                    live.set(!(refresh && switched));
+                    ready(Ok(refresh))
+                },
+                |fresh| {
+                    reads.set(reads.get() + 1);
+                    assert!(reads.get() <= 2);
+                    if fresh && !denied_again {
+                        ready(Ok(()))
+                    } else {
+                        ready(Err(arkret_sdk::Error::Api {
+                            status: 401,
+                            error: Box::new(arkret_sdk::Problem::new(
+                                "unauthenticated",
+                                401,
+                                "denied",
+                            )),
+                            retry_after: None,
+                        }
+                        .into()))
+                    }
+                },
+            )
+            .await;
+            assert_eq!(reads.get(), if switched { 1 } else { 2 });
+            if switched || denied_again {
+                assert!(matches!(result, Err(ApiCallError::Unavailable(_))));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn only_typed_resource_expiry_can_reconcile_an_in_flight_grant() {
+        let denied = |status: u16, code: &str| {
+            let error = arkret_sdk::Error::Api {
+                status,
+                error: Box::new(arkret_sdk::Problem::new(code, status, "no detail matching")),
+                retry_after: None,
+            };
+            rotation_candidate(&error.into())
+        };
+        assert!(denied(401, "unauthenticated"));
+        assert!(denied(401, "auth_expired"));
+        assert!(!denied(401, "soft_logged_out"));
+        assert!(!denied(401, "device_revoked"));
+        assert!(!denied(400, "session_logged_out"));
+        assert!(!denied(403, "unauthenticated"));
+        assert!(!rotation_candidate(&anyhow::anyhow!("401 unauthenticated")));
     }
 
     #[test]

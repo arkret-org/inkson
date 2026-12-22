@@ -131,13 +131,17 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             );
 
             let task_context = context.clone();
+            let generation = task_context.services.session.generation();
             if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
-                let actor_for_backup_read = actor.clone();
-                let device_for_backup_read = device.to_string();
-                match crate::transport::auth::with_authed_api(
-                    &base,
-                    session.clone(),
-                    |api| async move {
+                let current = || {
+                    task_context.services.session.generation() == generation
+                        && seen_detection_key_for_result.get_untracked().as_deref()
+                            == Some(detection_key.as_str())
+                };
+                let result = super::recovery_effects::recovery_read(&base, &account, current, |api| {
+                    let actor_for_backup_read = actor.clone();
+                    let device_for_backup_read = device.to_string();
+                    async move {
                         let payload = if should_wait_for_projection {
                             crate::mls::account_recovery::fetch_mls_restore_payload_after_encrypted_projection(
                                 &api,
@@ -170,10 +174,13 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                             payload,
                             account_secret_material,
                         ))
-                    },
-                )
-                .await
-                {
+                    }
+                })
+                .await;
+                if !current() {
+                    return;
+                }
+                match result {
                     Ok((
                         payload,
                         account_secret_material,
