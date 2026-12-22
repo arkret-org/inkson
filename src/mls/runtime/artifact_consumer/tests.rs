@@ -210,7 +210,7 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
             .as_array()
             .unwrap()
             .iter()
-            .find(|case| case["case_id"] == "signed_installation_genesis")
+            .find(|case| case["case_id"] == "signed_roster_genesis")
             .unwrap()["instance"]
             .clone(),
     )
@@ -220,16 +220,6 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     let scope = manifest.effective_scope.clone();
     let target = manifest.target_commit_event_ref.clone();
     let selector = arkret_sdk::MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: Some(
-            page.roster
-                .installation
-                .as_ref()
-                .unwrap()
-                .manifest
-                .installation_nonce
-                .clone(),
-        ),
-        full_manifest_digest: None,
         effective_scope: scope.clone(),
         target_commit_event_ref: target.clone(),
         target_epoch: manifest.target_epoch,
@@ -246,8 +236,8 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     // evidence, independently of the native RFC Welcome tests.
     let task: RosterHistoryTask = serde_json::from_value(serde_json::json!({
         "account":account,"device":profile.device_id,"installation":selector,
-        "excerpt":[page],"full_prefix":[],"ancestry":[],"claims":{},
-        "phase":"Pending","revision":0,"paused_reason":null,
+        "pages":[page],"claims":{},
+        "phase":"Complete","revision":0,
     }))
     .unwrap();
     task.verify_installation().unwrap();
@@ -294,6 +284,7 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     assert_eq!(reopened.roster_history_tasks().len(), 1);
     let mut task = reopened.roster_history_tasks().pop().unwrap();
     assert_eq!(task.installation().target_commit_event_ref, target);
+    assert_eq!(task.phase, RosterHistoryPhase::Complete);
     task.phase = RosterHistoryPhase::Frozen("verified original conflict".into());
     reopened
         .persist_roster_history_progress(task)

@@ -199,7 +199,9 @@ impl LocalStateStore {
         let history_key = roster_history
             .as_ref()
             .map(|task| {
-                if task.scope() != effective_scope
+                task.verify_installation()?;
+                if task.blocked()
+                    || task.scope() != effective_scope
                     || task.installation().target_commit_event_ref != *accepted_event_id
                     || task.installation().target_epoch != envelope.epoch
                     || self.active_authority().as_ref() != Some(&task.account)

@@ -30,7 +30,7 @@ async fn install_roster_from_service(
     group: &mut arkret_sdk::ArkretMlsGroup,
     accepted_commit: &arkret_wire::CommittedEventFullView,
     authority: &arkret_sdk::AccountId,
-    request_installation: bool,
+    retain_initial_evidence: bool,
 ) -> Result<Option<crate::mls::roster_history::RosterHistoryTask>, String> {
     let transition = garth::mls::accepted_artifact::accepted_mls_transition(accepted_commit)?;
     let scope = &transition.effective_scope;
@@ -60,7 +60,7 @@ async fn install_roster_from_service(
         &source,
         group,
         accepted_commit,
-        request_installation,
+        retain_initial_evidence,
         async |claims| {
             session
                 .check_session_identity()

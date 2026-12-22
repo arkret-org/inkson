@@ -848,33 +848,13 @@ fn shell(
                     .is_some_and(|realm| realm.as_str() == roster_realm)
                     && !matches!(task.phase, RosterHistoryPhase::Complete)
             })
-            .map(|task| {
-                let (verified, total) = task.progress();
-                (task.phase, verified, total, task.paused_reason)
-            })
+            .map(|task| task.phase)
     });
     let roster_context = context.clone();
     let roster_status = reactive_distinct(roster_status, move |scope, status| {
         use crate::mls::roster_history::RosterHistoryPhase;
         match status {
-            Some((RosterHistoryPhase::Pending, verified, total, reason)) => {
-                let progress = roster_context.translated_args(
-                    scope,
-                    "chat.roster_history.progress",
-                    move || {
-                        vec![
-                            ("verified", verified.to_string()),
-                            ("total", total.to_string()),
-                        ]
-                    },
-                );
-                let mut rows = vec![paragraph("muted", progress)];
-                if let Some(reason) = reason {
-                    rows.push(paragraph("muted", reason));
-                }
-                block("chat-banner", rows)
-            }
-            Some((RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_), ..)) => {
+            Some(RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_)) => {
                 paragraph(
                     "event warning-banner",
                     roster_context.translated(scope, "chat.roster_history.frozen"),
