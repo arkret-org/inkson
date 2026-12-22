@@ -203,7 +203,7 @@ export function remainingOperationMock(context: Context) {
         if (!["outbound", "inbound", "both"].includes(direction)) return fail("param_invalid", "unknown link direction");
         return respond({ links: [], has_more: false });
       }
-      if (operation === "ak.self.realm_organization.read.list.v1") return respond({ relationships: [], declared_organization_hint_ids: [], has_more: false });
+      if (operation === "ak.self.realm_organization.read.list.v1") return respond({ relationships: [], has_more: false });
     }
     if (operation === "ak.self.committed_event.delivery_status.resource.get.v1") {
       const eventId = decodeURIComponent(url.pathname.split("/").at(-2)!);

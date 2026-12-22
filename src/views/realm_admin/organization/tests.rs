@@ -68,20 +68,6 @@ fn revocation_form_preserves_the_literal_through_signing_and_the_event_builder()
 }
 
 #[test]
-fn declared_hint_is_not_presented_as_verified() {
-    // A declared hint must read as a hint, never as a
-    // verified relationship, and must not carry the verified-active badge.
-    let phase = OrgRelationshipPhase::DeclaredHint;
-    assert_eq!(phase.label(), "declared hint");
-    assert_ne!(phase.label(), OrgRelationshipPhase::VerifiedActive.label());
-    assert_ne!(
-        phase.badge_class(),
-        OrgRelationshipPhase::VerifiedActive.badge_class()
-    );
-    assert!(phase.explainer().contains("NOT"));
-}
-
-#[test]
 fn verified_active_is_the_only_proof_backed_phase() {
     assert_eq!(
         OrgRelationshipPhase::VerifiedActive.label(),
@@ -96,7 +82,6 @@ fn verified_active_is_the_only_proof_backed_phase() {
 #[test]
 fn every_phase_has_a_distinct_slug_and_badge() {
     let phases = [
-        OrgRelationshipPhase::DeclaredHint,
         OrgRelationshipPhase::VerifiedActive,
         OrgRelationshipPhase::RevokedOrExpired,
     ];
@@ -111,7 +96,7 @@ fn every_phase_has_a_distinct_slug_and_badge() {
 #[test]
 fn lifecycle_phase_maps_onto_ui_phase() {
     // The server only emits these two lifecycle phases; map them onto the
-    // verified / revoked UI phases and never onto a hint / pending state.
+    // verified / revoked UI phases.
     assert_eq!(
         phase_from_lifecycle(RealmOrganizationLifecyclePhase::VerifiedActive),
         OrgRelationshipPhase::VerifiedActive
@@ -119,20 +104,6 @@ fn lifecycle_phase_maps_onto_ui_phase() {
     assert_eq!(
         phase_from_lifecycle(RealmOrganizationLifecyclePhase::RevokedOrExpired),
         OrgRelationshipPhase::RevokedOrExpired
-    );
-}
-
-#[test]
-fn hint_dto_carries_no_statement_or_relationship() {
-    let dto = dto_from_hint("ak:did_core:webvh:hint.example:orgs:org1");
-    assert_eq!(dto.phase, OrgRelationshipPhase::DeclaredHint);
-    assert!(dto.statement_id.is_none());
-    assert!(dto.relationship.is_empty());
-    assert!(dto.control_scopes.is_empty());
-    // The stable id is preserved verbatim; no fabricated display name.
-    assert_eq!(
-        dto.organization_id,
-        "ak:did_core:webvh:hint.example:orgs:org1"
     );
 }
 

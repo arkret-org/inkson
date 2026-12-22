@@ -264,6 +264,35 @@ fn direct_current_uses_fixed_genesis_policy_only_at_a_complete_cut() {
     .unwrap();
     let value = serde_json::to_value(&genesis).unwrap();
     let entries = vec![entry(CurrentSelector::RealmGenesis, 0, value.clone())];
+    let baseline = RealmCurrentView::new(REALM, entries.clone(), true).unwrap();
+    assert_eq!(
+        baseline.effective_schema_refs(),
+        Some(vec![arkret_sdk::SchemaId::RealmV1])
+    );
+    assert_eq!(baseline.entries.len(), 1);
+    assert!(
+        RealmCurrentView::new(REALM, entries.clone(), false)
+            .unwrap()
+            .effective_schema_refs()
+            .is_none()
+    );
+    let mut written = entries.clone();
+    written.push(entry(
+        CurrentSelector::RealmSchema,
+        1,
+        serde_json::json!({
+            "schema_refs": ["ak.schema.strand.v1", "ak.schema.realm.v1"]
+        }),
+    ));
+    assert_eq!(
+        RealmCurrentView::new(REALM, written, true)
+            .unwrap()
+            .effective_schema_refs(),
+        Some(vec![
+            arkret_sdk::SchemaId::StrandV1,
+            arkret_sdk::SchemaId::RealmV1
+        ])
+    );
     assert!(
         RealmCurrentView::new(REALM, entries.clone(), true)
             .unwrap()

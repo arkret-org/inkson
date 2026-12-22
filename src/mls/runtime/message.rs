@@ -150,6 +150,23 @@ pub(crate) fn encrypted_payload_from_verified_original(
     })
 }
 
+pub(super) fn validate_message_plaintext(
+    state: &crate::state::LocalStateStore,
+    realm_id: &str,
+    payload: &arkret_sdk::EncryptedPayload,
+    plaintext: &[u8],
+) -> Option<()> {
+    if payload.content_type == arkret_sdk::MESSAGE_METADATA_MLS_CONTENT_TYPE {
+        let metadata: arkret_sdk::MessageMetadata = serde_json::from_slice(plaintext).ok()?;
+        if metadata.sidecar_exchange_binding.is_some() {
+            state.verified_sidecar_inputs(realm_id).ok()?;
+        }
+    } else if payload.content_type == arkret_sdk::MESSAGE_CONTENT_BLOCK_MLS_CONTENT_TYPE {
+        serde_json::from_slice::<arkret_sdk::ContentBlock>(plaintext).ok()?;
+    }
+    Some(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn decrypt_application_payload_for_scope_from_verified_sender(
     state_store: &crate::state::LocalStateStore,
@@ -221,6 +238,7 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
             &payload.ciphertext,
         )
         .ok()?;
+        validate_message_plaintext(state_store, realm_id, payload, &plaintext)?;
         state_store.retain_decrypted_content(realm_id, payload.payload_digest.as_str(), &plaintext);
         Some(plaintext)
     })?;
@@ -287,6 +305,7 @@ fn decrypt_application_payload_for_scope_internal(
         &payload.ciphertext,
     )
     .ok()?;
+    validate_message_plaintext(state_store, realm_id, payload, &plaintext)?;
     state_store.retain_decrypted_content(realm_id, digest, &plaintext);
     Some(plaintext)
 }

@@ -1,16 +1,4 @@
-//! Realm <-> organization
-//! relationship view.
-//!
-//! The client must NOT conflate "this Realm declared an organization hint"
-//! with "an organization signed and the Realm accepted a verified
-//! relationship". This panel makes the lifecycle states explicit.
-//!
-//! Read side: the verified relationships and declared hints are read from the
-//! spec-canonical projection `ak.self.realm_organization.read.list.v1`
-//! (`GET /_arkret/self/realms/{realm_id}/organizations`) via
-//! [`crate::transport::TransportClient::list_realm_organizations`]. The server only returns
-//! `verified_active` / `revoked_or_expired` rows plus
-//! `declared_organization_hint_ids`.
+//! Accepted Realm organization relationships and lifecycle phases.
 //!
 //! Write side: binding a Realm to an organization and signing organization-side
 //! statements (and revocations) is the organization DID controller's authority,
@@ -160,9 +148,6 @@ const RELATIONSHIP_CHOICES: &[(&str, &str)] = &[
 /// distinguish it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OrgRelationshipPhase {
-    /// The Realm merely declared an organization hint; no organization
-    /// signature exists. NOT a verified relationship.
-    DeclaredHint,
     /// An organization signed an `active` statement and the Realm accepted it;
     /// the relationship is live.
     VerifiedActive,
@@ -173,7 +158,6 @@ pub(crate) enum OrgRelationshipPhase {
 impl OrgRelationshipPhase {
     pub(crate) fn badge_class(self) -> &'static str {
         match self {
-            Self::DeclaredHint => "badge amber",
             Self::VerifiedActive => "badge green",
             Self::RevokedOrExpired => "badge red",
         }
@@ -181,7 +165,6 @@ impl OrgRelationshipPhase {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::DeclaredHint => "declared hint",
             Self::VerifiedActive => "verified active",
             Self::RevokedOrExpired => "revoked / expired",
         }
@@ -191,11 +174,6 @@ impl OrgRelationshipPhase {
     /// read as "verified by the organization".
     pub(crate) fn explainer(self) -> &'static str {
         match self {
-            Self::DeclaredHint => {
-                "This Realm names an organization, but the organization has not signed a \
-                 statement. This is a hint only — it is NOT an organization-verified \
-                 relationship."
-            }
             Self::VerifiedActive => {
                 "The organization signed an active statement and the Realm accepted it. This is \
                  a proof-backed, verified relationship."
@@ -209,8 +187,6 @@ impl OrgRelationshipPhase {
 }
 
 /// Map the spec projection's `lifecycle_phase` discriminator onto the UI phase.
-/// The server only emits `verified_active` / `revoked_or_expired`; declared
-/// hints arrive on a separate field.
 pub(crate) fn phase_from_lifecycle(
     lifecycle: RealmOrganizationLifecyclePhase,
 ) -> OrgRelationshipPhase {
@@ -226,14 +202,12 @@ pub(crate) fn phase_from_lifecycle(
 pub(crate) struct OrgRelationshipDto {
     pub organization_id: String,
     pub organization_name: String,
-    /// `owner` / `governance` / `sponsor` / `directory_certifier`, or empty for
-    /// a declared hint (which carries no relationship).
     pub relationship: String,
     pub phase: OrgRelationshipPhase,
     /// Endorsement scopes carried by the statement (display-only here).
     pub control_scopes: Vec<String>,
-    /// Audit id of the latest statement, when one exists.
-    pub statement_id: Option<String>,
+    /// Audit id of the latest statement.
+    pub statement_id: String,
 }
 
 /// Serialize a serde snake_case enum to its wire string for display. Returns
@@ -254,34 +228,13 @@ fn dto_from_row(row: &RealmOrganizationRelationshipView) -> OrgRelationshipDto {
         relationship: enum_slug(&row.relationship),
         phase: phase_from_lifecycle(row.lifecycle_phase),
         control_scopes: row.control_scopes.iter().map(enum_slug).collect(),
-        statement_id: Some(row.statement_id.clone()),
+        statement_id: row.statement_id.clone(),
         organization_id,
     }
 }
 
-/// Build a declared-hint display row from an owning-organization id with no
-/// verified statement. A hint has no relationship, no scopes, and no statement.
-fn dto_from_hint(id: &str) -> OrgRelationshipDto {
-    OrgRelationshipDto {
-        organization_name: short_protocol_id(id),
-        relationship: String::new(),
-        phase: OrgRelationshipPhase::DeclaredHint,
-        control_scopes: Vec::new(),
-        statement_id: None,
-        organization_id: id.to_owned(),
-    }
-}
-
-/// Flatten a projection response into the display rows: verified / revoked rows
-/// first, then declared hints.
 fn dtos_from_list(list: &RealmOrganizationRelationshipList) -> Vec<OrgRelationshipDto> {
-    let mut out: Vec<OrgRelationshipDto> = list.relationships.iter().map(dto_from_row).collect();
-    out.extend(
-        list.declared_organization_hint_ids
-            .iter()
-            .map(|id| dto_from_hint(id.as_str())),
-    );
-    out
+    list.relationships.iter().map(dto_from_row).collect()
 }
 
 /// Rendered inside the realm_admin Federation section.
@@ -673,7 +626,6 @@ impl OrganizationPage {
 }
 fn phase_slug(phase: OrgRelationshipPhase) -> &'static str {
     match phase {
-        OrgRelationshipPhase::DeclaredHint => "declared_hint",
         OrgRelationshipPhase::VerifiedActive => "verified_active",
         OrgRelationshipPhase::RevokedOrExpired => "revoked_or_expired",
     }
@@ -706,10 +658,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
             let context = rows_context.clone();
             let mut children = Vec::new();
             if rows.is_empty() {
-                children.push(paragraph(
-                    "muted",
-                    "No verified organization relationships or declared hints.",
-                ));
+                children.push(paragraph("muted", "No organization relationships."));
             }
             for row in rows {
                 let mut details = vec![
@@ -723,15 +672,14 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                     paragraph("muted", row.phase.explainer()),
                     paragraph("mono", row.organization_id),
                 ];
-                if !row.relationship.is_empty() {
-                    details.push(paragraph("", row.relationship));
-                }
+                details.push(paragraph("", row.relationship));
                 if !row.control_scopes.is_empty() {
                     details.push(paragraph("muted", row.control_scopes.join(", ")));
                 }
-                if let Some(statement) = row.statement_id {
-                    details.push(paragraph("muted mono", short_protocol_id(&statement)));
-                }
+                details.push(paragraph(
+                    "muted mono",
+                    short_protocol_id(&row.statement_id),
+                ));
                 children.push(stack(
                     format!(
                         "event organization-relationship-row org-phase-{}",

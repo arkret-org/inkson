@@ -679,11 +679,20 @@ fn message_encrypt_carries_metadata_plaintext_on_the_same_epoch() {
         group_state_ref,
         br#"{"kind":"ak.content.text","body":"routed"}"#,
         Some(arkret_sdk::MESSAGE_METADATA_MLS_CONTENT_TYPE),
-        Some(br#"{"sidecar_exchange_binding":{}}"#.as_slice()),
+        Some(br#"{"fields":{"jira_status":"ready"}}"#.as_slice()),
         None,
         None,
     )
     .unwrap();
+    assert!(
+        super::super::message::validate_message_plaintext(
+            &state,
+            realm,
+            encrypted.metadata.as_ref().unwrap(),
+            br#"{"sidecar_exchange_binding":{}}"#,
+        )
+        .is_none()
+    );
     for (payload, plaintext) in [
         (
             &encrypted.content,
@@ -691,7 +700,7 @@ fn message_encrypt_carries_metadata_plaintext_on_the_same_epoch() {
         ),
         (
             encrypted.metadata.as_ref().unwrap(),
-            br#"{"sidecar_exchange_binding":{}}"#.as_slice(),
+            br#"{"fields":{"jira_status":"ready"}}"#.as_slice(),
         ),
     ] {
         let echoed = decrypt_application_payload_for_effective_scope_internal(

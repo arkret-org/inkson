@@ -649,6 +649,15 @@ pub(crate) async fn build_secure_send(
         .map(serde_json::from_slice)
         .transpose()
         .map_err(|e| e.to_string())?;
+    if sealed_metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.sidecar_exchange_binding.is_some())
+        && !sidecar_id.as_ref().is_some_and(|id| {
+            state_store.read(|state| state.verified_sidecar_inputs(id.as_str()).is_ok())
+        })
+    {
+        return Err("Sidecar binding requires verified private Sidecar authority".into());
+    }
     let mut plaintext_message = crate::views::chat::model::chat_message_authoring_intent(
         strand_id,
         arkret_sdk::MessageAuthoringContent::Plaintext {

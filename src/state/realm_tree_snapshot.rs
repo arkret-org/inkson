@@ -658,7 +658,19 @@ impl LocalStateStore {
     /// A local projection may be partial. Validate each installed authority
     /// value independently of presentation strings and user-supplied text.
     pub(crate) fn realm_projection_is_invalid(&self, realm_id: &str) -> bool {
+        let current = self
+            .current_product_view()
+            .filter(|view| view.realm_id == realm_id);
+        if let Some(view) = &current
+            && (!self.current_product_view_ready(realm_id)
+                || view.effective_schema_refs().is_none())
+        {
+            return true;
+        }
         self.with_unoverlaid_account_fields(|state| {
+            if current.is_none() && state.realm_state_snapshot_sync.contains_key(realm_id) {
+                return true;
+            }
             let Some(projection) = state.realm_tree_projections.get(realm_id) else {
                 return false;
             };

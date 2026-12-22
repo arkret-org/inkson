@@ -34,13 +34,21 @@ fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSele
         >(value.clone())
         .is_ok_and(|v| {
             v.routing_unlinkability_required.is_none()
-                && v.upload_ids.is_empty()
-                && v.download_proxy_ids.is_empty()
-                && v.ohttp_gateway_ids.is_empty()
-                && v.max_plaintext_metadata.is_empty()
+                && v.upload_ids.is_none()
+                && v.download_proxy_ids.is_none()
+                && v.ohttp_gateway_ids.is_none()
+                && v.max_plaintext_metadata.is_none()
                 && v.download_mode != Some(arkret_sdk::AssetDownloadMode::ClientMirror)
                 && (v.allowed_modes.is_empty()
-                    || (v.allowed_modes.len() == 1 && v.download_mode == Some(v.allowed_modes[0])))
+                    || (v.allowed_modes.len() == 1 && v.download_mode == Some(v.allowed_modes[0]))
+                    || (v.direct_download_allowed == Some(true)
+                        && v.allowed_modes.len() == 2
+                        && v.allowed_modes
+                            .contains(&arkret_sdk::AssetDownloadMode::Direct)
+                        && v.download_mode.is_some_and(|mode| {
+                            mode != arkret_sdk::AssetDownloadMode::Direct
+                                && v.allowed_modes.contains(&mode)
+                        })))
         }),
         CurrentSelector::RealmSearchPolicy => {
             serde_json::from_value::<arkret_sdk::SearchPolicy>(value.clone()).is_ok_and(|v| {

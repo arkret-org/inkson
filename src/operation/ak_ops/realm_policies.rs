@@ -53,16 +53,25 @@ pub fn realm_asset_privacy_policy_set(
     direct_download_allowed: bool,
     client_digest_check_required: bool,
 ) -> anyhow::Result<TypedOperationBuilder> {
+    let direct = arkret_sdk::AssetDownloadMode::Direct;
+    anyhow::ensure!(
+        download_mode != direct || direct_download_allowed,
+        "direct mode requires explicit permission"
+    );
+    let mut allowed_modes = vec![download_mode];
+    if direct_download_allowed && download_mode != direct {
+        allowed_modes.push(direct);
+    }
     let payload = arkret_sdk::RealmAssetPrivacyPolicyPayload {
         value: arkret_sdk::RealmAssetPrivacyPolicyValue {
             download_mode: Some(download_mode),
-            allowed_modes: vec![download_mode],
+            allowed_modes,
             routing_unlinkability_required: None,
             direct_download_allowed: Some(direct_download_allowed),
-            upload_ids: Vec::new(),
-            download_proxy_ids: Vec::new(),
-            ohttp_gateway_ids: Vec::new(),
-            max_plaintext_metadata: Vec::new(),
+            upload_ids: None,
+            download_proxy_ids: None,
+            ohttp_gateway_ids: None,
+            max_plaintext_metadata: None,
             client_digest_check_required: Some(client_digest_check_required),
         },
     };

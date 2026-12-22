@@ -315,6 +315,33 @@ impl RealmCurrentView {
         CallCurrentView::new(scope, self.entries).ok()
     }
 
+    /// Only an authenticated complete cut can establish absence of the singleton.
+    pub(crate) fn effective_schema_refs(&self) -> Option<Vec<arkret_sdk::SchemaId>> {
+        if !self.complete_cut {
+            return None;
+        }
+        let genesis: arkret_sdk::RealmGenesis = serde_json::from_value(
+            value_of(entry_for(&self.entries, &CurrentSelector::RealmGenesis)?).clone(),
+        )
+        .ok()?;
+        genesis.validate().ok()?;
+        let mut rows = self
+            .entries
+            .iter()
+            .filter(|row| selector_of(row) == &CurrentSelector::RealmSchema);
+        let Some(row) = rows.next() else {
+            return Some(vec![arkret_sdk::SchemaId::RealmV1]);
+        };
+        if rows.next().is_some() {
+            return None;
+        }
+        Some(
+            serde_json::from_value::<arkret_sdk::RealmSchemaPayload>(value_of(row).clone())
+                .ok()?
+                .schema_refs,
+        )
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.complete_cut && required_realm_values_ready(&self.entries)
     }
