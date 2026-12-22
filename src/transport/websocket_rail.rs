@@ -612,7 +612,7 @@ impl<H: garth::AccountSubscribeTransport> garth::AccountSubscribeTransport for S
             wait_for: None,
             realm_list_parameters: request.realm_list_parameters.clone(),
             replace_filter: request.replace_filter,
-            include_authority_signatures: request.include_authority_signatures,
+            include_authority_signatures: Some(true),
         });
         loop {
             if let Some(mut channel) = self.rail.open_preferred(parameters.clone()).await? {
@@ -703,6 +703,8 @@ impl CommittedRailSource {
         after: Option<String>,
     ) -> garth::Result<Self> {
         let parameters = WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
+            // Only admitted scans enter the reducer. Socket projections
+            // remain pending until their checkpoint matches those originals.
             include_authority_signatures: None,
             stream_refs: Some(vec![arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
