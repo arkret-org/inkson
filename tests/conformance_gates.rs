@@ -20,24 +20,6 @@ use inkson::event_builders;
 use inkson::operation::{AuthoredEventExt, Event, EventKind, LocalOperation};
 
 mod common;
-use jsonschema::{Registry, Resource};
-use serde_json::Value;
-
-// ----------------------------------------------------------------------
-// Shared path / file helpers
-// ----------------------------------------------------------------------
-
-fn spec_artifact(path: &str) -> PathBuf {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .parent()
-        .expect("inkson lives next to arkret")
-        .join("arkret")
-        .join("spec")
-        .join("v1")
-        .join("artifacts")
-        .join(path)
-}
 
 #[test]
 fn realm_event_paths_do_not_fall_back_to_default_sha256_helpers() {
@@ -82,71 +64,16 @@ fn realm_event_paths_do_not_fall_back_to_default_sha256_helpers() {
 // J1 — Event-schema validation gate
 // ----------------------------------------------------------------------
 
-/// Every `spec/v1/artifacts/schemas/*.json` resource, registered under its
-/// `$id` plus the relative aliases the spec files `$ref` each other by.
-/// Compiled once per test process and shared by every validator below.
-fn spec_schema_registry() -> &'static Registry<'static> {
-    static REGISTRY: OnceLock<Registry<'static>> = OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        let schemas_dir = spec_artifact("schemas");
-        let mut registry = Registry::new();
-        for entry in fs::read_dir(&schemas_dir).unwrap_or_else(|err| {
-            panic!("read schemas dir {} failed: {err}", schemas_dir.display());
-        }) {
-            let path = entry.expect("schema dir entry").path();
-            if path.extension().is_none_or(|ext| ext != "json") {
-                continue;
-            }
-            let raw = fs::read_to_string(&path)
-                .unwrap_or_else(|err| panic!("read {} failed: {err}", path.display()));
-            let schema: Value = serde_json::from_str(&raw)
-                .unwrap_or_else(|err| panic!("{} parses as JSON: {err}", path.display()));
-            let filename = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .expect("schema filename is UTF-8")
-                .to_owned();
-            if let Some(id) = schema.get("$id").and_then(Value::as_str) {
-                registry = registry
-                    .add(id, Resource::from_contents(schema.clone()))
-                    .unwrap_or_else(|err| panic!("register schema id {id}: {err}"));
-            }
-            for alias in [
-                filename.clone(),
-                format!("./{filename}"),
-                format!("schemas/{filename}"),
-            ] {
-                registry = registry
-                    .add(alias.as_str(), Resource::from_contents(schema.clone()))
-                    .unwrap_or_else(|err| panic!("register schema alias {alias}: {err}"));
-            }
-        }
-        registry.prepare().expect("schema registry prepares")
-    })
-}
-
-/// Compile the event-schema once per test process.
-fn event_schema_validator() -> &'static jsonschema::Validator {
-    static VALIDATOR: OnceLock<jsonschema::Validator> = OnceLock::new();
-    VALIDATOR.get_or_init(|| {
-        let event_schema_path = spec_artifact("schemas/event-envelope.schema.json");
-        let event_schema_raw = fs::read_to_string(&event_schema_path).unwrap_or_else(|err| {
-            panic!("read {} failed: {err}", event_schema_path.display());
-        });
-        let event_schema: Value = serde_json::from_str(&event_schema_raw)
-            .expect("event-envelope.schema.json parses as JSON");
-        let event_schema_id = event_schema
-            .get("$id")
-            .and_then(Value::as_str)
-            .unwrap_or("https://arkret.org/v1/schemas/event-envelope.schema.json")
-            .to_owned();
-
-        jsonschema::options()
-            .with_registry(spec_schema_registry())
-            .with_base_uri(event_schema_id.as_str())
-            .build(&event_schema)
-            .expect("event-schema compiles")
-    })
+fn validate_envelope(value: &serde_json::Value) -> arkret_schema_conformance::Result<()> {
+    use arkret_schema_conformance::{
+        ProtocolSchemaRegistry, schema_registry_from_configured_spec_artifacts,
+    };
+    static REGISTRY: OnceLock<ProtocolSchemaRegistry> = OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            schema_registry_from_configured_spec_artifacts().expect("load current protocol schemas")
+        })
+        .validate_value(arkret_wire::SchemaId::EVENT_V1, value)
 }
 
 /// Deterministic Ed25519 key the test process uses for signing
@@ -247,11 +174,9 @@ fn wire_envelope_from_intent(intent: inkson::operation::EventIntent) -> arkret_s
 /// future cleanup that breaks resolver wiring trips this immediately.
 #[test]
 fn schema_validator_rejects_obviously_invalid_envelope() {
-    let validator = event_schema_validator();
-
     // Empty object — missing every required top-level field.
     assert!(
-        !validator.is_valid(&serde_json::json!({})),
+        validate_envelope(&serde_json::json!({})).is_err(),
         "validator accepted an empty object; resolver wiring is broken"
     );
 
@@ -273,14 +198,14 @@ fn schema_validator_rejects_obviously_invalid_envelope() {
     let mut bogus = valid.clone();
     bogus["event_id"] = serde_json::json!("ak:event:invalid");
     assert!(
-        !validator.is_valid(&bogus),
+        validate_envelope(&bogus).is_err(),
         "invalid Event identity must be refused"
     );
 
     let mut missing_scope = valid;
     missing_scope.as_object_mut().unwrap().remove("scope_ref");
     assert!(
-        !validator.is_valid(&missing_scope),
+        validate_envelope(&missing_scope).is_err(),
         "missing scope_ref must be refused"
     );
 }
@@ -290,19 +215,8 @@ fn schema_validator_rejects_obviously_invalid_envelope() {
 fn assert_envelope_matches_schema(label: &str, envelope: &Event) {
     let value = serde_json::to_value(envelope)
         .unwrap_or_else(|err| panic!("{label}: serialize envelope: {err}"));
-    let validator = event_schema_validator();
-    if !validator.is_valid(&value) {
-        let errors: Vec<String> = validator
-            .iter_errors(&value)
-            .map(|err| format!("  - {} (at {})", err, err.instance_path()))
-            .collect();
-        let pretty = serde_json::to_string_pretty(&value).unwrap_or_default();
-        panic!(
-            "{label}: envelope failed event-schema validation:\n{}\nenvelope was:\n{}",
-            errors.join("\n"),
-            pretty
-        );
-    }
+    validate_envelope(&value)
+        .unwrap_or_else(|error| panic!("{label}: {error}\nenvelope was {value:#}"));
 }
 
 #[test]

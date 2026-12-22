@@ -311,7 +311,6 @@ pub(crate) fn calendar_patch_entries(
     let event_fields = calendar_event_fields_from_draft(draft)?;
     let event_value = serde_json::to_value(&event_fields)
         .map_err(|err| format!("calendar fields serialize failed: {err}"))?;
-    validate_calendar_event_value(&event_value)?;
 
     patch.insert(
         CALENDAR_SCHEMA_REFS_PATH.to_owned(),
@@ -369,9 +368,6 @@ pub(crate) fn calendar_event_fields_from_draft(
             )
         },
     };
-    fields
-        .validate_original_override_keys()
-        .map_err(|error| format!("invalid original occurrence key: {error}"))?;
     fields
         .validate()
         .map_err(|err| format!("calendar schedule is invalid: {err}"))?;
@@ -571,9 +567,6 @@ pub(crate) fn calendar_with_occurrence_override(
             .cmp(right.occurrence_key.as_bytes())
     });
     fields.occurrence_overrides = (!overrides.is_empty()).then_some(overrides);
-    fields
-        .validate_original_override_keys()
-        .map_err(|error| error.to_string())?;
     fields.validate().map_err(|error| error.to_string())?;
     let mut draft = calendar.clone();
     draft.occurrence_overrides_json = match fields.occurrence_overrides {
@@ -962,12 +955,6 @@ fn calendar_location_plaintext_label(value: &Value) -> String {
         .to_owned()
 }
 
-fn validate_calendar_event_value(value: &Value) -> Result<(), String> {
-    arkret_sdk::ProtocolSchemaRegistry::default()
-        .validate_value(arkret_sdk::SchemaId::CALENDAR_EVENT_V1, value)
-        .map_err(|err| format!("calendar schedule does not match schema: {err}"))
-}
-
 /// Card-level RSVP display state.
 ///
 /// Built from the shared SDK projection so the client classifies the
@@ -1236,47 +1223,23 @@ fn authenticated_schedule_source(
         };
         serde_json::from_value(metadata.fields.get("calendar")?.clone()).ok()?
     };
-    open_schedule_location(
-        ctx,
-        &original,
-        strand_id,
-        "metadata.fields.calendar.location",
-        &mut schedule.location,
-    )?;
-    for (index, occurrence) in schedule
-        .occurrence_overrides
-        .iter_mut()
-        .flatten()
-        .enumerate()
-    {
-        open_schedule_location(
+    // Only the series location permits a nested envelope. Overrides use
+    // calendar_location and inherit any encryption of the whole metadata.
+    if let Some(arkret_sdk::CalendarEventLocation::Encrypted(envelope)) = &schedule.location {
+        let raw = serde_json::to_value(envelope).ok()?;
+        let plaintext = private_strand_event_field_value(
             ctx,
             &original,
             strand_id,
-            &format!("metadata.fields.calendar.occurrence_overrides.{index}.location"),
-            &mut occurrence.location,
+            "metadata.fields.calendar.location",
+            &raw,
         )?;
+        schedule.location = Some(arkret_sdk::CalendarEventLocation::Plaintext(
+            serde_json::from_value(plaintext).ok()?,
+        ));
     }
     schedule.validate().ok()?;
-    schedule.validate_original_override_keys().ok()?;
     Some(schedule)
-}
-
-fn open_schedule_location(
-    ctx: &MlsDecryptCtx<'_>,
-    original: &Value,
-    strand_id: &str,
-    path: &str,
-    location: &mut Option<arkret_sdk::CalendarEventLocation>,
-) -> Option<()> {
-    if let Some(arkret_sdk::CalendarEventLocation::Encrypted(envelope)) = location {
-        let raw = serde_json::to_value(envelope).ok()?;
-        let plaintext = private_strand_event_field_value(ctx, original, strand_id, path, &raw)?;
-        let decoded: arkret_sdk::CalendarLocation = serde_json::from_value(plaintext).ok()?;
-        decoded.validate().ok()?;
-        *location = Some(arkret_sdk::CalendarEventLocation::Plaintext(decoded));
-    }
-    Some(())
 }
 
 fn schedule_patch_set<T: serde::de::DeserializeOwned>(

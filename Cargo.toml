@@ -47,7 +47,6 @@ hkdf = "0.13"
 hmac = "0.13"
 image = { version = "0.25.10", default-features = false }
 js-sys = "0.3"
-jsonschema = { version = "0.60.1", default-features = false }
 pulldown-cmark = { version = "0.13", default-features = false }
 qrcode = { version = "0.14", default-features = false }
 rand_core = "0.10"
@@ -380,13 +379,6 @@ arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", defa
 # Deterministic signed service-route fixtures for the media route-evaluator
 # tests (`src/media/service_route.rs`, `src/media/rtc.rs`). Test builds only.
 garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history"] }
-# Stream J conformance gate (`tests/conformance_gates.rs`): JSON Schema
-# 2020-12 validation of envelopes produced by typed builders against
-# `arkret/spec/v1/artifacts/schemas/event-envelope.schema.json`.
-# Pinned to the same version cotest uses so a registry/resource bump
-# lands in one place.
-
-jsonschema = { workspace = true, default-features = false, features = ["resolve-file"] }
 regex = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

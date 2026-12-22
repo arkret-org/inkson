@@ -603,9 +603,9 @@ fn validate_mock_response(input: Value) -> Result<Value> {
             (path, Some(format!("#{fragment}")))
         });
     let schema = arkret_schema_conformance::spec_json_artifact(artifact_path)
-        .with_context(|| format!("load embedded response schema {artifact_path}"))?;
+        .with_context(|| format!("load current response schema {artifact_path}"))?;
     let mut registry = arkret_schema_conformance::schema_registry_from_configured_spec_artifacts()
-        .context("load embedded protocol schema registry")?;
+        .context("load current protocol schema registry")?;
     if let Some(fragment) = fragment {
         registry
             .register_fragment(VALIDATION_ALIAS, schema, fragment)

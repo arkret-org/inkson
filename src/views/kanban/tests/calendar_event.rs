@@ -1076,3 +1076,46 @@ fn instance_edit_preserves_neighbours_and_cancelled_instances_can_be_restored() 
             .any(|item| item.occurrence == *first)
     );
 }
+
+#[test]
+fn calendar_patch_rejects_invalid_location_before_writing_either_field() {
+    let draft = CalendarCardFields {
+        start: "2026-06-20T09:00:00".into(),
+        end: "2026-06-20T10:00:00".into(),
+        timezone: "Asia/Shanghai".into(),
+        location: "x".repeat(257),
+        ..Default::default()
+    };
+    let mut patch = serde_json::Map::new();
+    assert!(calendar_patch_entries(&mut patch, &CalendarCardFields::default(), &draft).is_err());
+    assert!(patch.is_empty());
+}
+
+#[test]
+#[ignore = "run in isolation with --ignored --nocapture to measure cold and repeated writes"]
+fn calendar_patch_timings() {
+    let current = CalendarCardFields::default();
+    let draft = CalendarCardFields {
+        start: "2026-06-20T09:00:00".into(),
+        end: "2026-06-20T10:00:00".into(),
+        timezone: "Asia/Shanghai".into(),
+        location: "Board room".into(),
+        ..Default::default()
+    };
+    let write = || {
+        let mut patch = serde_json::Map::new();
+        calendar_patch_entries(&mut patch, &current, &draft).unwrap();
+        assert_eq!(std::hint::black_box(patch).len(), 2);
+    };
+    let start = std::time::Instant::now();
+    write();
+    let first = start.elapsed();
+    let start = std::time::Instant::now();
+    for _ in 0..1000 {
+        write();
+    }
+    eprintln!(
+        "First write {first:?}, mean of next 1000 {:?}",
+        start.elapsed() / 1000
+    );
+}
