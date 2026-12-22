@@ -603,6 +603,45 @@ pub async fn store_mls_key_package_identity_state_durable(
         .await
 }
 
+// Outside the base64url alphabet. Replacing the private payload in one durable
+// write prevents a stale Published inventory snapshot from turning a successful
+// install into a revocation while the signed consume is still owed.
+const RETIRED_KEY_PACKAGE: &str = "retired:v1";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum KeyPackageMaterial {
+    Available,
+    Retired,
+    Missing,
+}
+
+pub(crate) async fn key_package_material(
+    store: &dyn SecureKeyStore,
+    authority: &AccountId,
+    device_id: &DeviceId,
+    keypackage_ref: &str,
+) -> Result<KeyPackageMaterial, SecureKeyStoreError> {
+    let key = mls_key_package_identity_state_key(authority, device_id, keypackage_ref)?;
+    // A different tab may have installed the Welcome after our inventory
+    // snapshot. Only the committed keystore can establish actual loss.
+    let Some(value) = store.read_secret_bytes_durable(&key).await? else {
+        return Ok(KeyPackageMaterial::Missing);
+    };
+    let encoded = std::str::from_utf8(value.as_slice())
+        .map_err(|err| SecureKeyStoreError::Backend(format!("read MLS KeyPackage state: {err}")))?
+        .trim();
+    match encoded {
+        RETIRED_KEY_PACKAGE => Ok(KeyPackageMaterial::Retired),
+        "" => Ok(KeyPackageMaterial::Missing),
+        _ => URL_SAFE_NO_PAD
+            .decode(encoded.as_bytes())
+            .map(|_| KeyPackageMaterial::Available)
+            .map_err(|err| {
+                SecureKeyStoreError::Backend(format!("decode MLS KeyPackage identity state: {err}"))
+            }),
+    }
+}
+
 pub fn load_mls_key_package_identity_state(
     store: &dyn SecureKeyStore,
     authority: &AccountId,
@@ -614,7 +653,7 @@ pub fn load_mls_key_package_identity_state(
         return Ok(None);
     };
     let trimmed = secret.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed == RETIRED_KEY_PACKAGE {
         return Ok(None);
     }
     URL_SAFE_NO_PAD
@@ -640,7 +679,6 @@ pub async fn retire_installed_key_package(
             entry.keypackage_ref.as_str() == keypackage_ref && entry.keypackage_id != keypackage_ref
         })
         .map(|entry| entry.keypackage_id.as_str())
-        .chain(std::iter::once(keypackage_ref))
     {
         let key = mls_key_package_identity_state_key(authority, device_id, id)?;
         match store.delete_secret_durable(&key).await {
@@ -648,7 +686,8 @@ pub async fn retire_installed_key_package(
             Err(error) => return Err(error),
         }
     }
-    Ok(())
+    let key = mls_key_package_identity_state_key(authority, device_id, keypackage_ref)?;
+    store.store_secret_durable(&key, RETIRED_KEY_PACKAGE).await
 }
 
 fn secure_key_component(value: &str, label: &str) -> Result<String, SecureKeyStoreError> {

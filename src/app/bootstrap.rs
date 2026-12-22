@@ -460,16 +460,21 @@ async fn run_local_mls_key_package_maintenance_cycle(
     let now = crate::clock::now_utc();
     let mut revoke_refs = Vec::new();
     for entry in inventory.entries.values_mut() {
-        let present = crate::mls::runtime::load_mls_key_package_identity_state(
+        use crate::mls::runtime::KeyPackageMaterial;
+        if entry.state == arkret_sdk::MlsKeyPackageState::Retired && !entry.has_private_state {
+            continue;
+        }
+        let material = crate::mls::runtime::key_package_material(
             secure_store.as_ref(),
             authority,
             device_id,
             entry.keypackage_ref.as_str(),
         )
-        .map_err(|error| format!("load MLS KeyPackage private state: {error}"))?
-        .is_some();
+        .await
+        .map_err(|error| format!("load MLS KeyPackage private state: {error}"))?;
+        let present = material == KeyPackageMaterial::Available;
         entry.has_private_state = present;
-        if !present
+        if material == KeyPackageMaterial::Missing
             && entry.expires_at > now
             && entry.state == arkret_sdk::MlsKeyPackageState::Published
         {

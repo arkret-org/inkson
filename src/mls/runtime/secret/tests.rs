@@ -381,3 +381,47 @@ fn a_rotation_skips_an_undecryptable_realm_and_rewraps_the_rest() {
         b"state".to_vec()
     );
 }
+
+#[tokio::test]
+async fn installed_single_use_disposal_is_distinct_from_lost_material_before_consume() {
+    let store = MemorySecureKeyStore::new();
+    let account = authority(
+        "did:webvh:z6mkalice:alice.example",
+        "ak:did_core:web:server.example",
+    );
+    let local = device(1);
+    let reference = "ak:keypackage:one";
+    store_mls_key_package_identity_state_durable(&store, &account, &local, reference, &[1, 2])
+        .await
+        .unwrap();
+    assert_eq!(
+        key_package_material(&store, &account, &local, reference)
+            .await
+            .unwrap(),
+        KeyPackageMaterial::Available
+    );
+    for _ in 0..2 {
+        retire_installed_key_package(&store, &account, &local, reference)
+            .await
+            .unwrap();
+        assert!(
+            load_mls_key_package_identity_state(&store, &account, &local, reference)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            key_package_material(&store, &account, &local, reference)
+                .await
+                .unwrap(),
+            KeyPackageMaterial::Retired
+        );
+    }
+    for (endpoint, key) in [(device(2), reference), (local, "ak:keypackage:other")] {
+        assert_eq!(
+            key_package_material(&store, &account, &endpoint, key)
+                .await
+                .unwrap(),
+            KeyPackageMaterial::Missing
+        );
+    }
+}
