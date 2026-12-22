@@ -268,7 +268,7 @@ pub(crate) fn generate_creator_epoch_zero(
     }
     let identity =
         crate::mls_api_helpers::ordinary_mls_identity(authority.clone(), device_id.clone())
-            .map_err(MlsRuntimeError::Identity)?;
+            .map_err(MlsRuntimeError::Genesis)?;
     let mut group = identity
         .create_group_with_governance_binding(effective_scope, governance_binding)
         .map_err(|err| MlsRuntimeError::Genesis(format!("create group: {err}")))?;

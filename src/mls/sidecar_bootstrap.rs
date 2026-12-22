@@ -13,26 +13,6 @@ fn trace_preparation_stage(_stage: &'static str) {
     tracing::warn!(target: "sidecar", stage = _stage, "joint Sidecar preparation stage");
 }
 
-pub(crate) async fn creator_device_authorization(
-    submitter: &crate::event_submit::EventSubmitter,
-    authority: &arkret_sdk::AccountId,
-    device: &arkret_sdk::DeviceId,
-) -> anyhow::Result<arkret_sdk::EventId> {
-    submitter
-        .event_proof_context(arkret_sdk::DigestSuite::Sha256)
-        .await?;
-    anyhow::ensure!(
-        crate::secure_key_store::active_device_seed_scope()
-            .is_some_and(|scope| { &scope.authority == authority && &scope.device_id == device }),
-        "MLS creator device differs from the active authoring scope"
-    );
-    crate::identity::device_directory::cached_device_authorize_event_id(
-        &authority.to_string(),
-        device.as_str(),
-    )
-    .ok_or_else(|| anyhow::anyhow!("verified MLS creator device authorization is unavailable"))
-}
-
 fn genesis_binding(
     view: &arkret_sdk::SidecarView,
     authority: &arkret_sdk::AccountId,
@@ -248,8 +228,9 @@ async fn ensure_sidecar_mls_genesis(
             // Directory notifications may fence the cached device root during
             // the earlier current/secret awaits. Resolve it before the pure
             // generation step and pin its exact accepted authorization.
-            let device_authorization =
-                creator_device_authorization(&submitter, authority, device).await?;
+            let device_authorization = submitter
+                .mls_device_authorization(authority, device, None)
+                .await?;
             guard()?;
             let (checkpoint, summary) = crate::mls::runtime::generate_creator_epoch_zero(
                 &scope,

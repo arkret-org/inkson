@@ -347,6 +347,14 @@ impl EventSubmitter {
             let evidence = record
                 .governance_evidence()
                 .ok_or_else(|| anyhow::anyhow!("creator epoch zero requires a pin"))?;
+            let projection = evidence.creator_device_authority()?.projection();
+            let authorization = self
+                .mls_device_authorization(
+                    self.authority()?,
+                    intent.creator_device_id(),
+                    Some(&projection.device_authorize_event_id),
+                )
+                .await?;
             let state = self
                 .state_store
                 .as_ref()
@@ -364,12 +372,7 @@ impl EventSubmitter {
                 intent.creator_device_id(),
                 evidence.governance_binding(),
                 &secret,
-                Some(
-                    &evidence
-                        .creator_device_authority()?
-                        .projection()
-                        .device_authorize_event_id,
-                ),
+                Some(&authorization),
             )
             .map_err(|error| anyhow::anyhow!(error.user_message()))?;
             let unsigned =

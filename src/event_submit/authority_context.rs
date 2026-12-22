@@ -397,6 +397,42 @@ impl EventSubmitter {
         &self,
         digest_suite: arkret_sdk::DigestSuite,
     ) -> anyhow::Result<crate::event_signer::ProducerProofContext> {
+        self.device_proof_context(digest_suite, false).await
+    }
+
+    pub(crate) async fn mls_device_authorization(
+        &self,
+        authority: &arkret_sdk::AccountId,
+        device: &arkret_sdk::DeviceId,
+        pinned: Option<&arkret_sdk::EventId>,
+    ) -> anyhow::Result<arkret_sdk::EventId> {
+        anyhow::ensure!(self.authority()? == authority, "MLS account changed");
+        crate::runtime::boxed_future_from(|| {
+            self.device_proof_context(arkret_sdk::DigestSuite::Sha256, true)
+        })
+        .await?;
+        anyhow::ensure!(
+            crate::secure_key_store::active_device_seed_scope()
+                .is_some_and(|scope| &scope.authority == authority && &scope.device_id == device),
+            "MLS device differs from the active authoring scope"
+        );
+        let authorization = crate::identity::device_directory::cached_device_authorize_event_id(
+            &authority.to_string(),
+            device.as_str(),
+        )
+        .ok_or_else(|| anyhow::anyhow!("verified MLS device authorization is unavailable"))?;
+        anyhow::ensure!(
+            pinned.is_none_or(|expected| expected == &authorization),
+            "MLS device authorization differs from the immutable creator pin"
+        );
+        Ok(authorization)
+    }
+
+    async fn device_proof_context(
+        &self,
+        digest_suite: arkret_sdk::DigestSuite,
+        require_mls_authorization: bool,
+    ) -> anyhow::Result<crate::event_signer::ProducerProofContext> {
         // Device-list refresh fences the retained cache before its async
         // query completes. Resolve this exact author's current evidence here
         // instead of turning that transient gap into a failed user action.
@@ -412,8 +448,16 @@ impl EventSubmitter {
         let session_epoch = crate::identity::device_directory::session_cache_epoch();
         for _ in 0..3 {
             self.ensure_device_authoring_fence(authority, &device, &signer, session_epoch)?;
+            // Offline Event authoring may outlive a directory observation. MLS
+            // creation also needs the exact authorization used for the leaf.
             if let Ok(context) =
                 crate::event_signer::cached_active_event_proof_context(digest_suite)
+                && (!require_mls_authorization
+                    || crate::identity::device_directory::cached_device_authorize_event_id(
+                        &authority.to_string(),
+                        device.as_str(),
+                    )
+                    .is_some())
             {
                 return Ok(context);
             }

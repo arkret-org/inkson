@@ -76,6 +76,17 @@ pub(crate) async fn with_target_fence<T>(
     }
 }
 
+pub(crate) fn attachment_genesis_pending(error: &anyhow::Error) -> bool {
+    use crate::mls::send_gate::MlsSendGateBlocked;
+    matches!(
+        error.downcast_ref::<MlsSendGateBlocked>(),
+        Some(
+            MlsSendGateBlocked::GenesisPending
+                | MlsSendGateBlocked::LocalGroupBehind { current_epoch: 0 }
+        )
+    )
+}
+
 /// Cold recovery waits for typed readiness at the same live target. Each attempt
 /// retains the gate's authorization and private-state checks; no body is authored
 /// and an incomplete baseline never implies plaintext.
@@ -100,13 +111,14 @@ pub(crate) async fn await_attachment_send_gate(
             Ok(gate) => return Ok(gate),
             Err(error)
                 if attempt < 239
-                    && matches!(
-                        error.downcast_ref::<MlsSendGateBlocked>(),
-                        Some(
-                            MlsSendGateBlocked::DetailBaselinePending
-                                | MlsSendGateBlocked::NotReady(_)
-                        )
-                    ) =>
+                    && (attachment_genesis_pending(&error)
+                        || matches!(
+                            error.downcast_ref::<MlsSendGateBlocked>(),
+                            Some(
+                                MlsSendGateBlocked::DetailBaselinePending
+                                    | MlsSendGateBlocked::NotReady(_)
+                            )
+                        )) =>
             {
                 crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(500)).await;
             }

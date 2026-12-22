@@ -148,8 +148,6 @@ pub(crate) async fn start(
     let secret =
         super::runtime::ensure_existing_account_mls_secret_durable(secure.as_ref(), account)
             .await?;
-    let auth = super::sidecar_bootstrap::creator_device_authorization(&submitter, account, &device)
-        .await?;
     let check = || state.read(|s| legs(s, join, local_join).is_some_and(|other| other.is_empty()));
     for _ in 0..60 {
         if check() {
@@ -162,6 +160,9 @@ pub(crate) async fn start(
         "Call genesis requires an accepted sole originating leg"
     );
     let binding = super::governance_proof::genesis_binding(&scope).map_err(anyhow::Error::msg)?;
+    let auth = submitter
+        .mls_device_authorization(account, &device, None)
+        .await?;
     let (checkpoint, summary) = super::runtime::generate_creator_epoch_zero(
         &scope,
         account,

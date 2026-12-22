@@ -690,6 +690,19 @@ fn test_account_selector(actor: &str) -> String {
         })
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn expire_device_observation_for_test(
+    account: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+) {
+    CACHE
+        .write()
+        .unwrap()
+        .get_mut(&(account.clone(), device.to_string()))
+        .unwrap()
+        .expires_at_ms = 0;
+}
+
 #[cfg(test)]
 pub(crate) fn seed_positive_for_test(actor: &str, device: &str, key: PublicKeyMaterial) {
     store_entry(

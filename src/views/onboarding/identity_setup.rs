@@ -292,6 +292,15 @@ async fn prepare_identity_binding_impl(
                 recovery_key,
                 &dpop,
                 &state_store.handle(),
+                |delay| {
+                    let seconds = delay.as_millis().div_ceil(1_000).max(1);
+                    let unit = if seconds == 1 { "second" } else { "seconds" };
+                    status.revise(|value| {
+                        *value = format!(
+                            "The Account Authority asked this device to wait {seconds} {unit}. Retrying automatically…"
+                        );
+                    });
+                },
             )
             .await
             {

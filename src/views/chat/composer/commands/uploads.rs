@@ -83,12 +83,29 @@ pub(in super::super) fn upload_dropped_attachments(
                     "attachment exceeds the 64 MiB client limit"
                 );
                 let input = crate::mls::send_gate::MlsSendGateInput::capture(&store, &scope);
-                let gate = crate::mls::send_gate::resolve_restorable_mls_send_gate(
+                let gate = match crate::mls::send_gate::resolve_restorable_mls_send_gate(
                     &input,
                     &scope,
                     &account.device_id,
                 )
-                .await?;
+                .await
+                {
+                    Err(error) if crate::attachments::attachment_genesis_pending(&error) => {
+                        // Keep the file lease during epoch-zero publication. No bytes
+                        // may be staged or classified as plaintext while waiting.
+                        anyhow::ensure!(active(), "attachment session or target changed");
+                        status.revise(|value| *value = "Waiting for attachment encryption setup.".into());
+                        let gate = crate::attachments::await_attachment_send_gate(
+                            &store, &scope, &account.device_id, active,
+                        ).await?;
+                        anyhow::ensure!(
+                            matches!(&gate, crate::mls::send_gate::MlsSendGate::Encrypted(_)),
+                            "attachment encryption setup changed; select the file again"
+                        );
+                        gate
+                    }
+                    other => other?,
+                };
                 anyhow::ensure!(active(), "attachment session or target changed");
                 let salt = arkret_crypto::blob_aead::fresh_content_key_salt()?;
                 let (context, checkpoint, state_tree_ref) = match gate {

@@ -229,6 +229,9 @@ async fn prepare_external(
     let roster = verified_roster(source, cut, &original).await?;
     let recovery = binding(coverage, digest, cut);
     let governance = governance(cut)?;
+    submitter
+        .mls_device_authorization(account, device, None)
+        .await?;
     let identity = crate::mls_api_helpers::ordinary_mls_identity(account.clone(), device.clone())
         .map_err(anyhow::Error::msg)?;
     let candidate = PreparedMlsRecoveryExternalCommit::prepare(

@@ -265,6 +265,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
     for (fault, expected_queries) in [
         ("device-refresh", 2),
         ("device-refresh-negative", 2),
+        ("expired-observation", 1),
         ("session-replacement", 1),
         ("account-change", 1),
         ("signer-change", 1),
@@ -292,6 +293,27 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             garth::MemorySecureKeyStore::default(),
         ));
         let outcome = crate::test_support::committed_event::anchor_directory(now);
+        if fault == "expired-observation" {
+            use crate::identity::device_directory as directory;
+            directory::cache_accepted_device_evidence_from_outcome(
+                directory::cache_epoch(),
+                &outcome,
+                &account,
+                device.as_str(),
+            )
+            .unwrap();
+            directory::expire_device_observation_for_test(&account, &device);
+            assert!(
+                crate::event_signer::cached_active_event_proof_context(
+                    arkret_sdk::DigestSuite::Sha256
+                )
+                .is_ok()
+            );
+            assert!(
+                directory::cached_device_authorize_event_id(&account.to_string(), device.as_str())
+                    .is_none()
+            );
+        }
         let body = serde_json::to_vec(&outcome).unwrap();
         let mut unavailable = outcome.clone();
         unavailable.device_keys.clear();
@@ -414,12 +436,14 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             expected_queries
         });
         let submitter = EventSubmitter::new(http).with_authority(account.clone());
-        let result = crate::mls::sidecar_bootstrap::creator_device_authorization(
-            &submitter, &account, &device,
-        )
-        .await;
+        let result = submitter
+            .mls_device_authorization(&account, &device, None)
+            .await;
         assert_eq!(server.join().unwrap(), expected_queries);
-        let expects_success = matches!(fault, "device-refresh" | "device-refresh-negative");
+        let expects_success = matches!(
+            fault,
+            "device-refresh" | "device-refresh-negative" | "expired-observation"
+        );
         assert_eq!(result.is_ok(), expects_success, "{fault}");
         let generation =
             crate::identity::authoring_generation::cached_principal_authoring_generation(
@@ -430,6 +454,20 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
         if let Some(generation) = generation {
             assert_eq!(generation.generation_ref, "1");
             let authorization = result.unwrap();
+            let other = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [35; 32]);
+            assert!(
+                submitter
+                    .mls_device_authorization(&account, &device, Some(&other))
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                submitter
+                    .mls_device_authorization(&account, &device, Some(&authorization))
+                    .await
+                    .unwrap(),
+                authorization
+            );
             let realm = realm_id(REALM);
             let create =
                 arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [17; 32]);

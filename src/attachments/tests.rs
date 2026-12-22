@@ -2,6 +2,23 @@ use arkret_sdk::EventId;
 
 use super::*;
 
+#[test]
+fn only_epoch_zero_publication_can_defer_initial_attachment_classification() {
+    use crate::mls::send_gate::MlsSendGateBlocked as Blocked;
+    assert!(attachment_genesis_pending(&Blocked::GenesisPending.into()));
+    assert!(attachment_genesis_pending(
+        &Blocked::LocalGroupBehind { current_epoch: 0 }.into()
+    ));
+    for rejected in [
+        Blocked::LocalGroupBehind { current_epoch: 1 },
+        Blocked::EpochUpdateRequired,
+        Blocked::DetailBaselinePending,
+        Blocked::NotReady("unknown current".into()),
+    ] {
+        assert!(!attachment_genesis_pending(&rejected.into()));
+    }
+}
+
 #[tokio::test]
 async fn target_fence_rejects_a_success_that_completed_after_target_change() {
     let active = std::cell::Cell::new(true);

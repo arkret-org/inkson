@@ -285,17 +285,25 @@ fn parse_invite_locator_url(target: &str) -> anyhow::Result<Option<(String, Stri
     Ok(Some((locator_url_origin(&url)?, token)))
 }
 
+fn contact_locator_resolver(
+    discovery: &arkret_sdk::http_client::Client,
+    origin: &str,
+) -> anyhow::Result<arkret_sdk::http_client::Client> {
+    // Inherit only the Station's approved discovery scope. The locator cannot
+    // introduce a loopback exception or receive the current session's grant.
+    Ok(discovery
+        .unauthenticated_builder(Url::parse(origin)?)?
+        .build()?)
+}
+
 async fn resolve_principal_locator_url(
+    discovery: &arkret_sdk::http_client::Client,
     target: &str,
 ) -> anyhow::Result<Option<arkret_sdk::PrincipalLocator>> {
     let Some((origin, token)) = parse_invite_locator_url(target)? else {
         return Ok(None);
     };
-    // Resolve public introduction evidence without forwarding the caller's
-    // session credential to the locator's Station.
-    let resolver = arkret_sdk::http_client::ClientBuilder::new(Url::parse(&origin)?)
-        .allow_insecure_localhost()
-        .build()?;
+    let resolver = contact_locator_resolver(discovery, &origin)?;
     Ok(Some(request_principal_locator(&resolver, token).await?))
 }
 
@@ -448,7 +456,7 @@ impl crate::transport::TransportClient {
         if target.is_empty() {
             anyhow::bail!("contact target is required");
         }
-        if let Some(principal_locator) = resolve_principal_locator_url(target).await? {
+        if let Some(principal_locator) = resolve_principal_locator_url(self.http(), target).await? {
             return Ok(ContactRequestAddressing {
                 target: principal_locator.account_id.clone(),
                 introduction_evidence: arkret_sdk::ContactIntroductionEvidence::LocatorRef {
@@ -556,6 +564,28 @@ mod invite_addressing_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn contact_locator_requires_the_explicit_station_discovery_scope() {
+        let origin = "https://coland-server1.localhost:24630";
+        let station = arkret_sdk::http_client::ClientBuilder::new(Url::parse(origin).unwrap())
+            .loopback_service_discovery("localhost", 24630)
+            .unwrap()
+            .build()
+            .unwrap();
+        let public =
+            arkret_sdk::http_client::Client::new(Url::parse("https://station.example/").unwrap())
+                .unwrap();
+        assert!(contact_locator_resolver(&station, origin).is_ok());
+        assert!(contact_locator_resolver(&public, origin).is_err());
+        assert!(
+            contact_locator_resolver(&station, "https://coland-server1.localhost:24631").is_err()
+        );
+        assert!(
+            contact_locator_resolver(&station, "http://coland-server1.localhost:24630").is_err()
+        );
+    }
 
     #[test]
     fn locator_url_reads_token_from_fragment() {

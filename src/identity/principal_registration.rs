@@ -1,6 +1,7 @@
 //! Durable, client-authored identity creation with atomic PCR genesis.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use anyhow::{Context as _, anyhow};
 use arkret_sdk::EventPayloadExt as _;
@@ -369,12 +370,56 @@ pub struct IdentityBindingCompletion {
     pub dpop_device_key: crate::state::DpopDeviceKeyRecord,
 }
 
+// One rolling budget for registration at this authority, including retries
+// started by a second setup task. No credentials or request bodies are retained.
+#[derive(Default)]
+struct RegistrationBudget(Vec<(arkret_sdk::Hash, arkret_sdk::DidCoreId, web_time::Instant)>);
+
+impl RegistrationBudget {
+    fn reserve(
+        &mut self,
+        subject: &arkret_sdk::Hash,
+        authority: &arkret_sdk::DidCoreId,
+        now: web_time::Instant,
+    ) -> bool {
+        self.0
+            .retain(|(_, _, at)| now.duration_since(*at) < arkret_retry::SPEC_RETRY_WINDOW);
+        if self
+            .0
+            .iter()
+            .filter(|(s, a, _)| s == subject && a == authority)
+            .count()
+            >= arkret_retry::SPEC_MAX_RETRIES as usize
+        {
+            return false;
+        }
+        self.0.push((subject.clone(), authority.clone(), now));
+        true
+    }
+}
+
+fn registration_delay(
+    error: &anyhow::Error,
+    schedule: &mut arkret_retry::RetrySchedule,
+    elapsed: Duration,
+    valid_for: Duration,
+) -> Option<Duration> {
+    let floor = crate::api_error::rate_limited_retry_after(error)?;
+    if schedule.exhausted() {
+        return None;
+    }
+    let delay = schedule.next_delay_with_hint(Some(Duration::from_millis(floor)));
+    (delay < valid_for && delay < arkret_retry::SPEC_RETRY_WINDOW.saturating_sub(elapsed))
+        .then_some(delay)
+}
+
 pub async fn complete_account_handoff_binding(
     handoff: &PendingAccountHandoff,
     checkpoint: &PendingPrincipalRegistration,
     recovery_key: &str,
     dpop: &crate::identity::account_auth::grant_dpop::DpopHandle,
     state_store: &crate::runtime::input::StateStoreHandle,
+    mut on_rate_limit: impl FnMut(Duration),
 ) -> anyhow::Result<IdentityBindingCompletion> {
     let expected_account_subject = handoff
         .account_subject
@@ -505,12 +550,60 @@ pub async fn complete_account_handoff_binding(
         persist_register_request_prepared_checkpoint(checkpoint, state_store).await?;
         request
     };
-    let register_outcome = account_client
-        .account_register(&arkret_sdk::VerifiedSubmission::from_verified_events(
-            register_request.clone(),
-            &verified_genesis,
-        )?)
-        .await?;
+    // The checkpoint and verified submission remain unchanged. Each send
+    // builds a new HTTP request and DPoP proof for the original holder.
+    let submission = arkret_sdk::VerifiedSubmission::from_verified_events(
+        register_request.clone(),
+        &verified_genesis,
+    )?;
+    let started = web_time::Instant::now();
+    let mut schedule = arkret_retry::RetrySchedule::arkret_default();
+    let register_outcome = loop {
+        let error = match account_client.account_register(&submission).await {
+            Ok(outcome) => break outcome,
+            Err(error) => anyhow::Error::from(error),
+        };
+        let Some(expiry) = handoff
+            .lease_expires_at
+            .map(|lease| lease.min(handoff.expires_at))
+        else {
+            return Err(error);
+        };
+        let remaining = expiry
+            .as_millisecond()
+            .saturating_sub(crate::clock::now_utc().as_millisecond());
+        let valid_for = Duration::from_millis(remaining.max(0) as u64);
+        let Some(delay) = registration_delay(&error, &mut schedule, started.elapsed(), valid_for)
+        else {
+            return Err(error);
+        };
+        on_rate_limit(delay);
+        crate::runtime_helpers::sleep_for(delay).await;
+        // A setup task can outlive a replaced handoff while sleeping. Only
+        // retry the exact still-pending registration under its original lease.
+        let prepared = register_request_prepared_checkpoint(checkpoint)?;
+        anyhow::ensure!(
+            state_store.read(|store| {
+                store.pending_account_handoff().as_ref() == Some(handoff)
+                    && store.pending_principal_registration().as_ref() == Some(&prepared)
+            }),
+            "registration changed while waiting for the Account Authority"
+        );
+        static BUDGET: std::sync::Mutex<RegistrationBudget> =
+            std::sync::Mutex::new(RegistrationBudget(Vec::new()));
+        if crate::clock::now_utc() >= expiry
+            || started.elapsed() >= arkret_retry::SPEC_RETRY_WINDOW
+            || !BUDGET.lock().is_ok_and(|mut budget| {
+                budget.reserve(
+                    expected_account_subject,
+                    &handoff.audience_id,
+                    web_time::Instant::now(),
+                )
+            })
+        {
+            return Err(error);
+        }
+    };
     garth::validate_identity_creation_outcome(&register_outcome, &register_request)?;
     let binding_receipt = register_outcome.binding_receipt.clone();
     if &binding_receipt.account_subject != expected_account_subject
@@ -775,6 +868,82 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn registration_obeys_the_rate_limit_and_lease_without_retrying_other_failures() {
+        let api = |code, status, hint| {
+            anyhow::Error::from(arkret_sdk::http_client::Error::Api {
+                status,
+                error: Box::new(
+                    arkret_sdk::Problem::new(code, status, "wait").with_retry_after_ms(hint),
+                ),
+                retry_after: None,
+            })
+        };
+        let mut schedule = arkret_retry::RetrySchedule::arkret_default();
+        let minute = Duration::from_secs(60);
+        let limited = api("rate_limited", 429, Some(7000));
+        assert_eq!(
+            registration_delay(&limited, &mut schedule, Duration::ZERO, minute),
+            Some(Duration::from_secs(7))
+        );
+        let next = registration_delay(
+            &api("rate_limited", 429, Some(10)),
+            &mut schedule,
+            Duration::ZERO,
+            minute,
+        )
+        .unwrap();
+        assert!(next >= Duration::from_secs(2) && next < Duration::from_secs(3));
+        assert!(
+            registration_delay(
+                &limited,
+                &mut schedule,
+                Duration::ZERO,
+                Duration::from_secs(7)
+            )
+            .is_none()
+        );
+        assert!(
+            registration_delay(
+                &limited,
+                &mut schedule,
+                arkret_retry::SPEC_RETRY_WINDOW,
+                minute
+            )
+            .is_none()
+        );
+        assert!(
+            registration_delay(
+                &api("temporarily_unavailable", 503, Some(7000)),
+                &mut schedule,
+                Duration::ZERO,
+                minute
+            )
+            .is_none()
+        );
+        assert!(
+            registration_delay(&anyhow!("offline"), &mut schedule, Duration::ZERO, minute)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn registration_retry_window_is_shared_by_subject_and_authority() {
+        let handoff = handoff("ak:device:019f0000-0000-7000-8000-000000000001", 1);
+        let subject = handoff.account_subject.as_ref().unwrap();
+        let mut budget = RegistrationBudget::default();
+        let now = web_time::Instant::now();
+        for _ in 0..arkret_retry::SPEC_MAX_RETRIES {
+            assert!(budget.reserve(subject, &handoff.audience_id, now));
+        }
+        assert!(!budget.reserve(subject, &handoff.audience_id, now));
+        assert!(budget.reserve(
+            subject,
+            &handoff.audience_id,
+            now + arkret_retry::SPEC_RETRY_WINDOW
+        ));
     }
 
     #[test]
