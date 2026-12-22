@@ -8,7 +8,7 @@ for native runtime and signing diagnostics.
 | Platform | Installer | Verification |
 | --- | --- | --- |
 | Android 11+ with a current System WebView | Universal APK | APK signature, alignment and mobile Chromium startup from extracted assets |
-| macOS Apple silicon | PKG installing inkson.app in /Applications | Ad hoc app signature, PKG payload and window startup |
+| macOS Apple silicon and Intel | PKG installing inkson.app in /Applications | Ad hoc app signature, PKG payload and window startup |
 | Linux amd64 and arm64 | DEB with launcher and icon | Architecture, executable, assets, installation, library resolution and removal |
 | Windows x64 | Per-user Inno Setup EXE | Silent install, file hashes and uninstall |
 
@@ -30,6 +30,12 @@ Set TARGET to the host triple reported by `rustc -vV` and PLATFORM to
 `macos`, `linux` or `windows`. Linux needs dpkg-dev and the development
 libraries listed in the Release workflow. Windows needs Inno Setup 6 in its
 default system location. macOS needs the Xcode command line tools.
+
+For the universal macOS installer, install both Rust targets with
+`rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Run the
+desktop build once per target, then package with
+`--target universal-apple-darwin --desktop-platform macos --installer`.
+CI checks both Mach-O architectures and launches the app on the Intel host.
 
 ```sh
 python3 scripts/build_desktop.py --release --target "$TARGET"

@@ -115,6 +115,12 @@ def main():
             copy(source, stage)
         if args.desktop_platform:
             executable = target / args.target / 'release' / (args.app + suffix)
+            if args.desktop_platform == 'macos' and args.target == 'universal-apple-darwin':
+                executable = stage.parent / args.app
+                slices = [target / f'{arch}-apple-darwin' / 'release' / args.app
+                          for arch in ('aarch64', 'x86_64')]
+                run('lipo', '-create', *slices, '-output', executable)
+                run('lipo', executable, '-verify_arch', 'arm64', 'x86_64')
             if not executable.is_file():
                 raise FileNotFoundError(executable)
             version = next(p['version'] for p in metadata['packages'] if p['name'] == args.app)

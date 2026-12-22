@@ -54,8 +54,8 @@ jobs:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             platform: windows
-          - os: macos-26
-            target: aarch64-apple-darwin
+          - os: macos-26-intel
+            target: universal-apple-darwin
             platform: macos
     steps:
       - name: Checkout inkson
@@ -99,7 +99,7 @@ jobs:
           components: rustfmt
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
       - name: Install Linux desktop dependencies
         if: matrix.platform == 'linux'
         run: |
@@ -123,7 +123,7 @@ jobs:
           python .ci/install-wasm-bindgen.py
       - name: Compile bundled Android frontend
         if: matrix.platform == 'android'
-        run: python scripts/build_web.py --release --out-dir target/android-web
+        run: python scripts/build_web.py --release --out-dir "$RUNNER_TEMP/android-web"
       - name: Select Android signing mode for tags
         id: signing
         if: matrix.platform == 'android' && github.event_name == 'push'
@@ -136,7 +136,7 @@ jobs:
           fi
       - name: Build Android preview
         if: matrix.platform == 'android' && steps.signing.outputs.configured != 'true'
-        run: python scripts/build_android.py --web-dir target/android-web
+        run: python scripts/build_android.py --web-dir "$RUNNER_TEMP/android-web"
       - name: Build signed Android release
         if: matrix.platform == 'android' && steps.signing.outputs.configured == 'true'
         env:
@@ -144,7 +144,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: python scripts/build_android.py --web-dir target/android-web --release-key
+        run: python scripts/build_android.py --web-dir "$RUNNER_TEMP/android-web" --release-key
       - uses: actions/setup-node@v7
         if: matrix.platform == 'android'
         with:
@@ -163,8 +163,13 @@ jobs:
             choco install innosetup --yes --no-progress
           }
       - name: Build desktop application and assets
-        if: matrix.platform != 'android'
+        if: matrix.platform == 'linux' || matrix.platform == 'windows'
         run: python scripts/build_desktop.py --release --target ${{ matrix.target }}
+      - name: Build both macOS architectures
+        if: matrix.platform == 'macos'
+        run: |
+          python scripts/build_desktop.py --release --target aarch64-apple-darwin
+          python scripts/build_desktop.py --release --target x86_64-apple-darwin
       - name: Package desktop application
         if: matrix.platform != 'android'
         run: python .ci/package-release.py --target ${{ matrix.target }} --desktop-platform ${{ matrix.platform }} --app inkson --installer
@@ -185,7 +190,8 @@ jobs:
         run: |
           pkgutil --expand-full release-assets/*.pkg "$RUNNER_TEMP/inkson-package"
           app="$RUNNER_TEMP/inkson-package/Payload/inkson.app"
-          codesign --verify --strict "$app"
+          lipo "$app/Contents/MacOS/inkson" -verify_arch arm64 x86_64
+          codesign --verify --strict --all-architectures "$app"
           python scripts/desktop-platform-smoke.py --binary "$app/Contents/MacOS/inkson"
       - name: Check Windows installation and removal
         if: matrix.platform == 'windows'
