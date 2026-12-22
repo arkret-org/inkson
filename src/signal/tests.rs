@@ -399,6 +399,38 @@ async fn sequence_store_rejects_anonymous_other_accounts_and_pending_login() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn independent_signal_writers_never_reuse_a_lower_block_tail() {
+    let path = std::env::temp_dir().join(format!(
+        "inkson-signal-writers-{}.json",
+        crate::operation::uuid_v7(),
+    ));
+    let store = crate::state::SignalSequenceStoreContext {
+        namespace: "shared-writers".to_owned(),
+        path: path.clone(),
+    };
+    let sender = actor();
+    let device =
+        arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000001").unwrap();
+    let scope = arkret_sdk::ScopeRef::Realm { realm_id: realm() };
+    let a = SignalCounters::default();
+    let b = SignalCounters::default();
+    let restarted = SignalCounters::default();
+    for (writer, expected) in [(&a, 1), (&b, 2), (&a, 3), (&restarted, 4), (&b, 5)] {
+        assert_eq!(
+            writer
+                .sequence(&store, &sender, &device, &scope)
+                .await
+                .unwrap(),
+            SignalSequence::new(expected)
+        );
+    }
+    std::fs::remove_file(path).unwrap();
+    assert!(a.sequence(&store, &sender, &device, &scope).await.is_err());
+    std::fs::remove_file(store.path).unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn durable_sequence_reservations_survive_restart_and_allow_crash_gaps() {
     let dir = std::env::temp_dir().join(format!(

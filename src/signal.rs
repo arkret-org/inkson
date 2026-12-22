@@ -54,10 +54,10 @@ impl SignalCounterStore for crate::state::SignalSequenceStoreContext {
     }
 }
 
-/// Consume a sequence from a durably reserved per-actor/per-device/per-scope block.
+/// Reserve one sequence in the shared per-actor/per-device/per-scope store.
 ///
-/// The durable high-water is committed before the first number in a new block
-/// is returned.  A crash may therefore burn the unused tail, which is valid;
+/// The durable high-water is committed before the number is returned.
+/// A crash may therefore burn an unused number, which is valid;
 /// no restart, failed submit, process, or browser tab can reuse it.
 pub async fn next_signal_sequence(
     state_store: &crate::runtime::input::StateStoreHandle,
@@ -180,22 +180,94 @@ fn reserve_signal_counter_block_in_file(
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+// A Web Lock serializes callers, but does not refresh a renderer's localStorage
+// cache. Keep the lock for old clients and commit the shared high-water in IDB.
+function openSignalCounters() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("inkson.signal_sequence.v2", 1);
+    let blocked = false;
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("Signal counter database upgrade blocked"));
+    };
+    request.onerror = () => reject(request.error);
+    request.onupgradeneeded = () => request.result.createObjectStore("counters");
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      if (blocked) db.close();
+      else resolve(db);
+    };
+  });
+}
+
 export async function reserveSignalSequenceBlock(key, blockSize, minimum, allowMissing) {
   if (!globalThis.navigator?.locks) {
     throw new Error("Web Locks API is required for atomic Signal sequence reservation");
   }
-  return await globalThis.navigator.locks.request(key, {mode: "exclusive"}, async () => {
-    const storage = globalThis.localStorage;
-    if (!storage) throw new Error("localStorage is unavailable");
-    const encoded = storage.getItem(key);
-    if (encoded === null && !allowMissing) throw new Error("Signal nonce allocator is missing; recovery is required");
-    if (encoded !== null && !/^(0|[1-9][0-9]*)$/.test(encoded)) throw new Error("Signal counter state is corrupt");
-    const first = encoded === null ? BigInt(minimum) : BigInt(encoded);
-    if (first < BigInt(minimum)) throw new Error("Signal counter state rolled back; recovery is required");
-    const next = first + BigInt(blockSize);
-    if (next > 18446744073709551615n) throw new Error("Signal payload_sequence exhausted");
-    storage.setItem(key, next.toString());
-    return first.toString();
+  if (blockSize <= 0n || minimum < 0n) throw new Error("Invalid Signal counter reservation");
+  return navigator.locks.request(key, {mode: "exclusive"}, async () => {
+    const db = await openSignalCounters();
+    try {
+      const staleFence = new Error("Signal allocator fence is missing or corrupt; recovery is required");
+      const reserve = () => new Promise((resolve, reject) => {
+        const tx = db.transaction("counters", "readwrite", {durability: "strict"});
+        let reserved;
+        let failure;
+        tx.onabort = () => reject(failure ?? tx.error ?? new Error("Signal reservation aborted"));
+        tx.oncomplete = () => resolve(reserved);
+        const counters = tx.objectStore("counters");
+        const read = counters.get(key);
+        read.onsuccess = () => {
+          try {
+            if (tx.durability !== "strict") throw new Error("Strict Signal counter durability unavailable");
+            // This permanent nonnumeric fence stops legacy readers and detects
+            // a missing database even when an old MLS snapshot says zero.
+            const marker = "indexeddb:v2";
+            const legacy = localStorage.getItem(key);
+            const fresh = read.result === undefined;
+            if (fresh && (legacy === marker || (legacy === null && !allowMissing))) {
+              throw new Error("Signal nonce allocator is missing; recovery is required");
+            }
+            if (!fresh && legacy !== marker) {
+              throw staleFence;
+            }
+            const encoded = fresh ? legacy : read.result;
+            if (encoded !== null && (typeof encoded !== "string" || !/^(0|[1-9][0-9]*)$/.test(encoded))) {
+              throw new Error("Signal counter state is corrupt");
+            }
+            if (!fresh && (encoded === null || encoded === "0")) throw new Error("Signal counter state is corrupt");
+            const first = encoded === null ? minimum : BigInt(encoded);
+            if (first < minimum) throw new Error("Signal counter state rolled back; recovery is required");
+            const next = first + blockSize;
+            if (next > 18446744073709551615n) throw new Error("Signal payload_sequence exhausted");
+            // An old nonce high-water may already have regressed across tabs.
+            // Never seed an active encryption domain from that unprovable floor.
+            if (fresh && legacy !== null && key.includes(".nonce:")) {
+              throw new Error("Legacy Signal nonce allocator cannot prove continuity; recovery is required");
+            }
+            if (fresh) localStorage.setItem(key, marker);
+            counters.put(next.toString(), key);
+            reserved = first.toString();
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+      });
+      // On first use the durable row can become visible before the one-time
+      // fence reaches another renderer. Recheck both, never trusting a timeout.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await reserve();
+        } catch (error) {
+          if (error !== staleFence || attempt >= 4) throw error;
+          await new Promise(resolve => setTimeout(resolve, 10 << attempt));
+        }
+      }
+    } finally {
+      db.close();
+    }
   });
 }
 "#)]
