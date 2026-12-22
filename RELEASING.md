@@ -1,28 +1,104 @@
-# Tag releases
+# Building and publishing Inkson installers
 
-Pushing a `v*` tag builds and publishes a GitHub Release after every required
-build succeeds. `workflow_dispatch` builds the same artifacts without publishing
-a release; use it before tagging. Existing source versions are not changed.
+Run **Actions → Release → Run workflow** for a build without publication.
+Pull requests that change packaging inputs also run the matrix. Download the
+artifacts from the workflow run. **Packages** is a separate manual workflow
+for native runtime and signing diagnostics.
 
-Before tagging a client release, record its declared release date in
-`docs/release-dates.json`, keyed by the Cargo package version, in YYYY-MM-DD
-format. Settings → About reads the entry for the running client version.
+| Platform | Installer | Verification |
+| --- | --- | --- |
+| Android 11+ with a current System WebView | Universal APK | APK signature, alignment and mobile Chromium startup from extracted assets |
+| macOS Apple silicon | PKG installing inkson.app in /Applications | Ad hoc app signature, PKG payload and window startup |
+| Linux amd64 and arm64 | DEB with launcher and icon | Architecture, executable, assets, installation, library resolution and removal |
+| Windows x64 | Per-user Inno Setup EXE | Silent install, file hashes and uninstall |
 
-Sibling checkout revisions in the workflow are part of the release source set.
-Before tagging, update those pins to a compatible tested set and commit any
-required Cargo.lock changes. Do not replace pinned revisions with `main`. Each
-archive includes `build-info.json` with the source commits and lockfile hash,
-and a companion SHA-256 file. Verify it from the download directory with
-`sha256sum --check ./*.sha256`.
+The desktop builds also produce portable archives with source commits and the
+lockfile hash in `build-info.json`. The PKG has no Developer ID Installer
+signature or notarization. The EXE has no Authenticode signature. OS trust
+warnings may apply. See [local signing checks](docs/RELEASING.md).
+Linux CI targets Ubuntu 24.04 with GTK4 4.12+, WebKitGTK 6.0, D-Bus, libxdo and
+a working system secret service. Install the DEB with `sudo apt install ./<file>.deb`
+to resolve its dependencies.
 
-Cross-repository private dependencies require `CI_REPO_TOKEN` with read access;
-`GITHUB_TOKEN` only supplies the current repository's permissions. Publishing
-uses the release job's `contents: write` permission.
+## Local builds
 
-Desktop archives contain Glory/Sapid application bundles and processed assets for
-Linux x64/ARM64, Windows x64 and macOS ARM64. macOS archives preserve the `.app`
-layout; Windows and Linux archives keep the executable and its adjacent assets.
-These are unsigned portable builds, not notarized macOS or Authenticode-signed
-Windows installers. Existing local signing checks remain documented in
-`docs/RELEASING.md`. Linux requires Ubuntu 24.04 or equivalent glibc and
-GTK4/WebKitGTK 6.0, D-Bus, libxdo and a working system secret service.
+Use Python 3.11+, stable Rust, PowerShell 7 and
+`rustup toolchain install nightly --profile minimal --component rustfmt`
+for the SDK registry check. Check out arkret, arkret-rust-sdk, garth and chime
+alongside inkson. Run the following from inkson on the matching desktop host.
+Set TARGET to the host triple reported by `rustc -vV` and PLATFORM to
+`macos`, `linux` or `windows`. Linux needs dpkg-dev and the development
+libraries listed in the Release workflow. Windows needs Inno Setup 6 in its
+default system location. macOS needs the Xcode command line tools.
+
+```sh
+python3 scripts/build_desktop.py --release --target "$TARGET"
+python3 .ci/package-release.py --target "$TARGET" --desktop-platform "$PLATFORM" --installer
+```
+
+Outputs go to `release-assets/`. Verify downloads with
+`sha256sum --check ./*.sha256` or `shasum -a 256 -c ./*.sha256` on macOS.
+
+### Low-memory Linux verification
+
+A local ARM64 container with 8 GB RAM ran out of memory compiling the client
+even with one Cargo job. For a functional installer check, set
+`CARGO_BUILD_JOBS=1` and `CARGO_PROFILE_RELEASE_OPT_LEVEL=1`, then use the
+following Cargo configuration in a disposable build environment. This produces
+a larger, less optimized executable. Keep the normal profile for distribution.
+
+```toml
+[profile.release.package.inkson]
+opt-level = 0
+codegen-units = 512
+```
+
+## Android
+
+The APK embeds the Web/WASM client and loads it locally under
+`https://appassets.androidplatform.net`. Stations must allow this origin
+for cross-origin requests. Web sign-in opens in a separate WebView. Providers
+must accept embedded sign-in and register
+`https://appassets.androidplatform.net/auth/callback` as the redirect URI.
+The app uses WebView storage. Native Keystore,
+push, camera/microphone permissions and external browser sign-in callbacks
+are outside this build. Test against a compatible HTTPS station before distribution.
+
+Use Linux or macOS, JDK 17+, ANDROID_HOME, Android SDK Platform 36 and
+Build Tools 36.0.0. Put the JDK tools on PATH.
+
+```sh
+rustup target add wasm32-unknown-unknown
+export WASM_BINDGEN="$(python3 .ci/install-wasm-bindgen.py)"
+python3 scripts/build_web.py --release --out-dir target/android-web
+python3 scripts/build_android.py --web-dir target/android-web
+adb install release-assets/*-android-preview.apk
+```
+
+Preview APKs use `org.arkret.inkson.preview` and a new disposable key per
+build. Uninstalling a previous preview to change keys erases its local data.
+Production uses `org.arkret.inkson`. Add `--release-key` to the packaging
+command and set these environment variables or GitHub Actions secrets.
+
+* `ANDROID_KEYSTORE_BASE64` holds the single-line base64-encoded keystore.
+* `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`
+  select the signing key. Reuse the key for upgrades.
+
+The manifest uses Cargo's version and computes versionCode as
+`major * 1000000 + minor * 1000 + patch`. Increment the numeric version for
+each Android release. A prerelease suffix alone leaves the code unchanged.
+
+## Tag releases
+
+A `v*` tag publishes a GitHub Release after all builds and checksum checks
+succeed. Only tag pushes can use Android release credentials. Without
+`ANDROID_KEYSTORE_BASE64`, the APK remains a preview workflow artifact and
+only desktop files are published. Incomplete or invalid signing credentials
+with a configured keystore fail the build.
+
+Before tagging, record the Cargo version and YYYY-MM-DD release date in
+`docs/release-dates.json` for Settings → About. Update the sibling commit
+pins in the workflow to a tested set and commit any required Cargo.lock
+changes. Tag builds use these revisions. Branch builds use sibling main.
+Private dependencies require `CI_REPO_TOKEN` with read access. Only the
+publishing job needs `contents: write`.

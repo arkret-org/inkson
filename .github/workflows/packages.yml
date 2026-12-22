@@ -1,6 +1,4 @@
-# Local desktop package evidence only. The phase-3 local milestone does not
-# build iOS `.ipa` or Android APK artifacts, and tag pushes do not trigger this
-# workflow.
+# Manual desktop runtime and signing probes. Use Release for all installers.
 name: Packages
 
 on:
@@ -69,6 +67,15 @@ jobs:
           ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install nightly rustfmt for SDK registry verification
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt
+      - uses: dtolnay/rust-toolchain@stable
+
       - name: Checkout Glory and Sapid
         shell: bash
         working-directory: inkson
@@ -85,9 +92,6 @@ jobs:
             xvfb xdotool xclip wl-clipboard scrot openbox weston gnome-keyring dbus-x11 at-spi2-core python3-pyatspi \
             libxdo-dev \
             librsvg2-dev
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
 
       - name: Resolve the actual Cargo desktop target directory
         working-directory: inkson
@@ -219,12 +223,6 @@ jobs:
           name: ${{ matrix.package_name }}-signing-dry-run
           path: inkson/dist/signing/
           if-no-files-found: error
-
-      - name: Install Python for the native platform renderer probe
-        if: runner.os != 'Linux'
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
 
       - name: Exercise the actual Windows or macOS renderer
         id: platform_renderer

@@ -1,7 +1,7 @@
 param(
     [string]$BinaryPath,
     [string]$DistDir = "dist/linux-packages",
-    [string]$Version = "0.9.0-local"
+    [string]$Version
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,6 +39,13 @@ try {
     }
 
     if ($dpkgDeb) {
+        if (-not $Version) {
+            $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+            $Version = ($metadata.packages | Where-Object name -eq inkson).version
+            if (-not $Version) { throw "Cannot determine Inkson version" }
+        }
+        $architecture = dpkg --print-architecture
+        if ($architecture -notin @("amd64", "arm64")) { throw "Unsupported architecture: $architecture" }
         $pkgRoot = Join-Path $DistDir "deb-root"
         $installDir = Join-Path $pkgRoot "usr/bin"
         $controlDir = Join-Path $pkgRoot "DEBIAN"
@@ -50,6 +57,20 @@ try {
         $assetOutput = Join-Path $assetDirectory "assets"
         New-Item -ItemType Directory -Force -Path $assetOutput | Out-Null
         Get-ChildItem -LiteralPath (Join-Path $repoRoot "assets") -Force | Copy-Item -Destination $assetOutput -Recurse -Force
+
+        $applications = Join-Path $pkgRoot "usr/share/applications"
+        $icons = Join-Path $pkgRoot "usr/share/icons/hicolor/512x512/apps"
+        New-Item -ItemType Directory -Force -Path $applications, $icons | Out-Null
+        Copy-Item -LiteralPath (Join-Path $repoRoot "assets/arkret-logo-512.png") -Destination (Join-Path $icons "inkson.png")
+        @"
+[Desktop Entry]
+Type=Application
+Name=Inkson
+Exec=/usr/bin/inkson
+Icon=inkson
+Terminal=false
+Categories=Network;InstantMessaging;
+"@ | Set-Content -Encoding ASCII -Path (Join-Path $applications "inkson.desktop")
 
         # Derive runtime ABI dependencies from the actual ELF, rather than
         # retaining a manually maintained renderer library version list.
@@ -63,12 +84,12 @@ try {
 Source: inkson
 Section: utils
 Priority: optional
-Maintainer: Arkret Local Release <local-release@example.invalid>
+Maintainer: Arkret <noreply@github.com>
 Standards-Version: 4.6.2
 
 Package: inkson
 Architecture: any
-Description: Arkret cross-platform client local package
+Description: Inkson client for Arkret
 "@ | Set-Content -Encoding ASCII -Path (Join-Path $dependencyRoot "debian/control")
         Push-Location $dependencyRoot
         try {
@@ -99,14 +120,14 @@ Package: inkson
 Version: $Version
 Section: utils
 Priority: optional
-Architecture: amd64
-Maintainer: Arkret Local Release <local-release@example.invalid>
+Architecture: $architecture
+Maintainer: Arkret <noreply@github.com>
 Depends: $packageDepends
-Description: Arkret cross-platform client local package
+Description: Inkson client for Arkret
 "@ | Set-Content -Encoding ASCII -Path (Join-Path $controlDir "control")
 
-        $debPath = Join-Path $DistDir "inkson_${Version}_amd64.deb"
-        & dpkg-deb --build $pkgRoot $debPath
+        $debPath = Join-Path $DistDir "inkson_${Version}_${architecture}.deb"
+        & dpkg-deb --root-owner-group --build $pkgRoot $debPath
         if ($LASTEXITCODE -ne 0) {
             throw "dpkg-deb failed with exit code $LASTEXITCODE"
         }

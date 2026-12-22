@@ -4,6 +4,9 @@
 
 Cross-platform Arkret client built with Glory and Sapid.
 
+See [installer builds and release instructions](RELEASING.md) for Android
+(WebView), macOS, Linux and Windows.
+
 ## Pre-commit hook setup
 
 After cloning, enable the project's pre-commit hooks:

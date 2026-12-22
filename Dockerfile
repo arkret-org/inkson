@@ -18,7 +18,7 @@ RUN set -eu; \
     chmod +x /opt/powershell/pwsh; \
     ln -s /opt/powershell/pwsh /usr/local/bin/pwsh; \
     pwsh --version
-RUN rustup target add wasm32-unknown-unknown
+RUN rustup toolchain install nightly --profile minimal --component rustfmt && rustup target add wasm32-unknown-unknown
 WORKDIR /workspace
 COPY arkret-rust-sdk ./arkret-rust-sdk
 COPY arkret ./arkret

@@ -32,6 +32,47 @@ def copy(source, destination):
         raise FileNotFoundError(source)
 
 
+def checksum(path):
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    path.with_name(path.name + ".sha256").write_bytes(f"{digest}  {path.name}\n".encode("ascii"))
+    print(path)
+
+
+def installer(platform, stage, output, version, target):
+    destination = output / stage.name
+    if platform == "macos":
+        app = stage / "inkson.app"
+        run("codesign", "--force", "--sign", "-", str(app))
+        run("codesign", "--verify", "--strict", str(app))
+        package = Path(f"{destination}.pkg")
+        run("pkgbuild", "--component", str(app), "--install-location", "/Applications",
+            "--identifier", "com.arkret.inkson", "--version", version, str(package))
+        payload = run("pkgutil", "--payload-files", str(package))
+        for entry in ("inkson.app/Contents/MacOS/inkson", "inkson.app/Contents/Resources/assets/notification.wav"):
+            if entry not in payload:
+                raise RuntimeError(f"Missing package entry: {entry}")
+    elif platform == "linux":
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}[target.split("-")[0]]
+        build = stage.parent / "debian"
+        subprocess.run(["pwsh", "-NoProfile", "-File", "scripts/linux-package-local.ps1",
+                        "-BinaryPath", stage / "inkson", "-Version", version, "-DistDir", build], check=True)
+        package = Path(f"{destination}.deb")
+        shutil.copyfile(build / f"inkson_{version}_{arch}.deb", package)
+        if run("dpkg-deb", "-f", str(package), "Architecture") != arch:
+            raise RuntimeError("Incorrect Debian architecture")
+        extracted = stage.parent / "extracted"
+        run("dpkg-deb", "-x", str(package), str(extracted))
+        run("cmp", str(stage / "inkson"), str(extracted / "usr/bin/inkson"))
+        run("diff", "-r", str(stage / "assets"), str(extracted / "usr/share/inkson/assets"))
+    else:
+        compiler = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
+        package = Path(f"{destination}-setup.exe")
+        subprocess.run([compiler, f"/DAppVersion={version}", f"/DStage={stage}",
+                        f"/O{output}", f"/F{package.stem}", "windows/installer.iss"], check=True)
+    checksum(package)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', required=True)
@@ -39,9 +80,12 @@ def main():
     parser.add_argument('--resource', action='append', default=[])
     parser.add_argument('--web-dir', type=Path)
     parser.add_argument('--desktop-platform', choices=['linux','windows','macos'])
+    parser.add_argument('--installer', action='store_true')
     parser.add_argument('--app', default='inkson')
     parser.add_argument('--crates', action='store_true')
     args = parser.parse_args()
+    if args.installer and (not args.desktop_platform or args.app != "inkson"):
+        parser.error("--installer requires an Inkson desktop build")
     root = Path.cwd()
     project = root.name
     tag = os.environ.get('GITHUB_REF_NAME', 'verification')
@@ -70,17 +114,37 @@ def main():
             verify_web_provenance(source, metadata)
             copy(source, stage)
         if args.desktop_platform:
-            executable=target/args.target/'release'/(args.app+suffix)
-            if not executable.is_file():raise FileNotFoundError(executable)
-            if args.desktop_platform=='macos':
-                app=stage/(args.app+'.app');contents=app/'Contents';binary=contents/'MacOS'/args.app
-                copy(executable,binary);binary.chmod(0o755)
-                copy(root/'assets',contents/'Resources'/'assets')
-                version=next(p['version'] for p in metadata['packages'] if p['name']==args.app)
-                info={'CFBundleExecutable':args.app,'CFBundleIdentifier':'com.arkret.'+args.app,'CFBundleName':args.app,'CFBundleVersion':version,'CFBundleShortVersionString':version,'LSMinimumSystemVersion':'11.0','NSHighResolutionCapable':True,'NSCameraUsageDescription':'Inkson uses the camera for video calls.','NSMicrophoneUsageDescription':'Inkson uses the microphone for calls.'}
-                (contents/'Info.plist').write_bytes(plistlib.dumps(info))
+            executable = target / args.target / 'release' / (args.app + suffix)
+            if not executable.is_file():
+                raise FileNotFoundError(executable)
+            version = next(p['version'] for p in metadata['packages'] if p['name'] == args.app)
+            if args.desktop_platform == 'macos':
+                contents = stage / (args.app + '.app') / 'Contents'
+                binary = contents / 'MacOS' / args.app
+                copy(executable, binary)
+                binary.chmod(0o755)
+                resources = contents / 'Resources'
+                copy(root / 'assets', resources / 'assets')
+                info = {
+                    'CFBundlePackageType': 'APPL',
+                    'CFBundleExecutable': args.app,
+                    'CFBundleIdentifier': 'com.arkret.' + args.app,
+                    'CFBundleName': args.app,
+                    'CFBundleVersion': version,
+                    'CFBundleShortVersionString': version,
+                    'LSMinimumSystemVersion': '11.0',
+                    'NSHighResolutionCapable': True,
+                    'NSCameraUsageDescription': 'Inkson uses the camera for video calls.',
+                    'NSMicrophoneUsageDescription': 'Inkson uses the microphone for calls.',
+                }
+                if args.installer:
+                    run('sips', '-s', 'format', 'icns', 'assets/arkret-logo-512.png',
+                        '--out', str(resources / 'inkson.icns'))
+                    info['CFBundleIconFile'] = 'inkson.icns'
+                (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
             else:
-                copy(executable,stage/(args.app+suffix));copy(root/'assets',stage/'assets')
+                copy(executable, stage / (args.app + suffix))
+                copy(root / 'assets', stage / 'assets')
         if args.crates:
             packages = [package for package in metadata['packages']
                         if package['id'] in metadata['workspace_members']
@@ -99,6 +163,8 @@ def main():
             for path in root.glob(pattern):
                 if path.is_file():
                     copy(path, stage / path.name)
+        if args.installer:
+            installer(args.desktop_platform, stage, output, version, args.target)
         repositories = {}
         local_roots = {root, *(Path(package['manifest_path']).parent for package in metadata['packages'] if package.get('source') is None)}
         for directory in sorted(local_roots):
@@ -121,9 +187,7 @@ def main():
             archive = output / (name + '.tar.gz')
             with tarfile.open(archive, 'w:gz') as bundle:
                 bundle.add(stage, arcname=name)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        archive.with_name(archive.name + '.sha256').write_bytes(f'{digest}  {archive.name}\n'.encode('ascii'))
-        print(archive)
+        checksum(archive)
 
 
 if __name__ == '__main__':
