@@ -104,17 +104,15 @@ fn verified_remote_message_displays_reactions_from_its_current_scope() {
             &crate::test_support::AccountFixture::new("did:web:reader.example").build(),
         )
         .unwrap();
-    crate::test_support::install_current_entries(
-        &mut store,
-        realm.as_str(),
-        vec![
-            row(
-                CurrentSelector::MessageRevision { message_id: target },
-                json!({}),
-            ),
-            reactions,
-        ],
-    );
+    let mut entries = vec![
+        row(
+            CurrentSelector::MessageRevision { message_id: target },
+            json!({}),
+        ),
+        reactions,
+    ];
+    fixture::complete_realm_baseline(&mut entries, arkret_sdk::RealmPurpose::Collaboration);
+    fixture::install_current_entries(&mut store, realm.as_str(), entries);
     let records = message_operations_from_events(
         realm.as_str(),
         &[serde_json::to_value(&committed.event).unwrap()],

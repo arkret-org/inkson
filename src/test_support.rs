@@ -393,6 +393,77 @@ impl AccountFixture {
     }
 }
 
+/// Complete the Realm identity and policy portion of a test current cut.
+/// Existing rows remain authoritative, including intentionally invalid values.
+/// Direct's policy is fixed by its genesis and has no editable baseline.
+pub(crate) fn complete_realm_baseline(
+    entries: &mut Vec<arkret_wire::CurrentState>,
+    purpose: arkret_sdk::RealmPurpose,
+) {
+    use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState};
+    let direct = purpose == arkret_sdk::RealmPurpose::DirectConversation;
+    let genesis = arkret_sdk::RealmGenesis::new(
+        purpose,
+        arkret_sdk::GenesisSalt::new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+        arkret_sdk::TrustDomainId::new("ak:trust_domain:principal.example").unwrap(),
+        arkret_sdk::SecurityClass::Standard,
+        core_id(STATION_ID),
+        if direct {
+            arkret_sdk::JoinRule::Closed
+        } else {
+            arkret_sdk::JoinRule::Invite
+        },
+        arkret_sdk::HistoryAccess::SinceJoin,
+        arkret_sdk::Discoverability::InviteOnly,
+        None,
+        None,
+    )
+    .unwrap();
+    let mut insert = |selector, position: u8, value| {
+        if !entries.iter().any(
+            |CurrentState::Value {
+                 selector: existing, ..
+             }| existing == &selector,
+        ) {
+            entries.push(CurrentState::Value {
+                selector,
+                revision: CurrentRevision {
+                    commit_id: arkret_wire::StreamCommitId::from_digest([0x20 + position; 32]),
+                    stream_position: position.into(),
+                },
+                value,
+            });
+        }
+    };
+    insert(CurrentSelector::RealmGenesis, 0, serde_json::json!(genesis));
+    if !direct {
+        insert(
+            CurrentSelector::RealmProfile,
+            1,
+            serde_json::json!(arkret_sdk::RealmProfile::new("Fixture").unwrap()),
+        );
+        insert(
+            CurrentSelector::RealmPolicyBundle,
+            2,
+            serde_json::json!(arkret_sdk::RealmPolicyBundlePayload::new(1)),
+        );
+    }
+}
+
+fn complete_mls_realm(entries: &mut Vec<arkret_wire::CurrentState>) {
+    if !entries.iter().any(|row| {
+        matches!(
+            row,
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::RealmGenesis,
+                ..
+            }
+        )
+    }) {
+        complete_realm_baseline(entries, arkret_sdk::RealmPurpose::Collaboration);
+    }
+}
+
 /// Install the authority-signed `CurrentSelector::MlsGroup` result for one
 /// effective scope.
 ///
@@ -448,6 +519,7 @@ pub(crate) fn install_complete_joined_members(
     let mut entries = state
         .realm_current_view_entries(realm_id)
         .unwrap_or_default();
+    complete_mls_realm(&mut entries);
     entries.retain(|entry| {
         !matches!(
             entry,
@@ -494,6 +566,17 @@ pub(crate) fn install_current_entries(
     for row in rows {
         entries.retain(|existing| selector(existing) != selector(&row));
         entries.push(row);
+    }
+    if entries.iter().any(|entry| {
+        matches!(
+            entry,
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::MlsGroup { .. },
+                ..
+            }
+        )
+    }) {
+        complete_mls_realm(&mut entries);
     }
     state
         .install_current_product_view(

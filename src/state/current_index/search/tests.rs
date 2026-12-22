@@ -1417,6 +1417,35 @@ pub(crate) async fn setup() -> (
         created_at: fixture_time(10),
         signature: bundle.genesis_commit.signature,
     };
+    let genesis: arkret_sdk::RealmCreatePayload =
+        serde_json::from_value(json!(bundle.genesis_event.payload)).unwrap();
+    snapshot.current_state_entries.push(CurrentState::Value {
+        selector: CurrentSelector::RealmGenesis,
+        revision: CurrentRevision {
+            commit_id: bundle.genesis_commit.commit_id.clone(),
+            stream_position: 0,
+        },
+        value: json!(genesis.object),
+    });
+    for (selector, value) in [
+        (
+            CurrentSelector::RealmProfile,
+            json!(arkret_sdk::RealmProfile::new("Search").unwrap()),
+        ),
+        (
+            CurrentSelector::RealmPolicyBundle,
+            json!(arkret_sdk::RealmPolicyBundlePayload::new(1)),
+        ),
+    ] {
+        snapshot.current_state_entries.push(CurrentState::Value {
+            selector,
+            revision: CurrentRevision {
+                commit_id: create.commit.commit_id.clone(),
+                stream_position: create.commit.stream_position,
+            },
+            value,
+        });
+    }
     {
         let mut state = snapshot.clone();
         FixtureStation::did_web().sign_snapshot(&mut state);

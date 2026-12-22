@@ -108,6 +108,36 @@ fn accepted_mls_base_current(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn accepted_mls_group_cannot_replace_missing_realm_authority() {
+    use arkret_wire::{CurrentSelector, CurrentState};
+
+    let mut state = temp_state_store("mls-missing-realm-baseline");
+    let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+    seed_accepted_rfc9420_binding(&mut state, realm);
+    validate_realm_projection(&state, realm).unwrap();
+    let complete = state.realm_current_view_entries(realm).unwrap();
+    for missing in [
+        CurrentSelector::RealmGenesis,
+        CurrentSelector::RealmProfile,
+        CurrentSelector::RealmPolicyBundle,
+    ] {
+        let mut rows = complete.clone();
+        rows.retain(|CurrentState::Value { selector, .. }| selector != &missing);
+        assert_eq!(rows.len() + 1, complete.len());
+        let view = crate::current_projection::RealmCurrentView::new(realm, rows, true).unwrap();
+        state.install_current_product_view(view).unwrap();
+        assert!(
+            matches!(
+                validate_realm_projection(&state, realm),
+                Err(MlsRuntimeError::Identity(_))
+            ),
+            "missing {missing:?}"
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn coverage_commit_pins_durable_revision_when_product_view_lags() {
     // Creator fixtures share the session tests' exact device-directory cache.
     let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
@@ -487,6 +517,9 @@ fn direct_epoch_zero_send_requires_exact_verified_founder_bootstrap_context() {
         .switch_active_account(&fixture::AccountFixture::new(actor).device(device).build())
         .unwrap();
     super::seed_human_creator_authorization(actor, device);
+    let mut entries = Vec::new();
+    fixture::complete_realm_baseline(&mut entries, arkret_sdk::RealmPurpose::DirectConversation);
+    fixture::install_current_entries(&mut state, realm, entries);
     seed_complete_rfc9420_projection(&mut state, realm, actor);
     ensure_creator_mls_checkpoint(
         &mut state,
