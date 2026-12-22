@@ -120,7 +120,8 @@ def main():
                 slices = [target / f'{arch}-apple-darwin' / 'release' / args.app
                           for arch in ('aarch64', 'x86_64')]
                 run('lipo', '-create', *slices, '-output', executable)
-                run('lipo', executable, '-verify_arch', 'arm64', 'x86_64')
+                if set(run('lipo', '-archs', executable).split()) != {'arm64', 'x86_64'}:
+                    raise RuntimeError('Missing macOS architecture in universal executable')
             if not executable.is_file():
                 raise FileNotFoundError(executable)
             version = next(p['version'] for p in metadata['packages'] if p['name'] == args.app)

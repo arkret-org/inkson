@@ -190,7 +190,9 @@ jobs:
         run: |
           pkgutil --expand-full release-assets/*.pkg "$RUNNER_TEMP/inkson-package"
           app="$RUNNER_TEMP/inkson-package/Payload/inkson.app"
-          lipo "$app/Contents/MacOS/inkson" -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do
+            lipo "$app/Contents/MacOS/inkson" -verify_arch "$arch"
+          done
           codesign --verify --strict --all-architectures "$app"
           python scripts/desktop-platform-smoke.py --binary "$app/Contents/MacOS/inkson"
       - name: Check Windows installation and removal
