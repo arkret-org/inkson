@@ -116,6 +116,7 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
         state: SpaceContainerLifecycleState::Active,
     }]);
     let write_ready = scope.cage(true);
+    let create_ready = scope.cage(false);
     let board = Board {
         app: context.clone(),
         controller,
@@ -130,6 +131,7 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
         pre_join_titles: scope.bond(Default::default),
         security: scope.bond(|| Some(false)),
         ready: scope.bond(move || write_ready.get()),
+        create_ready: scope.bond(move || create_ready.get()),
         synthesis: scope.bond(Vec::new),
         page: scope.cage(0),
         receipts: controller::CardReceiptFeedback::new(scope, context),
@@ -140,6 +142,30 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
     .unwrap();
     pump(&app, &executor);
     assert!(nodes(&app, "kanban-maintenance").is_empty());
+    controller
+        .board_popover
+        .revise(|value| *value = BoardToolbarPopover::CreateBoard);
+    controller
+        .new_board_title
+        .revise(|value| *value = "Draft".into());
+    pump(&app, &executor);
+    for expected in [false, true] {
+        create_ready.revise(|ready| *ready = expected);
+        pump(&app, &executor);
+        let submit = nodes(&app, "create-board-space-button")[0];
+        let tree = app.tree();
+        let glory::render::Props::Button(button) =
+            tree.node(submit).unwrap().descriptor.view().props
+        else {
+            panic!("real Board submit control")
+        };
+        assert_eq!(button.enabled, expected);
+        assert_eq!(controller.new_board_title.get_untracked(), "Draft");
+    }
+    controller
+        .board_popover
+        .revise(|value| *value = BoardToolbarPopover::None);
+    pump(&app, &executor);
     let trigger = child_control(&app, "board-toolbar-add-list", "sapid-popover-trigger");
     assert!(
         app.dispatch(trigger, glory::render::Event::Activate)

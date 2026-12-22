@@ -396,6 +396,14 @@ impl EventSubmitter {
         self.refresh_direct_message_authority(&intent, None).await?;
         let local_operation_id = operation.local_operation_id().to_string();
         let mut writer = OutboundWriter::acquire().await;
+        if matches!(
+            intent.kind(),
+            arkret_sdk::EventKind::StrandCreate | arkret_sdk::EventKind::RealmDefaultStrandSet
+        ) && let Some(realm) = intent.realm_id_opt()
+        {
+            self.wait_for_founding_projection(realm, &mut writer)
+                .await?;
+        }
         if garth::sidecar_solo::is_audience_transition(intent.kind()) {
             let snapshot = self.outbound(OutboundLane::Standard)?.snapshot().await?;
             if let Some(retained) =

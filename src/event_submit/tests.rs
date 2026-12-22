@@ -2713,6 +2713,63 @@ pub(crate) fn queue_message_operation_for_test(operation: &LocalOperation) -> Qu
 
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
+async fn founding_default_strand_waits_for_verified_governance_on_the_exact_realm() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let mut local = local_state_store("founding-current");
+    local.promote_accepted_context_for_test(&arkret_sdk::Did::new(PRINCIPAL).unwrap());
+    let authority = local.active_authority().unwrap();
+    local.set_current_reset_required(false);
+    local
+        .install_current_product_view(
+            crate::current_projection::RealmCurrentView::new(REALM, vec![], false).unwrap(),
+        )
+        .unwrap();
+    assert!(local.realm_projection_is_invalid(REALM));
+    let state = std::sync::Arc::new(std::sync::Mutex::new(local));
+    let read = state.clone();
+    let write = state.clone();
+    let handle = crate::runtime::input::StateStoreHandle::new(
+        move |callback| callback(&read.lock().unwrap()),
+        move |callback| callback(&mut write.lock().unwrap()),
+    );
+    let http = arkret_sdk::http_client::Client::builder("http://127.0.0.1:1/".parse().unwrap())
+        .allow_insecure_localhost()
+        .build()
+        .unwrap();
+    let submitter = EventSubmitter::new(http)
+        .with_authority(authority)
+        .with_state_store(handle)
+        .for_founding_realm(realm_id(REALM));
+    let mut writer = OutboundWriter::acquire().await;
+    let realm = realm_id(REALM);
+    let waiting = submitter.wait_for_founding_projection(&realm, &mut writer);
+    tokio::pin!(waiting);
+    let publish = |realm| {
+        let mut entries = Vec::new();
+        crate::test_support::complete_realm_baseline(
+            &mut entries,
+            arkret_sdk::RealmPurpose::Collaboration,
+        );
+        crate::test_support::install_current_entries(&mut state.lock().unwrap(), realm, entries);
+    };
+    tokio::select! {
+        result = &mut waiting => panic!("empty current authorized a default: {result:?}"),
+        _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+    }
+    publish(OTHER_REALM);
+    tokio::select! {
+        result = &mut waiting => panic!("another Realm authorized a default: {result:?}"),
+        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+    }
+    publish(REALM);
+    tokio::time::timeout(Duration::from_secs(2), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
 async fn application_authoring_waits_for_detail_even_with_a_complete_durable_cut() {
     let directory = tempfile::tempdir().unwrap();
     let mut local = crate::state::LocalStateStore::with_path(directory.path().join("state.json"));

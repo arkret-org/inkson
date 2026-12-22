@@ -234,6 +234,46 @@ impl EventSubmitter {
             .map_err(|error| anyhow::anyhow!("server describe: {error}"))
     }
 
+    pub(super) async fn wait_for_founding_projection(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        writer: &mut OutboundWriter,
+    ) -> anyhow::Result<()> {
+        if self.founding_realm.as_ref() != Some(realm) {
+            return Ok(());
+        }
+        let Some(store) = self.state_store.as_ref() else {
+            return Ok(());
+        };
+        if !store.read(|state| state.realm_projection_is_invalid(realm.as_str())) {
+            return Ok(());
+        }
+        let authority = self.authority()?;
+        let epoch = crate::identity::device_directory::session_cache_epoch();
+        for _ in 0..60 {
+            // Account synchronization drains this same lane between frames.
+            // Release it while waiting, then recheck under the reacquired lock.
+            writer.wait_for_retry(Duration::from_millis(250)).await;
+            anyhow::ensure!(
+                crate::identity::device_directory::session_cache_epoch() == epoch
+                    && store.read(|state| state.active_authority().as_ref() == Some(authority)),
+                "Realm founding crossed its session or Account fence"
+            );
+            // Once a partial cut has been observed, losing the selection or
+            // switching to a different Realm cannot authorize this write.
+            if store.read(|state| {
+                !state.current_reset_required()
+                    && state.current_product_view_ready(realm.as_str())
+                    && !state.realm_projection_is_invalid(realm.as_str())
+            }) {
+                return Ok(());
+            }
+        }
+        Err(anyhow::Error::new(arkret_sdk::Error::Http(
+            "Realm founding is waiting for a complete current view".to_owned(),
+        )))
+    }
+
     pub(super) async fn ensure_realm_detail_current(&self, realm_id: &str) -> anyhow::Result<()> {
         // A fresh Realm selection or Account invalidation can temporarily
         // remove the verified current view. Keep the authoring gate closed

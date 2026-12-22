@@ -180,6 +180,7 @@ struct Board {
     pre_join_titles: glory::Bond<Rc<BTreeSet<String>>>,
     security: glory::Bond<Option<bool>>,
     ready: glory::Bond<bool>,
+    create_ready: glory::Bond<bool>,
     synthesis: glory::Bond<Vec<CardSynthesisTrackEntry>>,
     page: Cage<usize>,
     receipts: controller::CardReceiptFeedback,
@@ -565,6 +566,9 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
             })
         })
     };
+    // Board creation immediately submits a Space and changes the route.
+    // Keep the draft open until this exact Realm has a completed send probe.
+    let create_ready = scope.bond(move || ready.get() && send.get().gate.is_some());
     let board = Board {
         app: app.clone(),
         controller,
@@ -586,6 +590,7 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         pre_join_titles,
         security,
         ready,
+        create_ready,
         synthesis,
         page: scope.cage(0),
         receipts: controller::CardReceiptFeedback::new(scope, app.clone()),
@@ -795,7 +800,7 @@ impl Board {
     }
 
     fn retry_board(&self, operation_id: crate::operation::LocalOperationId) {
-        if !self.controller.command_queue.is_alive() || !self.ready.get_untracked() {
+        if !self.controller.command_queue.is_alive() || !self.create_ready.get_untracked() {
             return;
         }
         let Some(account) = self.app.active_account.get_untracked() else {
@@ -876,7 +881,7 @@ impl Board {
         let local_realm_id = self.local_realm.clone();
         let board_route_realm_id = card_detail_route_realm_id(&self.realm);
         let selected_scope_security_encrypted = self.security.get_untracked();
-        let card_write_ready = self.ready.get_untracked();
+        let card_write_ready = self.create_ready.get_untracked();
         let columns = self.columns;
         let board_space_options = controller.board_space_options;
         let selected_board = controller.selected_board;

@@ -156,6 +156,18 @@ impl EventSubmitter {
             .as_str();
         let mut strand_id: Option<String> = None;
         for step in [CreatorDiscussionStep::Create, CreatorDiscussionStep::Select] {
+            if store
+                .creator_discussion_submission(realm, step)
+                .await?
+                .is_none()
+            {
+                self.wait_for_founding_projection(realm, &mut writer)
+                    .await?;
+                // Another holder may have won while Account sync had the lock.
+                if let Some(strand) = store.completed_creator_discussion(realm).await? {
+                    return Ok(strand);
+                }
+            }
             let submission =
                 if let Some(original) = store.creator_discussion_submission(realm, step).await? {
                     original

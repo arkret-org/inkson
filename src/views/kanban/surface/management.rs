@@ -251,7 +251,7 @@ pub(in super::super) fn board_management(
             let mut rows: Vec<View> = Vec::new();
             for pending in pending {
                 let retry = board.clone();
-                let ready = board.ready;
+                let ready = board.create_ready;
                 let retryable = pending.is_retryable();
                 let operation_id = pending.operation_id.clone();
                 let mut label = format!("{} ({})", pending.title, pending.status_hint());
@@ -350,7 +350,7 @@ pub(in super::super) fn board_management(
         board.app.clone(),
         c.board_popover,
         c.new_board_title,
-        ready,
+        board.create_ready,
         move || create.create_board(),
     );
     let archive_panel = archive_drawer(scope, board.clone());
@@ -415,7 +415,7 @@ pub(super) fn board_allowed(scope: &Scope, board: Board) -> View {
         app.clone(),
         c.board_popover,
         c.new_board_title,
-        board.ready,
+        board.create_ready,
         move || create.create_board(),
     );
     let feedback = scope.bond({
