@@ -253,7 +253,7 @@ fn outgoing_payload_schema_gate_accepts_sdk_object_patch_payload() {
     let mut patch = arkret_sdk::Patch::new();
     patch
         .insert_op(
-            "fields.document",
+            "metadata.fields.document",
             arkret_sdk::PatchOp::set(json!({ "blocks": [] })),
         )
         .unwrap();

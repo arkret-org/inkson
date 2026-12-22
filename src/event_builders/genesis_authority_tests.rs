@@ -192,7 +192,11 @@ fn ordinary_realm_create_candidate_matches_closed_schema() {
     let typed: arkret_sdk::RealmPolicyBundlePayload =
         serde_json::from_value(serde_json::to_value(&bundle.payload).unwrap()).unwrap();
     assert_eq!(typed.policy_revision, 1);
-    arkret_event_draft::validate_event_for_submit(bundle.event()).unwrap();
+    arkret_event_draft::validate_event_payload(
+        &bundle.kind,
+        &serde_json::to_value(&bundle.payload).unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]

@@ -93,7 +93,11 @@ fn realm_profile_replacement_is_a_closed_typed_event() {
     .unwrap();
     assert_eq!(profile.title, "Platform");
 
-    arkret_event_draft::validate_event_for_submit(authored.event()).unwrap();
+    arkret_event_draft::validate_event_payload(
+        &authored.kind,
+        &serde_json::to_value(&authored.payload).unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]
