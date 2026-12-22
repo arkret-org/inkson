@@ -199,9 +199,13 @@ async fn product_publication_and_cancelled_waiter() -> anyhow::Result<()> {
         store.capture_committed_account_read().is_err(),
         "optimistic current generation authorized a committed read"
     );
+    let original = store.begin_durable_flush()?;
+    let observer = store
+        .pending_current_commit()?
+        .context("missing in-flight current generation")?;
     anyhow::ensure!(
-        store.begin_durable_flush()?.wait().await.is_err(),
-        "failed predecessor satisfied a durable barrier"
+        original.wait().await.is_err() && observer.wait().await.is_err(),
+        "an aborted current generation satisfied a writer or a Signal reader"
     );
     let cold = load_async(&Backend::open(CurrentIndexLocation {}).await?, &scope).await?;
     anyhow::ensure!(
@@ -214,7 +218,13 @@ async fn product_publication_and_cancelled_waiter() -> anyhow::Result<()> {
             "failed product transaction left current rows"
         );
     }
-    store.begin_durable_flush()?.wait().await?;
+    let retry = store.begin_durable_flush()?;
+    let observer = store
+        .pending_current_commit()?
+        .context("missing requeued current generation")?;
+    retry.wait().await?;
+    observer.wait().await?;
+    anyhow::ensure!(store.pending_current_commit()?.is_none());
     let generation = stage.generation();
     stage.finish();
     drop(publication);

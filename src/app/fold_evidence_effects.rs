@@ -114,6 +114,7 @@ fn install_test_hooks(scope: &Scope, context: Rc<InksonContext>) {
                             };
                             store.read(|store| store.require_blocklist_signal_freshness(&payload))?;
                             phase.set("send");
+                            let send_phase = &phase;
                             let outcome = crate::transport::auth::with_event_submitter(
                                 &base_url,
                                 api_token,
@@ -128,6 +129,13 @@ fn install_test_hooks(scope: &Scope, context: Rc<InksonContext>) {
                                             &store,
                                         )
                                         .await
+                                        .inspect_err(|error| {
+                                            if error.is::<crate::mls::send_gate::MlsSendGateBlocked>() {
+                                                send_phase.set("mls_gate");
+                                            } else if error.is::<crate::signal::SignalRailUnavailable>() {
+                                                send_phase.set("signal_material");
+                                            }
+                                        })
                                 },
                             )
                             .await

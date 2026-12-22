@@ -587,8 +587,25 @@ async fn gc_async(backend: &Backend, scope: &str) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+/// Read-only observer of the exact current generation already queued by
+/// account sync. Never enqueue another flush or acknowledge optimistic rows.
+#[cfg(target_arch = "wasm32")]
+impl super::LocalStateStore {
+    pub(crate) fn pending_current_commit(&self) -> anyhow::Result<Option<Barrier>> {
+        if self.account_commit_state() != super::AccountCommitState::Pending {
+            return Ok(None);
+        }
+        let current = self.current_generation();
+        let result = browser::cached_result(&self.effective_account_key())?
+            .filter(|cache| cache.checkpoint.state.current_generation == current)
+            .and_then(|cache| cache.pending_result)
+            .ok_or_else(|| anyhow::anyhow!("account current publication has no pending writer"))?;
+        Ok(Some(Barrier { result }))
+    }
+}
+
 #[derive(Debug)]
-pub(super) struct Barrier {
+pub(crate) struct Barrier {
     #[cfg(target_arch = "wasm32")]
     result: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
 }

@@ -532,6 +532,22 @@ fn direct_mls_authority_tracks_founder_and_committed_binding_before_addressing()
         arkret_sdk::ContentBlock::text("message"),
     ));
     let message: crate::operation::EventIntent = serde_json::from_value(message).unwrap();
+    let provisional_message = participant_authoring_intent(
+        &message,
+        arkret_wire::AuthoritySourceId::DirectConversationBootstrapParticipantV1,
+        &create.event_id,
+    )
+    .unwrap();
+    let stable_message = participant_authoring_intent(
+        &message,
+        arkret_wire::AuthoritySourceId::DirectConversationParticipantV1,
+        &binding,
+    )
+    .unwrap();
+    assert!(needs_new_message_material(&provisional_message, &stable_message).unwrap());
+    assert!(!needs_new_message_material(&provisional_message, &provisional_message).unwrap());
+    assert!(needs_new_message_material(&stable_message, &provisional_message).is_err());
+    assert!(needs_new_message_material(&provisional_message, &message).is_err());
     for (source, reference, role) in [
         (
             arkret_wire::AuthoritySourceId::DirectConversationParticipantV1,

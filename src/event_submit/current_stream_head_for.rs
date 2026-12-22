@@ -155,6 +155,43 @@ impl EventSubmitter {
             })
             .await?;
         }
+        // The own-Station head read may overlap account sync. A newer
+        // generation is visible to the UI before its IndexedDB transaction
+        // commits. Join that exact write before opening the durable MLS gate.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(pending) = state_store.read(|store| store.pending_current_commit())? {
+            let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+            let deadline = header.expires_at.min(header.sent_at + payload.ttl());
+            let remaining = deadline
+                .as_millisecond()
+                .saturating_sub(crate::clock::now_utc().as_millisecond());
+            anyhow::ensure!(
+                remaining > 0,
+                "Signal expired before current became durable"
+            );
+            tokio::select! {
+                result = pending.wait() => result?,
+                _ = crate::runtime_helpers::sleep_for(Duration::from_millis(remaining as u64)) => {
+                    anyhow::bail!("Signal expired while waiting for current");
+                }
+            }
+            fence.check()?;
+            anyhow::ensure!(
+                fence.belongs_to_account(authority)
+                    && fence.signer.device_id() == Some(header.sender_device_id.as_str())
+                    && crate::clock::now_utc() < deadline,
+                "Signal endpoint changed or expired while waiting for current"
+            );
+            state_store.read(|store| -> anyhow::Result<()> {
+                store.signal_sequence_store_context(&header.sender_actor_id)?;
+                store.require_blocklist_signal_freshness(payload)?;
+                anyhow::ensure!(
+                    store.account_commit_state() == crate::state::AccountCommitState::Ready,
+                    "Signal account current is not durable"
+                );
+                Ok(())
+            })?;
+        }
         // A Signal is sealed under the scope's accepted current group only;
         // the durable send gate decides, and the sealing material must name
         // exactly that current epoch and group-state reference.

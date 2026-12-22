@@ -142,6 +142,10 @@ impl EventSubmitter {
             arkret_sdk::ActorId::account(self.authority()?.clone()),
             created_at,
         )?;
+        // A provisional founder may already have an accepted stable binding.
+        // Select the same verified authority before sealing and before signing.
+        self.refresh_direct_message_authority(draft.intent(), None)
+            .await?;
         self.prepare_content_intent(draft.intent()).await
     }
     /// Freeze one ordinary message against the target this client verified.

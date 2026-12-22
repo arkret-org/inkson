@@ -121,6 +121,37 @@ pub(crate) fn mls_authoring_intent(
     )
 }
 
+/// Only an unsealed provisional Direct message can move to the stable
+/// participant binding. Its root material is discarded before encryption.
+pub(crate) fn needs_new_message_material(
+    prepared: &arkret_sdk::EventIntent,
+    latest: &arkret_sdk::EventIntent,
+) -> anyhow::Result<bool> {
+    if prepared == latest {
+        return Ok(false);
+    }
+    use arkret_wire::AuthoritySourceId::{
+        DirectConversationBootstrapParticipantV1 as Bootstrap,
+        DirectConversationParticipantV1 as Stable,
+    };
+    anyhow::ensure!(
+        prepared.kind() == &arkret_sdk::EventKind::MessageCreate
+            && prepared.kind() == latest.kind()
+            && prepared.scope_ref() == latest.scope_ref()
+            && prepared.actor_id() == latest.actor_id()
+            && prepared.created_at() == latest.created_at()
+            && prepared.payload() == latest.payload()
+            && prepared
+                .authorization_ref()
+                .is_some_and(|source| source.as_str() == Bootstrap.as_str())
+            && latest
+                .authorization_ref()
+                .is_some_and(|source| source.as_str() == Stable.as_str()),
+        "Direct authority changed before sealing"
+    );
+    Ok(true)
+}
+
 pub(crate) fn participant_authoring_intent(
     intent: &crate::operation::EventIntent,
     source: arkret_wire::AuthoritySourceId,
