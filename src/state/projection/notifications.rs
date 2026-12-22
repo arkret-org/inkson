@@ -149,6 +149,7 @@ pub(crate) fn display_notification(
     };
     notification.validate()?;
     Ok(StoredNotification::Event {
+        source_actor: None,
         notification: Box::new(notification),
     })
 }
@@ -172,7 +173,7 @@ pub(crate) fn notification_is_ghost_authored(
     item: &StoredNotification,
     state: Option<&crate::state::ClientLocalState>,
 ) -> bool {
-    let StoredNotification::Event { notification } = item else {
+    let StoredNotification::Event { notification, .. } = item else {
         return false;
     };
     let arkret_sdk::NotificationSource::Event(source) = &notification.source;
@@ -231,6 +232,7 @@ pub(crate) fn test_event_notification(
             .to_string()
     });
     StoredNotification::Event {
+        source_actor: None,
         notification: Box::new(Notification {
             id: arkret_sdk::derive_notification_projection_id(
                 crate::mls_api_helpers::local_account_actor_id("did:web:alice.example")

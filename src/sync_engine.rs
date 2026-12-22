@@ -985,6 +985,7 @@ impl AccountFrameStep {
     }
 }
 
+mod notification_senders;
 mod post_commit;
 mod refresh_read_cursors;
 

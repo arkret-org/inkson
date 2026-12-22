@@ -136,6 +136,9 @@ pub struct NotificationClientState {
 pub enum StoredNotification {
     Event {
         notification: Box<arkret_sdk::Notification>,
+        /// Local evidence from the exact original. Notification.actor_id is the recipient.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_actor: Option<arkret_sdk::ActorId>,
     },
     Invite {
         invite: StoredInviteNotification,

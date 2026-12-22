@@ -267,15 +267,31 @@ pub(crate) fn notification_suppressed(
     value: &StoredNotification,
     state: &ClientLocalState,
 ) -> bool {
+    notification_filter(value, state).unwrap_or(true)
+}
+
+/// Pending evidence blocks presentation only. It must never acknowledge
+/// the notification or remove the shared message.
+pub(crate) fn notification_filter(
+    value: &StoredNotification,
+    state: &ClientLocalState,
+) -> Option<bool> {
     use arkret_models_collaboration::objects::productivity::AccountBlocklistSurface;
-    let StoredNotification::Event { notification, .. } = value else {
-        return false;
+    let StoredNotification::Event {
+        notification,
+        source_actor,
+    } = value
+    else {
+        return Some(false);
     };
     if value
         .realm_id()
         .is_some_and(|realm| state.realm_read_denied(realm))
     {
-        return true;
+        return Some(true);
+    }
+    if state.client_blocklist.is_empty() {
+        return Some(false);
     }
     let preview = notification.preview.as_ref();
     let flag = |key| {
@@ -315,27 +331,18 @@ pub(crate) fn notification_suppressed(
     if event_kind.starts_with("ak.applet.") {
         surfaces.push(AccountBlocklistSurface::Applets);
     }
-    let sender = value
-        .source_event_id()
-        .and_then(|id| {
-            state
-                .verified_message_commits
-                .iter()
-                .find(|item| item.accepted_ref.event_id.as_str() == id)
+    let arkret_sdk::NotificationSource::Event(source) = &notification.source;
+    // Neither the recipient, a Direct peer nor preview metadata proves authorship.
+    let sender = state
+        .verified_message_commits
+        .iter()
+        .find(|item| {
+            item.accepted_ref.event_id == source.source_event_id
+                && item.scope_ref == source.scope_ref
         })
-        .map(|item| item.actor_id.clone())
-        .or_else(|| {
-            value
-                .realm_id()
-                .and_then(|realm| state.direct_conversation_peers.get(realm))
-                .map(|peer| peer.contact_actor_id())
-        })
-        .unwrap_or_else(|| notification.actor_id.clone());
-    crate::account_data::suppresses_notifications(
-        &state.client_blocklist,
-        &sender.to_string(),
-        &surfaces,
-    )
+        .map(|item| &item.actor_id)
+        .or(source_actor.as_ref());
+    crate::account_data::notification_actor_filter(&state.client_blocklist, sender, &surfaces)
 }
 
 #[cfg(test)]
@@ -405,19 +412,69 @@ mod tests {
     }
 
     #[test]
+    fn mention_waits_for_exact_sender_and_keeps_another_station_visible() {
+        use arkret_models_collaboration::objects::productivity::AccountBlocklistSurface;
+        let blocked = crate::test_support::account_actor("did:web:bob.example");
+        let other = arkret_sdk::ActorId::account(crate::test_support::authority_at_station(
+            "did:web:bob.example",
+            "did:web:another.example",
+        ));
+        let mut item = crate::state::projection::notifications::test_event_notification(
+            3,
+            arkret_sdk::NotificationKind::Mention,
+            "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+            None,
+            serde_json::json!({"sender_actor_id": other}),
+        );
+        let rule = crate::account_data::new_blocklist_entry(
+            crate::account_data::BlocklistUiTargetKind::Actor,
+            &blocked.to_string(),
+            None,
+            vec![AccountBlocklistSurface::Mentions],
+            None,
+            arkret_canonical::Timestamp::now(),
+        )
+        .unwrap();
+        let mut state = ClientLocalState {
+            client_blocklist: vec![rule].into(),
+            ..Default::default()
+        };
+        assert_eq!(notification_filter(&item, &state), None);
+        assert!(!notification_unread(&item, &state));
+        state.client_blocklist[0].expires_at = Some(arkret_canonical::Timestamp::now());
+        assert!(notification_unread(&item, &state));
+        state.client_blocklist[0].expires_at = None;
+        if let StoredNotification::Event { source_actor, .. } = &mut item {
+            *source_actor = Some(blocked.clone());
+        }
+        assert_eq!(notification_filter(&item, &state), Some(true));
+        if let StoredNotification::Event { source_actor, .. } = &mut item {
+            *source_actor = Some(other);
+        }
+        assert!(notification_unread(&item, &state));
+        if let StoredNotification::Event { source_actor, .. } = &mut item {
+            *source_actor = Some(blocked);
+        }
+        assert!(!notification_unread(&item, &state));
+        state.client_blocklist.clear();
+        assert!(notification_unread(&item, &state));
+    }
+
+    #[test]
     fn unread_notification_count_excludes_contact_attention_for_all_three_modes() {
         use arkret_models_collaboration::objects::productivity::{
             AccountBlocklistMode, AccountBlocklistSurface,
         };
 
         let realm_id = "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";
-        let contact_notification = crate::state::projection::notifications::test_event_notification(
-            1,
-            arkret_sdk::NotificationKind::Message,
-            realm_id,
-            None,
-            serde_json::json!({"event_kind": "ak.contact.request"}),
-        );
+        let mut contact_notification =
+            crate::state::projection::notifications::test_event_notification(
+                1,
+                arkret_sdk::NotificationKind::Message,
+                realm_id,
+                None,
+                serde_json::json!({"event_kind": "ak.contact.request"}),
+            );
         let message_notification = crate::state::projection::notifications::test_event_notification(
             2,
             arkret_sdk::NotificationKind::Message,
@@ -425,10 +482,10 @@ mod tests {
             None,
             serde_json::json!({"event_kind": "ak.message.create"}),
         );
-        let actor = match &contact_notification {
-            crate::state::StoredNotification::Event { notification, .. } => &notification.actor_id,
-            _ => unreachable!(),
-        };
+        let actor = crate::test_support::account_actor("did:web:contact.example");
+        if let StoredNotification::Event { source_actor, .. } = &mut contact_notification {
+            *source_actor = Some(actor.clone());
+        }
         let mut entry = crate::account_data::new_blocklist_entry(
             crate::account_data::BlocklistUiTargetKind::Actor,
             &actor.to_string(),

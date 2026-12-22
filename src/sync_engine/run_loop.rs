@@ -115,7 +115,14 @@ pub async fn run_sync_engine(
                     )
                     .await
             };
-            let maintenance = current_index_maintenance(&provider, &projector);
+            let maintenance = async {
+                // Independent of subscription delivery and current-index compaction:
+                // a slow or withheld original must not stall the Account cursor.
+                let index = current_index_maintenance(&provider, &projector);
+                let senders = notification_senders::resolve_pending(&projector);
+                futures_util::pin_mut!(index, senders);
+                let _ = futures_util::future::select(index, senders).await;
+            };
             futures_util::pin_mut!(run, maintenance);
             match futures_util::future::select(run, maintenance).await {
                 futures_util::future::Either::Left((result, _)) => result,

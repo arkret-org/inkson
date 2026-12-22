@@ -351,9 +351,10 @@ pub fn suppresses_notifications(
     actor_id: &str,
     related_surfaces: &[AccountBlocklistSurface],
 ) -> bool {
-    related_surfaces
-        .iter()
-        .any(|surface| actor_entries_filter_surface(list, actor_id, *surface, true))
+    let Ok(actor) = serde_json::from_str::<arkret_sdk::ActorId>(actor_id) else {
+        return false;
+    };
+    notification_actor_filter(list, Some(&actor), related_surfaces) == Some(true)
 }
 
 pub fn hides_actor_messages(entry: &AccountBlocklistEntry) -> bool {
@@ -363,6 +364,28 @@ pub fn hides_actor_messages(entry: &AccountBlocklistEntry) -> bool {
         false,
         arkret_canonical::Timestamp::now(),
     )
+}
+
+/// None means at least one active actor rule needs a verified sender.
+pub(crate) fn notification_actor_filter(
+    list: &[AccountBlocklistEntry],
+    sender: Option<&arkret_sdk::ActorId>,
+    surfaces: &[AccountBlocklistSurface],
+) -> Option<bool> {
+    let now = arkret_canonical::Timestamp::now();
+    for entry in list {
+        let AccountBlocklistTarget::Actor(target) = &entry.target else {
+            continue;
+        };
+        if surfaces
+            .iter()
+            .any(|surface| entry_filters_surface(entry, *surface, true, now))
+            && sender? == &target.actor_id
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 fn actor_entries_filter_surface(
