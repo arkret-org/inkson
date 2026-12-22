@@ -12,6 +12,11 @@ for native runtime and signing diagnostics.
 | Linux amd64 and arm64 | DEB with launcher and icon | Architecture, executable, assets, installation, library resolution and removal |
 | Windows x64 | Per-user Inno Setup EXE | Silent install, file hashes and uninstall |
 
+Installer and archive names follow `inkson-<ref-or-version>-<os>-<arch>`,
+with `-setup` for the Windows installer and `-preview` for Android previews.
+The platform labels are `android-universal`, `macos-universal`, `linux-x64`,
+`linux-arm64` and `windows-x64`. Cargo commands still use Rust target triples.
+
 The desktop builds also produce portable archives with source commits and the
 lockfile hash in `build-info.json`. The PKG has no Developer ID Installer
 signature or notarization. The EXE has no Authenticode signature. OS trust
@@ -80,7 +85,7 @@ rustup target add wasm32-unknown-unknown
 export WASM_BINDGEN="$(python3 .ci/install-wasm-bindgen.py)"
 python3 scripts/build_web.py --release --out-dir target/android-web
 python3 scripts/build_android.py --web-dir target/android-web
-adb install release-assets/*-android-preview.apk
+adb install release-assets/*-android-universal-preview.apk
 ```
 
 Preview APKs use `org.arkret.inkson.preview` and a new disposable key per

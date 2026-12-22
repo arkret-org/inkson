@@ -126,7 +126,8 @@ Depends: $packageDepends
 Description: Inkson client for Arkret
 "@ | Set-Content -Encoding ASCII -Path (Join-Path $controlDir "control")
 
-        $debPath = Join-Path $DistDir "inkson_${Version}_${architecture}.deb"
+        $cpu = if ($architecture -eq "amd64") { "x64" } else { "arm64" }
+        $debPath = Join-Path $DistDir "inkson-${Version}-linux-${cpu}.deb"
         & dpkg-deb --root-owner-group --build $pkgRoot $debPath
         if ($LASTEXITCODE -ne 0) {
             throw "dpkg-deb failed with exit code $LASTEXITCODE"

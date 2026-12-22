@@ -39,6 +39,14 @@ def checksum(path):
     print(path)
 
 
+def platform_label(platform, target):
+    if not platform:
+        return target
+    cpu = target.split('-', 1)[0]
+    arch = {'x86_64': 'x64', 'aarch64': 'arm64'}.get(cpu, cpu)
+    return f'{platform}-{arch}'
+
+
 def installer(platform, stage, output, version, target):
     destination = output / stage.name
     if platform == "macos":
@@ -58,7 +66,7 @@ def installer(platform, stage, output, version, target):
         subprocess.run(["pwsh", "-NoProfile", "-File", "scripts/linux-package-local.ps1",
                         "-BinaryPath", stage / "inkson", "-Version", version, "-DistDir", build], check=True)
         package = Path(f"{destination}.deb")
-        shutil.copyfile(build / f"inkson_{version}_{arch}.deb", package)
+        shutil.copyfile(build / f"inkson-{version}-{platform_label(platform, target)}.deb", package)
         if run("dpkg-deb", "-f", str(package), "Architecture") != arch:
             raise RuntimeError("Incorrect Debian architecture")
         extracted = stage.parent / "extracted"
@@ -90,7 +98,8 @@ def main():
     project = root.name
     tag = os.environ.get('GITHUB_REF_NAME', 'verification')
     tag = re.sub(r'[^A-Za-z0-9._-]', '-', tag)
-    name = f'{project}-{tag}-{args.target}'
+    label = platform_label(args.desktop_platform, args.target)
+    name = f'{project}-{tag}-{label}'
     metadata = cargo_metadata(root)
     ui_sources = ui_provenance(metadata)
     target = Path(metadata['target_directory']).resolve()

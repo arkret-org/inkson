@@ -40,7 +40,7 @@ def main():
     variant = "" if args.release_key else "-preview"
     output = ROOT / "release-assets"
     output.mkdir(exist_ok=True)
-    apk = output / f"inkson-{version}-android{variant}.apk"
+    apk = output / f"inkson-{version}-android-universal{variant}.apk"
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         key = tmp / "key.p12"

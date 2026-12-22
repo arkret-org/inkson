@@ -32,7 +32,7 @@ env:
 
 jobs:
   build:
-    name: Build ${{ matrix.platform }} (${{ matrix.target }})
+    name: Build ${{ matrix.platform }}-${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.platform == 'macos' && 240 || 120 }}
     defaults:
@@ -44,18 +44,23 @@ jobs:
         include:
           - os: ubuntu-24.04
             target: wasm32-unknown-unknown
+            arch: universal
             platform: android
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            arch: x64
             platform: linux
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            arch: arm64
             platform: linux
           - os: windows-2025
             target: x86_64-pc-windows-msvc
+            arch: x64
             platform: windows
           - os: macos-26-intel
             target: universal-apple-darwin
+            arch: universal
             platform: macos
     steps:
       - name: Checkout inkson
@@ -224,7 +229,7 @@ jobs:
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.platform == 'android' && steps.signing.outputs.configured != 'true' && 'preview-android' || format('release-{0}', matrix.target) }}
+          name: ${{ matrix.platform == 'android' && steps.signing.outputs.configured != 'true' && 'preview-android-universal' || format('release-{0}-{1}', matrix.platform, matrix.arch) }}
           path: arkret-org/inkson/release-assets/*
           if-no-files-found: error
 
@@ -246,11 +251,12 @@ jobs:
         run: |
           test -z "$(find . -name '*-preview.apk')"
           if [[ "${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}" == true ]]; then
-            test -f "$(find . -name '*-android.apk')"
+            test -f "$(find . -name '*-android-universal.apk')"
           fi
-          test -f "$(find . -name '*.pkg')"
-          test -f "$(find . -name '*-setup.exe')"
-          test "$(find . -name '*.deb' | wc -l)" -eq 2
+          test -f "$(find . -name '*-macos-universal.pkg')"
+          test -f "$(find . -name '*-windows-x64-setup.exe')"
+          test -f "$(find . -name '*-linux-x64.deb')"
+          test -f "$(find . -name '*-linux-arm64.deb')"
           for file in *; do
             [[ "$file" == *.sha256 ]] || test -f "$file.sha256"
           done
