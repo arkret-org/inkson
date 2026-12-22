@@ -127,24 +127,12 @@ fn agent_pcr_bootstrap_contains_only_the_ref_free_create() {
     assert!(events[0].semantic_refs.is_empty());
 }
 
-/// Mirror of the Station's `ak.realm.create` candidate gate
-/// (`validate_realm_proposal_policy` — coland
-/// `routing/events/operations/semantics.rs`): the authored
-/// `payload.object` MUST deserialize into the closed
-/// `ak.schema.realm_genesis.v1` model. `deny_unknown_fields` means any member
-/// the closed schema does not declare is rejected with
-/// `Realm genesis object violates ak.schema.realm_genesis.v1`, so authoring
-/// MUST NOT double-write facet state (`plaintext_visible_services`,
-/// `history_access`, …) into the Realm object.
 fn assert_realm_candidate_matches_closed_schema(event: &arkret_sdk::Event) {
-    let mut candidate = event
+    let candidate = event
         .payload
         .get("object")
         .cloned()
         .expect("ak.realm.create payload carries object");
-    if let Some(object) = candidate.as_object_mut() {
-        object.remove("operation_id");
-    }
     let realm: arkret_sdk::RealmGenesis =
         serde_json::from_value(candidate).unwrap_or_else(|error| {
             panic!("Realm genesis violates ak.schema.realm_genesis.v1: {error}")
@@ -197,9 +185,6 @@ fn ordinary_realm_create_candidate_matches_closed_schema() {
             .any(|event| event.kind.as_str() == "ak.realm.plaintext_visible_services")
     );
 
-    // The bundle is a flat SDK-typed payload. This is the regression for
-    // clients that still read the removed flattened EventKindDescriptor
-    // fields and rejected `ak.realm.policy_bundle`.
     let bundle = events
         .iter()
         .find(|event| event.kind == arkret_sdk::EventKind::RealmPolicyBundle)
@@ -207,30 +192,7 @@ fn ordinary_realm_create_candidate_matches_closed_schema() {
     let typed: arkret_sdk::RealmPolicyBundlePayload =
         serde_json::from_value(serde_json::to_value(&bundle.payload).unwrap()).unwrap();
     assert_eq!(typed.policy_revision, 1);
-    assert!(!bundle.payload.contains_key("value"));
-
-    // A producer Event carries no guard against prior state: no
-    // precondition, no predecessor, no position. The authority decides
-    // placement when it signs the StreamCommit, so the whole class of
-    // removed coordinates is checked against the SDK's own forbidden-field
-    // registry rather than a list copied into this crate.
-    // `AuthoredEvent` serializes as a `{digest_suite, event}` record, so
-    // the registry check has to be handed the Event envelope itself.
-    let envelope = serde_json::to_value(bundle.event()).expect("the authored envelope serializes");
-    if let Some(entry) =
-        arkret_wire::forbidden_wire::forbidden_wire_violation("event_envelope", "*", &envelope)
-    {
-        panic!(
-            "authored policy_bundle envelope carries forbidden field {}",
-            entry.id
-        );
-    }
-    for removed in ["preconditions", "cell_writes", "basis", "seal", "frontier"] {
-        assert!(
-            envelope.get(removed).is_none(),
-            "producer Event must not carry {removed}"
-        );
-    }
+    arkret_event_draft::validate_event_for_submit(bundle.event()).unwrap();
 }
 
 #[test]

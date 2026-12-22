@@ -77,7 +77,7 @@ fn latest_alias_payload_ignores_unrelated_events() {
 }
 
 #[test]
-fn realm_profile_replacement_is_a_closed_typed_event_without_producer_ordering() {
+fn realm_profile_replacement_is_a_closed_typed_event() {
     let replacement = build_realm_profile_replacement_event(
         REALM_ID,
         ACTOR_ID,
@@ -93,12 +93,7 @@ fn realm_profile_replacement_is_a_closed_typed_event_without_producer_ordering()
     .unwrap();
     assert_eq!(profile.title, "Platform");
 
-    let envelope = serde_json::to_value(authored.event()).unwrap();
-    assert!(
-        arkret_wire::forbidden_wire::forbidden_wire_violation("event_envelope", "*", &envelope,)
-            .is_none(),
-        "profile producer Event must not carry retired ordering coordinates"
-    );
+    arkret_event_draft::validate_event_for_submit(authored.event()).unwrap();
 }
 
 #[test]

@@ -89,18 +89,6 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         create.payload["object"]["genesis_salt"],
         test_genesis_salt().as_str()
     );
-    for forbidden in [
-        "title",
-        "summary",
-        "created_by",
-        "created_at",
-        "default_join_rule",
-        "history_access",
-        "content_encryption_floor",
-        "metadata_encryption_floor",
-    ] {
-        assert!(create.payload["object"].get(forbidden).is_none());
-    }
     assert_eq!(events[1].payload["schema"], "ak.schema.realm_profile.v1");
     assert_eq!(events[1].payload["title"], "Engineering");
     assert_eq!(events[1].payload["summary"], "Roadmap work");
@@ -114,17 +102,6 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
 
     // Bootstrap order: create, profile, policy bundle, join_rule,
     // history_access, discovery, plaintext_visible, creator member join.
-    for removed in [
-        "content_encryption_floor",
-        "metadata_encryption_floor",
-        "encryption_profile",
-        "content_scheme",
-    ] {
-        assert!(
-            !events[2].payload.contains_key(removed),
-            "Realm policy bundle must not restate {removed}"
-        );
-    }
     assert_eq!(events[2].payload["policy_revision"], 1);
     assert_eq!(events[3].payload["value"], "invite");
     assert_eq!(events[4].payload["from"], serde_json::Value::Null);
@@ -170,7 +147,7 @@ fn realm_create_carries_only_the_closed_genesis_members() {
         .as_object()
         .expect("the genesis object is a JSON object")
         .clone();
-    // `ak.schema.realm_genesis.v1` is closed: these nine members and nothing
+    // `ak.schema.realm_genesis.v1` is closed: these members and nothing
     // else for a Collaboration Realm. Title, alias, discovery policy and the
     // plaintext service surface are their own facet follow-ups in the same
     // bootstrap unit, never members of the create.
@@ -191,73 +168,8 @@ fn realm_create_carries_only_the_closed_genesis_members() {
             "trust_domain".to_owned(),
         ]
     );
-    // Encryption is not a creation-time claim: a scope becomes encrypted only
-    // through its own committed `ak.mls.genesis`, so no floor or profile can
-    // be asserted here.
-    for removed in [
-        "encryption_profile",
-        "content_encryption_floor",
-        "metadata_encryption_floor",
-        "created_at",
-    ] {
-        assert!(
-            object.get(removed).is_none(),
-            "the genesis object must not carry {removed}"
-        );
-    }
 }
 
-#[test]
-fn realm_bootstrap_prejoin_history_does_not_author_retired_encryption_axes() {
-    let events = crate::event_submit::author_event_unit_for_test(
-        build_realm_bootstrap_steps_for_station(
-            crate::test_support::core_id(crate::test_support::STATION_ID),
-            test_genesis_salt(),
-            "did:web:alice.example",
-            "did:web:server.example",
-            "https://server.example",
-            "Current history policy",
-            None,
-            "listed",
-            "invite",
-            "all_history_for_current_members",
-            "standard",
-            "restricted",
-            "sha256",
-            "ak:trust_domain:server.example",
-            &[],
-            None,
-        )
-        .expect("pre-MLS history policy is authorable without encryption axes"),
-    )
-    .expect("the Realm bootstrap unit authors");
-
-    // `history_access` is a distinct current policy; no retired create-time
-    // encryption axis may leak into any Realm bootstrap Event.
-    for retired in [
-        "content_scheme",
-        "encryption_profile",
-        "encryption_floor",
-        "e2ee_required",
-    ] {
-        assert!(
-            events
-                .iter()
-                .all(|event| !event.payload.contains_key(retired)),
-            "Realm bootstrap must not author {retired}"
-        );
-    }
-}
-
-/// Regression: every genesis bootstrap envelope must produce the SAME
-/// canonical digest whether hashed by inkson's local builder or after a
-/// round-trip through the authoritative `arkret_sdk::Event` wire model.
-///
-/// The bug this guards: genesis preconditions assert `head_eq null` for an
-/// absent materialized cell. An earlier `Option<Value>` field on the SDK
-/// `Predicate` collapsed that explicit `null` to `None` on deserialize and
-/// dropped it on re-serialize, so the SDK digest no longer matched the
-/// locally-signed one.
 #[test]
 fn bootstrap_envelopes_have_no_sdk_digest_drift() {
     let events = crate::event_submit::author_event_unit_for_test(

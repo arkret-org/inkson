@@ -261,7 +261,7 @@ fn typed_payload_readers_reject_wrong_kind_and_malformed_message_carriers() {
         serde_json::to_value(encrypted(EventKind::MessageCreate.as_str())).unwrap();
     assert_payload_rejected(EventKind::MessageCreate, both);
     let mut unknown = message;
-    unknown["retired_field"] = json!(true);
+    unknown["example_extension"] = json!(true);
     assert_payload_rejected(EventKind::MessageCreate, unknown);
 }
 

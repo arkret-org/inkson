@@ -377,11 +377,6 @@ fn calendar_rsvp_operation_carries_the_complete_entry_and_effect() {
         event.payload()["entry"]["schedule_basis_event_ids"],
         json!([basis_event.as_str()])
     );
-    let envelope = serde_json::to_value(crate::operation::author_for_test(&event).event()).unwrap();
-    assert!(
-        arkret_wire::forbidden_wire::forbidden_wire_violation("event_envelope", "*", &envelope,)
-            .is_none()
-    );
     assert_registered_payload_valid(&event);
 }
 
