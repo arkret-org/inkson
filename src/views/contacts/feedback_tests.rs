@@ -46,17 +46,24 @@ fn open_contact_detail_observes_acceptance_and_keeps_equal_refresh_mounted() {
         peer_endpoint: None,
     };
     let scope = app.scope();
-    let contacts = scope.cage(vec![contact.clone()]);
+    let contacts = context.contact_rows;
+    contacts.revise(|rows| *rows = vec![contact.clone()]);
+    let nav_context = context.clone();
+    let selected = scope.cage(contact.peer.contact_actor_id().to_string());
+    let old_busy = Rc::new(std::cell::Cell::new(None));
+    let row_busy = old_busy.clone();
     let load = scope.cage(Some(Ok(Vec::new())));
     app.mount(live_contact_view(
         load,
         contacts,
         move |scope, _, mut rows| {
+            row_busy.set(Some(scope.cage(false)));
             contact_row(
                 scope,
                 context.clone(),
                 rows.remove(0),
                 false,
+                None,
                 Rc::new(|_| {}),
             )
         },
@@ -91,13 +98,42 @@ fn open_contact_detail_observes_acceptance_and_keeps_equal_refresh_mounted() {
     app.flush().unwrap();
     let first = class_node("contact-message")
         .expect("the open Contact detail exposes Message on acceptance");
-    contacts.revise(|rows| *rows = vec![accepted]);
+    contacts.revise(|rows| *rows = vec![accepted.clone()]);
     app.flush().unwrap();
     assert_eq!(
         class_node("contact-message"),
         Some(first),
         "an identical inbox read preserves the mounted controls"
     );
+    let navigation = ContactOpenFence {
+        session: ContactSessionStamp::capture(&nav_context),
+        route: nav_context.route.get_untracked(),
+        selected: Some(selected),
+        peer: accepted.peer.contact_actor_id().to_string(),
+        request: accepted.request_event_ref.clone(),
+        response: accepted.response_event_ref.clone(),
+        busy: old_busy.get().unwrap(),
+    };
+    // A changed public projection remounts the detail while a request is
+    // outstanding. The accepted pair on the same page retains its intent.
+    contacts.revise(|rows| rows[0].request_message = None);
+    app.flush().unwrap();
+    assert!(!navigation.busy.is_alive());
+    assert!(navigation.current(&nav_context));
+    selected.revise(|peer| *peer = "another contact".to_owned());
+    assert!(!navigation.current(&nav_context));
+    selected.revise(|peer| *peer = navigation.peer.clone());
+    contacts.revise(|rows| rows[0].state = arkret_sdk::ContactState::Tombstoned);
+    assert!(!navigation.current(&nav_context));
+    contacts.revise(|rows| rows[0].state = arkret_sdk::ContactState::Accepted);
+    contacts.revise(|rows| rows[0].request_event_ref = None);
+    assert!(!navigation.current(&nav_context));
+    contacts.revise(|rows| rows[0] = accepted);
+    assert!(navigation.current(&nav_context));
+    nav_context
+        .session_generation
+        .revise(|generation| *generation += 1);
+    assert!(!navigation.current(&nav_context));
 }
 
 #[test]

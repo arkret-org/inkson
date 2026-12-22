@@ -168,6 +168,7 @@ pub(super) fn contact_row(
     context: Rc<InksonContext>,
     contact: ContactView,
     advanced: bool,
+    selected: Option<Cage<String>>,
     on_changed: Rc<dyn Fn(())>,
 ) -> View {
     let peer = contact.peer.contact_actor_id();
@@ -221,6 +222,7 @@ pub(super) fn contact_row(
     let state = ContactRowState {
         context: context.clone(),
         contact: contact.clone(),
+        selected,
         busy,
         status,
         confirm,

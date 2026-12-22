@@ -149,6 +149,7 @@ pub(crate) struct ContactAcceptConfirmation {
 struct ContactRowState {
     context: Rc<InksonContext>,
     contact: ContactView,
+    selected: Option<Cage<String>>,
     busy: Cage<bool>,
     status: Cage<ContactFeedback>,
     confirm: Cage<bool>,
@@ -157,6 +158,38 @@ struct ContactRowState {
     accept_confirmation: Option<ContactAcceptConfirmation>,
     on_changed: Rc<dyn Fn(())>,
 }
+// The accepted Contact projection may acquire Direct coordinates while its
+// signed founding submission is in flight. That refresh replaces the detail
+// row, but the page still owns the selected peer and the navigation intent.
+struct ContactOpenFence {
+    session: ContactSessionStamp,
+    route: Route,
+    selected: Option<Cage<String>>,
+    peer: String,
+    request: Option<arkret_sdk::EventId>,
+    response: Option<arkret_sdk::EventId>,
+    busy: Cage<bool>,
+}
+
+impl ContactOpenFence {
+    fn current(&self, context: &Rc<InksonContext>) -> bool {
+        if !self.session.is_current(context) || context.route.get_untracked() != self.route {
+            return false;
+        }
+        let Some(selected) = self.selected else {
+            return self.busy.is_alive();
+        };
+        selected.is_alive()
+            && selected.get_untracked() == self.peer
+            && context.contact_rows.get_untracked().iter().any(|contact| {
+                contact.state == arkret_sdk::ContactState::Accepted
+                    && contact.peer.contact_actor_id().to_string() == self.peer
+                    && contact.request_event_ref == self.request
+                    && contact.response_event_ref == self.response
+            })
+    }
+}
+
 #[allow(unused_variables)]
 impl ContactRowState {
     fn confirm_changed(self) {
@@ -370,6 +403,15 @@ impl ContactRowState {
                 row_status.revise(|value| {
                     *value = ContactFeedback::new("contacts.dm.opening");
                 });
+                let navigation = ContactOpenFence {
+                    session: ContactSessionStamp::capture(&context),
+                    route: context.route.get_untracked(),
+                    selected: self.selected,
+                    peer: peer.clone(),
+                    request: contact.request_event_ref.clone(),
+                    response: contact.response_event_ref.clone(),
+                    busy,
+                };
                 let initiating_account = context.active_account.get();
                 let fence = crate::transport::auth::AuthoringSessionFence::capture();
                 {
@@ -420,7 +462,7 @@ impl ContactRowState {
                                                     match crate::transport::account::direct_conversation_coordinates(&outcome) {
                                                         Some(coordinates) => {
                                                             set_status(ContactFeedback::default());
-                                                            if busy.is_alive(){context.navigate(Route::DirectConversation {
+                                                            if navigation.current(&context) { context.navigate(Route::DirectConversation {
                                                                 realm_id: coordinates.realm_id.to_string(),
                                                                 strand_id: coordinates.main_strand_id.to_string(),
                                                             });};
@@ -489,7 +531,7 @@ impl ContactRowState {
                                                                     )
                                                                     .await?;
                                                                     fence.check()?;
-                                                                    if busy.is_alive(){context.navigate(Route::DirectConversation { realm_id:accepted.realm_id.to_string(), strand_id:accepted.main_strand_id.to_string() });};
+                                                                    if navigation.current(&context) { context.navigate(Route::DirectConversation { realm_id:accepted.realm_id.to_string(), strand_id:accepted.main_strand_id.to_string() });};
                                                                     let resolved = crate::transport::account::direct_conversation_resolve(
                                                                         &api,
                                                                         &resolve_store,
@@ -843,6 +885,7 @@ fn contacts_panel_with_header(
                                 ctx.clone(),
                                 row,
                                 true,
+                                None,
                                 Rc::new(move |_| reload.revise(|v| *v += 1)),
                             )
                         })
@@ -961,6 +1004,7 @@ fn contacts_panel_with_header(
                                 section_context.clone(),
                                 row.clone(),
                                 false,
+                                None,
                                 Rc::new(move |_| reload.revise(|v| *v += 1)),
                             ));
                         }
@@ -995,6 +1039,7 @@ fn contacts_panel_with_header(
                         detail_context.clone(),
                         row.clone(),
                         false,
+                        Some(selected),
                         Rc::new(move |_| reload.revise(|v| *v += 1)),
                     ),
                     None => {
