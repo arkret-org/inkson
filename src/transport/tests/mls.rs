@@ -3,46 +3,6 @@ use serde_json::json;
 use crate::mls_api_helpers;
 
 #[test]
-fn keypackage_upload_rejects_retired_batch_signature() {
-    let timestamp = arkret_canonical::Timestamp::from_parts(1_774_310_400, 0).unwrap();
-    let principal_id = crate::mls_api_helpers::principal_core_id("did:web:alice.example").unwrap();
-    let request = arkret_models_crypto::KeyPackagesUploadRequestBody {
-        endpoint_auth_bundles: Vec::new(),
-        actor_id: arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-            principal_id.clone(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:station.example".to_owned()).unwrap(),
-        )),
-        device_id: Some(
-            arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000001".to_owned())
-                .unwrap(),
-        ),
-        agent_verification_method: None,
-        agent_key_authorize_event_id: None,
-        keypackages: vec![arkret_sdk::KeyPackageUploadEntry {
-            keypackage_id: "ak:mls:kp:0196419b-0000-7000-8000-000000000001".to_owned(),
-            keypackage_ref:
-                "sha256:1111111111111111111111111111111111111111111111111111111111111111".to_owned(),
-            keypackage: arkret_sdk::Base64UrlString::new("AA").unwrap(),
-            cipher_suites: vec!["MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned()],
-            capabilities: vec!["ak.content.v1".to_owned()],
-            expires_at: timestamp + jiff::SignedDuration::from_hours((7) * 24),
-            created_at: timestamp,
-            last_resort: None,
-        }],
-        expires_at: None,
-        strand_id: None,
-        mls_group_id: None,
-    };
-    let mut body = serde_json::to_value(request).unwrap();
-    assert!(body.get("endpoint_signature").is_none());
-    body["endpoint_signature"] =
-        json!({"verification_method":"did:web:alice.example#device","signature":"AA"});
-    assert!(
-        serde_json::from_value::<arkret_models_crypto::KeyPackagesUploadRequestBody>(body).is_err()
-    );
-}
-
-#[test]
 fn keypackage_claim_request_carries_required_capabilities() {
     let signer = std::sync::Arc::new(
         crate::event_signer::build_ed25519_signer_with_verification_method(

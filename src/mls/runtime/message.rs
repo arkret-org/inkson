@@ -1,5 +1,4 @@
-//! Welcome application, application-payload encrypt / decrypt, and the SEC-08
-//! minimal-metadata AAD policy enforcement.
+//! Welcome application and application-payload encryption and decryption.
 
 use arkret_sdk::{AccountId, DeviceId};
 #[cfg(test)]
@@ -190,7 +189,7 @@ pub fn decrypt_application_payload_for_scope_from_verified_sender(
     .or_else(|| {
         let (source, path) = bound_payload.original_slot()?;
         if payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
-            || state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
+            || state_store.realm_projection_is_invalid(realm_id)
             || effective_scope.effective_scope_key().ok()? != realm_id
             || payload.pre_encryption_header.effective_scope != *effective_scope
             || payload.pre_encryption_header.sender_domain.as_bytes() != verified_sender_domain
@@ -250,7 +249,7 @@ fn decrypt_application_payload_for_scope_internal(
                 .epoch,
         ),
     ) || payload.content_type == crate::state::archived_identity_link::RETIRED_CONTENT_TYPE
-        || state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
+        || state_store.realm_projection_is_invalid(realm_id)
         || effective_scope.effective_scope_key().ok()? != realm_id
         || !matches!(effective_scope, arkret_sdk::ScopeRef::Realm { .. })
     {
@@ -585,7 +584,7 @@ pub(crate) fn encrypt_values_with_device_snapshot(
     content_type: &str,
     plaintext_values: &[Vec<u8>],
 ) -> Result<(Vec<arkret_sdk::DidCoreId>, Vec<serde_json::Value>), MlsRuntimeError> {
-    super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
+    super::validate_realm_projection(state_store, realm_id)?;
     let effective_scope = runtime_effective_scope(realm_id, None)?;
     let snapshot = state_store
         .mls_checkpoint_for_scope(&effective_scope)
@@ -636,7 +635,7 @@ pub(crate) fn encrypt_values_with_device_snapshot_for_effective_scope(
     sidecar_id: Option<&arkret_sdk::RealmId>,
     materials: &[arkret_models_crypto::EventContentMaterial],
 ) -> Result<(Vec<arkret_sdk::DidCoreId>, Vec<serde_json::Value>), MlsRuntimeError> {
-    super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
+    super::validate_realm_projection(state_store, realm_id)?;
     if plaintext_values.is_empty() || plaintext_values.len() != materials.len() {
         return Err(MlsRuntimeError::EmptyPlaintext);
     }
@@ -791,7 +790,7 @@ pub(crate) fn encrypt_message_with_device_snapshot(
     content_material: arkret_models_crypto::EventContentMaterial,
     metadata_material: Option<arkret_models_crypto::EventContentMaterial>,
 ) -> Result<DeviceSnapshotEncryption, MlsRuntimeError> {
-    super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
+    super::validate_realm_projection(state_store, realm_id)?;
     if metadata_content_type.is_some() != metadata_plaintext.is_some()
         || metadata_plaintext.is_some() != metadata_material.is_some()
     {

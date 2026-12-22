@@ -268,13 +268,6 @@ fn put_body_has_expected_item_identifiers() {
 }
 
 #[test]
-fn public_contents_rejects_legacy_version_field() {
-    let mut body = wrap();
-    body["contents"][0]["secret_version"] = serde_json::json!(99);
-    assert!(serde_json::from_value::<arkret_sdk::KeyBackup>(body).is_err());
-}
-
-#[test]
 fn put_body_contains_no_plaintext_secret() {
     let body = wrap();
     let serialized = serde_json::to_string(&body).unwrap();

@@ -942,8 +942,8 @@ fn protocol(error: impl std::fmt::Display) -> garth::Error {
 /// Station signature Garth verified with the historical key of the snapshot's
 /// governing tenure; their covering Commits lie at or before the signed head.
 ///
-/// - Every row names this Realm stream as its `source_stream_ref` (decision 0103) at a position no
-///   later than the signed head.
+/// - Every row names this Realm stream as its `source_stream_ref` at a position no later than the
+///   signed head.
 /// - `realm_genesis` and `realm_authority_root` are the genesis projections: their covering Commit
 ///   is the verified bundle's exact genesis Commit, the genesis value is the genesis Event's
 ///   `object`, and the root is the generation-zero creator controller.

@@ -75,8 +75,8 @@ fn admission_actor_and_requester(
     ordinary_actor_id: &str,
     device_id: &arkret_sdk::DeviceId,
 ) -> Result<(String, WelcomeRequester), String> {
-    if state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id) {
-        return Err("retired minimal-metadata Realm marker blocks MLS admission".to_owned());
+    if state_store.realm_projection_is_invalid(realm_id) {
+        return Err("invalid Realm projection blocks MLS admission".to_owned());
     }
     Ok((
         ordinary_actor_id.to_owned(),
@@ -321,9 +321,6 @@ fn welcome_recipient_endpoint(
         } => Ok(arkret_wire::EndpointId::AgentRuntime {
             verification_method: verification_method.clone(),
         }),
-        // `EndpointId` has no minimal-metadata pairwise
-        // variant, so a delivery cannot be addressed to a pairwise endpoint.
-        // Fail closed rather than mislabel the recipient as a device.
     }
 }
 

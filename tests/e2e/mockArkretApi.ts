@@ -2006,9 +2006,6 @@ export async function mockArkretApi(
         agent.lifecycle = action === "deactivate" ? "deactivated" : action === "pause" ? "paused" : "active";
         agent.updated_at = outcome.commit.committed_at;
         if (action === "deactivate") {
-          delete keys.pairing_request_id;
-          delete keys.pairing_code;
-          delete keys.pairing_expires_at;
           keys.active_authorizations = [];
           personalAgentGrants.set(id, []);
         }

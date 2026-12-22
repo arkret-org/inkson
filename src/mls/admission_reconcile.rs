@@ -45,9 +45,8 @@ async fn submit_mls_admission_for_invitee(
     let actor_id = account.principal_id().as_str();
     let device_id = account.device_id.as_str();
     anyhow::ensure!(
-        !state_store
-            .read(|store| store.realm_projection_has_retired_minimal_metadata_marker(&realm_id)),
-        "retired minimal-metadata Realm marker blocks MLS admission"
+        !state_store.read(|store| store.realm_projection_is_invalid(&realm_id)),
+        "invalid Realm projection blocks MLS admission"
     );
     let needs_mls_admission = state_store.read(|store| {
         store.mls_checkpoint_for(&realm_id).is_some()

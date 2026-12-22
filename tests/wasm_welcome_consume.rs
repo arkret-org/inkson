@@ -1,5 +1,5 @@
 //! Browser regression for the owed `keypackages/consume` of a joined Welcome
-//! (device-lifecycle.md §9, decision 0121): a lost response keeps the command
+//! (device-lifecycle.md §9): a lost response keeps the command
 //! owed and the next pass resends the exact same signed bytes.
 #![cfg(target_arch = "wasm32")]
 

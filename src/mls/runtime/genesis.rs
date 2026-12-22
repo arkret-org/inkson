@@ -170,7 +170,7 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
         ));
     }
     if sidecar_id.is_none() {
-        super::reject_retired_minimal_metadata_realm(state_store, realm)?;
+        super::validate_realm_projection(state_store, realm)?;
     }
 
     let effective_scope = match sidecar_id.as_ref() {

@@ -327,6 +327,9 @@ impl RealmCurrentView {
     ) -> anyhow::Result<Self> {
         let realm = RealmId::new(realm_id.to_owned())?;
         for entry in &entries {
+            if selector_of(entry) == &CurrentSelector::RealmSchema {
+                serde_json::from_value::<arkret_sdk::RealmSchemaPayload>(value_of(entry).clone())?;
+            }
             // Only the scope-carrying selectors can name another Realm at all;
             // the rest are Realm-singletons of the index region they came from.
             if let CurrentSelector::MlsGroup { scope_ref } = selector_of(entry) {

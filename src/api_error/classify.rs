@@ -242,7 +242,7 @@ pub fn rate_limited_retry_after(error: &anyhow::Error) -> Option<u64> {
 
 /// The current MLS send-gate refusal carried by one Station answer, if any.
 ///
-/// Classification is by the typed registered identity only (decision 0100):
+/// Classification is by the typed registered identity only:
 /// top-level `epoch_mismatch` means refresh the group and re-encrypt a new
 /// request; `failed_precondition` + `epoch_update_required` means pause until a
 /// covering Commit lands. Problem detail text is never consulted, and a

@@ -33,7 +33,8 @@ fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSele
             arkret_sdk::RealmAssetPrivacyPolicyValue,
         >(value.clone())
         .is_ok_and(|v| {
-            v.upload_ids.is_empty()
+            v.routing_unlinkability_required.is_none()
+                && v.upload_ids.is_empty()
                 && v.download_proxy_ids.is_empty()
                 && v.ohttp_gateway_ids.is_empty()
                 && v.max_plaintext_metadata.is_empty()

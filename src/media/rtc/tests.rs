@@ -330,7 +330,7 @@ fn media_governance_evidence(
     }
 }
 
-/// Positive wiring path (task 2026-08-19-1857): route material produced by
+/// Positive wiring path: route material produced by
 /// the real `garth::ServiceRouteEvaluator` over a signed fixture record
 /// satisfies the token-exchange issuer anchoring, while the empty set
 /// keeps failing closed. This is the proof that "wired" does not mean

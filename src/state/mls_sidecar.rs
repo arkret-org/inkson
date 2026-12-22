@@ -183,7 +183,7 @@ impl LocalStateStore {
 
     /// Install the group a Welcome joined together with the signed
     /// `keypackages/consume` command its endpoint owes for it, in one durable
-    /// flush (device-lifecycle.md §9, decision 0121). The command is sent
+    /// flush (device-lifecycle.md §9). The command is sent
     /// only after a durable read confirms the tuple. An interrupted or failed
     /// write retains its exact staged intent for retry, never an owed command.
     pub(crate) fn install_accepted_mls_welcome(

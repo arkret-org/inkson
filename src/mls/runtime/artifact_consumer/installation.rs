@@ -33,13 +33,12 @@ pub(crate) async fn install_accepted_transition(
             .map_err(|error| error.to_string())?;
     }
     if state.read(|store| {
-        transition.effective_scope.realm_id().is_some_and(|id| {
-            store.realm_projection_has_retired_minimal_metadata_marker(id.as_str())
-        })
+        transition
+            .effective_scope
+            .realm_id()
+            .is_some_and(|id| store.realm_projection_is_invalid(id.as_str()))
     }) {
-        return Err(
-            "retired minimal-metadata Realm marker cannot install an MLS transition".to_owned(),
-        );
+        return Err("invalid Realm projection cannot install an MLS transition".to_owned());
     }
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let snapshot_secret =
@@ -265,11 +264,12 @@ pub(crate) async fn install_accepted_welcome(
     let _welcome_install = welcome_install_lock().lock().await;
     state.read(|store| accepted_source.check_install(store, authority))?;
     if state.read(|store| {
-        transition.effective_scope.realm_id().is_some_and(|id| {
-            store.realm_projection_has_retired_minimal_metadata_marker(id.as_str())
-        })
+        transition
+            .effective_scope
+            .realm_id()
+            .is_some_and(|id| store.realm_projection_is_invalid(id.as_str()))
     }) {
-        return Err("retired minimal-metadata Realm marker cannot install a Welcome".to_owned());
+        return Err("invalid Realm projection cannot install a Welcome".to_owned());
     }
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let snapshot_secret =

@@ -352,7 +352,7 @@ async fn checkpoint_adapter_rejects_late_completion_after_generation_replacement
     let _ = std::fs::remove_file(path);
 }
 
-/// decision 0121: a joined Welcome whose checkpoint flush does not
+/// a joined Welcome whose checkpoint flush does not
 /// resolve owes no consume, so nothing is ever sent for it.
 #[tokio::test]
 async fn a_join_that_is_not_durable_owes_no_consume() {

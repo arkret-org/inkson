@@ -1074,7 +1074,7 @@ pub struct ClientLocalState {
     /// Signed `keypackages/consume` commands this device owes for Welcomes
     /// whose joined group state is durable, as the canonical JSON of the
     /// exact signed request keyed by claim id. Each is resent unchanged until
-    /// its Station settles it (device-lifecycle.md §9, decision 0121).
+    /// its Station settles it (device-lifecycle.md §9).
     #[serde(default)]
     pub mls_pending_keypackage_consumes: imbl::OrdMap<String, String>,
     /// Digest of each verified and installed Welcome, keyed by the original claim.

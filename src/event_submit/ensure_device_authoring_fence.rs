@@ -165,13 +165,11 @@ impl EventSubmitter {
     ) -> anyhow::Result<()> {
         if let Some(realm_id) = intent.realm_id_opt()
             && self.state_store.as_ref().is_some_and(|store| {
-                store.read(|state| {
-                    state.realm_projection_has_retired_minimal_metadata_marker(realm_id.as_str())
-                })
+                store.read(|state| state.realm_projection_is_invalid(realm_id.as_str()))
             })
         {
             anyhow::bail!(
-                "retired minimal-metadata Realm marker requires verified current governance genesis and schema"
+                "invalid Realm projection requires verified current governance genesis and schema"
             );
         }
         sign_finalized_event(event, |unsigned| {

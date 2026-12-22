@@ -149,31 +149,6 @@ impl LocalStateStore {
             .collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn historical_agent_signer_keys_for_realm(
-        &self,
-        realm: &str,
-    ) -> Vec<CachedHistoricalAgentSignerKey> {
-        let recipient = self.active_authority();
-        let trusted_targets = self
-            .historical_agent_event_candidates()
-            .into_iter()
-            .map(|candidate| candidate.target_ref)
-            .collect::<std::collections::BTreeSet<_>>();
-        self.historical_agent_key_cache()
-            .values()
-            .filter(|entry| {
-                recipient.as_ref() == Some(&entry.recipient_account_id)
-                    && entry
-                        .stream_ref
-                        .realm_id()
-                        .is_some_and(|id| id.as_str() == realm)
-                    && trusted_targets.contains(&entry.target_ref)
-            })
-            .map(|entry| (**entry).clone())
-            .collect()
-    }
-
     pub(crate) fn store_historical_agent_signer_key(
         &mut self,
         entry: CachedHistoricalAgentSignerKey,

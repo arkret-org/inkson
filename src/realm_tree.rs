@@ -237,22 +237,11 @@ pub(crate) fn realm_projection_genesis_value(body: &Value) -> Option<&Value> {
     })
 }
 
-/// Return the create-locked control purpose only when the accepted Realm
-/// genesis carries both normative PCR markers. A bare `purpose` string or a
-/// profile ref by itself is not enough to classify a Realm as control-plane.
+/// Classify an installed genesis by its immutable purpose.
 pub(crate) fn realm_projection_control_purpose(body: &Value) -> Option<&str> {
-    let genesis = realm_projection_genesis_value(body)?;
-    let purpose = genesis.get("purpose").and_then(Value::as_str)?;
-    let is_control_purpose = matches!(purpose, "principal_control" | "agent_control");
-    let has_control_profile = genesis
-        .get("schema_refs")
-        .and_then(Value::as_array)
-        .is_some_and(|refs| {
-            refs.iter().any(|value| {
-                value.as_str() == Some(arkret_wire::ProfileId::PRINCIPAL_CONTROL_REALM_V1)
-            })
-        });
-    (is_control_purpose && has_control_profile).then_some(purpose)
+    let purpose = realm_projection_genesis_value(body)?.get("purpose")?;
+    let role: arkret_sdk::RealmPurpose = serde_json::from_value(purpose.clone()).ok()?;
+    purpose.as_str().filter(|_| role.is_identity_control())
 }
 
 pub(crate) fn realm_projection_is_principal_control(body: &Value) -> bool {

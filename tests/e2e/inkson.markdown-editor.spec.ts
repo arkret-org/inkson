@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import { byClass, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal, openKanban, registerStrandsBeforeEach } from './strandsHarness';
 
-registerStrandsBeforeEach({ personalAgentPairingExpiresAt: '2000-01-01T00:00:00.000Z' });
+registerStrandsBeforeEach();
 test.use({ actionTimeout: 20_000 });
 
 test('Markdown image upload uses the selected location and authenticated preview', async ({ page }, info) => {

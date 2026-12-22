@@ -185,15 +185,6 @@ pub(crate) const E2EE_PLAINTEXT_CACHE_KEY_PREFIX: &str = "inkson.e2ee_plaintext_
 // `SecureKeyStore` port itself, which garth owns.
 pub(crate) use garth::{account_id_storage_digest, device_storage_digest};
 
-/// Per-account main `ClientLocalState` blob stored in the IndexedDB +
-/// non-extractable SubtleCrypto encrypted entries store. The semantic key is
-/// `inkson.local_state.v1.account.<authority_digest>`. Classifying the prefix
-/// as IndexedDB-only makes the localStorage secure tier
-/// refuse it — so it fails closed before the wrapping key is ready and is never
-/// mirrored back to localStorage.
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) const ACCOUNT_LOCAL_STATE_KEY_PREFIX: &str = "inkson.local_state.v1.account.";
-
 pub(crate) fn e2ee_plaintext_cache_store_key(authority_namespace: &str) -> String {
     format!(
         "{E2EE_PLAINTEXT_CACHE_KEY_PREFIX}{}",

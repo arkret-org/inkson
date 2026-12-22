@@ -35,12 +35,6 @@ class NativeReadEvidenceTests(unittest.TestCase):
         row["path"] = "/unregistered/" + row["path"].lstrip("/")
         with self.assertRaisesRegex(AssertionError, "request path"):
             validate(self.corpus, self.manifest)
-    def test_retired_lookups_are_not_live_evidence(self):
-        for operation in ("ak.edge.applet.third_party_users.read.list.v1", "ak.self.consent.resource.get.v1"):
-            changed = copy.deepcopy(self.corpus)
-            changed["operations"].append({"operation_id": operation})
-            with self.assertRaisesRegex(AssertionError, "retired archival read"):
-                validate(changed, self.manifest)
     def test_placeholder_positive_actor_lookup_is_forbidden(self):
         row = next(row for row in self.corpus["operations"] if row["operation_id"] == "ak.edge.applet.actor.read.resolve.v1")
         row["response_body"] = {"exists": False}

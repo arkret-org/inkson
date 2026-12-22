@@ -609,7 +609,7 @@ pub fn ingest_sidecar_view_state_account_data(
 // ---------------------------------------------------------------------------
 // Controller-private view state and Sidecar exchange binding. Exchange
 // projections remain unavailable until a verified Sidecar Commit/current
-// input replaces the retired local Event scan (decision 0071).
+// input replaces the retired local Event scan.
 // ---------------------------------------------------------------------------
 
 /// Incremental controller-private Sidecar projection registry.

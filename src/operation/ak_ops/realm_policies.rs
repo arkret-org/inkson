@@ -57,6 +57,7 @@ pub fn realm_asset_privacy_policy_set(
         value: arkret_sdk::RealmAssetPrivacyPolicyValue {
             download_mode: Some(download_mode),
             allowed_modes: vec![download_mode],
+            routing_unlinkability_required: None,
             direct_download_allowed: Some(direct_download_allowed),
             upload_ids: Vec::new(),
             download_proxy_ids: Vec::new(),

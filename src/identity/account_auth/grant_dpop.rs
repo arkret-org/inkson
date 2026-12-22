@@ -275,7 +275,7 @@ pub fn ensure_device_key_with_secure_store(
     // events / KeyPackages / MLS stays on `signing_seed` and is activated
     // independently via `event_signer::bootstrap_default_signer`. Decoupling the
     // two lifecycles is what stops a fresh interactive login from rotating the
-    // E2EE device identity (decision 0004).
+    // E2EE device identity.
     let material = crate::secure_key_store::ensure_grant_binding_seed(secure_store)
         .map_err(|err| AuthDpopError::SecureStore(format!("ensure grant-binding seed: {err}")))?;
     let (handle, record) = handle_and_record_from_seed(material.seed)?;

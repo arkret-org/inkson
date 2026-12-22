@@ -609,10 +609,8 @@ pub fn restore_signal_mls_session(
     expected_epoch: u64,
 ) -> anyhow::Result<SignalMlsSession> {
     let realm_id = scope_ref.effective_scope_key()?;
-    if scope_ref.realm_id().is_some()
-        && state_store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
-    {
-        anyhow::bail!("minimal-metadata endpoints have no registered Signal device carrier");
+    if scope_ref.realm_id().is_some() && state_store.realm_projection_is_invalid(realm_id) {
+        anyhow::bail!("invalid Realm projection cannot authorize Signal delivery");
     }
     let snapshot = state_store
         .mls_checkpoint_for_scope(scope_ref)

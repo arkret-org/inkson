@@ -50,10 +50,13 @@ fn root_realm_selection_survives_history_routes_filters_control_and_respects_acc
         crate::test_support::AccountFixture::new("ak:did_core:web:selection.example").build();
     let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
     let mut snapshot = store.load();
-    snapshot.realm_tree_projections.insert(control.clone(), serde_json::json!({
-        "genesis": {"schema": arkret_wire::SchemaId::REALM_GENESIS_V1,
-            "purpose": "principal_control", "schema_refs": [arkret_wire::ProfileId::PRINCIPAL_CONTROL_REALM_V1]}
-    }));
+    snapshot.realm_tree_projections.insert(
+        control.clone(),
+        serde_json::json!({
+            "genesis": {"schema": arkret_wire::SchemaId::REALM_GENESIS_V1,
+                "purpose": "principal_control"}
+        }),
+    );
     store.save(snapshot);
     let context = InksonContext::new(
         app.scope(),

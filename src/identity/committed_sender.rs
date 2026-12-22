@@ -93,9 +93,7 @@ fn committed_account_device_producer(
         })
 }
 
-/// Realm-aware receiver proof gate. A cached retired minimal-metadata marker
-/// is not a valid Realm profile and must not select its old pairwise trust
-/// path or silently fall through to ordinary producer verification.
+/// Verify the installed Realm projection before accepting producer evidence.
 pub(crate) fn verify_chat_envelope_proof_for_realm(
     realm_id: &str,
     event: &Value,
@@ -103,7 +101,7 @@ pub(crate) fn verify_chat_envelope_proof_for_realm(
     decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
 ) -> ChatProofVerdict {
     if let Some(store) = state_store
-        && store.realm_projection_has_retired_minimal_metadata_marker(realm_id)
+        && store.realm_projection_is_invalid(realm_id)
     {
         return ChatProofVerdict::Rejected;
     }

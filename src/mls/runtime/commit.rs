@@ -75,7 +75,7 @@ fn restore_for_commit(
     authority: &AccountId,
     device_id: &DeviceId,
 ) -> Result<(arkret_sdk::ArkretMlsGroup, String), MlsRuntimeError> {
-    super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
+    super::validate_realm_projection(state_store, realm_id)?;
     let snapshot = state_store
         .mls_checkpoint_for_scope(effective_scope)
         .ok_or(MlsRuntimeError::MissingWelcome)?;
@@ -464,7 +464,7 @@ pub fn build_idle_self_update_commit(
     device_id: &DeviceId,
     now: arkret_canonical::Timestamp,
 ) -> Result<Option<StagedMlsCommit>, MlsRuntimeError> {
-    super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
+    super::validate_realm_projection(state_store, realm_id)?;
     let snapshot = state_store
         .mls_checkpoint_for(realm_id)
         .ok_or(MlsRuntimeError::MissingWelcome)?;

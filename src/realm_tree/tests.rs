@@ -305,8 +305,7 @@ fn principal_control_realms_are_excluded_from_product_navigation() {
             installed_genesis_projection(
                 pcr_id,
                 json!({
-                    "purpose": "principal_control",
-                    "schema_refs": ["ak.profile.principal_control_realm.v1"]
+                    "purpose": "principal_control"
                 }),
             ),
         ),
@@ -321,20 +320,16 @@ fn principal_control_realms_are_excluded_from_product_navigation() {
 }
 
 #[test]
-fn principal_control_classification_requires_purpose_and_profile() {
-    let realm_id = "ak:realm:Ac9iLS6pVSDjqFeDeJjvUhbtREpxQ8IWem2mi64wrqDq";
-    let purpose_only =
-        installed_genesis_projection(realm_id, json!({"purpose": "principal_control"}));
-    let profile_only = installed_genesis_projection(
-        realm_id,
-        json!({
-            "purpose": "collaboration",
-            "schema_refs": ["ak.profile.principal_control_realm.v1"]
-        }),
-    );
-
-    assert!(!realm_projection_is_principal_control(&purpose_only));
-    assert!(!realm_projection_is_principal_control(&profile_only));
+fn installed_genesis_determines_control_role() {
+    for (purpose, expected) in [
+        ("principal_control", true),
+        ("agent_control", true),
+        ("collaboration", false),
+        ("sidecar", false),
+    ] {
+        let projection = installed_genesis_projection("realm", json!({"purpose": purpose}));
+        assert_eq!(realm_projection_is_principal_control(&projection), expected);
+    }
 }
 
 #[test]

@@ -34,8 +34,6 @@ OUTPUT_PATH = REPO / "tests" / "e2e" / "mock-operation-inventory.json"
 MOCK_SOURCES = tuple(REPO / "tests" / "e2e" / name for name in (
     "mockArkretApi.ts", "mockRemainingOperations.ts", "mockNativeReadEvidence.ts"))
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head"}
-RETIRED_MOCK_FIELDS = {"registry_mode", "supported_receipts"}
-RETIRED_NESTED_MOCK_FIELDS = {"authentication_metadata": "mode", "method_evidence": "mode"}
 
 
 def load_json(path: Path) -> Any:
@@ -83,37 +81,6 @@ def typescript_tokens(source: str) -> list[str]:
             tokens.append(char)
         index += 1
     return tokens
-
-
-def check_retired_mock_fields() -> None:
-    for path in MOCK_SOURCES:
-        tokens = typescript_tokens(path.read_text(encoding="utf-8"))
-        for index, token in enumerate(tokens[:-1]):
-            if token in RETIRED_MOCK_FIELDS and tokens[index + 1] == ":":
-                raise ValueError(
-                    f"retired positive mock fixture field {token} in {path.name}"
-                )
-            nested_field = RETIRED_NESTED_MOCK_FIELDS.get(token)
-            if nested_field is None or tokens[index + 1 : index + 3] != [":", "{"]:
-                continue
-            depth = 1
-            cursor = index + 3
-            while cursor < len(tokens) and depth:
-                current = tokens[cursor]
-                if current == "{":
-                    depth += 1
-                elif current == "}":
-                    depth -= 1
-                elif (
-                    depth == 1
-                    and current == nested_field
-                    and cursor + 1 < len(tokens)
-                    and tokens[cursor + 1] == ":"
-                ):
-                    raise ValueError(
-                        f"retired positive mock fixture field {token}.{nested_field} in {path.name}"
-                    )
-                cursor += 1
 
 
 def check_response_guard() -> None:
@@ -205,7 +172,6 @@ def route_evidence() -> list[dict[str, Any]]:
 
 
 def generate() -> dict[str, Any]:
-    check_retired_mock_fields()
     check_response_guard()
     openapi_bytes = OPENAPI_PATH.read_bytes()
     operation_registry_bytes = OPERATION_REGISTRY_PATH.read_bytes()

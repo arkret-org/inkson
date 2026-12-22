@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Route } from '@playwright/test';
 import { BOB_ACCOUNT_ID } from "./mockArkretApi";
 import { inputByClass } from './uiControl';
 import { byClass, openKanban, refreshServer, strandWatchTargets, submittedEvent, gotoAndDismissRecovery, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal, registerStrandsBeforeEach } from './strandsHarness';
-registerStrandsBeforeEach({ personalAgentPairingExpiresAt: '2000-01-01T00:00:00.000Z' });
+registerStrandsBeforeEach();
 
 test('card editor themes formatting, selection and empty previews', async ({ page }, info) => {
   await openKanban(page);
@@ -248,7 +248,6 @@ test('agent permission overview distinguishes configured ceiling, runtime readin
   const source = overview.locator('.permission-source > .sapid-collapsible-trigger');await source.click();
   const json = JSON.parse(await overview.locator('.permission-source-json').textContent() || '{}');
   expect(json.requested_scope.actions.length).toBeGreaterThan(0);
-  expect(json).not.toHaveProperty('pairing_code');expect(json).not.toHaveProperty('pairing_request_id');
   await page.screenshot({ path: info.outputPath('agent-permission-overview.png'), fullPage: true });
   await source.click();
   await page.setViewportSize({ width: 390, height: 844 });

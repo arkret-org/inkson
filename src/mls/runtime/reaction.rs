@@ -51,7 +51,7 @@ pub fn encrypt_reaction_with_device_snapshot(
     reaction: &garth::event_authoring::reaction::EncryptedAdd,
     material: arkret_models_crypto::EventContentMaterial,
 ) -> Result<EncryptedReaction, MlsRuntimeError> {
-    super::reject_retired_minimal_metadata_realm(state_store, realm_id)?;
+    super::validate_realm_projection(state_store, realm_id)?;
     let snapshot = state_store
         .mls_checkpoint_for(realm_id)
         .ok_or(MlsRuntimeError::MissingWelcome)?;

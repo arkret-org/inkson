@@ -435,7 +435,7 @@ pub(super) async fn ensure_signing_seed_at_durable(
 }
 
 // ---------------------------------------------------------------------------
-// Grant-binding (DPoP) key — decision 0004 / spec device-lifecycle §3.3.
+// Grant-binding (DPoP) key — device-lifecycle §3.3.
 //
 // The grant-binding key is a SESSION-auth credential, distinct from the
 // per-account device identity signing seed ([`SIGNING_SEED_KEY`] above): its
@@ -729,7 +729,7 @@ mod grant_binding_tests {
     fn grant_binding_key_is_independent_of_the_account_signing_seed() {
         let _scope = activate_test_user();
         // The two subjects use different store keys, so writing one never
-        // perturbs the other — the core invariant of decision 0004.
+        // perturbs the other.
         let store = MemorySecureKeyStore::default();
         let device_identity = ensure_signing_seed(&store).unwrap();
         let grant_binding = ensure_grant_binding_seed(&store).unwrap();

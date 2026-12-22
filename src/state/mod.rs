@@ -379,23 +379,6 @@ impl LocalStatePersistBarrier {
     }
 }
 
-/// The retired marker is never an activation signal. A raw cached projection
-/// is unverified, so any occurrence is sufficient to quarantine its Realm
-/// until a new projection is built from verified current governance facts.
-fn realm_tree_projection_has_retired_minimal_metadata_marker(body: &Value) -> bool {
-    const RETIRED_MARKER: &str = arkret_wire::RejectedProfileId::MLS_MINIMAL_METADATA_REALM_V1;
-    match body {
-        Value::String(value) => value == RETIRED_MARKER,
-        Value::Array(values) => values
-            .iter()
-            .any(realm_tree_projection_has_retired_minimal_metadata_marker),
-        Value::Object(fields) => fields
-            .values()
-            .any(realm_tree_projection_has_retired_minimal_metadata_marker),
-        _ => false,
-    }
-}
-
 impl Default for LocalStateStore {
     fn default() -> Self {
         Self {

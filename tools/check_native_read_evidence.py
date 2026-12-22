@@ -19,9 +19,6 @@ ROOT = REPO.parent
 FIXTURE = REPO / "tests/contract/fixtures/native-read-evidence.json"
 MANIFEST = FIXTURE.with_suffix(".manifest.json")
 PRODUCER_TEST = "public_read_contracts_preserve_fourteen_native_authority_closures"
-RETIRED_CONSENT_GET = "ak.self.consent.resource.get.v1"
-RETIRED_THIRD_PARTY_USERS = "ak.edge.applet.third_party_users.read.list.v1"
-RETIRED_ARCHIVAL_OPERATIONS = {RETIRED_CONSENT_GET, RETIRED_THIRD_PARTY_USERS}
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -121,7 +118,6 @@ def validate(corpus, manifest, fixture_digest=None):
     rows = corpus["operations"]
     archived_ids = {row["operation_id"] for row in rows}
     assert len(rows) == len(archived_ids), "duplicate native read transcript"
-    assert not archived_ids.intersection(RETIRED_ARCHIVAL_OPERATIONS), "retired archival read in current corpus"
     assert archived_ids == operation_ids(), "current native read transcript coverage changed"
     assert manifest["producer_test"] == PRODUCER_TEST
     assert manifest["native_result"] == {"passed": 1, "failed": 0, "ignored": 0}

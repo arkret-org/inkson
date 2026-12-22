@@ -655,16 +655,22 @@ impl LocalStateStore {
         view.complete_joined_members()
     }
 
-    /// Detect the retired minimal-metadata marker in a locally cached Realm
-    /// projection. A cached marker is not a profile activation fact: v1 has no
-    /// such registered profile, and callers must fail closed instead of
-    /// treating the Realm as ordinary or authoring under the old pairwise path.
-    pub fn realm_projection_has_retired_minimal_metadata_marker(&self, realm_id: &str) -> bool {
+    /// A local projection may be partial. Validate each installed authority
+    /// value independently of presentation strings and user-supplied text.
+    pub(crate) fn realm_projection_is_invalid(&self, realm_id: &str) -> bool {
         self.with_unoverlaid_account_fields(|state| {
-            state
-                .realm_tree_projections
-                .get(realm_id)
-                .is_some_and(realm_tree_projection_has_retired_minimal_metadata_marker)
+            let Some(projection) = state.realm_tree_projections.get(realm_id) else {
+                return false;
+            };
+            projection.get("genesis").is_some_and(|genesis| {
+                serde_json::from_value::<arkret_sdk::RealmGenesis>(genesis.clone())
+                    .map_or(true, |value| value.validate().is_err())
+            }) || projection.get("schema_refs").is_some_and(|refs| {
+                serde_json::from_value::<arkret_sdk::RealmSchemaPayload>(
+                    serde_json::json!({"schema_refs": refs}),
+                )
+                .is_err()
+            })
         })
     }
 }

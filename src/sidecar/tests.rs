@@ -541,12 +541,12 @@ fn pending_sidecar_submission_is_client_local_and_reused_for_retry() {
 }
 
 #[test]
-fn legacy_exchange_cache_never_becomes_current_projection() {
-    let mut store = exchange_test_store("legacy-cache");
+fn unverified_exchange_cache_cannot_supply_current_projection() {
+    let mut store = exchange_test_store("unverified-cache");
     let session = session(false);
     store.save_plain_local_data(
         format!(
-            "{SIDECAR_EXCHANGE_FOLD_CACHE_PREFIX}:{EXCHANGE_ACCOUNT}:{}:legacy",
+            "{SIDECAR_EXCHANGE_FOLD_CACHE_PREFIX}:{EXCHANGE_ACCOUNT}:{}:unverified",
             session.sidecar_id
         ),
         serde_json::json!({"status": "complete", "sidecar_id": session.sidecar_id}).to_string(),

@@ -623,10 +623,8 @@ pub(crate) async fn build_secure_send(
 
     sidecar_id: Option<arkret_sdk::RealmId>,
 ) -> Result<SecureSendBuild, String> {
-    if state_store
-        .read(|store| store.realm_projection_has_retired_minimal_metadata_marker(realm_id))
-    {
-        return Err("retired minimal-metadata Realm marker cannot authorize MLS send".to_owned());
+    if state_store.read(|store| store.realm_projection_is_invalid(realm_id)) {
+        return Err("invalid Realm projection cannot authorize MLS send".to_owned());
     }
     let effective_scope = if let Some(sidecar_id) = sidecar_id.as_ref() {
         arkret_sdk::ScopeRef::Realm {
@@ -1148,7 +1146,7 @@ pub(crate) async fn submit_secure_send(
                     .to_owned(),
             }
         }
-        // Decision 0100 `epoch_mismatch`: a covering Commit already exists, so
+        // `epoch_mismatch`: a covering Commit already exists, so
         // nothing is repaired here. The frozen Event is never replayed; the
         // next attempt encrypts a new body once the current group is installed.
         Err(err)

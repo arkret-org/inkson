@@ -476,12 +476,7 @@ fn build_plaintext_visible_services_event_matches_event_schema() {
     assert_envelope_matches_schema("build_plaintext_visible_services_event", &envelope);
 }
 
-/// The alias carrier landed with spec finding
-/// `2026-07-30-realm-object-closed-schema-missing-carriers` gap 1, so the
-/// builder no longer refuses an alias — it emits `ak.realm.alias`, and the
-/// create object still carries none. What survives from the old refusal gate is
-/// its other half: a blank or sigil-only alias is "no alias" and must produce no
-/// Event at all, rather than an empty declaration that would occupy the cell.
+/// A blank or sigil-only alias does not produce a Realm alias Event.
 #[test]
 fn blank_alias_is_absence_and_emits_no_alias_event() {
     for blank in ["  ", "#", " # "] {

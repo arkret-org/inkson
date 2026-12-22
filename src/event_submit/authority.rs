@@ -354,9 +354,9 @@ impl EventSubmitter {
             anyhow::ensure!(
                 !scope
                     .realm_id()
-                    .is_some_and(|realm| state.read(|store| store
-                        .realm_projection_has_retired_minimal_metadata_marker(realm.as_str()))),
-                "retired Realm cannot create MLS material"
+                    .is_some_and(|realm| state
+                        .read(|store| store.realm_projection_is_invalid(realm.as_str()))),
+                "invalid Realm projection cannot authorize MLS creation"
             );
             let (private, summary) = crate::mls::runtime::generate_creator_epoch_zero(
                 scope,
