@@ -305,7 +305,7 @@ async fn verify_http_handoff(kind: AccountSubscribeFrameKind) {
         wait_for: None,
         realm_list_parameters: request.realm_list_parameters.clone(),
         replace_filter: request.replace_filter,
-        include_authority_signatures: request.include_authority_signatures,
+        include_authority_signatures: Some(true),
     });
     let attempt = tokio::spawn(async move {
         garth::AccountSubscribeTransport::subscribe(&transport, &request).await

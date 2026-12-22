@@ -26,7 +26,7 @@ fn queued_hints(
     let channel = connection
         .open(WebSocketOpenParameters::Events(
             WebSocketEventsOpenParameters {
-                include_authority_signatures: None,
+                include_authority_signatures: Some(true),
                 stream_refs: Some(vec![StreamRef::Realm {
                     realm_id: realm.clone(),
                 }]),
@@ -462,7 +462,7 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
         assert_eq!(
             requests
                 .iter()
-                .filter(|row| row.contains("/self/streams/scan "))
+                .filter(|row| row.contains("/self/streams/scan?include_authority_signatures=true "))
                 .count(),
             1
         );
@@ -964,7 +964,9 @@ pub(super) fn http_for_account_observed(
                 bytes.extend_from_slice(&buffer[..count]);
             }
             if let Some(expected) = body.get("__scan_request") {
-                assert!(headers.starts_with("post /_arkret/self/streams/scan "));
+                assert!(headers.starts_with(
+                    "post /_arkret/self/streams/scan?include_authority_signatures=true "
+                ));
                 let request: StreamScanRequestBody =
                     serde_json::from_slice(&bytes[end..end + len]).unwrap();
                 assert_eq!(serde_json::to_value(request).unwrap(), *expected);
@@ -1021,7 +1023,9 @@ pub(super) fn http_for_account_observed(
                         .any(|head| head["stream_ref"] == stream)
                 );
             } else if index > 0 {
-                assert!(headers.starts_with("post /_arkret/self/streams/scan "));
+                assert!(headers.starts_with(
+                    "post /_arkret/self/streams/scan?include_authority_signatures=true "
+                ));
                 let request: StreamScanRequestBody =
                     serde_json::from_slice(&bytes[end..end + len]).unwrap();
                 if let Some(head) = &exact_checkpoint {

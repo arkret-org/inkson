@@ -612,7 +612,7 @@ impl<H: garth::AccountSubscribeTransport> garth::AccountSubscribeTransport for S
             wait_for: None,
             realm_list_parameters: request.realm_list_parameters.clone(),
             replace_filter: request.replace_filter,
-            include_authority_signatures: request.include_authority_signatures,
+            include_authority_signatures: Some(true),
         });
         loop {
             if let Some(mut channel) = self.rail.open_preferred(parameters.clone()).await? {
@@ -703,7 +703,8 @@ impl CommittedRailSource {
         after: Option<String>,
     ) -> garth::Result<Self> {
         let parameters = WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
-            include_authority_signatures: None,
+            // The live reducer installs originals, never provisional projections.
+            include_authority_signatures: Some(true),
             stream_refs: Some(vec![arkret_sdk::StreamRef::Realm {
                 realm_id: realm.clone(),
             }]),
@@ -712,9 +713,10 @@ impl CommittedRailSource {
             after: after.clone(),
         });
         if let Some(channel) = rail.open_preferred(parameters.clone()).await? {
-            return Ok(Self::Socket { channel, trace: arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventStreamTrace::for_selection(after.is_some(), after, vec![arkret_sdk::StreamRef::Realm { realm_id: realm }]) });
+            return Ok(Self::Socket { channel, trace: arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventStreamTrace::for_selection(after.is_some(), after, vec![arkret_sdk::StreamRef::Realm { realm_id: realm }]).require_originals(true) });
         }
         let mut options = arkret_sdk::http_client::CommittedEventSubscribeOptions::new()
+            .include_authority_signatures(true)
             .stream(arkret_sdk::StreamRef::Realm { realm_id: realm });
         if let Some(after) = after {
             options = options.after(after).catchup(true);
