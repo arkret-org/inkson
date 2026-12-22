@@ -99,6 +99,31 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "contacts.compare.exchange",
         "Comparison data (copy out, then paste the reply)",
     );
+    dict.set(
+        "contacts.compare.ask",
+        "Request replacement from compared device",
+    );
+    dict.set(
+        "contacts.compare.introduce",
+        "I approve introducing this new device",
+    );
+    dict.set(
+        "contacts.compare.countersign",
+        "I checked this request. Sign on the new device",
+    );
+    dict.set("contacts.compare.return", "Return countersigned proof");
+    dict.set("contacts.compare.receive", "Check encrypted reply");
+    dict.set(
+        "contacts.compare.wait",
+        "Keep this panel open. Check the reply after the old device returns it.",
+    );
+    dict.set("contacts.compare.scan", "On the new device, scan these details in person. Verify the contact and both devices before signing.");
+    dict.set(
+        "contacts.compare.scan_back",
+        "Scan this reply on the old device and return the proof.",
+    );
+    dict.set("contacts.compare.sent", "Encrypted reply sent.");
+    dict.set("contacts.compare.revision_confirmed", "The signing device for this revision was directly confirmed once. It cannot introduce devices.");
     dict.set("contacts.compare.device", "Show my device");
     dict.set("contacts.compare.start", "Start comparison");
     dict.set(

@@ -23,6 +23,7 @@ type RealmReads = tokio::sync::Mutex<BTreeMap<arkret_sdk::ActorId, arkret_canoni
 
 #[derive(Default)]
 struct ProfileDirectory {
+    overrides: BTreeMap<(arkret_sdk::RealmId, arkret_sdk::ActorId), String>,
     rows: garth::ActorProfileDirectory,
     readers: BTreeMap<arkret_sdk::RealmId, Arc<RealmReads>>,
 }
@@ -45,6 +46,9 @@ pub(crate) fn forget_realm(realm_id: &arkret_sdk::RealmId) {
         .write()
         .unwrap_or_else(|poison| poison.into_inner());
     directory.rows.forget_realm(realm_id);
+    directory
+        .overrides
+        .retain(|(realm, _), _| realm != realm_id);
     directory.readers.remove(realm_id);
 }
 
@@ -56,13 +60,20 @@ pub(crate) fn current_display_name(
     realm_id: &arkret_sdk::RealmId,
     actor_id: &arkret_sdk::ActorId,
 ) -> Option<String> {
-    DIRECTORY
+    let directory = DIRECTORY
         .read()
-        .unwrap_or_else(|poison| poison.into_inner())
+        .unwrap_or_else(|poison| poison.into_inner());
+    directory
         .rows
         .view(realm_id, actor_id, arkret_canonical::Timestamp::now())
         .displayable()
-        .map(|profile| profile.display_name.clone())
+        .map(|profile| {
+            directory
+                .overrides
+                .get(&(realm_id.clone(), actor_id.clone()))
+                .unwrap_or(&profile.display_name)
+                .clone()
+        })
 }
 
 /// Compare the holder's confirmation baseline against current evidence.
@@ -135,10 +146,25 @@ pub(crate) async fn refresh(
         let outcome =
             crate::transport::auth::with_authed_sdk_client(base_url, api_token.clone(), |http| {
                 let request = request.clone();
+                let realm = realm_id.clone();
                 async move {
-                    http.actor_profile_resolve(&request)
-                        .await
-                        .map_err(anyhow::Error::from)
+                    let response = http.actor_profile_resolve(&request).await?;
+                    let mut overrides = BTreeMap::new();
+                    if let Ok(client) =
+                        crate::transport::own_station_results::client_for_http(&http).await
+                    {
+                        for row in &response.profiles {
+                            if let Ok(Some(name)) =
+                                garth::own_station_results::realm_display_override(
+                                    &client, &realm, row,
+                                )
+                                .await
+                            {
+                                overrides.insert((realm.clone(), row.actor_id.clone()), name);
+                            }
+                        }
+                    }
+                    Ok((response, overrides))
                 }
             })
             .await;
@@ -149,12 +175,20 @@ pub(crate) async fn refresh(
             return Ok(());
         }
         match outcome {
-            Ok(response) => directory.rows.record(
-                &realm_id,
-                chunk,
-                response,
-                arkret_canonical::Timestamp::now(),
-            ),
+            Ok((response, overrides)) => {
+                for peer in chunk {
+                    directory
+                        .overrides
+                        .remove(&(realm_id.clone(), peer.clone()));
+                }
+                directory.overrides.extend(overrides);
+                directory.rows.record(
+                    &realm_id,
+                    chunk,
+                    response,
+                    arkret_canonical::Timestamp::now(),
+                );
+            }
             Err(error) => {
                 let wire = crate::api_error::api_error_status_and_envelope(error.inner());
                 if error.is_auth_expired()
@@ -163,6 +197,9 @@ pub(crate) async fn refresh(
                         .is_some_and(|(status, _)| matches!(status.as_u16(), 401 | 403))
                 {
                     directory.rows.forget_realm(&realm_id);
+                    directory
+                        .overrides
+                        .retain(|(realm, _), _| realm != &realm_id);
                 }
                 let delay = crate::api_error::retry_floor_ms(error.inner())
                     .unwrap_or(u64::MAX)

@@ -108,6 +108,99 @@ impl SettingsController {
     }
 
     /// Serialize writes and fence their completion against the live session roots.
+    pub(in super::super) fn manage_invites(
+        self,
+        cursor: Option<String>,
+        revoke: Option<arkret_sdk::InviteLocatorId>,
+    ) {
+        let started = self.settings_session.capture();
+        let base = started.base_url().to_owned();
+        let token = started.session_credential().to_owned();
+        let mut state = self.invite_locator.get_untracked();
+        if token.trim().is_empty() || !started.has_account() {
+            return;
+        }
+        if state.session.as_ref() != Some(&started) {
+            if cursor.is_some() || revoke.is_some() {
+                return;
+            }
+            state = InviteLocatorState {
+                session: Some(started.clone()),
+                ..Default::default()
+            };
+        }
+        if state.busy
+            || (cursor.is_some() && cursor != state.next_cursor)
+            || revoke
+                .as_ref()
+                .is_some_and(|id| !state.entries.iter().any(|entry| &entry.locator_id == id))
+        {
+            return;
+        }
+        let Some(scope) = self.owner.upgrade() else {
+            return;
+        };
+        state.busy = true;
+        if revoke.as_ref().is_some_and(|id| id.as_str() == state.id) {
+            state.token.clear();
+        }
+        self.invite_locator.revise(|value| *value = state);
+        let session = self.settings_session;
+        super::super::widgets::spawn(&scope, async move {
+            let stamp = started.clone();
+            let target = revoke.clone();
+            let result = with_authed_sdk_client(&base, token, |client| async move {
+                anyhow::ensure!(session.is_current(&stamp), "stale locator session");
+                if let Some(locator_id) = target {
+                    client
+                        .revoke_invite_locator(&arkret_sdk::InviteLocatorRevokeRequestBody {
+                            locator_id,
+                        })
+                        .await?;
+                    return Ok(None);
+                }
+                let page = client
+                    .list_invite_locators(&arkret_wire::cursor::PageQuery {
+                        cursor,
+                        limit: Some(32),
+                    })
+                    .await?;
+                Ok(Some(page))
+            })
+            .await;
+            if !session.is_current(&started) {
+                return;
+            }
+            self.invite_locator.revise(|state| {
+                state.busy = false;
+                match result {
+                    Ok(Some(page)) => {
+                        state.entries = page.locators;
+                        state.next_cursor = page.next_cursor;
+                        state.status.clear();
+                    }
+                    Ok(None) => {
+                        state
+                            .entries
+                            .retain(|entry| Some(&entry.locator_id) != revoke.as_ref());
+                        if revoke.as_ref().is_some_and(|id| id.as_str() == state.id) {
+                            state.id.clear();
+                            state.pending_issue = None;
+                        }
+                        state.status = crate::i18n::tr("settings.invite_locator.revoked");
+                    }
+                    Err(_) => {
+                        state.status = crate::i18n::tr(if revoke.is_some() {
+                            "settings.invite_locator.revoke_failed"
+                        } else {
+                            "settings.invite_locator.refresh_failed"
+                        })
+                    }
+                }
+            });
+        });
+    }
+
     pub(in super::super) fn change_invite_locator(self, revoke: bool) {
         let started = self.settings_session.capture();
         let base = started.base_url().to_owned();
@@ -187,6 +280,7 @@ impl SettingsController {
                 return;
             }
             let result = operation(old, keys).await;
+            let refresh = matches!(&result, Ok(Some(_)));
             if !self.settings_session.is_current(&started) {
                 return;
             }
@@ -202,6 +296,7 @@ impl SettingsController {
                         state.status.clear();
                     }
                     Ok(None) => {
+                        state.entries.retain(|row| row.locator_id.as_str() != state.id);
                         state.id.clear();
                         state.token.clear();
                         state.status = crate::i18n::tr("settings.invite_locator.revoked");
@@ -218,6 +313,9 @@ impl SettingsController {
                     }
                 }
             });
+            if refresh {
+                self.manage_invites(None, None);
+            }
         });
     }
 

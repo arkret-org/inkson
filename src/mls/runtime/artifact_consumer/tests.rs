@@ -172,7 +172,6 @@ async fn cancelled_checkpoint_adapter_retains_the_exact_durable_consume_for_rest
     let (state, shared) = handle(crate::state::LocalStateStore::with_path(&path));
     let stage = crate::mls::checkpoint_port::CheckpointPort {
         single_use_welcome: false,
-        roster_history: None,
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),
     }
@@ -195,12 +194,11 @@ async fn cancelled_checkpoint_adapter_retains_the_exact_durable_consume_for_rest
 }
 
 #[tokio::test]
-async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically() {
+async fn full_roster_checkpoint_and_conflict_survive_restart() {
     use garth::mls::checkpoint_port::{
         MlsCheckpointInstall, MlsCheckpointPort, MlsCheckpointStage,
     };
 
-    use crate::mls::roster_history::{RosterHistoryPhase, RosterHistoryTask};
     let fixture = arkret_schema_conformance::spec_json_artifact(
         "fixtures/mls-roster-client-roles-fixture.json",
     )
@@ -210,7 +208,7 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
             .as_array()
             .unwrap()
             .iter()
-            .find(|case| case["case_id"] == "signed_installation_genesis")
+            .find(|case| case["case_id"] == "signed_roster_genesis")
             .unwrap()["instance"]
             .clone(),
     )
@@ -220,16 +218,6 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     let scope = manifest.effective_scope.clone();
     let target = manifest.target_commit_event_ref.clone();
     let selector = arkret_sdk::MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: Some(
-            page.roster
-                .installation
-                .as_ref()
-                .unwrap()
-                .manifest
-                .installation_nonce
-                .clone(),
-        ),
-        full_manifest_digest: None,
         effective_scope: scope.clone(),
         target_commit_event_ref: target.clone(),
         target_epoch: manifest.target_epoch,
@@ -244,13 +232,6 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     // The signature KAT has a synthetic Genesis reference. This test
     // exercises the production account-store transaction and exact signed
     // evidence, independently of the native RFC Welcome tests.
-    let task: RosterHistoryTask = serde_json::from_value(serde_json::json!({
-        "account":account,"device":profile.device_id,"installation":selector,
-        "excerpt":[page],"full_prefix":[],"ancestry":[],"claims":{},
-        "phase":"Pending","revision":0,"paused_reason":null,
-    }))
-    .unwrap();
-    task.verify_installation().unwrap();
     let path = temp_path("roster-checkpoint-atomic").with_extension("json");
     let mut store = crate::state::LocalStateStore::with_path(&path);
     store.switch_active_account(&profile).unwrap();
@@ -276,7 +257,6 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),
         single_use_welcome: false,
-        roster_history: Some(task),
     }
     .stage(MlsCheckpointInstall {
         scope: scope.clone(),
@@ -291,13 +271,8 @@ async fn signed_roster_task_and_welcome_checkpoint_reopen_and_freeze_atomically(
     let mut reopened = crate::state::LocalStateStore::with_path(&path);
     reopened.switch_active_account(&profile).unwrap();
     assert!(reopened.mls_checkpoint_for_scope(&scope).is_some());
-    assert_eq!(reopened.roster_history_tasks().len(), 1);
-    let mut task = reopened.roster_history_tasks().pop().unwrap();
-    assert_eq!(task.installation().target_commit_event_ref, target);
-    task.phase = RosterHistoryPhase::Frozen("verified original conflict".into());
     reopened
-        .persist_roster_history_progress(task)
-        .unwrap()
+        .record_roster_conflict(&profile.authority, &scope, 0)
         .unwrap()
         .wait()
         .await
@@ -327,7 +302,6 @@ async fn checkpoint_adapter_rejects_late_completion_after_generation_replacement
     let (state, _) = handle(crate::state::LocalStateStore::with_path(&path));
     let mut stage = crate::mls::checkpoint_port::CheckpointPort {
         single_use_welcome: false,
-        roster_history: None,
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),
     }
@@ -1122,7 +1096,6 @@ async fn ordinary_welcome_actual_exact_scan_late_session_publishes_no_checkpoint
         &item.event.event_id,
         &consume_command(),
         false,
-        None,
         |store| accepted.check_install(store, &authority()),
     )
     .await

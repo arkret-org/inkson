@@ -4,6 +4,8 @@ use super::controller::SettingsSessionStamp;
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct InviteLocatorState {
+    pub entries: Vec<arkret_sdk::InviteLocatorListEntry>,
+    pub next_cursor: Option<String>,
     pub session: Option<SettingsSessionStamp>,
     pub id: String,
     pub token: String,
@@ -178,7 +180,7 @@ pub(crate) fn page(
     context: std::rc::Rc<crate::presentation::InksonContext>,
 ) -> crate::presentation::View {
     let controller = super::controller::SettingsController::new(scope, context.clone());
-    controller.clone().change_invite_locator(false);
+    controller.clone().manage_invites(None, None);
     super::widgets::stack(
         "account-invite-page",
         vec![
@@ -194,9 +196,14 @@ pub(super) fn panel(
 ) -> crate::presentation::View {
     use std::rc::Rc;
 
-    use super::widgets::reactive;
+    use super::widgets::{action, line, paragraph, reactive, stack};
     let locator = controller.invite_locator;
     reactive(locator, move |scope, state| {
+        let state = if state.session.as_ref() == Some(&controller.settings_session.capture()) {
+            state
+        } else {
+            Default::default()
+        };
         let context = context.clone();
         let issue = controller.clone();
         let revoke = controller.clone();
@@ -205,7 +212,7 @@ pub(super) fn panel(
         } else {
             build_invite_locator_url(&context.base_url.get(), &state.token)
         };
-        invite_locator_card(
+        let card = invite_locator_card(
             scope,
             context.clone(),
             InviteLocatorCardProps {
@@ -217,7 +224,58 @@ pub(super) fn panel(
                 onrefresh: Rc::new(move |()| issue.clone().change_invite_locator(false)),
                 onrevoke: Rc::new(move |()| revoke.clone().change_invite_locator(true)),
             },
-        )
+        );
+        let mut items = vec![card];
+        let reload = controller.clone();
+        items.push(action(
+            scope,
+            context.clone(),
+            "locator-list-refresh",
+            "settings.invite_locator.reload",
+            "secondary",
+            !state.busy,
+            move || reload.clone().manage_invites(None, None),
+        ));
+        for entry in state.entries {
+            let label = match entry.state {
+                arkret_sdk::InviteLocatorListState::Active => "settings.invite_locator.active",
+                arkret_sdk::InviteLocatorListState::ConsumedRevocable => {
+                    "settings.invite_locator.consumed"
+                }
+            };
+            let id = entry.locator_id;
+            let manage = controller.clone();
+            items.push(line(
+                "locator-list-entry",
+                vec![
+                    paragraph("locator-id", id.to_string()),
+                    paragraph("locator-state", context.translated(scope, label)),
+                    paragraph("locator-expiry", entry.expires_at.to_string()),
+                    action(
+                        scope,
+                        context.clone(),
+                        "locator-list-revoke",
+                        "settings.invite_locator.revoke",
+                        "secondary",
+                        !state.busy,
+                        move || manage.clone().manage_invites(None, Some(id.clone())),
+                    ),
+                ],
+            ));
+        }
+        if let Some(cursor) = state.next_cursor {
+            let next = controller.clone();
+            items.push(action(
+                scope,
+                context.clone(),
+                "locator-list-next",
+                "settings.invite_locator.next",
+                "secondary",
+                !state.busy,
+                move || next.clone().manage_invites(Some(cursor.clone()), None),
+            ));
+        }
+        stack("locator-management", items)
     })
 }
 

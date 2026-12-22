@@ -9,7 +9,6 @@ pub(super) struct CheckpointPort<'a, F> {
     pub state: &'a StateStoreHandle,
     pub guard: F,
     pub single_use_welcome: bool,
-    pub roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
 }
 
 pub(super) struct StagedCheckpoint<'a> {
@@ -45,7 +44,6 @@ where
                         &install.accepted_event_id,
                         consume,
                         self.single_use_welcome,
-                        self.roster_history,
                     ),
                     None => store.install_accepted_mls_transition(
                         &install.scope,
@@ -210,7 +208,6 @@ pub mod wasm_harness {
             garth::mls::checkpoint_port::install_checkpoint(
                 CheckpointPort {
                     single_use_welcome: false,
-                    roster_history: None,
                     state: &self.state,
                     guard: |_: &LocalStateStore| Ok(()),
                 },

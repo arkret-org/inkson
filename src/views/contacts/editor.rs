@@ -516,7 +516,8 @@ pub(super) fn contact_row(
             context.translated(scope, "contacts.petname.badge"),
         ));
     }
-    if human
+    if cfg!(feature = "contact-device-verification")
+        && human
         && accepted
         && advanced
         && contact.direct_conversation.as_ref().is_some_and(|direct| {

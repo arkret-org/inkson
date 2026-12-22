@@ -58,8 +58,6 @@ async fn verified_roster(
     original: &CommittedEventFullView,
 ) -> Result<VerifiedRoster> {
     let request = MlsMemberRosterAuthorityReadRequestBody {
-        installation_nonce: None,
-        full_manifest_digest: None,
         effective_scope: current.effective_scope.clone(),
         target_commit_event_ref: current.current_mls_commit_event_ref.clone(),
         target_epoch: current.epoch,

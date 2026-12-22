@@ -279,7 +279,6 @@ async fn persist_installed_group(
     garth::mls::checkpoint_port::install_checkpoint(
         crate::mls::checkpoint_port::CheckpointPort {
             single_use_welcome: false,
-            roster_history: None,
             state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
         },
@@ -308,7 +307,6 @@ async fn persist_joined_welcome(
     single_use: bool,
     accepted_source: &AcceptedWelcomeCommit,
     authority: &arkret_sdk::AccountId,
-    roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
 ) -> Result<MlsInstallOutcome, String> {
     let envelope = sealed_checkpoint(transition, group, snapshot_secret)?;
     record_joined_welcome_guarded(
@@ -318,7 +316,6 @@ async fn persist_joined_welcome(
         &accepted_event_id,
         consume,
         single_use,
-        roster_history,
         |store| accepted_source.check_install(store, authority),
     )
     .await?;
@@ -344,7 +341,6 @@ async fn record_joined_welcome(
         accepted_event_id,
         consume,
         false,
-        None,
         |_| Ok(()),
     )
     .await
@@ -357,7 +353,6 @@ async fn record_joined_welcome_guarded(
     accepted_event_id: &arkret_sdk::EventId,
     consume: &arkret_sdk::RecipientMlsDurableReceipt,
     single_use_welcome: bool,
-    roster_history: Option<crate::mls::roster_history::RosterHistoryTask>,
     guard: impl FnOnce(&crate::state::LocalStateStore) -> Result<(), String> + garth::MaybeSend,
 ) -> Result<(), String> {
     garth::mls::checkpoint_port::install_checkpoint(
@@ -365,7 +360,6 @@ async fn record_joined_welcome_guarded(
             state,
             guard,
             single_use_welcome,
-            roster_history,
         },
         garth::mls::checkpoint_port::MlsCheckpointInstall {
             scope: scope.clone(),

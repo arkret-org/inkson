@@ -679,6 +679,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.account.copy_did", "Copy DID");
     dict.set("settings.account.copy_handles", "Copy handles");
     dict.set("settings.account.copy_device_id", "Copy device ID");
+    dict.set("settings.invite_locator.reload", "Refresh links");
+    dict.set("settings.invite_locator.active", "Active");
+    dict.set("settings.invite_locator.consumed", "Used, still revocable");
+    dict.set("settings.invite_locator.next", "Next page");
     dict.set("settings.invite_locator.generate", "Generate link");
     dict.set("settings.invite_locator.revoke", "Revoke link");
     dict.set("settings.invite_locator.revoking", "Revoking link…");

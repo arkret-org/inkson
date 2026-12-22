@@ -30,7 +30,7 @@ fn route_switches_retain_one_global_palette_and_restore_the_outer_header() {
     );
     context.server_description.revise(|description| {
         *description = Some(ServiceDescribe::development(
-            arkret_sdk::Did::new("did:web:station.example").unwrap(),
+            arkret_sdk::Did::new("did:webvh:z6mkfixture:station.example").unwrap(),
             arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
             arkret_sdk::ServiceKind::Station,
             vec!["ak.operation_bundle.station.core_base.v1".to_owned()],
@@ -379,7 +379,7 @@ fn route_capability_arrival_mounts_the_child_without_remounting_on_an_unrelated_
     use super::*;
     fn description(bundles: &[&str], host: &str) -> ServiceDescribe {
         ServiceDescribe::development(
-            arkret_sdk::Did::new("did:web:station.example").unwrap(),
+            arkret_sdk::Did::new("did:webvh:z6mkfixture:station.example").unwrap(),
             arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
             arkret_sdk::ServiceKind::Station,
             bundles.iter().map(|bundle| (*bundle).to_owned()).collect(),
@@ -737,7 +737,7 @@ fn item(id: &str, title: &str) -> crate::realm_tree::RealmTreeItem {
 #[test]
 fn session_sovereign_posture_downgrades_unattested_sovereign_station() {
     let mut description = ServiceDescribe::development(
-        arkret_sdk::Did::new("did:web:station.example").unwrap(),
+        arkret_sdk::Did::new("did:webvh:z6mkfixture:station.example").unwrap(),
         arkret_sdk::TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
         arkret_sdk::ServiceKind::Station,
         vec!["ak.operation_bundle.station.core_base.v1".to_owned()],

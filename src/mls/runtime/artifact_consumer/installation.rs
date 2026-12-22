@@ -318,7 +318,7 @@ pub(crate) async fn install_accepted_welcome(
     )
     .map_err(describe)?;
 
-    let roster_history = crate::mls::roster_install::install_initial_welcome_roster_from_service(
+    crate::mls::roster_install::install_welcome_roster_from_service(
         api,
         state,
         &mut group,
@@ -347,7 +347,6 @@ pub(crate) async fn install_accepted_welcome(
         claim.record.last_resort != Some(true),
         accepted_source,
         authority,
-        roster_history,
     )
     .await?;
     if claim.record.last_resort != Some(true) {

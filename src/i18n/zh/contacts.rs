@@ -81,6 +81,28 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "contacts.compare.exchange",
         "核对资料（复制给对方，再粘贴对方返回的内容）",
     );
+    dict.set("contacts.compare.ask", "请已核对设备确认换机");
+    dict.set("contacts.compare.introduce", "同意向该联系人引介此新设备");
+    dict.set("contacts.compare.countersign", "已核实请求，在新设备回签");
+    dict.set("contacts.compare.return", "发回双签证明");
+    dict.set("contacts.compare.receive", "核验加密回复");
+    dict.set(
+        "contacts.compare.wait",
+        "请保持面板开启，等原设备发回证明后再核验。",
+    );
+    dict.set(
+        "contacts.compare.scan",
+        "请在新设备当面扫描，确认联系人和两台设备的资料后再签名。",
+    );
+    dict.set(
+        "contacts.compare.scan_back",
+        "请用原设备扫描此回签并发回证明。",
+    );
+    dict.set("contacts.compare.sent", "已发送加密回复。");
+    dict.set(
+        "contacts.compare.revision_confirmed",
+        "此版本的签署设备经过一次直接确认，不能继续引介。",
+    );
     dict.set("contacts.compare.device", "显示本机资料");
     dict.set("contacts.compare.start", "发起独立核对");
     dict.set("contacts.compare.confirm", "已独立核对，继续");

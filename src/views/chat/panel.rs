@@ -837,51 +837,19 @@ fn shell(
     let roster_status = scope.bond(move || {
         let _ = roster_context.realm_live_epoch.get();
         let _ = roster_context.state_revision.get();
-        use crate::mls::roster_history::RosterHistoryPhase;
-        roster_context
-            .state_store
-            .read(|store| store.roster_history_tasks())
-            .into_iter()
-            .find(|task| {
-                task.scope()
-                    .realm_id()
-                    .is_some_and(|realm| realm.as_str() == roster_realm)
-                    && !matches!(task.phase, RosterHistoryPhase::Complete)
+        arkret_sdk::RealmId::new(roster_realm.clone()).is_ok_and(|realm| {
+            roster_context.state_store.read(|store| {
+                store.roster_history_frozen(&arkret_sdk::ScopeRef::realm(realm), None)
             })
-            .map(|task| {
-                let (verified, total) = task.progress();
-                (task.phase, verified, total, task.paused_reason)
-            })
+        })
     });
     let roster_context = context.clone();
-    let roster_status = reactive_distinct(roster_status, move |scope, status| {
-        use crate::mls::roster_history::RosterHistoryPhase;
-        match status {
-            Some((RosterHistoryPhase::Pending, verified, total, reason)) => {
-                let progress = roster_context.translated_args(
-                    scope,
-                    "chat.roster_history.progress",
-                    move || {
-                        vec![
-                            ("verified", verified.to_string()),
-                            ("total", total.to_string()),
-                        ]
-                    },
-                );
-                let mut rows = vec![paragraph("muted", progress)];
-                if let Some(reason) = reason {
-                    rows.push(paragraph("muted", reason));
-                }
-                block("chat-banner", rows)
-            }
-            Some((RosterHistoryPhase::Frozen(_) | RosterHistoryPhase::Suspended(_), ..)) => {
-                paragraph(
-                    "event warning-banner",
-                    roster_context.translated(scope, "chat.roster_history.frozen"),
-                )
-            }
-            _ => empty(),
-        }
+    let roster_status = reactive_distinct(roster_status, move |scope, status| match status {
+        true => paragraph(
+            "event warning-banner",
+            roster_context.translated(scope, "chat.roster_history.frozen"),
+        ),
+        _ => empty(),
     });
     let mut main = vec![
         head,

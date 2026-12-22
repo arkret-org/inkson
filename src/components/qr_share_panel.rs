@@ -19,7 +19,7 @@ pub struct QrSharePanelProps {
     pub copy_test_id: String,
     pub url_rows: u32,
 }
-fn qr_image(url: &str, label: String, key: String) -> View {
+pub(crate) fn qr_image(url: &str, label: String, key: String) -> View {
     let Ok(code) = qrcode::QrCode::new(url.as_bytes()) else {
         return paragraph(
             "muted qr-share-empty",

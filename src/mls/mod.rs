@@ -29,7 +29,6 @@ pub(crate) mod historical_content;
 pub(crate) mod history_exchange;
 pub mod persistence;
 pub(crate) mod private_admission;
-pub(crate) mod roster_history;
 pub(crate) mod roster_install;
 pub mod runtime;
 /// The durable MLS send gate of one effective scope.

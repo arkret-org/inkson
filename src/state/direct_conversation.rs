@@ -1,3 +1,8 @@
+use arkret_models_collaboration::contact_trust::{
+    ContactComparison, ContactIntroduction, ContactVerificationBlock, ContactVerificationDevice,
+    ContactVerificationRequest,
+};
+
 use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +31,8 @@ pub(crate) struct DirectBranch {
     through: arkret_sdk::CommitStreamHead,
     revisions: imbl::OrdMap<String, arkret_sdk::CommittedEventRef>,
     needs_review: imbl::OrdSet<String>,
+    #[serde(default)]
+    encrypted_originals: imbl::OrdMap<String, String>,
 }
 
 impl DirectStart {
@@ -35,6 +42,7 @@ impl DirectStart {
             through: head,
             revisions: Default::default(),
             needs_review: Default::default(),
+            encrypted_originals: Default::default(),
         })
     }
 }
@@ -43,6 +51,8 @@ impl DirectStart {
 pub(crate) struct DirectDeviceComparison {
     pub(crate) local_device: arkret_sdk::DeviceId,
     pub(crate) signed: arkret_models_collaboration::contact_trust::ContactComparison,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) introduction: Option<ContactIntroduction>,
     pub(crate) start: DirectStart,
 }
 
@@ -63,9 +73,125 @@ impl LocalStateStore {
         signed: arkret_models_collaboration::contact_trust::ContactComparison,
         now: arkret_canonical::Timestamp,
     ) -> anyhow::Result<LocalStatePersistBarrier> {
+        self.record_contact_evidence(local, signed, None, now)
+    }
+
+    pub(crate) fn independent_contact_pair(
+        &self,
+        q: &ContactVerificationRequest,
+        local: &ContactVerificationDevice,
+    ) -> Option<ContactComparison> {
+        self.cached
+            .direct_device_comparisons
+            .values()
+            .filter_map(|row| {
+                let r = &row.signed.core.request;
+                (row.introduction.is_none()
+                    && row.local_device == local.device_id
+                    && matches!(row.start, DirectStart::Confirmed(_))
+                    && r.realm_id == q.realm_id
+                    && r.contact_round_id == q.contact_round_id
+                    && ((r.reader == q.reader && r.peer == q.peer)
+                        || (r.reader == q.peer && r.peer == q.reader))
+                    && arkret_signatures::contact_trust::verify_contact_comparison(&row.signed)
+                        .is_ok())
+                .then(|| row.signed.clone())
+            })
+            .max_by_key(|signed| signed.core.request.expires_at)
+    }
+
+    // Read only authenticated, encrypted MessageCreate originals following a
+    // confirmed comparison. A directly confirmed device cannot introduce peers.
+    pub(crate) fn direct_controls(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        device: &arkret_sdk::DeviceId,
+    ) -> Vec<(
+        arkret_sdk::EventId,
+        ContactVerificationBlock,
+        ContactComparison,
+    )> {
+        let mut controls = Vec::new();
+        for row in self.cached.direct_device_comparisons.values() {
+            if row.introduction.is_some()
+                || &row.local_device != device
+                || &row.signed.core.request.realm_id != realm
+            {
+                continue;
+            }
+            let DirectStart::Confirmed(branch) = &row.start else {
+                continue;
+            };
+            for (id, digest) in &branch.encrypted_originals {
+                let Some(reference) = branch.revisions.get(id) else {
+                    continue;
+                };
+                if self.comparison_for_revision(realm, &reference.event_id, device)
+                    != Some((row.signed.clone(), None))
+                {
+                    continue;
+                }
+                let Some(bytes) = self.mls_decrypted_plaintext_for(realm.as_str(), digest) else {
+                    continue;
+                };
+                if let Ok(block) = ContactVerificationBlock::from_canonical_bytes(&bytes) {
+                    controls.push((
+                        reference.stream_position,
+                        reference.event_id.clone(),
+                        block,
+                        row.signed.clone(),
+                    ));
+                }
+            }
+        }
+        controls.sort_by_key(|row| std::cmp::Reverse(row.0));
+        controls
+            .into_iter()
+            .map(|(_, id, block, signed)| (id, block, signed))
+            .collect()
+    }
+
+    pub(crate) fn accept_introduction(
+        &mut self,
+        local: &ContactVerificationDevice,
+        expected: &ContactVerificationRequest,
+        source: &arkret_sdk::EventId,
+        intro: ContactIntroduction,
+    ) -> anyhow::Result<LocalStatePersistBarrier> {
+        self.ensure_cached_loaded();
+        anyhow::ensure!(
+            &intro.core.request == expected && &expected.reader == local,
+            "unexpected introduction"
+        );
+        arkret_signatures::contact_trust::verify_contact_introduction(&intro)?;
+        let signed = self
+            .independent_contact_pair(expected, local)
+            .ok_or_else(|| anyhow::anyhow!("independent comparison missing"))?;
+        anyhow::ensure!(self.direct_controls(&expected.realm_id,&local.device_id).iter().any(|(id,block,proof)|id==source && proof==&signed && matches!(&block.verification,arkret_models_collaboration::contact_trust::ContactVerification::Introduction(value) if value==&intro)), "missing authenticated response");
+        self.record_contact_evidence(local, signed, Some(intro), crate::clock::now_utc())
+    }
+
+    fn record_contact_evidence(
+        &mut self,
+        local: &ContactVerificationDevice,
+        signed: ContactComparison,
+        introduction: Option<ContactIntroduction>,
+        now: arkret_canonical::Timestamp,
+    ) -> anyhow::Result<LocalStatePersistBarrier> {
         self.ensure_cached_loaded();
         arkret_signatures::contact_trust::verify_contact_comparison(&signed)?;
-        let request = &signed.core.request;
+        if let Some(intro) = introduction.as_ref() {
+            let q = &intro.core.request;
+            anyhow::ensure!(
+                &q.reader == local
+                    && self.independent_contact_pair(q, local).as_ref() == Some(&signed),
+                "only a directly compared device can approve a replacement"
+            );
+            arkret_signatures::contact_trust::verify_contact_introduction(intro)?;
+        }
+        let request = introduction
+            .as_ref()
+            .map_or(&signed.core.request, |i| &i.core.request);
         let (other, nonce) = if &request.reader == local {
             (&request.peer, &request.challenge)
         } else {
@@ -121,6 +247,7 @@ impl LocalStateStore {
             DirectDeviceComparison {
                 local_device: local.device_id.clone(),
                 signed,
+                introduction,
                 start: start.map_or(DirectStart::Pending, DirectStart::confirmed),
             },
         );
@@ -203,6 +330,10 @@ impl LocalStateStore {
             } else {
                 (&request.peer, &request.reader)
             };
+            let peer = row
+                .introduction
+                .as_ref()
+                .map_or(peer, |intro| &intro.core.candidate);
             if authority.as_ref() != Some(&local.account_id)
                 || active.as_ref().and_then(|s| s.device_id()) != Some(local.device_id.as_str())
                 || local.device_id != row.local_device
@@ -244,6 +375,15 @@ impl LocalStateStore {
                         && fact.key.public_key_base64url == peer.public_key_base64url
                         && fact.key.authorization_ref.event_id == peer.device_authorize_event_id
                     {
+                        if row.introduction.is_none() && full.event.kind==arkret_sdk::EventKind::MessageCreate &&
+                            full.event.executed_by.is_none() && full.event.applet_id.is_none() &&
+                            full.event.scope_ref.as_realm_scope()==Some(realm_id)
+                            && let Ok(payload)=serde_json::from_value::<arkret_models_collaboration::events_payloads::message::MessageCreatePayload>(serde_json::to_value(&full.event.payload).map_err(|e|e.to_string())?)
+                            && payload.content.is_none()
+                            && let Some(envelope)=payload.encrypted_content
+                            && let Ok(digest)=envelope.payload_digest() {
+                            branch.encrypted_originals.insert(fact.event_id.to_string(),digest.to_string());
+                        }
                         branch.revisions.insert(
                             fact.event_id.to_string(),
                             arkret_sdk::CommittedEventRef {
@@ -285,7 +425,7 @@ impl LocalStateStore {
         realm: &arkret_sdk::RealmId,
         source: &arkret_sdk::EventId,
         device: &arkret_sdk::DeviceId,
-    ) -> Option<arkret_models_collaboration::contact_trust::ContactComparison> {
+    ) -> Option<(ContactComparison, Option<ContactIntroduction>)> {
         let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm.clone(),
         };
@@ -321,10 +461,15 @@ impl LocalStateStore {
                     && &reference.event_id == source
                     && reference.stream_position > branch.start.stream_position
                     && reference.stream_position <= live.stream_position)
-                    .then_some(&row.signed)
+                    .then_some(row)
             })
-            .max_by_key(|row| row.core.request.expires_at)
-            .cloned()
+            .max_by_key(|row| {
+                (
+                    row.introduction.is_none(),
+                    row.signed.core.request.expires_at,
+                )
+            })
+            .map(|row| (row.signed.clone(), row.introduction.clone()))
     }
 
     pub(crate) fn direct_conversation_peer(
@@ -507,6 +652,86 @@ mod tests {
             assert_eq!(saved.local_device, local.device_id);
             assert_eq!(saved.signed, signed);
             assert_eq!(saved.start, DirectStart::Pending);
+            if local == &request.reader {
+                let response = &fixture["cases"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|item| item["vector_id"] == "ak.vector.contact.device_verification.v1")
+                    .unwrap()["samples"][0]["response"]["verification"];
+                let intro: ContactIntroduction = serde_json::from_value(response.clone()).unwrap();
+                let q = &intro.core.request;
+                let at = q.expires_at - jiff::SignedDuration::from_secs(5);
+                assert!(reopened.independent_contact_pair(q, local).is_none());
+                let cut = arkret_sdk::CommitStreamHead {
+                    stream_ref: arkret_sdk::StreamRef::Realm {
+                        realm_id: request.realm_id.clone(),
+                    },
+                    stream_position: 50,
+                    commit_id: arkret_wire::StreamCommitId::from_digest([9; 32]),
+                };
+                reopened
+                    .cached
+                    .direct_device_comparisons
+                    .get_mut(nonce.as_str())
+                    .unwrap()
+                    .start = DirectStart::confirmed(cut.clone());
+                assert_eq!(
+                    reopened.independent_contact_pair(q, local),
+                    Some(signed.clone())
+                );
+                // Accepted contacts are deliberately absent after restart.
+                // Keep the gate closed until the contact projection refreshes.
+                assert!(
+                    reopened
+                        .record_contact_evidence(local, signed.clone(), Some(intro.clone()), at)
+                        .is_err()
+                );
+                reopened
+                    .cached
+                    .accepted_human_contact_principals
+                    .insert(peer.account_id.principal_id.to_string());
+                let mut forged = intro.clone();
+                forged.candidate_signature = forged.approver_signature.clone();
+                assert!(
+                    reopened
+                        .record_contact_evidence(local, signed.clone(), Some(forged), at)
+                        .is_err()
+                );
+                assert!(
+                    reopened
+                        .accept_introduction(
+                            local,
+                            q,
+                            &q.reader.device_authorize_event_id,
+                            intro.clone()
+                        )
+                        .is_err()
+                );
+                let _write = reopened
+                    .record_contact_evidence(local, signed.clone(), Some(intro.clone()), at)
+                    .unwrap();
+                assert!(
+                    reopened
+                        .record_contact_evidence(local, signed.clone(), Some(intro.clone()), at)
+                        .is_err()
+                );
+                let replacement = reopened
+                    .cached
+                    .direct_device_comparisons
+                    .get_mut(q.challenge.as_str())
+                    .unwrap();
+                assert_eq!(replacement.introduction.as_ref(), Some(&intro));
+                assert_eq!(replacement.start, DirectStart::Pending);
+                replacement.start = DirectStart::confirmed(cut);
+                let mut transitive = q.clone();
+                transitive.peer = intro.core.candidate.clone();
+                assert!(
+                    reopened
+                        .independent_contact_pair(&transitive, local)
+                        .is_none()
+                );
+            }
         }
     }
 

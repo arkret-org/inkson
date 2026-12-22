@@ -1241,7 +1241,6 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
             &accepted.event.event_id,
             &consume,
             !package.last_resort,
-            None,
         )
         .unwrap()
         .wait()

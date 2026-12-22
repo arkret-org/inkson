@@ -681,7 +681,102 @@ pub async fn approve_device_pairing(
         epoch == crate::identity::device_directory::session_cache_epoch(),
         "pairing approval session changed"
     );
+    if cfg!(feature = "contact-device-verification") {
+        // Only this exact local approval has passed the original/commit checks.
+        // Do not retain the private authorization or the pairing transcript.
+        let signer = crate::event_signer::active_signer()
+            .ok_or_else(|| anyhow::anyhow!("missing approver"))?;
+        let device = arkret_sdk::DeviceId::new(
+            signer
+                .device_id()
+                .ok_or_else(|| anyhow::anyhow!("missing approver device"))?,
+        )?;
+        let authority =
+            crate::identity::device_directory::authenticated_device_authoring_authority(
+                &http,
+                &approving_account,
+                &device,
+                &signer,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("approval device unavailable"))?;
+        let authorized: arkret_sdk::DeviceAuthorizePayload =
+            serde_json::from_value(serde_json::to_value(&authorize_event.payload)?)?;
+        anyhow::ensure!(
+            matches!(&authorized.authorized_by,arkret_sdk::DeviceOrPrincipalRef::DeviceId(id) if id==&device)
+                && authorized.authorization_binding_kind
+                    == arkret_sdk::DeviceAuthorizationBindingKind::AcceptedDevice
+                && authorize_event
+                    .producer_proof
+                    .as_ref()
+                    .is_some_and(
+                        |proof| proof.verification_method.as_str() == signer.verification_method()
+                    )
+                && epoch == crate::identity::device_directory::session_cache_epoch(),
+            "pairing approval context changed"
+        );
+        let approval = LocalApproval {
+            approver: authority.device_projection.device_authorize_event_id,
+            method: signer.verification_method().to_string(),
+            authorization: authorize_event.event_id.clone(),
+            candidate: authorized.device_id,
+            generation: authorized.authorized_device_generation,
+            key: authorized.device_public_key_did.as_str().to_owned(),
+            commit: full.commit.commit_id.clone(),
+        };
+        local
+            .save_secret_durable(
+                store.as_ref(),
+                &format!("direct-approval.{}", approval.authorization),
+                &serde_json::to_string(&approval)?,
+            )
+            .await?;
+    }
     Ok(outcome)
+}
+
+#[derive(Serialize, Deserialize)]
+struct LocalApproval {
+    approver: arkret_sdk::EventId,
+    method: String,
+    authorization: arkret_sdk::EventId,
+    candidate: arkret_sdk::DeviceId,
+    generation: u64,
+    key: String,
+    commit: arkret_sdk::StreamCommitId,
+}
+
+pub(crate) fn require_local_approval(
+    approver: &arkret_models_collaboration::contact_trust::ContactVerificationDevice,
+    candidate: &arkret_models_collaboration::contact_trust::ContactVerificationDevice,
+) -> anyhow::Result<()> {
+    let local = crate::secure_key_store::UserLocalStore::new(
+        approver.account_id.clone(),
+        approver.device_id.clone(),
+    )?;
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let value = local
+        .load_secret(
+            secure.as_ref(),
+            &format!("direct-approval.{}", candidate.device_authorize_event_id),
+        )?
+        .ok_or_else(|| anyhow::anyhow!("missing personal approval"))?;
+    let approval: LocalApproval = serde_json::from_str(&value)?;
+    let key = crate::identity::device_directory::public_key_from_directory_value(&approval.key)
+        .ok_or_else(|| anyhow::anyhow!("invalid approval key"))?;
+    anyhow::ensure!(
+        approver.account_id == candidate.account_id
+            && approver.device_id != candidate.device_id
+            && approval.approver == approver.device_authorize_event_id
+            && approval.method == approver.verification_method.as_str()
+            && approval.authorization == candidate.device_authorize_event_id
+            && approval.candidate == candidate.device_id
+            && approval.generation == candidate.authorized_device_generation
+            && arkret_sdk::base64url_encode(key.ed25519_bytes()?)
+                == candidate.public_key_base64url.as_str(),
+        "different approval"
+    );
+    Ok(())
 }
 
 /// Target-device fence before treating an `authorized` status as success.

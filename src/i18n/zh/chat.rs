@@ -54,10 +54,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.scheduled_send.dismiss_edit", "取消");
     dict.set("chat.scheduled_send.cancel_plan", "删除");
     dict.set(
-        "chat.roster_history.progress",
-        "历史名册核对中（{verified}/{total} 条原件）",
-    );
-    dict.set(
         "chat.roster_history.frozen",
         "群名册核验未能确认或发现冲突，已暂停本群收发。请完成安全修复后再继续。",
     );

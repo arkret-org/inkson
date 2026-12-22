@@ -246,7 +246,7 @@ impl AccountTransportProvider {
                     }
                 }),
             replace_filter,
-            include_authority_signatures: None,
+            include_authority_signatures: Some(true),
         }
     }
 
@@ -579,7 +579,7 @@ impl NativeAccountHost {
             filter: Some(selected_account_filter(&ctx)),
             realm_list_parameters: None,
             replace_filter: None,
-            include_authority_signatures: None,
+            include_authority_signatures: Some(true),
         };
         let selected_detail_invalidation_revision = ctx
             .state_store

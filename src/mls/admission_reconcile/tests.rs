@@ -412,7 +412,9 @@ async fn complete_current_membership_does_not_scan_accepted_history() {
                         bytes.extend_from_slice(&buffer[..n]);
                     };
                     let headers = String::from_utf8(bytes[..header_end].to_vec()).unwrap();
-                    assert!(headers.starts_with("POST /_arkret/self/streams/scan "));
+                    assert!(headers.starts_with(
+                        "POST /_arkret/self/streams/scan?include_authority_signatures=true "
+                    ));
                     let length = headers
                         .lines()
                         .find_map(|line| {

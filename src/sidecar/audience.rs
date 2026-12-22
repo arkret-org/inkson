@@ -85,19 +85,10 @@ mod tests {
 
     #[test]
     fn audience_only_window_is_authenticated_home_bound_and_revocable_across_restart() {
-        let key = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
-        let multibase =
-            arkret_sdk::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
-        let did = arkret_wire::Did::new(format!("did:key:{multibase}")).unwrap();
-        let home = arkret_wire::project_did_to_core_id(&did).unwrap();
+        let fixture = arkret_test_kit::service_identity::ServiceIdentityFixture::station(77);
+        let home = fixture.service_id;
+        let resolution = fixture.resolution;
         let now = crate::clock::now_utc_millis();
-        let resolution = arkret_identity::build_authenticated_did_key_service_resolution(
-            home.clone(),
-            "station".to_owned(),
-            did,
-            now,
-        )
-        .unwrap();
         let account = crate::test_support::AccountFixture::new("did:web:alice.example")
             .station(home.as_str())
             .build();

@@ -62,6 +62,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.account.copy_did", "复制 DID");
     dict.set("settings.account.copy_handles", "复制账号标识");
     dict.set("settings.account.copy_device_id", "复制设备 ID");
+    dict.set("settings.invite_locator.reload", "刷新链接列表");
+    dict.set("settings.invite_locator.active", "可用");
+    dict.set("settings.invite_locator.consumed", "已使用，仍可撤销");
+    dict.set("settings.invite_locator.next", "下一页");
     dict.set("settings.invite_locator.generate", "生成链接");
     dict.set("settings.invite_locator.revoke", "撤销链接");
     dict.set("settings.invite_locator.revoking", "正在撤销链接…");

@@ -462,7 +462,7 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
         assert_eq!(
             requests
                 .iter()
-                .filter(|row| row.contains("/self/streams/scan "))
+                .filter(|row| row.contains("/self/streams/scan?include_authority_signatures=true "))
                 .count(),
             1
         );
@@ -711,8 +711,9 @@ fn reconnect_realm_resync_clears_only_the_cursor_and_keeps_the_delay() {
         "kind":"dropped", "stream_ref":stream, "cursor":"ak:cursor:cmVzdW1l", "reconnect_after_ms":120000,
     })).unwrap();
     dropped.validate().unwrap();
+    state.cursor = Some("ak:cursor:dmVyaWZpZWQ".to_owned());
     assert_eq!(state.reconnect(&dropped), Some(Duration::from_secs(120)));
-    assert_eq!(state.cursor.as_deref(), Some("ak:cursor:cmVzdW1l"));
+    assert_eq!(state.cursor.as_deref(), Some("ak:cursor:dmVyaWZpZWQ"));
     let resync: HintFrame = serde_json::from_value(serde_json::json!({
         "kind":"resync_required", "reconnect_after_ms":90000,
     }))
@@ -964,7 +965,9 @@ pub(super) fn http_for_account_observed(
                 bytes.extend_from_slice(&buffer[..count]);
             }
             if let Some(expected) = body.get("__scan_request") {
-                assert!(headers.starts_with("post /_arkret/self/streams/scan "));
+                assert!(headers.starts_with(
+                    "post /_arkret/self/streams/scan?include_authority_signatures=true "
+                ));
                 let request: StreamScanRequestBody =
                     serde_json::from_slice(&bytes[end..end + len]).unwrap();
                 assert_eq!(serde_json::to_value(request).unwrap(), *expected);
@@ -1021,7 +1024,9 @@ pub(super) fn http_for_account_observed(
                         .any(|head| head["stream_ref"] == stream)
                 );
             } else if index > 0 {
-                assert!(headers.starts_with("post /_arkret/self/streams/scan "));
+                assert!(headers.starts_with(
+                    "post /_arkret/self/streams/scan?include_authority_signatures=true "
+                ));
                 let request: StreamScanRequestBody =
                     serde_json::from_slice(&bytes[end..end + len]).unwrap();
                 if let Some(head) = &exact_checkpoint {

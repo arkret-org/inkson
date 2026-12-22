@@ -12,6 +12,8 @@ mod agents;
 mod events;
 mod mentions;
 mod operations;
+mod ordinary_mls;
+pub(crate) use ordinary_mls::send_ordinary_mls_block;
 mod participants;
 mod strands;
 mod types;

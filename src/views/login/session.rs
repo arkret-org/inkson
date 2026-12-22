@@ -887,8 +887,8 @@ pub(super) async fn finish_oidc_callback(
     .auth(Auth::Dpop(dpop_handle.sdk_dpop_proof_only_auth()))
     .build()
     .map_err(|error| format!("Build Account Authority OIDC client failed: {error}"))?;
-    let realm_authority_handoff_request_body = garth::oidc_account_handoff_request(
-        OidcAccountHandoffInput {
+    let realm_authority_handoff_request_body =
+        garth::oidc_account_handoff_request(OidcAccountHandoffInput {
             request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
             audience_id: principal_audience.clone(),
             issuer_uri: scaffold.issuer.clone(),
@@ -898,14 +898,8 @@ pub(super) async fn finish_oidc_callback(
             nonce: scaffold.expected_nonce.clone(),
             authorization_code,
             code_verifier: scaffold.code_verifier.clone(),
-        },
-        |bytes| {
-            dpop_handle
-                .sign_protocol_bytes(bytes)
-                .map_err(|error| garth::Error::Protocol(error.to_string()))
-        },
-    )
-    .map_err(|error| format!("Account handoff request failed: {error}"))?;
+        })
+        .map_err(|error| format!("Account handoff request failed: {error}"))?;
     let handoff = http
         .auth_create_account_handoff(&realm_authority_handoff_request_body)
         .await

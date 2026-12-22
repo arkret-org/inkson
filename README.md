@@ -39,8 +39,20 @@ See the protocol spec tree (`../arkret/spec/v1/`) for the normative source.
 - **Signal routing** — typing / receipts / presence / call-signal do not
   travel through the durable `ak.self.events.command.submit.v1` path. They are
   encrypted inside `SignalEnvelope` and sent with
-  `ak.self.signal.command.send.v1`; device verification uses
-  `ak.schema.device_message.v1`.
+  `ak.self.signal.command.send.v1`.
+- **Contact device verification** — opt in with the Cargo feature
+  `contact-device-verification`. The base build never labels a revision as
+  verified. In an accepted two-person Direct, exchange the two device records
+  through an independent channel and confirm both challenges.
+  To introduce a replacement, the reader pastes the previously compared
+  device's public record and requests a replacement. The original device
+  must have personally approved the replacement while the feature was
+  enabled. It scans the replacement's public record, checks the request
+  and confirms consent. Exchange the displayed codes in person, paste
+  the countersignature on the original device and return the proof. Keep
+  the reader's panel open through the encrypted reply. The replacement
+  receives a one-hop indication on subsequent revisions only. Missing
+  evidence or an expired request requires a fresh comparison.
 - **Late-recovery banner** — when older messages are decrypted after
   the fact (key shared by a recovering device, audit profile late
   emission), the timeline renders an inline banner explaining the lag:

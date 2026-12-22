@@ -68,10 +68,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.scheduled_send.save", "Save");
     dict.set("chat.scheduled_send.dismiss_edit", "Cancel");
     dict.set("chat.scheduled_send.cancel_plan", "Delete");
-    dict.set(
-        "chat.roster_history.progress",
-        "Verifying historical roster ({verified}/{total} originals)",
-    );
     dict.set("chat.roster_history.frozen", "Roster evidence is unconfirmed or conflicting. Sending and disputed content are paused until security repair is verified.");
     dict.set("chat.users_header", "Users");
     dict.set("chat.settings_header", "Settings");

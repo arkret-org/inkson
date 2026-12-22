@@ -218,7 +218,9 @@ impl SubscriptionState {
         use arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind as Kind;
         if frame.kind == Kind::ResyncRequired {
             self.reset();
-        } else if let Some(cursor) = &frame.cursor {
+        } else if frame.kind != Kind::Dropped
+            && let Some(cursor) = &frame.cursor
+        {
             self.cursor = Some(cursor.clone());
         }
         frame.reconnect_after_ms.map(Duration::from_millis)
@@ -527,6 +529,63 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                 continue;
             };
             frame = next;
+        }
+        // Projected deliveries remain invisible until the trace validates
+        // exact coverage and the station supplies the same original tails.
+        if frame.kind == Kind::CommittedEvent {
+            continue;
+        }
+        if let Some(anchors) = &frame.anchored_stream_commits {
+            let mut hints = HintBatch::default();
+            for anchor in anchors {
+                let stream = &anchor.stream_ref;
+                if stream.realm_id() != Some(realm) {
+                    return Err(protocol("anchored tail names another Realm"));
+                }
+                let scan = client
+                    .scan_commit_stream(&StreamScanRequestBody {
+                        stream_ref: stream.clone(),
+                        direction: arkret_sdk::StreamScanDirection::After(
+                            anchor.stream_position.checked_sub(1),
+                        ),
+                        limit: 1,
+                    })
+                    .await?;
+                let [row] = scan.value()?.committed_events.as_slice() else {
+                    return Err(protocol("missing original for anchored tail"));
+                };
+                garth::own_station_results::match_segment_original(anchor, row.commit())?;
+                hints.streams.insert(stream.clone());
+                hints.positions.insert(
+                    (stream.clone(), anchor.stream_position),
+                    anchor.commit_id.clone(),
+                );
+            }
+            hints.revalidate = true;
+            drain_hints(
+                client,
+                realm,
+                &hints,
+                projector,
+                is_active,
+                current,
+                &mut coverage,
+            )
+            .await?;
+            for ((stream, position), id) in hints.positions {
+                let head = projector
+                    .state_store
+                    .read(|s| s.verified_commit_stream_cursor(&stream))
+                    .map_err(protocol)?
+                    .ok_or_else(|| protocol("anchored tail missing durable checkpoint"))?;
+                if head.stream_position < position
+                    || (head.stream_position == position && head.commit_id != id)
+                    || current.head(&stream) != Some(&head)
+                {
+                    return Err(protocol("anchored tail was not admitted"));
+                }
+            }
+            backoff.reset();
         }
         // A control frame is always an invalidation barrier, even when it
         // carries no cursor. It is never absorbed by content deduplication.

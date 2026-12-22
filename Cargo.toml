@@ -71,6 +71,8 @@ x25519-dalek = "3.0.0"
 zeroize = "1.9"
 
 [features]
+# Explicit opt-in to ak.profile.contact_device_verification.v1.
+contact-device-verification = []
 # No default features. `OperationBuilder::build()` always emits
 # `proofs: Vec::new()` (there is NO placeholder proof), and the runtime
 # proof-mode default starts in [`operation::ProofMode::Production`] so

@@ -1,5 +1,6 @@
 //! Explicit independent-channel exchange for a single two-Human Direct.
 //! Challenge state is intentionally volatile: reload or a lost clock cancels it.
+mod introduction;
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_collaboration::contact_trust::{
     ContactComparison, ContactComparisonCore as Core, ContactVerificationDevice as Device,
@@ -15,9 +16,16 @@ enum Action {
     Device,
     Start,
     Confirm,
+    Ask,
+    Introduce,
+    Countersign,
+    Return,
+    Receive,
 }
 
 enum Step {
+    AwaitIntroduction(Request),
+    Introducing(arkret_models_collaboration::contact_trust::ContactIntroductionCore),
     Request(Request),
     Respond(Core),
     Finish(Core),
@@ -200,6 +208,13 @@ async fn advance(
     stamp.require_current(ctx)?;
     let auth = Exchange::current(http, ctx, initial).await?;
     stamp.require_current(ctx)?;
+    if matches!(
+        action,
+        Action::Ask | Action::Introduce | Action::Countersign | Action::Return | Action::Receive
+    ) {
+        return introduction::advance_control(http, ctx, stamp, &auth, action, input, pending)
+            .await;
+    }
     let encode = crate::canonical::canonical_json_string;
     if matches!(action, Action::Device) {
         return Ok((None, encode(&auth.local)?, "contacts.compare.share_device"));
@@ -262,6 +277,9 @@ async fn advance(
         "comparison timed out"
     );
     let (signed, reader) = match step {
+        Step::AwaitIntroduction(_) | Step::Introducing(_) => {
+            anyhow::bail!("wrong verification purpose")
+        }
         Step::Request(request) => {
             let core: Core = decode(input)?;
             ensure!(core.request == request, "request mismatch");
@@ -341,6 +359,11 @@ pub(super) fn panel(scope: &Scope, ctx: Rc<InksonContext>, contact: ContactView)
         (Action::Device, "contacts.compare.device"),
         (Action::Start, "contacts.compare.start"),
         (Action::Confirm, "contacts.compare.confirm"),
+        (Action::Ask, "contacts.compare.ask"),
+        (Action::Introduce, "contacts.compare.introduce"),
+        (Action::Countersign, "contacts.compare.countersign"),
+        (Action::Return, "contacts.compare.return"),
+        (Action::Receive, "contacts.compare.receive"),
     ] {
         let context = ctx.clone();
         let stamp = stamp.clone();
@@ -394,6 +417,17 @@ pub(super) fn panel(scope: &Scope, ctx: Rc<InksonContext>, contact: ContactView)
         "contact-device-comparison",
         vec![
             paragraph("muted", status),
+            crate::presentation::widgets::reactive(text, |_, data| {
+                if data.is_empty() {
+                    crate::presentation::widgets::empty()
+                } else {
+                    crate::components::qr_share_panel::qr_image(
+                        &data,
+                        crate::i18n::tr("contacts.compare.exchange"),
+                        "direct-verification-qr".into(),
+                    )
+                }
+            }),
             field(
                 scope,
                 ctx,
@@ -418,6 +452,9 @@ pub(crate) fn revision_check(
     realm: arkret_sdk::RealmId,
     source: arkret_sdk::EventId,
 ) -> Option<View> {
+    if !cfg!(feature = "contact-device-verification") {
+        return None;
+    }
     let active = ctx.active_account.get_untracked()?;
     let Some(evidence) = ctx
         .state_store
@@ -433,6 +470,7 @@ pub(crate) fn revision_check(
                 )
             });
     };
+    let introduced = evidence.1.is_some();
     let stamp = ContactSessionStamp::capture(&ctx);
     let busy = scope.cage(false);
     let verdict = scope.cage(None::<(u64, bool)>);
@@ -442,9 +480,11 @@ pub(crate) fn revision_check(
         let revision = app.state_revision.get();
         let current = ContactSessionStamp::read(&app);
         match verdict.get() {
-            Some((r, true)) if r == revision && current == initial => {
-                app.tr("contacts.compare.revision_checked")
-            }
+            Some((r, true)) if r == revision && current == initial => app.tr(if introduced {
+                "contacts.compare.revision_confirmed"
+            } else {
+                "contacts.compare.revision_checked"
+            }),
             Some(_) => app.tr("contacts.compare.revision_review"),
             None => String::new(),
         }
@@ -466,7 +506,7 @@ pub(crate) fn revision_check(
             let worker = ctx.clone();
             let check = ctx.clone();
             let stamp = stamp.clone();
-            let signed = evidence.clone();
+            let proofs = evidence.clone();
             let realm = realm.clone();
             let source = source.clone();
             let active = active.clone();
@@ -476,12 +516,27 @@ pub(crate) fn revision_check(
             verdict.revise(|v| *v = None);
             let _ = scope.owner().spawn(async move {
                 let result = with_authed_sdk_client(&base, token, |http| async move {
-                    arkret_signatures::contact_trust::verify_contact_comparison(&signed)?;
+                    let (signed, intro) = &proofs;
+                    arkret_signatures::contact_trust::verify_contact_comparison(signed)?;
                     let request = &signed.core.request;
                     let (local, peer) = if request.reader.account_id == active.authority {
                         (&request.reader, &request.peer)
                     } else {
                         (&request.peer, &request.reader)
+                    };
+                    let peer = if let Some(value) = intro {
+                        arkret_signatures::contact_trust::verify_contact_introduction(value)?;
+                        let q = &value.core.request;
+                        ensure!(
+                            q.realm_id == request.realm_id
+                                && q.contact_round_id == request.contact_round_id
+                                && q.reader == *local
+                                && q.peer == *peer,
+                            "introduction belongs to another comparison"
+                        );
+                        &value.core.candidate
+                    } else {
+                        peer
                     };
                     ensure!(
                         local.account_id == active.authority
@@ -525,7 +580,7 @@ pub(crate) fn revision_check(
                                 &active.device_id
                             ))
                             .as_ref()
-                            == Some(&signed),
+                            == Some(&proofs),
                         "revision changed"
                     );
                     Ok(())

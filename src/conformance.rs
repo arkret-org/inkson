@@ -1019,7 +1019,7 @@ mod tests {
 
     fn station(bundles: &[&str]) -> ServiceDescribe {
         ServiceDescribe::development(
-            Did::new("did:web:coland.example".to_owned()).unwrap(),
+            Did::new("did:webvh:z6mkfixture:coland.example".to_owned()).unwrap(),
             TrustDomainId::new("ak:trust_domain:example.net").unwrap(),
             ServiceKind::Station,
             bundles.iter().map(|id| (*id).to_owned()).collect(),
