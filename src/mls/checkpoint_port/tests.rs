@@ -1,3 +1,5 @@
+// Committed reads capture the process-wide device directory epoch. Share the
+// same guard as tests that refresh the directory or replace a session.
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -58,6 +60,7 @@ fn handle(
 
 #[tokio::test]
 async fn stable_committed_checkpoint_needs_no_resampling() {
+    let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let (store, scope, expected) = fixture();
     let (state, reads) = handle(store, |_, _| {});
     assert_eq!(
@@ -69,6 +72,7 @@ async fn stable_committed_checkpoint_needs_no_resampling() {
 
 #[tokio::test]
 async fn unrelated_committed_write_discards_the_old_read_and_keeps_the_checkpoint() {
+    let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let (store, scope, expected) = fixture();
     let (state, reads) = handle(store, |store, read| {
         if read == 1 {
@@ -85,6 +89,7 @@ async fn unrelated_committed_write_discards_the_old_read_and_keeps_the_checkpoin
 
 #[tokio::test]
 async fn a_new_committed_cut_is_read_whole_instead_of_returning_the_old_checkpoint() {
+    let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let (store, scope, initial) = fixture();
     let changed = checkpoint(&scope, 2);
     let mut expected = changed.clone();
@@ -109,6 +114,7 @@ async fn a_new_committed_cut_is_read_whole_instead_of_returning_the_old_checkpoi
 
 #[tokio::test]
 async fn account_replacement_never_rebinds_the_old_read_to_the_new_account() {
+    let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let (store, scope, _) = fixture();
     let (state, reads) = handle(store, |store, read| {
         if read == 1 {
@@ -122,6 +128,7 @@ async fn account_replacement_never_rebinds_the_old_read_to_the_new_account() {
 
 #[tokio::test]
 async fn continuous_commit_churn_remains_bounded_and_returns_no_consume_result() {
+    let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let (store, ..) = fixture();
     let (state, reads) = handle(store, |store, read| {
         store.append_raw_operation(

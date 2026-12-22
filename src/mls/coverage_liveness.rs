@@ -305,6 +305,9 @@ mod tests {
         use std::sync::{Arc, Mutex};
 
         use serde_json::json;
+        // Hold the same session guard as device directory refresh/reset tests
+        // across both the committed read and the final cut comparison.
+        let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
         let directory = tempfile::tempdir().unwrap();
         let mut local = LocalStateStore::with_path(directory.path().join("state.json"));
         local.promote_accepted_context_for_test(
@@ -475,6 +478,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn completion_distinguishes_settled_hints_from_missing_private_material() {
+        let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
         use std::sync::{Arc, Mutex};
         let directory = tempfile::tempdir().unwrap();
         let mut local = LocalStateStore::with_path(directory.path().join("state.json"));
