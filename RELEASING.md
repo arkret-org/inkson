@@ -35,7 +35,9 @@ For the universal macOS installer, install both Rust targets with
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Run the
 desktop build once per target, then package with
 `--target universal-apple-darwin --desktop-platform macos --installer`.
-CI checks both Mach-O architectures and launches the app on the Intel host.
+CI builds each slice with release optimization level 2, 128 codegen units
+and LTO disabled to limit memory use on the Intel runner. It checks both
+Mach-O architectures and launches the app on that host.
 
 ```sh
 python3 scripts/build_desktop.py --release --target "$TARGET"

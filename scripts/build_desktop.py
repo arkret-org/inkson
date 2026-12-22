@@ -32,7 +32,9 @@ def main():
         command.append('--release')
     if args.target:
         command.extend(['--target', args.target])
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=3600)
+    # Hosted jobs enforce their own timeout, including cold cross-compilation.
+    timeout = None if env.get('GITHUB_ACTIONS') == 'true' else 3600
+    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=timeout)
     folder = target / (args.target or '') / ('release' if args.release else 'debug')
     shutil.copytree(ROOT / 'assets', folder / 'assets', dirs_exist_ok=True)
     (folder / 'inkson-ui-build-info.json').write_text(

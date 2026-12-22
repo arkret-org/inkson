@@ -34,7 +34,7 @@ jobs:
   build:
     name: Build ${{ matrix.platform }} (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.platform == 'macos' && 240 || 120 }}
     defaults:
       run:
         working-directory: arkret-org/inkson
@@ -165,11 +165,22 @@ jobs:
       - name: Build desktop application and assets
         if: matrix.platform == 'linux' || matrix.platform == 'windows'
         run: python scripts/build_desktop.py --release --target ${{ matrix.target }}
-      - name: Build both macOS architectures
+      - name: Bound LLVM memory use for the universal build
         if: matrix.platform == 'macos'
         run: |
-          python scripts/build_desktop.py --release --target aarch64-apple-darwin
-          python scripts/build_desktop.py --release --target x86_64-apple-darwin
+          # Avoid parallel module-wide optimization of the large client crate.
+          {
+            echo 'CARGO_BUILD_JOBS=3'
+            echo 'CARGO_PROFILE_RELEASE_LTO=off'
+            echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=128'
+            echo 'CARGO_PROFILE_RELEASE_OPT_LEVEL=2'
+          } >> "$GITHUB_ENV"
+      - name: Compile macOS for Apple silicon
+        if: matrix.platform == 'macos'
+        run: python scripts/build_desktop.py --release --target aarch64-apple-darwin
+      - name: Compile macOS for Intel
+        if: matrix.platform == 'macos'
+        run: python scripts/build_desktop.py --release --target x86_64-apple-darwin
       - name: Package desktop application
         if: matrix.platform != 'android'
         run: python .ci/package-release.py --target ${{ matrix.target }} --desktop-platform ${{ matrix.platform }} --app inkson --installer
