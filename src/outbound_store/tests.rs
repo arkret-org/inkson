@@ -3007,6 +3007,32 @@ fn mls_and_standard_lanes_are_distinct_within_one_authority() {
     );
 }
 
+#[test]
+fn agent_provision_replays_only_when_acceptance_is_ambiguous() {
+    let evidence = std::collections::BTreeMap::from([(
+        "idempotency_key".to_owned(),
+        serde_json::json!("0196419b-0000-7000-8000-000000000123"),
+    )]);
+    let classify = |error| {
+        classify_outbound_operation_error(
+            arkret_wire::ServiceOperationId::SelfAgentCommandProvisionV1,
+            "session_grant",
+            error,
+            &evidence,
+            0,
+        )
+    };
+    let denial = arkret_wire::Problem::from_code("capability_denied", "Capability denied");
+    assert!(matches!(
+        classify(Some((403, &denial))),
+        OutboundOperationFailureClass::TerminalStop { .. }
+    ));
+    assert_eq!(
+        classify(None),
+        OutboundOperationFailureClass::RetainAndReplayExactIntent
+    );
+}
+
 #[tokio::test]
 async fn recovery_select_classifier_and_durable_queues_cover_timeout_rejection_and_restart_budget()
 {

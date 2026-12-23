@@ -523,19 +523,25 @@ impl AgentAdminController {
                     match resumed {
                         Ok(_) => {}
                         Err(error) => {
-                            let provisioned = vault
+                            let saved = vault
                                 .agent_provision_record(&account.authority, &operation_id)
                                 .await
-                                .ok()
-                                .is_some_and(|saved| saved.outcome.is_some());
+                                .ok();
                             if fence.check().is_err() {
                                 return;
                             }
-                            last_op_status.revise(|value|{let next=if provisioned {
-                        format!("Agent was created; its avatar is still pending. The original request is saved: {error}")
-                    } else {
-                        format!("Agent creation remains recoverable: {error}")
-                    };*value=next;});
+                            last_op_status.revise(|value| {
+                                *value = match saved {
+                                    Some(ref record) if record.terminal_failure.is_some() => {
+                                        format!("Agent creation was rejected. Submitting again starts a new request: {error}")
+                                    }
+                                    Some(ref record) if record.outcome.is_some() => {
+                                        format!("Agent was created; its avatar is still pending. The original request is saved: {error}")
+                                    }
+                                    Some(_) => format!("Agent creation remains recoverable: {error}"),
+                                    None => format!("Could not verify the saved Agent creation status: {error}"),
+                                };
+                            });
                             return;
                         }
                     }
