@@ -73,8 +73,12 @@ pub(super) fn read(input: Value) -> Result<Value> {
                 )
             })
             .await?;
+            // On a cold reopen the saved cursor may already be at the head.
+            // Request the selected detail baseline instead of waiting for a
+            // new event. A bounded sync can outlast a Device projection, so
+            // obtain fresh signed holder evidence before the local read.
+            on_heap(|| host.refresh_selected_realm_until_complete(&input.realm_id)).await?;
             on_heap(|| host.refresh_authoring_authority()).await?;
-            on_heap(|| host.catch_up_selected_realm_until_complete(&input.realm_id)).await?;
             let (view, recheck_at) =
                 on_heap(|| host.search_local_messages(&input.query, &[], 100)).await?;
             Ok(json!({"view":view,"recheck_at":recheck_at,"account_id":input.outcome.account_id}))

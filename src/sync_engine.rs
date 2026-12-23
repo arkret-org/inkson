@@ -867,6 +867,23 @@ impl NativeAccountHost {
         &self,
         realm_id: &arkret_sdk::RealmId,
     ) -> garth::Result<()> {
+        self.install_selected_realm(realm_id, false).await
+    }
+
+    /// Request a new signed detail baseline even if the durable cursor is
+    /// already current. Garth omits replacement when there is no cursor.
+    pub async fn refresh_selected_realm_until_complete(
+        &self,
+        realm_id: &arkret_sdk::RealmId,
+    ) -> garth::Result<()> {
+        self.install_selected_realm(realm_id, true).await
+    }
+
+    async fn install_selected_realm(
+        &self,
+        realm_id: &arkret_sdk::RealmId,
+        refresh_detail: bool,
+    ) -> garth::Result<()> {
         const MAX_WINDOWS: usize = 32;
         if self.projector.ctx.selected_realm_id.get() != realm_id.as_str() {
             return Err(garth::Error::Protocol(
@@ -878,7 +895,7 @@ impl NativeAccountHost {
             // durable windows; this is an operational catch-up limit, not a
             // Signal privacy or latency oracle.
             let mut request = self.request.clone();
-            if window > 0 {
+            if refresh_detail || window > 0 {
                 // The saved detail cursor may already name the head while
                 // its preview-only cut remains unverified. Registered demand
                 // replacement clears detail_positions and refreezes a window.
