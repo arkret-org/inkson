@@ -32,29 +32,30 @@
   background: var(--surface-2);
 }
 .recovery-key-grid {
+  --word-gap: 10px;
   list-style: none;
   margin: 0;
   padding: 0;
   counter-reset: rk;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px 10px;
+  /* Allow room for a two-digit index and eight letters, up to four columns. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(124px, (100% - 3 * var(--word-gap)) / 4)), 1fr));
+  gap: 8px var(--word-gap);
 }
 
-/* The recovery key is also rendered on the onboarding screen, where this
- * used to live. It belongs with the grid it narrows: a media query adds no
- * specificity, so from another file it only works if that file happens to
- * be injected later. */
-@media (max-width: 720px) {
-  .recovery-key-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 359px) {
+  .onboarding-recovery-key { padding: 0; border: 0; }
+  .onboarding-recovery-key-display { --word-gap: 6px; }
 }
+
 .rk-word {
   counter-increment: rk;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 7px 10px;
+  margin: 0;
+  padding: 7px 8px;
   border: 1px solid var(--border-faint);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -63,7 +64,7 @@
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .rk-word::before {
   content: counter(rk);
