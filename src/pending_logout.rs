@@ -326,6 +326,20 @@ fn matching_pending_logout_key(
     Ok(None)
 }
 
+/// Use the captured Station's transport scope, just like session refresh and
+/// revocation. The advertised Account Authority cannot widen that scope.
+fn logout_client_builder(
+    record: &PendingLogout,
+    sdk_base_url: url::Url,
+) -> garth::Result<ClientBuilder> {
+    match record.station_url.as_ref() {
+        Some(station) => {
+            crate::identity::session_refresh::station_client_builder(station.as_str(), sdk_base_url)
+        }
+        None => Ok(ClientBuilder::new(sdk_base_url)),
+    }
+}
+
 /// T1.Y3 — single hard logout to `{gate_account_base_url}/logout` with the grant
 /// plus a grant-binding DPoP proof minted from the stashed device seed (the live
 /// key is already wiped). The DPoP `htu` MUST equal the `/logout` URL and `ath`
@@ -375,7 +389,7 @@ async fn hard_logout_at_authority(
     let sdk_base_url = crate::identity::session_refresh::sdk_base_url_from_gate_account_base_url(
         gate_account_base_url.as_str(),
     )?;
-    let client = ClientBuilder::new(sdk_base_url)
+    let client = logout_client_builder(record, sdk_base_url)?
         .allow_insecure_localhost()
         .auth(Auth::Dpop(
             handle.sdk_dpop_auth_for_access_token(session_grant.to_owned()),
@@ -535,6 +549,30 @@ mod tests {
             .unwrap(),
             created_at,
         }
+    }
+
+    #[test]
+    fn logout_uses_the_captured_station_egress_scope_only() {
+        let mut record = base_record(Timestamp::now());
+        record.station_url =
+            Some(url::Url::parse("https://coland-server1.localhost:24630/").unwrap());
+        let build = |record: &PendingLogout, target: &str| {
+            logout_client_builder(record, url::Url::parse(target).unwrap())
+                .unwrap()
+                .allow_insecure_localhost()
+                .build()
+        };
+        let gate = "https://coauth-server1.localhost:24630/";
+        assert_eq!(
+            build(&record, gate).is_ok(),
+            cfg!(feature = "joint-loopback-discovery")
+        );
+        assert!(build(&record, "https://coauth-server1.localhost:24631/").is_err());
+        record.station_url = Some(url::Url::parse("https://station.example/").unwrap());
+        assert!(build(&record, gate).is_err());
+        record.station_url = None;
+        record.base_url = url::Url::parse("https://coland-server1.localhost:24630/").unwrap();
+        assert!(build(&record, gate).is_err());
     }
 
     fn isolated_record(now: Timestamp, case: &str) -> PendingLogout {
