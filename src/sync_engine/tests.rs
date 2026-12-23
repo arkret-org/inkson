@@ -34,6 +34,46 @@ fn test_delivery(page: usize) -> arkret_models_kernel::device_messages::Recipien
 }
 
 #[tokio::test]
+async fn device_backfill_drains_a_full_station_page_before_final_ack() {
+    let saved = std::cell::Cell::new(0);
+    let ack = RefCell::new(Vec::new());
+    garth::device_delivery::drain_device_pages::<anyhow::Error>(
+        Default::default(),
+        async |after| {
+            anyhow::ensure!((1..=100).contains(&TO_DEVICE_PAGE_LIMIT));
+            let first = after.is_none();
+            let start = if first {
+                0
+            } else {
+                assert_eq!(after, Some("ak:cursor:next"));
+                assert_eq!(saved.get(), 100);
+                100
+            };
+            let end = (start + TO_DEVICE_PAGE_LIMIT as usize).min(101);
+            Ok(crate::models::DeviceMessagesGetResponseBody {
+                deliveries: (start..end).map(test_delivery).collect(),
+                acknowledgement_token: Some(format!("ack-{end}")),
+                next_cursor: (end < 101).then(|| "ak:cursor:next".into()),
+                has_more: end < 101,
+                lost: None,
+            })
+        },
+        async |deliveries| {
+            saved.set(saved.get() + deliveries.len());
+            Ok(())
+        },
+        async |token| {
+            assert_eq!(saved.get(), 101);
+            ack.borrow_mut().push(token.to_owned());
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(ack.into_inner(), ["ack-101"]);
+}
+
+#[tokio::test]
 async fn device_backfill_never_acks_across_a_broken_chain() {
     use std::cell::Cell;
     for (lost, token) in [(Some(true), Some("gap")), (None, None), (None, Some(""))] {

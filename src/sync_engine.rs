@@ -74,7 +74,8 @@ impl ConnectionState {
     }
 }
 
-const TO_DEVICE_PAGE_LIMIT: u32 = 1000;
+// ak.self.device_messages.read.list.v1 limits the combined Welcome and message queue.
+const TO_DEVICE_PAGE_LIMIT: u32 = 100;
 
 /// Session snapshot plus the remaining app adapters needed while response
 /// application migrates fully behind runtime traits. UI outputs are emitted
