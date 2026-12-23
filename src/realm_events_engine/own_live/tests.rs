@@ -1860,6 +1860,26 @@ async fn recovered_account_history_is_searchable_without_repeating_frame_rows() 
         .await
         .unwrap();
     server.join().unwrap();
+    // Live delivery uses the same bound originals but no Account frame.
+    // Message revisions are content, never rows in the signed Snapshot.
+    let (_live_dir, live, ..) = crate::state::current_index::search::tests::setup().await;
+    live.stage_committed_own_station_snapshot_with_history(|| Ok(0), &bound, None, &pages, &|| {
+        Ok(())
+    })
+    .await
+    .unwrap()
+    .finish();
+    let live_page = live
+        .read_search_page(
+            &actor,
+            None,
+            crate::test_support::committed_event::fixture_time(20),
+        )
+        .await
+        .unwrap();
+    assert_eq!(live_page.rows.len(), originals.len());
+    assert!(originals.iter().all(|row| live_page.rows.contains(row)));
+
     let mut proof = VerifiedAccountFrame::test_own_context(client);
     proof.own_pages = pages;
     proof.current_snapshots.insert(

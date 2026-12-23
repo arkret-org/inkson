@@ -1768,3 +1768,48 @@ async fn search_current_index_uses_latest_committed_revision_and_redaction() {
         }
     }
 }
+
+#[tokio::test]
+async fn recovered_search_extends_only_over_contiguous_full_pages() {
+    use arkret_sdk::CommittedEventView;
+    let (_dir, index, _, originals, _) = setup().await;
+    let original = &originals[0];
+    let first = CommittedEventView::Full(original.clone());
+    let station = FixtureStation::did_web();
+    let next = |previous: &CommittedEventView| {
+        let mut row = original.clone();
+        row.commit.previous_commit_ref = Some(previous.commit().commit_id.clone());
+        row.commit.stream_position = previous.commit().stream_position + 1;
+        row.commit = station.seal_commit(row.commit);
+        CommittedEventView::Full(row)
+    };
+    let second = next(&first);
+    let third = next(&second);
+    let hidden: CommittedEventView = serde_json::from_value(json!({
+        "commit": second.commit(), "event_disclosure": {"status":"withheld"}
+    }))
+    .unwrap();
+    for (tail, continuous) in [
+        (vec![second.clone(), third.clone()], true),
+        (vec![third.clone()], false),
+        (vec![hidden, third.clone()], false),
+    ] {
+        let mut writes = BTreeMap::new();
+        index
+            .stage_search_suffix(std::slice::from_ref(&first), 0, "page", &mut writes)
+            .await
+            .unwrap();
+        index
+            .stage_search_suffix(&tail, 0, "page", &mut writes)
+            .await
+            .unwrap();
+        // The Account and live paths can both return the same final row.
+        index
+            .stage_search_suffix(std::slice::from_ref(&third), 0, "page", &mut writes)
+            .await
+            .unwrap();
+        let proof: SearchSuffix = serde_json::from_slice(writes.values().next().unwrap()).unwrap();
+        assert_eq!(proof.head.commit_id, third.commit().commit_id);
+        assert_eq!(proof.start == first.commit().commit_id, continuous);
+    }
+}

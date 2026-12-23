@@ -17,13 +17,24 @@ impl CurrentIndex {
         };
         self.stage_search_rows(&incoming, None, committed, suffix, writes, targets)
             .await?;
+        self.stage_search_suffix(rows, committed, suffix, writes)
+            .await
+    }
+
+    pub(in super::super) async fn stage_search_suffix(
+        &self,
+        rows: &[arkret_sdk::CommittedEventView],
+        committed: u64,
+        suffix: &str,
+        writes: &mut BTreeMap<String, Vec<u8>>,
+    ) -> anyhow::Result<()> {
         // Only a verified, fully disclosed suffix is evidence of the last
         // carrier. A withheld row might itself have edited any earlier body.
         let Some(last) = rows.last().map(|v| v.commit()) else {
             return Ok(());
         };
         let mut successor: Option<&arkret_sdk::StreamCommit> = None;
-        let mut seen = std::collections::BTreeSet::new();
+        let mut count = 0;
         for row in rows.iter().rev() {
             let arkret_sdk::CommittedEventView::Full(full) = row else {
                 break;
@@ -36,6 +47,53 @@ impl CurrentIndex {
                 break;
             }
             successor = Some(&full.commit);
+            count += 1;
+        }
+        let Some(first) = successor else {
+            return Ok(());
+        };
+        let prefix = format!("{}search-suffix/{}/", self.prefix, hash(&last.stream_ref)?);
+        let key = format!("{prefix}{suffix}");
+        let previous: Option<SearchSuffix> = match writes.get(&key) {
+            Some(bytes) => Some(serde_json::from_slice(bytes)?),
+            None => self.latest(&prefix, committed).await?,
+        };
+        // A grant or other unrelated Event can advance the signed head.
+        // Account recovery and the live reader can overlap. Preserve an
+        // existing proof only at an exact predecessor or repeated commit;
+        // never bridge a hidden row or discontinuity in this page.
+        let (start, start_position) = previous
+            .filter(|prior| {
+                count == rows.len()
+                    && prior.head.stream_ref == first.stream_ref
+                    && prior.start_position <= first.stream_position
+                    && ((first.previous_commit_ref.as_ref() == Some(&prior.head.commit_id)
+                        && prior.head.stream_position.checked_add(1)
+                            == Some(first.stream_position))
+                        || rows.iter().any(|row| {
+                            row.commit().commit_id == prior.head.commit_id
+                                && row.commit().stream_position == prior.head.stream_position
+                        }))
+            })
+            .map_or_else(
+                || (first.commit_id.clone(), first.stream_position),
+                |prior| (prior.start, prior.start_position),
+            );
+        let proof = SearchSuffix {
+            start_position,
+            start: start.clone(),
+            head: arkret_sdk::CommitStreamHead {
+                stream_ref: last.stream_ref.clone(),
+                stream_position: last.stream_position,
+                commit_id: last.commit_id.clone(),
+            },
+        };
+        writes.insert(key, serde_json::to_vec(&proof)?);
+        let mut seen = std::collections::BTreeSet::new();
+        for row in rows.iter().rev().take(count) {
+            let arkret_sdk::CommittedEventView::Full(full) = row else {
+                break;
+            };
             let Some(message) = target(full)? else {
                 continue;
             };
@@ -49,6 +107,7 @@ impl CurrentIndex {
             let mut record: SearchRecord = serde_json::from_slice(bytes)?;
             if !record.redacted && record.revision.as_ref().or(record.create.as_ref()) == Some(full)
             {
+                record.suffix_start = Some(start.clone());
                 record.recovered = Some((full.commit.commit_id.clone(), last.commit_id.clone()));
                 *bytes = serde_json::to_vec(&record)?;
             }
@@ -361,12 +420,7 @@ impl CurrentIndex {
             };
             if record.redacted
                 || !self
-                    .search_revision_is_current(
-                        &message,
-                        carrier,
-                        generation,
-                        record.recovered.as_ref(),
-                    )
+                    .search_revision_is_current(&message, carrier, generation, &record)
                     .await?
             {
                 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]

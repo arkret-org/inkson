@@ -862,7 +862,7 @@ struct MetaPosition {
 
 /// Metadata whose historical versions answer no read once a newer committed
 /// version exists. Rotation gives each one a share of every maintenance pass.
-const META_STREAMS: [&str; 7] = [
+const META_STREAMS: [&str; 8] = [
     "progress/",
     "coverage/",
     "retired/",
@@ -870,6 +870,7 @@ const META_STREAMS: [&str; 7] = [
     "reset/",
     "search/",
     "search-withheld/",
+    "search-suffix/",
 ];
 /// Root streams of the mark phase: a realm's installed baseline and every
 /// coverage mark a reader can still reach through `strongest_mark`.

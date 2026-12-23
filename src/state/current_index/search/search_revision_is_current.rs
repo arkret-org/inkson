@@ -8,7 +8,7 @@ impl CurrentIndex {
         message: &MessageId,
         carrier: &CommittedEventFullView,
         generation: u64,
-        recovered: Option<&(arkret_sdk::StreamCommitId, arkret_sdk::StreamCommitId)>,
+        record: &SearchRecord,
     ) -> anyhow::Result<bool> {
         let Some(CurrentState::Value {
             revision, value, ..
@@ -22,7 +22,7 @@ impl CurrentIndex {
             )
             .await?
         else {
-            let Some((source, head)) = recovered else {
+            let Some((source, head)) = record.recovered.as_ref() else {
                 return Ok(false);
             };
             if *source != carrier.commit.commit_id {
@@ -30,12 +30,29 @@ impl CurrentIndex {
             }
             let realm = carrier.event.require_realm_id()?;
             let progress = self.progress_at(realm.as_str(), generation).await?;
-            return Ok(progress_is_complete_cut(&progress, &realm)
-                && progress.signed_snapshot.as_ref().is_some_and(|cut| {
-                    cut.stream_heads
-                        .iter()
-                        .any(|h| h.stream_ref == carrier.commit.stream_ref && h.commit_id == *head)
-                }));
+            if !progress_is_complete_cut(&progress, &realm) {
+                return Ok(false);
+            }
+            let Some(signed) = progress.signed_snapshot.as_ref().and_then(|cut| {
+                cut.stream_heads
+                    .iter()
+                    .find(|h| h.stream_ref == carrier.commit.stream_ref)
+            }) else {
+                return Ok(false);
+            };
+            if signed.commit_id == *head {
+                return Ok(true);
+            }
+            let Some(start) = record.suffix_start.as_ref() else {
+                return Ok(false);
+            };
+            let prefix = format!(
+                "{}search-suffix/{}/",
+                self.prefix,
+                hash(&signed.stream_ref)?
+            );
+            let proof: Option<SearchSuffix> = self.latest(&prefix, generation).await?;
+            return Ok(proof.is_some_and(|proof| proof.start == *start && proof.head == *signed));
         };
         Ok(revision.commit_id == carrier.commit.commit_id
             && revision.stream_position == carrier.commit.stream_position

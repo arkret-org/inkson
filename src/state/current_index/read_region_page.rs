@@ -1110,6 +1110,23 @@ impl CurrentIndex {
                         &mut unversioned,
                     )
                     .await?;
+                    // Live installs contain only session-bound verified scan pages.
+                    // Ordinary Account frame rows alone cannot prove continuity.
+                    if bound.is_some()
+                        && let Some(rows) = incoming.committed_events.as_deref()
+                    {
+                        for stream_rows in
+                            rows.chunk_by(|a, b| a.commit().stream_ref == b.commit().stream_ref)
+                        {
+                            self.stage_search_suffix(
+                                stream_rows,
+                                expected_generation,
+                                &suffix,
+                                &mut writes,
+                            )
+                            .await?;
+                        }
+                    }
                 }
                 progress_updates.insert(realm.clone(), plan.progress.clone());
             }

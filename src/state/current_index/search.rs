@@ -70,8 +70,10 @@ impl super::super::LocalStateStore {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct SearchRecord {
-    // Locally derived evidence only. A gap or a hidden successor ends
-    // the proof, and any advance of the signed head invalidates it.
+    // The source and exact scan head remain usable for old local records.
+    // New records also bind the continuous run of fully disclosed commits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suffix_start: Option<arkret_sdk::StreamCommitId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovered: Option<(arkret_sdk::StreamCommitId, arkret_sdk::StreamCommitId)>,
     create: Option<CommittedEventFullView>,
@@ -79,6 +81,15 @@ struct SearchRecord {
     redacted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     redaction_stream: Option<arkret_sdk::StreamRef>,
+}
+
+// One versioned proof per stream, published atomically with search records.
+// This never substitutes for a signed head, visibility or field evaluation.
+#[derive(Serialize, Deserialize)]
+struct SearchSuffix {
+    start_position: u64,
+    start: arkret_sdk::StreamCommitId,
+    head: arkret_sdk::CommitStreamHead,
 }
 
 // Keep the existing boolean disclosure bytes and physical key. Event cropping
@@ -133,9 +144,22 @@ impl MemberReadGrantCut {
         event.kind = ResourceSelectorKind::Event;
         event.event_id = Some(full.event.event_id.clone());
         let mut targets = vec![event, message];
-        if let Some(strand) = full.event.payload.get("strand_id").and_then(Value::as_str) {
-            targets.push(WireResourceSelector::strand(realm.clone(), strand.parse()?));
-        }
+        use arkret_sdk::EventPayloadExt as _;
+        let strand = match full.event.kind {
+            EventKind::MessageCreate => {
+                full.event
+                    .typed_payload::<arkret_sdk::event_spec::MessageCreate>()?
+                    .strand_id
+            }
+            EventKind::MessageRevise => {
+                full.event
+                    .typed_payload::<arkret_sdk::event_spec::MessageRevise>()?
+                    .creation_context
+                    .strand_id
+            }
+            _ => anyhow::bail!("search field projection requires a Message carrier"),
+        };
+        targets.push(WireResourceSelector::strand(realm.clone(), strand));
         self.fields_for_targets(actor, realm, targets, now, recheck_at)
     }
 
