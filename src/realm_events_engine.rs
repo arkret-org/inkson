@@ -26,6 +26,8 @@ mod own_live;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use own_live::private_cut;
 mod own_station;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use own_station::refresh_read_only_history;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -84,6 +86,7 @@ pub struct RealmEventsEngineContext {
 
 /// Shared product projection handles for a fully verified Realm replay.
 struct RealmIngestProjector {
+    reconcile_history_keys: bool,
     state_store: crate::runtime::input::StateStoreHandle,
     realm_id: String,
     digest_suite: arkret_sdk::DigestSuite,
@@ -206,6 +209,7 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
             && !ctx.token.get().trim().is_empty()
     };
     let projector = RealmIngestProjector {
+        reconcile_history_keys: true,
         state_store: ctx.state_store.clone(),
         realm_id: realm_id.clone(),
         digest_suite: realm_live_digest_suite(&realm_id_typed),

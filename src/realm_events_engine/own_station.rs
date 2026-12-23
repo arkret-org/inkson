@@ -17,6 +17,28 @@ pub(crate) async fn refresh_joined_realm(
     realm: &arkret_sdk::RealmId,
     state_store: crate::runtime::input::StateStoreHandle,
 ) -> garth::Result<()> {
+    refresh_history(http, account, realm, state_store, true).await
+}
+
+/// A native detail read can install verified originals but must not start
+/// outbound MLS history requests or grants.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn refresh_read_only_history(
+    http: &arkret_sdk::http_client::Client,
+    account: &arkret_sdk::AccountId,
+    realm: &arkret_sdk::RealmId,
+    state_store: crate::runtime::input::StateStoreHandle,
+) -> garth::Result<()> {
+    refresh_history(http, account, realm, state_store, false).await
+}
+
+async fn refresh_history(
+    http: &arkret_sdk::http_client::Client,
+    account: &arkret_sdk::AccountId,
+    realm: &arkret_sdk::RealmId,
+    state_store: crate::runtime::input::StateStoreHandle,
+    reconcile_history_keys: bool,
+) -> garth::Result<()> {
     let client = crate::transport::own_station_results::client_for_http(http).await?;
     if client.session()?.account_id() != account {
         return Err(protocol("joined Realm belongs to another complete Account"));
@@ -25,6 +47,7 @@ pub(crate) async fn refresh_joined_realm(
     let read_revision = revision.clone();
     let write_revision = revision.clone();
     let projector = RealmIngestProjector {
+        reconcile_history_keys,
         state_store,
         realm_id: realm.to_string(),
         digest_suite: realm_live_digest_suite(realm),

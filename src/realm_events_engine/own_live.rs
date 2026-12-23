@@ -885,6 +885,8 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     client.check_session()?;
     if is_active() {
         *current = replica;
+    }
+    if is_active() && projector.reconcile_history_keys {
         let history_keys = projector
             .state_store
             .read(|store| store.historical_content_rosters.clone());

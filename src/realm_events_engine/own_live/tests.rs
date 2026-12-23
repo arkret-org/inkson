@@ -1121,6 +1121,7 @@ pub(super) fn test_projector(
     let epoch_read = epoch.clone();
     let epoch_write = epoch.clone();
     RealmIngestProjector {
+        reconcile_history_keys: true,
         state_store: crate::runtime::input::StateStoreHandle::new(
             move |read| read(&reader.lock().unwrap()),
             move |write| write(&mut writer.lock().unwrap()),
@@ -1862,24 +1863,62 @@ async fn recovered_account_history_is_searchable_without_repeating_frame_rows() 
     server.join().unwrap();
     // Live delivery uses the same bound originals but no Account frame.
     // Message revisions are content, never rows in the signed Snapshot.
-    let (_live_dir, live, ..) = crate::state::current_index::search::tests::setup().await;
-    live.stage_committed_own_station_snapshot_with_history(|| Ok(0), &bound, None, &pages, &|| {
-        Ok(())
-    })
-    .await
-    .unwrap()
-    .finish();
-    let live_page = live
-        .read_search_page(
-            &actor,
+    for current_first in [false, true] {
+        let (_live_dir, live, ..) = crate::state::current_index::search::tests::setup().await;
+        let current = if current_first {
+            // The Account window can install the full current cut before its
+            // independently followed Realm stream supplies any searchable body.
+            live.stage_committed_own_station_snapshot_with_history(
+                || Ok(0),
+                &bound,
+                None,
+                &[],
+                &|| Ok(()),
+            )
+            .await
+            .unwrap()
+            .finish();
+            let current = live
+                .read_complete_cut(snapshot.realm_id.as_str())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                live.read_search_page(
+                    &actor,
+                    None,
+                    crate::test_support::committed_event::fixture_time(20)
+                )
+                .await
+                .unwrap()
+                .rows
+                .is_empty()
+            );
+            current
+        } else {
+            0
+        };
+        live.stage_committed_own_station_snapshot_with_history(
+            || Ok(current),
+            &bound,
             None,
-            crate::test_support::committed_event::fixture_time(20),
+            &pages,
+            &|| Ok(()),
         )
         .await
-        .unwrap();
-    assert_eq!(live_page.rows.len(), originals.len());
-    assert!(originals.iter().all(|row| live_page.rows.contains(row)));
-
+        .unwrap()
+        .finish();
+        let live_page = live
+            .read_search_page(
+                &actor,
+                None,
+                crate::test_support::committed_event::fixture_time(20),
+            )
+            .await
+            .unwrap();
+        assert_eq!(live_page.rows.len(), originals.len());
+        assert!(originals.iter().all(|row| live_page.rows.contains(row)));
+    }
     let mut proof = VerifiedAccountFrame::test_own_context(client);
     proof.own_pages = pages;
     proof.current_snapshots.insert(

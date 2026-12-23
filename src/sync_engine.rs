@@ -877,7 +877,35 @@ impl NativeAccountHost {
         &self,
         realm_id: &arkret_sdk::RealmId,
     ) -> garth::Result<()> {
-        self.install_selected_realm(realm_id, true).await
+        self.install_selected_realm(realm_id, true).await?;
+        // A tightened readable floor can leave the Account window preview-only
+        // even though its signed current snapshot is complete. Follow the
+        // independent Realm stream from its own verified checkpoint, as the
+        // browser does. Never install preview rows as searchable originals.
+        let stream = arkret_sdk::StreamRef::Realm {
+            realm_id: realm_id.clone(),
+        };
+        let store = self.state_store_handle();
+        let checkpoint = store
+            .read(|state| state.verified_commit_stream_cursor(&stream))
+            .map_err(garth::Error::Storage)?;
+        if self
+            .projector
+            .current_index()
+            .await?
+            .realm_history_matches_cut(realm_id, checkpoint.as_ref())
+            .await
+            .map_err(|error| garth::Error::Protocol(error.to_string()))?
+        {
+            return Ok(());
+        }
+        crate::realm_events_engine::refresh_read_only_history(
+            &self.http,
+            &self.projector.ctx.account.authority,
+            realm_id,
+            store,
+        )
+        .await
     }
 
     async fn install_selected_realm(

@@ -336,9 +336,10 @@ impl CurrentIndex {
     }
 
     /// Public coordinates of one complete durable cut, read under the same
-    /// publication lease as its completeness check. Test evidence must not
-    /// combine an unrelated history checkpoint with an older current view.
+    /// publication lease as its completeness check. A current cut is not
+    /// evidence that the corresponding history has been installed.
     #[cfg(any(
+        not(target_arch = "wasm32"),
         test,
         all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test")
     ))]
@@ -361,6 +362,19 @@ impl CurrentIndex {
             .signed_snapshot
             .map(|cut| cut.stream_heads)
             .or_else(|| progress.baseline.map(|cut| cut.coverage.stream_heads)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn realm_history_matches_cut(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        checkpoint: Option<&arkret_wire::CommitStreamHead>,
+    ) -> anyhow::Result<bool> {
+        let heads = self.read_complete_cut_heads(realm).await?;
+        Ok(checkpoint.is_some_and(|head| {
+            matches!(&head.stream_ref, arkret_wire::StreamRef::Realm { realm_id } if realm_id == realm)
+                && heads.as_ref().is_some_and(|heads| heads.contains(head))
+        }))
     }
 
     /// Read the exact MLS group at the installed baseline cut after all

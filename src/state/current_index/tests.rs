@@ -1161,6 +1161,27 @@ async fn durable_cut_evidence_reads_the_installed_current_heads_without_mutation
             .unwrap(),
         None
     );
+    let checkpoint = index
+        .read_complete_cut_heads(&realm)
+        .await
+        .unwrap()
+        .unwrap()
+        .remove(0);
+    assert!(
+        index
+            .realm_history_matches_cut(&realm, Some(&checkpoint))
+            .await
+            .unwrap()
+    );
+    assert!(!index.realm_history_matches_cut(&realm, None).await.unwrap());
+    let mut fork = checkpoint.clone();
+    fork.commit_id = arkret_sdk::StreamCommitId::from_digest([91; 32]);
+    assert!(
+        !index
+            .realm_history_matches_cut(&realm, Some(&fork))
+            .await
+            .unwrap()
+    );
     index
         .stage_frame(2, &frame(vec![], Some(baseline(CURSORS[1], 2, true))))
         .await
@@ -1174,6 +1195,14 @@ async fn durable_cut_evidence_reads_the_installed_current_heads_without_mutation
             .unwrap()[0]
             .stream_position,
         2
+    );
+    // An Account checkpoint can advance current without history once
+    // since_join makes the Account window preview-only.
+    assert!(
+        !index
+            .realm_history_matches_cut(&realm, Some(&checkpoint))
+            .await
+            .unwrap()
     );
     index.poison();
     assert!(index.read_complete_cut_heads(&realm).await.is_err());
