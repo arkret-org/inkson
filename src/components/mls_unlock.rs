@@ -158,7 +158,6 @@ impl UnlockController {
                 Err(error) => format!("{} {}", crate::i18n::tr("mls_unlock.history.pending"), error.display()),
             };
             try_set_state(history_status, history_message);
-            let verified_history = history.ok().flatten();
             tracing::warn!(
                 target: "mls_unlock",
                 %actor,
@@ -231,12 +230,12 @@ impl UnlockController {
                                     let payload = &payload;
                                     let device = &device;
                                     let recovery_private_key = &recovery_private_key;
-                                    let verified_history = verified_history.as_ref();
+                                    let local = &store_handle;
                                     with_authed_api(&base, session.clone(), |api| async move {
                                     let device_id = arkret_sdk::DeviceId::new(device.clone())?;
                                     crate::mls::account_recovery::restore_content_root_backups(
                                         &api, secure, authority, &device_id,
-                                        payload, recovery_private_key, policy, verified_history,
+                                        payload, recovery_private_key, policy, local,
                                     ).await?;
                                     crate::mls::account_recovery::restore_mls_account_secret_with_recovery_key_from_payload(&api,
                                         payload,

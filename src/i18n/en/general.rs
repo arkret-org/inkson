@@ -78,6 +78,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("attention.requests", "Incoming requests");
     dict.set("attention.approvals", "Pending approvals");
     dict.set("attention.actions", "Needs your attention");
+    dict.set("mls.join.grant_notice", "Joining an encrypted Realm authorizes one single-use KeyPackage for this device. After five minutes, if there is no accepted Add or active leaf, the governing Station may end this membership.");
     dict.set("attention.join", "Join Realm");
     dict.set("attention.show_all", "Show all");
     dict.set("attention.only_unread", "Only unread");
@@ -189,19 +190,16 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "agents.key.choose_scope",
         "Select runtime services for this key. Previous permissions are not copied.",
     );
-    dict.set("agents.key.claim_label", "AgentRuntimeKeyClaim JSON");
+    dict.set(
+        "agents.key.claim_label",
+        "AgentRuntimeEnrollmentPackage JSON",
+    );
     dict.set("agents.key.verified", "PoP and target verified");
     dict.set(
         "agents.key.details_toggle",
         "Full identifiers & fingerprint",
     );
     dict.set("agents.key.replaces", "Replaces active key");
-    dict.set("agents.key.exchange_instructions", "Send this request to the Agent runtime and paste its signed response before authorizing the key.");
-    dict.set("agents.key.response_invalid", "The response is invalid, expired, or for a different request. Check the request and try again.");
-    dict.set(
-        "agents.key.response_verified",
-        "Runtime signature verified for this request",
-    );
     dict.set("agents.key.sign_authorize", "Sign & authorize");
     dict.set("agents.key.submitting", "Awaiting acceptance…");
     dict.set("agents.key.accepted", "Authorized");
@@ -836,40 +834,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.payload", "Recorded data");
     dict.set("diagnostics.no_signer", "Not configured");
     dict.set(
-        "mls.private.publish",
-        "Submit membership with signed receipt",
-    );
-    dict.set("mls.private.accepted", "Membership accepted");
-    dict.set(
         "mls.private.settings",
         "Export my committer device and verified group state",
     );
+    dict.set("mls.private.first_leaf", "Confirm access to encrypted messages");
+    dict.set("mls.private.first_leaf_saved", "Access confirmed. A current member can now add this device.");
     dict.set("mls.private.realm", "Realm ID");
     dict.set(
-        "mls.private.prepare_event",
-        "Prepare the next join for private admission",
-    );
-    dict.set(
-        "mls.private.load_event",
-        "Load the saved signed membership Event",
-    );
-    dict.set("mls.private.original_ready","Signed membership Event saved on this device. Open private MLS admission to load the Event and complete the handoff.");
-    dict.set(
         "mls.private.sign_leaf",
-        "Sign first or replacement leaf allocation",
-    );
-    dict.set(
-        "mls.private.endpoint",
-        "Export my authorized device endpoint",
-    );
-    dict.set(
-        "mls.private.successor",
-        "Successor device endpoint (optional, defaults to the committer)",
-    );
-    dict.set("mls.private.end", "End local preparation");
-    dict.set(
-        "mls.private.end_original",
-        "Previously exported membership event (leave blank if still awaiting an event)",
+        "Sign a replacement leaf allocation",
     );
     dict.set("mls.private.exported", "JSON original exported");
     dict.set(
@@ -884,39 +857,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set(
         "mls.private.replaced",
-        "Original leaf to replace (leave empty for the first leaf)",
-    );
-    dict.set(
-        "mls.private.input_reservation",
-        "Reservation signed by the target",
-    );
-    dict.set(
-        "mls.private.input_receipt",
-        "Admission receipt signed by the Station",
-    );
-    dict.set(
-        "mls.private.input_submission",
-        "Signed membership submission",
+        "Original leaf to replace",
     );
     dict.set(
         "mls.private.input_leaf",
-        "First or replacement leaf allocation",
-    );
-    dict.set(
-        "mls.private.renew",
-        "Request another claim after confirmed zero allocation",
+        "Replacement leaf allocation",
     );
     dict.set("mls.private.title", "Private MLS admission");
-    dict.set(
-        "mls.private.event",
-        "Original signed membership Event (JSON)",
-    );
-    dict.set("mls.private.sign", "Sign reservation with this device");
-    dict.set(
-        "mls.private.issue",
-        "Import reservation and request Station receipt",
-    );
-    dict.set("mls.private.leaf", "Import leaf allocation");
+    dict.set("mls.private.leaf", "Import replacement leaf allocation");
     dict.set("mls.private.export", "Export signed JSON");
     dict.set("mls.private.saved", "Saved to private device storage");
     dict.set(

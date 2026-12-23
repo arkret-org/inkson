@@ -304,15 +304,26 @@ fn event_envelope_rejects_unknown_top_level_fields() {
 }
 
 #[test]
-fn kanban_card_strand_create_omits_position_metadata() {
+fn kanban_card_strand_create_binds_initial_placement() {
     let op = ak_ops::kanban_card_strand_create(
         "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
         "did:web:alice.example",
-        "Move-backed card",
+        "Placed card",
+        "ak:space:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+        "ak:space:Acu6LoN-LFmj9DSd_alwrkXEKF2pIHOHM94FS3OE0CC9",
+        "U",
     )
     .expect("builds")
     .build("node");
 
+    assert_eq!(
+        op.payload()["initial_placement"],
+        serde_json::json!({
+            "board_space_id":"ak:space:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+            "target_space_id":"ak:space:Acu6LoN-LFmj9DSd_alwrkXEKF2pIHOHM94FS3OE0CC9",
+            "rank":"U"
+        })
+    );
     assert_eq!(op.kind().as_str(), "ak.strand.create");
     assert_eq!(
         op.realm_id_opt().expect("realm-scoped write").as_str(),
@@ -348,7 +359,7 @@ fn kanban_card_strand_create_omits_position_metadata() {
     );
     assert_eq!(
         op.payload()["object"]["metadata"]["title"],
-        "Move-backed card"
+        "Placed card"
     );
     assert!(op.payload()["object"].get("fields").is_none());
     assert!(op.payload()["object"].get("title").is_none());

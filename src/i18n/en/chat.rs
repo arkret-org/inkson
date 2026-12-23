@@ -330,6 +330,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.sidecar.recording", "Recording");
     dict.set("chat.sidecar.transcript", "Transcription");
     dict.set("chat.sidecar.cancel", "Cancel");
+    dict.set("chat.sidecar.approve_and_send", "Approve encrypted recipients {audience} and send to {agents}");
+    dict.set("chat.sidecar.approve_and_send_plaintext", "My Station can read this conversation. Approve recipients {audience} and send to {agents}");
     dict.set(
         "chat.sidecar.enable_private_reply",
         "Confirm encrypted recipients {audience} and save permissions for {agents}",

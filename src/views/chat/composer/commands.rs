@@ -335,14 +335,14 @@ pub(super) struct OwnedSidecarRoute {
 
 /// Any intervening draft/binding/Strand write cancels delayed automatic Send,
 /// including editing and restoring exactly the same visible text.
-struct PendingSidecarDraftFence {
+pub(super) struct PendingSidecarDraftFence {
     draft: Cage<String>,
     picker: Cage<crate::messaging::mentions::MentionPickerState>,
     strand: Cage<String>,
-    versions: Option<(u64, u64, u64)>,
+    pub(super) versions: Option<(u64, u64, u64)>,
 }
 impl PendingSidecarDraftFence {
-    fn capture(
+    pub(super) fn capture(
         draft: Cage<String>,
         picker: Cage<crate::messaging::mentions::MentionPickerState>,
         strand: Cage<String>,
@@ -360,7 +360,7 @@ impl PendingSidecarDraftFence {
             versions,
         }
     }
-    fn finish(self) -> bool {
+    pub(super) fn finish(self) -> bool {
         self.is_current()
     }
     fn is_current(&self) -> bool {
@@ -530,10 +530,10 @@ mod plaintext;
 pub(super) use plaintext::send_plaintext_message;
 
 mod sidecar_routing;
+#[cfg(test)]
+use sidecar_routing::matches_private_recipient;
 use sidecar_routing::require_current_private_targets;
 pub(super) use sidecar_routing::route_to_owned_sidecar;
-#[cfg(test)]
-use sidecar_routing::{matches_private_recipient, wait_for_sidecar_access};
 
 mod uploads;
 pub(super) use uploads::{discard_draft_attachment, upload_dropped_attachments};

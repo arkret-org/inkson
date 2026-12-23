@@ -114,34 +114,40 @@ async fn submit_mls_admission_for_invitee(
         direct_contact_claim_route(&api.sdk_http_client()?, &invitee_actor).await?
     } else if let Some(source) = membership_source.as_ref() {
         let realm = arkret_sdk::RealmId::new(realm_id.clone())?;
-        let page = current_member_original(api, &realm, source).await?;
-        let event = exact_member_original(&page, &realm, source)?;
         private_claim = super::private_admission::selected_leaf(
             &device_scope,
             &source.commit_id,
             &invitee_actor,
         )?;
         if private_claim.is_none() {
-            private_claim = super::private_admission::load_join(&device_scope, event)?;
+            private_claim = super::private_admission::discover_first_leaf(
+                &api.sdk_http_client()?,
+                &device_scope,
+                &realm,
+                &source.commit_id,
+                &invitee_actor,
+            )
+            .await?;
         }
         if let Some(claim) = &private_claim {
             let target = claim.target();
             anyhow::ensure!(
                 target.actor_id == invitee_actor,
-                "receipt names another member"
+                "leaf allocation names another member"
             );
             let arkret_wire::EndpointId::Device { device_id } = &target.endpoint else {
-                anyhow::bail!("receipt has no human device endpoint")
+                anyhow::bail!("leaf allocation has no human device endpoint")
             };
             MemberJoinKeyPackageRoute {
                 destination_id: invitee_actor
                     .as_account_id()
-                    .context("receipt target has no Station")?
+                    .context("leaf allocation target has no Station")?
                     .station_id
                     .to_string(),
                 target_device_id: Some(device_id.to_string()),
             }
         } else {
+            let page = current_member_original(api, &realm, source).await?;
             member_join_route_from_current_original(&page, &realm, &invitee_actor, source)?
         }
     } else {
@@ -170,14 +176,18 @@ async fn submit_mls_admission_for_invitee(
             &arkret_sdk::DeviceId::new(target_device)?,
         )?;
     }
-    if target_agent.is_none() && membership_source.is_some() && !direct {
-        anyhow::ensure!(
-            private_claim.is_some(),
-            "ordinary Realm member needs its private admission receipt or leaf allocation"
-        );
-    }
     let claim_request_token = match private_claim.as_ref() {
         Some(claim) => claim.request_id.clone(),
+        None if !direct && target_agent.is_none() && membership_source.is_some() => {
+            super::private_admission::join_request_id(
+                &device_scope,
+                &membership_source
+                    .as_ref()
+                    .context("membership generation")?
+                    .commit_id,
+            )
+            .await?
+        }
         None => crate::mls_api_helpers::generate_mls_claim_request_token()?,
     };
     let mls_clients = crate::transport::EndpointClients::from_http(api.sdk_http_client()?);
@@ -200,6 +210,7 @@ async fn submit_mls_admission_for_invitee(
                 .as_ref()
                 .map(|revision| &revision.commit_id),
             private_claim.as_ref().map(|claim| &claim.authority),
+            None,
         )
         .await?;
     claim_outcome
@@ -262,19 +273,16 @@ async fn submit_mls_admission_for_invitee(
     // The checkpoint still has a pending Commit. The exported candidate tree
     // is already merged at the next epoch authenticated by this binding.
     let next_epoch = binding.next_epoch();
-    if let Some(super::private_admission::ClaimAuthority::Join(receipt)) =
-        private_claim.as_ref().map(|entry| &entry.authority)
-        && receipt.reservation.post_join_claim_max_count == Some(1)
+    if private_claim.is_none()
+        && !direct
+        && target_agent.is_none()
+        && let Some(source) = &membership_source
     {
-        garth::mls::timeout_compensation::verify_allocation(
-            receipt,
-            &membership_source
-                .as_ref()
-                .context("missing join")?
-                .commit_id,
-            &claim.claim_attestation,
-            crate::clock::now_utc(),
-        )?;
+        anyhow::ensure!(
+            claim.claim_attestation.target_membership_commit_id.as_ref() == Some(&source.commit_id)
+                && claim.claim_attestation.actor_id == invitee_actor,
+            "claim differs from current membership"
+        );
         garth::mls::timeout_compensation::candidate_leaf(
             &claim.claim_attestation,
             &admission.public_material.0,
@@ -775,7 +783,6 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
     // Agent also needs a fresh Welcome after its accepted runtime authorization
     // changes; ActorId membership alone cannot attest the current endpoint.
     let direct_peer = state_store.read(|store| store.direct_conversation_peer(&realm_id));
-    let mut direct_admission_pending = false;
     if let Some(peer) = direct_peer {
         let resolved = http
             .direct_conversation_resolve(
@@ -787,7 +794,6 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
         resolved.validate_shape()?;
         if let arkret_sdk::direct_conversation::DirectConversationResolveResponseBody::Provisional {
             coordinates,
-            peer_mls_admission,
             ..
         } = resolved
         {
@@ -796,17 +802,8 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
                 "Direct admission resolver changed the existing Realm"
             );
             let peer_actor = peer.contact_actor_id().to_string();
-            direct_admission_pending = peer_mls_admission
-                != arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission::Durable;
-            if matches!(peer_mls_admission,
-                arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission::Missing
-                | arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission::RepairRequired)
-            {
-                if !pending.iter().any(|(actor, _)| actor == &peer_actor) {
-                    pending.push((peer_actor, None));
-                }
-            } else {
-                pending.retain(|(actor, _)| actor != &peer_actor);
+            if !group_member_ids.contains(&peer_actor) && !pending.iter().any(|(actor, _)| actor == &peer_actor) {
+                pending.push((peer_actor, None));
             }
         }
         if let arkret_sdk::contact_operations::ContactPeer::Agent {
@@ -848,47 +845,7 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
             devices.schedule.realms.insert(realm_id, basis);
             return Ok(MlsAdmissionReconcileOutcome::default());
         }
-        if !state_store.read(|store| direct_admission(store, &realm_id)) {
-            return Ok(MlsAdmissionReconcileOutcome::default());
-        }
-        if membership_current.direct_binding.is_some() {
-            return Ok(MlsAdmissionReconcileOutcome {
-                admitted: 0,
-                deferred: usize::from(direct_admission_pending),
-            });
-        }
-        // Only unfinished Direct founding needs its immutable original unit.
-        // Ordinary or already-bound idle Realms never scan history here.
-        let backfill = api.event_submitter()?.backfill(&realm_id).await?;
-        let accepted_events = backfill.events();
-        crate::mls::direct_binding::diagnostic_stage("admission_binding", "entered");
-        let local_state = state_store.read(|store| store.clone());
-        let result = crate::mls::direct_binding::ensure_binding(
-            api,
-            &local_state,
-            &state_store.clone(),
-            &realm_id,
-            &backfill,
-        )
-        .await;
-        crate::mls::direct_binding::diagnostic_stage(
-            "admission_binding",
-            if result.is_ok() {
-                "completed"
-            } else {
-                "failed"
-            },
-        );
-        result?;
-        return Ok(MlsAdmissionReconcileOutcome {
-            admitted: 0,
-            deferred: usize::from(
-                direct_admission(&local_state, &realm_id)
-                    && !accepted_events
-                        .iter()
-                        .any(|event| event.kind == arkret_sdk::EventKind::DirectConversationBound),
-            ),
-        });
+        return Ok(MlsAdmissionReconcileOutcome::default());
     }
     tracing::warn!(
         target: "mls_admission",
@@ -960,12 +917,6 @@ pub(crate) async fn reconcile_mls_admissions_for_realm(
         }
     }
     if outcome.admitted > 0 {
-        // Add acceptance does not finish Direct founding. Keep the bounded
-        // resolver retry alive until durable consume permits the binding;
-        // a pending claim may also become repair_required without a new Event.
-        if direct_admission_pending {
-            outcome.deferred += 1;
-        }
         let (_, current) =
             read_admission_membership(state_store, &realm_id, &account.authority).await?;
         let members = state_store.read(|store| {

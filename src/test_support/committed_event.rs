@@ -111,7 +111,7 @@ impl FixtureStation {
         issued_at: arkret_canonical::Timestamp,
     ) {
         bundle.current_assertion.nonce = nonce;
-        bundle.current_assertion.expires_at = super::fixture_expiry(
+        bundle.current_assertion.expires_at = fixture_expiry(
             issued_at,
             arkret_wire::ProtocolTimeToleranceScenario::RealmCurrentAssertion,
         );
@@ -545,7 +545,7 @@ pub(crate) fn anchor_directory(
                 "authorized_device_generation":cert.device_generation,
                 "device_status":"active",
                 "attested_at":arkret_sdk::canonical::format_timestamp_canonical(observed),
-                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(super::fixture_expiry(
+                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(fixture_expiry(
                     observed, arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation,
                 )),
                 "authorization_window":{"not_before":arkret_sdk::canonical::format_timestamp_canonical(cert.issued_at),"expires_at": null}
@@ -614,4 +614,12 @@ pub(crate) fn snapshot_response(snapshot: &arkret_wire::RealmStateSnapshot) -> s
     let pages = snapshot.compact_pages().unwrap();
     assert_eq!(pages.len(), 1);
     serde_json::json!({"manifest":snapshot,"page":{"snapshot_id":snapshot.snapshot_id,"page_index":0,"entries":pages[0]}})
+}
+
+/// Keep signed fixtures within the registered lifetime from their actual issue cut.
+pub(crate) fn fixture_expiry(
+    issued: arkret_canonical::Timestamp,
+    scenario: arkret_wire::ProtocolTimeToleranceScenario,
+) -> arkret_canonical::Timestamp {
+    issued + jiff::SignedDuration::from_millis(scenario.rule().max_lifetime_ms.unwrap())
 }

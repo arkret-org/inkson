@@ -137,15 +137,6 @@ fn apply_space_update_to_view(
 }
 
 /// Build the base [`StrandProjectionView`] from a `ak.strand.create` op.
-///
-/// A create carries NO Board / List placement. `strand.schema.json` forbids
-/// `board_space_id` / `list_space_id` / `rank` inside `metadata.fields`, and
-/// `strand_create_payload` is `additionalProperties: false`, so a create can
-/// carry a position neither as a metadata field nor as a `components[]` entry.
-/// The `ak.component.strand.position.v1` cell's only command surface is
-/// `ak.strand.move` / `ak.strand.reorder`, folded by [`apply_move_to_view`] /
-/// [`apply_reorder_to_view`]. Between the accepted create and its first Move a
-/// Strand is a legal UNPLACED object: it exists, and it is in no List.
 fn strand_view_from_create_op(
     record: &RawOperationRecord,
 ) -> Option<crate::state::projection_views::StrandProjectionView> {
@@ -215,6 +206,11 @@ fn strand_view_from_create_op(
         .or_else(|| json_path_string(Some(object), &["realm_id"]))
         .unwrap_or_default();
 
+    let placement = body
+        .get("initial_placement")
+        .map(|p| serde_json::from_value::<arkret_sdk::InitialPlacement>(p.clone()))
+        .transpose()
+        .ok()?;
     Some(crate::state::projection_views::StrandProjectionView {
         strand_id,
         realm_id,
@@ -223,12 +219,9 @@ fn strand_view_from_create_op(
         content,
         encrypted_content,
         tracks,
-        // Unplaced until a Move folds in: the create Event has no placement to
-        // read, and inventing one here would re-open the create-time carrier
-        // the Strand schema closed.
-        board_space_id: None,
-        list_space_id: None,
-        rank: None,
+        board_space_id: placement.as_ref().map(|p| p.board_space_id.to_string()),
+        list_space_id: placement.as_ref().map(|p| p.target_space_id.to_string()),
+        rank: placement.map(|p| p.rank),
         assigned_actor_ids: Vec::new(),
         assigned_to_relations: Vec::new(),
         fields,
@@ -447,6 +440,14 @@ fn strand_views_with_aliases(
             event_kind_str::STRAND_CREATE => {
                 if let Some(mut view) = strand_view_from_create_op(record) {
                     view.strand_id = resolve_event_derived_target_alias(aliases, &view.strand_id);
+                    view.board_space_id = view
+                        .board_space_id
+                        .as_deref()
+                        .map(|id| resolve_event_derived_target_alias(aliases, id));
+                    view.list_space_id = view
+                        .list_space_id
+                        .as_deref()
+                        .map(|id| resolve_event_derived_target_alias(aliases, id));
                     if let Some(current) = by_id.get_mut(&view.strand_id) {
                         // The endpoint row is the authoritative current
                         // structural/metadata view. It intentionally omits
@@ -833,18 +834,22 @@ fn position_ahead_of_current(
     entries: &[arkret_wire::CurrentState],
 ) -> bool {
     if !matches!(
-        op_kind(record).as_deref(),
-        Some(event_kind_str::STRAND_MOVE | event_kind_str::STRAND_REORDER)
-    ) || !matches!(
         record.payload.get("write_state").and_then(Value::as_str),
         Some("accepted" | "effective" | "synced")
     ) {
         return false;
     }
-    let (Some(strand), Some(board)) = (
-        op_strand_target_id(record),
-        json_path_string(op_body(record), &["board_space_id"]),
-    ) else {
+    let (Some(strand), Some(board)) = (match op_kind(record).as_deref() {
+        Some(event_kind_str::STRAND_CREATE) => (
+            raw_operation_create_target_id(&record.payload),
+            json_path_string(op_body(record), &["initial_placement", "board_space_id"]),
+        ),
+        Some(event_kind_str::STRAND_MOVE | event_kind_str::STRAND_REORDER) => (
+            op_strand_target_id(record),
+            json_path_string(op_body(record), &["board_space_id"]),
+        ),
+        _ => return false,
+    }) else {
         return false;
     };
     display_commit_ahead_of_current(record, entries, |selector| {
@@ -1062,42 +1067,10 @@ pub(crate) fn project_board_with_current_inventory_for_actor(
         decrypt_ctx,
         self_actor_id,
     );
-    // A card's first placement is its own `ak.strand.move`, authored only AFTER
-    // the create receipt names the Strand. Between the click and that receipt
-    // the fold above legitimately has no List for the new Strand, so without
-    // this overlay the card would vanish until the round trip completes. The
-    // overlay reads the write's holder-local `effect` — see
-    // [`local_card_create_from_raw_operation`] — never a placement smuggled
-    // into the create payload.
-    // Keep the local create across receipt arrival. A placement already covered
-    // by current consumes that fallback, including when the card was removed.
-    let create_rows: Cow<'_, [RawOperationRecord]> = if complete_current {
-        Cow::Owned(
-            ops.iter()
-                .filter(|row| {
-                    row.realm_id.as_deref() == Some(realm_id)
-                        && !position_ahead_of_current(row, current_entries)
-                        && (row.payload.get("effect").is_some()
-                            && raw_operation_create_target_id(&row.payload).is_some_and(|id| {
-                                !projected_strands.iter().any(|strand| {
-                                    strand.strand_id == id
-                                        && strand.state != arkret_sdk::ObjectState::Active
-                                })
-                            })
-                            || raw_operation_kind_matches(
-                                &row.payload,
-                                event_kind_str::STRAND_MOVE,
-                            ))
-                })
-                .cloned()
-                .collect(),
-        )
-    } else {
-        Cow::Borrowed(ops)
-    };
+    // Render a local draft only until the accepted creation is projected.
     let columns = overlay_local_card_create_records(
         columns,
-        &create_rows,
+        &pending,
         board_id.as_deref().unwrap_or_default(),
     );
     let columns = overlay_local_card_update_records(columns, &pending, decrypt_ctx);

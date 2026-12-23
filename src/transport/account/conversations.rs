@@ -46,7 +46,6 @@ pub async fn direct_conversation_resolve(
         );
     }
     if let Err(error) = crate::mls::direct_binding::install_resolved_message_context(
-        http,
         state_store,
         &authority,
         epoch,

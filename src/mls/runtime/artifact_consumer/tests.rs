@@ -1051,7 +1051,7 @@ async fn ordinary_welcome_actual_exact_scan_late_session_publishes_no_checkpoint
         floor_reason: arkret_wire::ReadableFloorReason::MembershipJoin,
     };
     let bodies = vec![
-        json!({"committed_events":[item],"readable_floor":floor,"truncated":false}),
+        json!(item),
         json!({"committed_events":[item],"readable_floor":floor,"truncated":false}),
         json!({"__key":true}),
     ];

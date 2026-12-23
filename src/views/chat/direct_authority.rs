@@ -418,7 +418,6 @@ pub(super) fn direct_authority(
                             "Direct Conversation query returned another Realm"
                         );
                         crate::mls::direct_binding::install_resolved_message_context(
-                            &http,
                             &store,
                             &query_authority,
                             epoch,

@@ -18,7 +18,6 @@ use std::sync::{Mutex, OnceLock as SyncOnceLock, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
-use arkret_wire::event_kind_str;
 use garth::{
     OutboundEngine, OutboundEngineOutcome, OutboundQueueStore as _, QueuedSubmission,
     SendQueueStatus,
@@ -35,7 +34,6 @@ use crate::outbound_store::{InksonOutboundStore, OutboundLane};
 
 mod authoring_unit;
 mod authority;
-mod card_placement;
 #[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
 pub(crate) mod conformance_transport;
 mod message_authoring;
@@ -47,12 +45,7 @@ mod strand_watch;
 #[cfg(test)]
 pub(crate) use authoring_unit::author_event_unit_for_test;
 use authoring_unit::{UnitAuthoringChain, validate_authored_unit_shape};
-#[cfg(test)]
-pub(crate) use authority::creator_cache_belongs_to_closed_attempt;
-#[cfg(test)]
-pub(crate) use authority::verify_creator_genesis_producer;
 use authority::*;
-pub(crate) use authority::{original_creator_checkpoint_secret, restored_creator_artifacts};
 #[cfg(test)]
 pub(crate) use message_authoring::retry_frozen_message;
 pub(crate) use message_authoring::{MessageSendAttempt, drive_message_send};
@@ -246,35 +239,6 @@ pub(crate) struct CommittedRealmBootstrap {
     pub(crate) first_commit: arkret_wire::StreamCommit,
 }
 
-/// The closed local selector is derived before any scope-create write. It never
-/// becomes a field of the Realm-create payload or an authority assertion.
-pub(crate) fn creator_intent_for_submission(
-    submission: &garth::QueuedSubmission,
-    device_id: arkret_sdk::DeviceId,
-) -> anyhow::Result<arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent> {
-    let create = submission.primary_event();
-    let scope = match create.kind {
-        arkret_sdk::EventKind::RealmCreate => arkret_sdk::ScopeRef::Realm {
-            realm_id: create.require_realm_id()?,
-        },
-        _ => anyhow::bail!("creator intent requires a Realm create"),
-    };
-    let proof = create
-        .producer_proof
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("creator intent requires a signed scope-create unit"))?;
-    Ok(
-        arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent::new(
-            create.actor_id.clone(),
-            scope.clone(),
-            device_id,
-            proof.verification_method.clone(),
-            arkret_sdk::MlsGovernanceBindingPayload::new(scope, None, 0, 0, 0)?,
-            submission.request.clone(),
-        )?,
-    )
-}
-
 /// A browser runtime has multiple outbound triggers: the foreground writer and
 /// the account-sync drain. Engines opened on the same durable store do not
 /// share an in-memory lease, so forwarding needs a runtime single-writer gate.
@@ -388,55 +352,6 @@ fn outbound_retry_delay(error: &anyhow::Error) -> Option<Duration> {
     })
 }
 
-fn verified_recovery_gate_cache() -> &'static Mutex<BTreeSet<String>> {
-    static CACHE: SyncOnceLock<Mutex<BTreeSet<String>>> = SyncOnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(BTreeSet::new()))
-}
-
-pub(crate) fn remember_verified_recovery_gate(authority: &arkret_sdk::AccountId, device_id: &str) {
-    let Some(key) = recovery_gate_account_cache_key(authority, device_id) else {
-        return;
-    };
-    let mut cache = verified_recovery_gate_cache()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    cache.insert(key);
-}
-
-fn recovery_gate_account_cache_key(
-    authority: &arkret_sdk::AccountId,
-    device_id: &str,
-) -> Option<String> {
-    let device = arkret_sdk::DeviceId::new(device_id.to_owned()).ok()?;
-    Some(format!(
-        "{}\u{1f}{}\u{1f}{device}",
-        authority.principal_id, authority.station_id
-    ))
-}
-
-fn recovery_gate_cache_key(
-    authority: &arkret_sdk::AccountId,
-    intent: &EventIntent,
-) -> Option<String> {
-    let authority_principal = intent
-        .executed_by()
-        .unwrap_or_else(|| intent.actor_id())
-        .signing_principal_id()?
-        .as_str();
-    let signer = crate::event_signer::active_signer()?;
-    let device_id = signer.device_id()?;
-    (authority.principal_id.as_str() == authority_principal)
-        .then(|| recovery_gate_account_cache_key(authority, device_id))
-        .flatten()
-}
-
-pub(crate) fn reset_verified_recovery_gates() {
-    let mut cache = verified_recovery_gate_cache()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    cache.clear();
-}
-
 /// The producer Event a queue item is carrying, whichever submission shape it
 /// took.
 fn queued_event(item: &garth::SendQueueItem) -> &arkret_sdk::Event {
@@ -504,35 +419,6 @@ pub(crate) async fn retained_sidecar_control_request(
         }
     }
     Ok(false)
-}
-
-/// A Direct confirmation has one durable authoring attempt until its terminal
-/// outcome is known; a lost response cannot produce a second bound Event.
-async fn ensure_direct_confirmation_settled(
-    authority: &arkret_sdk::AccountId,
-    realm: &arkret_sdk::RealmId,
-) -> anyhow::Result<()> {
-    let outbound = OutboundEngine::new(
-        InksonOutboundStore::open(authority, OutboundLane::Standard)?,
-        InksonHostClock,
-    );
-    for item in &outbound.snapshot().await?.items {
-        let event = queued_event(item);
-        if event.kind == arkret_sdk::EventKind::DirectConversationBound
-            && event.realm_id().as_ref() == Some(realm)
-            && item.status != SendQueueStatus::Committed
-            && !item.is_definitively_rejected()
-        {
-            return Err(DurablyQueuedError {
-                operation_id: event.event_id.to_string(),
-                reason: Some(
-                    "original Direct confirmation awaits its exact terminal outcome".to_owned(),
-                ),
-            }
-            .into());
-        }
-    }
-    Ok(())
 }
 
 fn pending_consent_replacement_from_snapshot(
@@ -692,21 +578,6 @@ fn pending_mls_commit_for_realm_from_snapshot(
                     SendQueueStatus::Failed | SendQueueStatus::Cancelled
                 ) && !item.is_definitively_rejected()))
     })
-}
-
-fn durable_mls_genesis_for_realm_from_snapshot(
-    snapshot: &garth::SendQueueSnapshot,
-    realm_id: &str,
-) -> bool {
-    snapshot
-        .items
-        .iter()
-        .filter(|item| is_unsettled(item.status) || item.status == SendQueueStatus::Committed)
-        .any(|item| {
-            let event = queued_event(item);
-            event.kind == arkret_sdk::EventKind::MlsGenesis
-                && matches!(&event.scope_ref, arkret_sdk::ScopeRef::Realm { realm_id: scope_realm } if scope_realm.as_str() == realm_id)
-        })
 }
 
 /// Stamp the final Event identity onto the optimistic row that stands for this
@@ -1076,12 +947,6 @@ pub struct EventSubmitter {
     /// Durable queue operations never re-read the process-global active scope.
     authority: Option<arkret_sdk::AccountId>,
     state_store: Option<crate::runtime::input::StateStoreHandle>,
-    /// A freshly committed Realm has no complete local projection yet, but its
-    /// setup flow must still append the deterministic default-Strand
-    /// follow-ups. This only bypasses the local-detail freshness guard for
-    /// that exact Realm; producer proofs and Station admission remain
-    /// mandatory.
-    founding_realm: Option<arkret_sdk::RealmId>,
 }
 
 /// Exact Relation state returned by the governing Station and validated
@@ -1317,15 +1182,6 @@ fn generation_decision_for_signer(
     }
 }
 
-fn local_detail_blocks_authoring(
-    founding_realm: Option<&arkret_sdk::RealmId>,
-    realm_id: &str,
-    invalidated_without_projection: bool,
-) -> bool {
-    !founding_realm.is_some_and(|founding| founding.as_str() == realm_id)
-        && invalidated_without_projection
-}
-
 // The queue lifecycle is nonterminal even while retaining the authority's
 // exact typed retryable outcome for diagnosis and interactive retry policy.
 fn is_retryable_authority_item(item: &garth::SendQueueItem) -> bool {
@@ -1364,22 +1220,6 @@ fn sign_finalized_event(
 
 pub(crate) use garth::event_authoring::event_submission;
 
-pub(crate) fn creator_genesis_submission(
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    signed: &arkret_sdk::AuthoredEvent,
-) -> garth::Result<QueuedSubmission> {
-    let unit = record
-        .epoch_zero()
-        .ok_or_else(|| garth::Error::Storage("creator lost its epoch-zero material".into()))?;
-    garth::event_authoring::genesis_submission(
-        signed,
-        arkret_wire::MlsGroupStateMaterial::from_bytes(
-            unit.group_info_bytes(),
-            unit.ratchet_tree_bytes(),
-        ),
-    )
-}
-
 #[cfg(test)]
 fn account_authority_http_client(
     authority_origin: &str,
@@ -1416,19 +1256,6 @@ pub(crate) fn validate_capability_grant_payload(intent: &EventIntent) -> anyhow:
 }
 
 use garth::event_authoring::validate_signed_event as validate_signed_sdk_event_for_submit;
-
-fn mls_genesis_event_id_from_events(
-    events: &[arkret_sdk::Event],
-    realm_id: &str,
-) -> Option<arkret_sdk::EventId> {
-    events
-        .iter()
-        .find(|event| {
-            event.realm_id().is_some_and(|id| id.as_str() == realm_id)
-                && event.kind == arkret_sdk::EventKind::MlsGenesis
-        })
-        .map(|event| event.event_id.clone())
-}
 
 #[cfg(test)]
 mod tests;

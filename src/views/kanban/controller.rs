@@ -4,13 +4,12 @@ use super::*;
 pub(super) enum BoardNotice {
     Message(String),
     Operation(String),
-    CardCreate(crate::outbound_store::card_placement::CardPlacement),
 }
 
 /// Only creates initiated in this board view are eligible for a receipt flash.
 #[derive(Clone)]
 pub(super) struct CardReceiptFeedback {
-    awaiting: Cage<Vec<crate::outbound_store::card_placement::CardPlacement>>,
+    awaiting: Cage<Vec<String>>,
     // A receipt becomes timed on its first presentation, across tile remounts.
     confirmed: Cage<BTreeMap<String, ReceiptDisplay>>,
     owner: glory::ui::WeakScope,
@@ -24,8 +23,7 @@ enum ReceiptDisplay {
 
 impl CardReceiptFeedback {
     pub(super) fn new(scope: &Scope, app: Rc<InksonContext>) -> Self {
-        let awaiting =
-            scope.cage(Vec::<crate::outbound_store::card_placement::CardPlacement>::new());
+        let awaiting = scope.cage(Vec::<String>::new());
         let confirmed = scope.cage(BTreeMap::new());
         scope.effect(move || {
             let plans = awaiting.get();
@@ -39,8 +37,8 @@ impl CardReceiptFeedback {
                     plans
                         .into_iter()
                         .filter_map(|plan| {
-                            let id = plan.local_operation_id.clone();
-                            match operation_feedback(&BoardNotice::CardCreate(plan), rows) {
+                            let id = plan.clone();
+                            match operation_feedback(&BoardNotice::Operation(plan), rows) {
                                 BoardFeedback::Complete => {
                                     let strand = rows
                                         .iter()
@@ -63,9 +61,7 @@ impl CardReceiptFeedback {
                 })
             });
             if !finished.is_empty() {
-                awaiting.revise(|plans| {
-                    plans.retain(|plan| !finished.contains_key(&plan.local_operation_id))
-                });
+                awaiting.revise(|plans| plans.retain(|plan| !finished.contains_key(plan)));
                 confirmed.revise(|map| {
                     map.extend(
                         finished
@@ -112,7 +108,7 @@ impl CardReceiptFeedback {
         });
     }
 
-    pub(super) fn track(&self, plan: crate::outbound_store::card_placement::CardPlacement) {
+    pub(super) fn track(&self, plan: String) {
         self.awaiting.revise(|plans| plans.push(plan));
     }
 }

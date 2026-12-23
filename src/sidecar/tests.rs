@@ -773,31 +773,3 @@ fn sidecar_runtime_key_issuance_enforces_single_realm_and_ninety_day_ceiling() {
         .is_err()
     );
 }
-
-#[test]
-fn verified_owner_confirmation_precedes_the_private_epoch_update() {
-    use arkret_sdk::SidecarAccessReadiness::*;
-    assert!(!needs_project_confirmation(
-        true,
-        true,
-        EpochUpdateRequired,
-        true
-    ));
-    assert!(needs_project_confirmation(
-        false,
-        true,
-        EpochUpdateRequired,
-        true
-    ));
-    assert!(needs_project_confirmation(
-        true,
-        true,
-        EpochUpdateRequired,
-        false
-    ));
-    for state in [Opening, Failed, KeyMaterialPending, Ready] {
-        assert!(needs_project_confirmation(true, true, state, true));
-    }
-    assert!(needs_project_confirmation(false, false, Ready, true));
-    assert!(!needs_project_confirmation(true, false, Ready, true));
-}

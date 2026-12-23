@@ -573,7 +573,6 @@ mod tests {
             .expect("test Realm scope must derive a canonical MLS group id");
         let request = arkret_sdk::PeerKeyPackagesClaimFields {
             leaf_allocation: None,
-            mls_join_admission_receipt: None,
             target_membership_commit_id: None,
             target_actor_id: None,
             requester_actor_id: None,

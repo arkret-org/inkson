@@ -443,7 +443,6 @@ function sessionInjectionRecord(
     dpop_seed_b64url: string;
     local_recovery_state: Record<string, unknown>;
     mls_recovery_backup_state: Record<string, unknown>;
-    recovery_gate_verified: boolean;
   }> = {},
 ) {
   return {
@@ -472,7 +471,6 @@ export async function addSessionGrantInjection(
     dpop_seed_b64url: string;
     local_recovery_state: Record<string, unknown>;
     mls_recovery_backup_state: Record<string, unknown>;
-    recovery_gate_verified: boolean;
   }> = {},
 ) {
   await page.addInitScript(
@@ -805,7 +803,6 @@ export function registerStrandsBeforeEach(apiOptions: Parameters<typeof mockArkr
             mls_recovery_backup_state: {
               backup_id: "ak:backup:e2e-configured-0000",
             },
-            recovery_gate_verified: true,
           },
     );
     await page.addInitScript(

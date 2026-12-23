@@ -297,6 +297,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.sidecar.recording", "录音");
     dict.set("chat.sidecar.transcript", "转写");
     dict.set("chat.sidecar.cancel", "取消");
+    dict.set("chat.sidecar.approve_and_send", "批准加密私聊名单 {audience} 并发送给 {agents}");
+    dict.set("chat.sidecar.approve_and_send_plaintext", "我的站点可读取此私聊。批准名单 {audience} 并发送给 {agents}");
     dict.set(
         "chat.sidecar.enable_private_reply",
         "确认加密私聊名单 {audience}，保存 {agents} 的权限",

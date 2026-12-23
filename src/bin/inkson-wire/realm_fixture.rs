@@ -433,6 +433,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             let event = builder.author::<event_spec::StrandCreate>(
                 &realm,
                 StrandCreatePayload {
+                    initial_placement: None,
                     object: strand,
                     participant_authority_digest: None,
                     audience_revision: None,
@@ -467,6 +468,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             let event = builder.author::<event_spec::StrandCreate>(
                 &realm,
                 StrandCreatePayload {
+                    initial_placement: None,
                     object: strand,
                     participant_authority_digest: None,
                     audience_revision: None,
@@ -584,6 +586,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 let source = builder.author::<event_spec::StrandCreate>(
                     &realm,
                     StrandCreatePayload {
+                        initial_placement: None,
                         object: strand,
                         participant_authority_digest: None,
                         audience_revision: None,
@@ -643,6 +646,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             let source = builder.author::<event_spec::StrandCreate>(
                 &realm,
                 StrandCreatePayload {
+                    initial_placement: None,
                     object: strand,
                     participant_authority_digest: None,
                     audience_revision: None,

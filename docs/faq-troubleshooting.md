@@ -71,21 +71,9 @@ is fine for low-stakes testing or read-only browsing.
 
 ---
 
-## "FirstBackupGate" blocks me from leaving onboarding
+## How do I check the recovery policy after registration?
 
-**Symptom**: clicking **Finish** on `/onboarding` stays on step 4.
-
-**Cause**: the account has no accepted active recovery policy yet
-(`NoActiveRecoveryPolicy`), or this device has not verified the accepted
-principal control commit (`NoAcceptedPrincipalControlCommit`).
-
-**Fix**: complete the recovery-policy step and allow the covering principal
-control commit (`StreamCommit`) to be accepted. The gate requires the accepted
-principal control commit plus the active recovery policy; it does not require a
-separate DID-recovery backup envelope (that wire class does not exist in
-Arkret v1).
-
----
+Open **Settings** and review the account recovery status. Registration commits the first recovery policy with the account and its founding device. If the status cannot be loaded, check the home Station connection and retry the read. Keep your recovery words safe.
 
 ## Push notifications never arrive (desktop)
 

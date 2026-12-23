@@ -130,8 +130,8 @@ pub(crate) async fn start(
     token: &str,
     state: &StateStoreHandle,
     join: &MediaJoinRequest,
-    local_join: &StreamCommitId,
-) -> Result<()> {
+    payload: arkret_sdk::CallStatePayload,
+) -> Result<StreamCommitId> {
     let account = &join.account_id;
     let device = DeviceId::new(join.device_id.clone())?;
     let scope = crate::media::rtc::call_scope(&join.realm_id, &join.call_id)
@@ -148,17 +148,16 @@ pub(crate) async fn start(
     let secret =
         super::runtime::ensure_existing_account_mls_secret_durable(secure.as_ref(), account)
             .await?;
-    let check = || state.read(|s| legs(s, join, local_join).is_some_and(|other| other.is_empty()));
-    for _ in 0..60 {
-        if check() {
-            break;
-        }
-        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
-    }
-    ensure!(
-        check(),
-        "Call genesis requires an accepted sole originating leg"
-    );
+    payload.validate().map_err(anyhow::Error::msg)?;
+    let leg = crate::operation::TypedOperationBuilder::new_for_actor::<
+        arkret_sdk::event_spec::CallState,
+    >(
+        crate::transport::media::call_scope::parent_scope(&join.realm_id)?,
+        arkret_sdk::ActorId::account(account.clone()),
+        payload,
+    )
+    .target_ref(join.call_id.as_str())
+    .build_sdk_event("inkson")?;
     let binding = super::governance_proof::genesis_binding(&scope).map_err(anyhow::Error::msg)?;
     let auth = submitter
         .mls_device_authorization(account, &device, None)
@@ -193,16 +192,11 @@ pub(crate) async fn start(
         Ok((operation, store.begin_durable_flush()?))
     })?;
     barrier.wait().await?;
-    ensure!(check(), "Call roster changed before genesis");
-    let accepted = submitter
-        .submit_genesis(&operation, summary.public_material())
+    let (commit, genesis) = submitter
+        .submit_call_founder(&leg, &operation, summary.public_material())
         .await?;
-    super::sidecar_bootstrap::publish_genesis(
-        state,
-        &scope,
-        &arkret_sdk::EventId::new(accepted.event_id)?,
-    )
-    .await
+    super::sidecar_bootstrap::publish_genesis(state, &scope, &genesis).await?;
+    Ok(commit)
 }
 
 pub(crate) async fn admit_invited(
@@ -371,6 +365,7 @@ async fn admit_next(
             scope.canonical_mls_group_id()?.as_str(),
             target_agent.as_ref(),
             Some(&leg.commit),
+            None,
             None,
         )
         .await?;

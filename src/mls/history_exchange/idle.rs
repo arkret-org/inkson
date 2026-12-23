@@ -20,7 +20,7 @@ impl Input {
     pub(super) fn capture(
         source: &OwnStationStateClient,
         state: &StateStoreHandle,
-        snapshot: &crate::realm_events_engine::CreatorOwnSnapshot,
+        snapshot: &crate::realm_events_engine::OwnRealmSnapshot,
         originals: &[Event],
     ) -> anyhow::Result<Self> {
         let active = require_reader(source, state)?;

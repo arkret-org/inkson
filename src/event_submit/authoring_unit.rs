@@ -63,8 +63,8 @@ pub(super) fn validate_authored_unit_shape(
             arkret_models_collaboration::sidecar_operations::validate_founding_unit(create, main)?,
         );
     }
-    if events.len() == 2 && events[1].kind == arkret_sdk::EventKind::DeviceAuthorize {
-        arkret_wire::PcrGenesisUnit::new(events[0].clone(), events[1].clone())
+    if events.len() == 3 && events[1].kind == arkret_sdk::EventKind::DeviceAuthorize {
+        arkret_wire::PcrGenesisUnit::new(events[0].clone(), events[1].clone(), events[2].clone())
             .map(|_| ())
             .map_err(|error| anyhow::anyhow!("prepared self-principal PCR unit: {error}"))?;
         return Ok(());

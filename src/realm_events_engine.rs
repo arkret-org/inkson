@@ -26,9 +26,6 @@ mod own_live;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use own_live::private_cut;
 mod own_station;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use own_station::refresh_read_only_history;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -41,6 +38,8 @@ use garth::current_ingest::committed_views_to_client_events;
 use garth::current_ingest::validate_floor_product_rows;
 use garth::history_recovery::require_exact_claimed_rows;
 use garth::{ClientEvent, CommittedEventView, RetrySchedule, StreamRef, StreamScanRequestBody};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use own_station::refresh_read_only_history;
 pub(crate) use own_station::{
     refresh_accepted_sidecar, refresh_joined_realm, refresh_sidecar_history,
 };
@@ -411,185 +410,6 @@ fn holder_pcr_root_authorization(
     arkret_sdk::AuthorizationRef::new(event.event_id.to_string()).map_err(protocol)
 }
 
-/// Verify the original scope create under the current Realm authority and a
-/// continuous parent stream ending at the signed current snapshot cut.
-pub(crate) async fn verified_creator_create(
-    http: &arkret_sdk::http_client::Client,
-    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-) -> garth::Result<(
-    arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate,
-    arkret_sdk::RealmStateSnapshot,
-    arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-)> {
-    for attempt in 0..3 {
-        let result = verified_creator_create_at_cut(http, intent).await;
-        if !creator_cut_changed(&result) || attempt == 2 {
-            return result;
-        }
-        crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
-    }
-    unreachable!("the bounded creator-cut loop always returns")
-}
-
-fn creator_cut_changed<T>(result: &garth::Result<T>) -> bool {
-    matches!(result, Err(garth::Error::AuthorityCutBehind))
-        || matches!(result, Err(garth::Error::Api { status: 503, error, .. })
-            if error.error_code() == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable))
-}
-
-async fn verified_creator_create_at_cut(
-    http: &arkret_sdk::http_client::Client,
-    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-) -> garth::Result<(
-    arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate,
-    arkret_sdk::RealmStateSnapshot,
-    arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-)> {
-    let (client, response, cut) = creator_own_station_cut(http, intent).await?;
-    // client-sync, founding original disclosure: the exact founding original is disclosed to a
-    // current member even when position zero precedes its history floor.
-    let realm = intent.effective_scope().require_realm_id()?;
-    if intent.scope_create_event_id() != &realm.event_id() {
-        return Err(protocol("creator intent names another Realm genesis"));
-    }
-    let original =
-        garth::own_station_results::read_collaboration_realm_genesis(&client, realm).await?;
-    let full = match original.value()? {
-        CommittedEventView::Full(full) => full.clone(),
-        _ => return Err(protocol("creator original Create is withheld")),
-    };
-    let accepted =
-        arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate::new(
-            intent,
-            full.event,
-            full.commit,
-            realm.digest_suite_code().digest_suite(),
-            cut,
-        )?;
-    creator_own_station_unchanged(&client, &response).await?;
-    Ok((accepted, response.into_value()?, client))
-}
-
-pub(crate) type CreatorOwnSnapshot =
-    arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
-        arkret_sdk::StreamRef,
-        arkret_sdk::RealmStateSnapshot,
-    >;
-
-async fn creator_own_station_cut(
-    http: &arkret_sdk::http_client::Client,
-    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-) -> garth::Result<(
-    arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-    CreatorOwnSnapshot,
-    arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAuthority,
-)> {
-    use arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAuthority;
-    let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let realm_id = intent.effective_scope().require_realm_id()?;
-    let realm_stream = StreamRef::Realm {
-        realm_id: realm_id.clone(),
-    };
-    let response = client.snapshot_head(&realm_stream).await?;
-    garth::own_station_results::consume_bound_snapshot(&response, &realm_stream)?;
-    let snapshot = response.value()?;
-    own_station::validate_current_product(snapshot, realm_id)?;
-    let genesis = snapshot
-        .current_state_entries
-        .iter()
-        .find_map(|row| match row {
-            arkret_wire::CurrentState::Value {
-                selector: arkret_wire::CurrentSelector::RealmGenesis,
-                value,
-                ..
-            } => Some(value),
-            _ => None,
-        })
-        .ok_or_else(|| protocol("creator current original omits Realm Genesis"))?;
-    let genesis: arkret_sdk::RealmGenesis =
-        serde_json::from_value(genesis.clone()).map_err(protocol)?;
-    let session = response.session();
-    let sequence = garth::mls::creator::next_creator_read_sequence()?;
-    let cut = MlsCreatorBootstrapAuthority::own_station(
-        snapshot.clone(),
-        genesis,
-        session.account_id().clone(),
-        session.grant_ref().clone(),
-        session.epoch(),
-        sequence,
-    )?;
-    client.check_session()?;
-    Ok((client, response, cut))
-}
-
-async fn creator_own_station_unchanged(
-    client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-    before: &CreatorOwnSnapshot,
-) -> garth::Result<()> {
-    let after = client.snapshot_head(before.request()).await?;
-    garth::own_station_results::consume_bound_snapshot(&after, before.request())?;
-    if before.value()?.governance_generation != after.value()?.governance_generation
-        || before.value()?.visible_stream_heads != after.value()?.visible_stream_heads
-    {
-        return Err(garth::Error::AuthorityCutBehind);
-    }
-    client.check_session()?;
-    Ok(())
-}
-
-/// Exact creator query at a complete independently verified current cut.
-/// Missing disclosure, an incomplete chain or a changed cut is unavailable,
-/// never evidence that a queued Genesis can be replaced.
-pub(crate) async fn verified_creator_genesis(
-    http: &arkret_sdk::http_client::Client,
-    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-    pinned_create: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate,
-) -> garth::Result<(
-    arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAuthority,
-    arkret_sdk::RealmStateSnapshot,
-    Option<arkret_sdk::CommittedEventFullView>,
-    arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-)> {
-    for attempt in 0..3 {
-        let result = verified_creator_genesis_at_cut(http, intent, pinned_create).await;
-        if !creator_cut_changed(&result) || attempt == 2 {
-            return result;
-        }
-        // This is only a read retry. No absence or winner is published until
-        // new own-Station originals and their complete chain agree.
-        crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
-    }
-    unreachable!("the bounded creator-cut loop always returns")
-}
-
-async fn verified_creator_genesis_at_cut(
-    http: &arkret_sdk::http_client::Client,
-    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-    pinned_create: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate,
-) -> garth::Result<(
-    arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAuthority,
-    arkret_sdk::RealmStateSnapshot,
-    Option<arkret_sdk::CommittedEventFullView>,
-    arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-)> {
-    let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let read = garth::mls::creator::read_creator_scope(&client, intent).await?;
-    own_station::validate_current_product(
-        &read.snapshot,
-        intent.effective_scope().require_realm_id()?,
-    )?;
-    if read.accepted_create.accepted_event() != pinned_create.accepted_event()
-        || read.accepted_create.covering_commit() != pinned_create.covering_commit()
-        || read.accepted_create.digest_suite() != pinned_create.digest_suite()
-    {
-        return Err(protocol(
-            "creator current differs from its pinned founding original",
-        ));
-    }
-    client.check_session()?;
-    Ok((read.authority, read.snapshot, read.genesis, client))
-}
-
 /// Pull one stream forward from its durable position until the Station stops
 /// reporting a truncated window.
 pub(crate) async fn resolve_stream_agent_keys(
@@ -641,6 +461,7 @@ pub struct VerifiedAccountFrame {
 /// history windows for interrupted batches. Neither is serialized as wire evidence.
 #[derive(Default)]
 pub(crate) struct AccountRecoveryHistory {
+    bases: garth::history_recovery::HistoryBasisCache,
     current_by_realm: BTreeMap<
         arkret_sdk::RealmId,
         (
@@ -648,6 +469,7 @@ pub(crate) struct AccountRecoveryHistory {
             garth::own_station_results::OwnStationReplica,
         ),
     >,
+    prefixes: BTreeMap<StreamRef, garth::own_station_results::OwnStationReplica>,
     windows: BTreeMap<StreamRef, RecoveredAccountWindow>,
 }
 
@@ -726,7 +548,7 @@ pub(crate) struct PinDisclosureTransition {
 impl PinDisclosureTransition {
     fn install(
         replica: &mut garth::own_station_results::OwnStationReplica,
-        response: &CreatorOwnSnapshot,
+        response: &OwnRealmSnapshot,
     ) -> garth::Result<Option<Self>> {
         let previous = replica
             .snapshot()
@@ -1075,3 +897,15 @@ fn claimed_rows_by_stream<'a>(
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) type OwnRealmSnapshot =
+    arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
+        arkret_sdk::StreamRef,
+        arkret_sdk::RealmStateSnapshot,
+    >;
+
+fn snapshot_cut_changed<T>(result: &garth::Result<T>) -> bool {
+    matches!(result, Err(garth::Error::AuthorityCutBehind))
+        || matches!(result, Err(garth::Error::Api { status: 503, error, .. })
+            if error.error_code() == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable))
+}

@@ -28,25 +28,6 @@ pub(super) fn account_actor() -> arkret_sdk::ActorId {
     ))
 }
 
-/// A committed Event as the Station hands it back.
-///
-/// A producer Event carries no chain position, predecessor or logical clock,
-/// so the fixture has nothing to invent beyond the content itself.
-fn event_with_kind(event_id: &str, realm: &str, kind: &str, payload: Value) -> arkret_sdk::Event {
-    let mut value = json!({
-        "event_id": event_id,
-        "kind": kind,
-        "scope_ref": {"kind": "realm", "realm_id": realm},
-        "actor_id": account_actor(),
-        "created_at": "2026-05-19T00:00:00.000Z",
-        "payload": payload
-    });
-    if kind == "ak.realm.create" {
-        value["scope_ref"] = json!({ "kind": "realm_genesis" });
-    }
-    serde_json::from_value(value).unwrap()
-}
-
 pub(super) fn message_intent(realm: &str, strand_id: &str) -> EventIntent {
     serde_json::from_value(json!({
         "kind": "ak.message.create",
@@ -592,47 +573,6 @@ fn local_state_store(tag: &str) -> crate::state::LocalStateStore {
 // ───────────────────────────── authoring gates ─────────────────────────────
 
 #[test]
-fn founding_realm_bypasses_only_its_own_local_detail_freshness_gap() {
-    let founding = realm_id(REALM);
-
-    assert!(!local_detail_blocks_authoring(
-        Some(&founding),
-        founding.as_str(),
-        true,
-    ));
-    assert!(local_detail_blocks_authoring(
-        Some(&founding),
-        OTHER_REALM,
-        true,
-    ));
-    assert!(local_detail_blocks_authoring(None, founding.as_str(), true));
-    assert!(!local_detail_blocks_authoring(
-        None,
-        founding.as_str(),
-        false
-    ));
-}
-
-#[test]
-fn recovery_gate_cache_key_binds_the_complete_account_and_device() {
-    let device_id = "ak:device:01964137-0000-7000-8000-0000000000a1";
-    let authority = test_authority();
-    let other_station = crate::test_support::authority_at_station(
-        PRINCIPAL_CORE,
-        "ak:did_core:web:other-station.example",
-    );
-    assert_ne!(
-        recovery_gate_account_cache_key(&authority, device_id),
-        recovery_gate_account_cache_key(&other_station, device_id)
-    );
-    assert_ne!(
-        recovery_gate_account_cache_key(&authority, device_id),
-        recovery_gate_account_cache_key(&authority, DEVICE)
-    );
-    assert!(recovery_gate_account_cache_key(&authority, "invalid-device").is_none());
-}
-
-#[test]
 fn account_authority_client_allows_only_insecure_loopback() {
     assert!(account_authority_http_client("http://localhost:8787").is_ok());
     assert!(account_authority_http_client("http://127.0.0.1:8787").is_ok());
@@ -807,86 +747,6 @@ fn pending_chat_projection_ignores_settled_items_and_other_conversations() {
 }
 
 #[test]
-fn the_genesis_lane_projection_counts_committed_and_unsettled_attempts() {
-    let signer = test_signer();
-    let binding =
-        arkret_sdk::MlsGovernanceBindingPayload::realm(realm_id(REALM), None, 0, 0, 0).unwrap();
-    let creator = arkret_sdk::MlsGenesisCreatorLeafAuthority {
-        leaf_signature_key_base64url: arkret_sdk::Base64UrlString::new(
-            arkret_sdk::base64url_encode(
-                ed25519_dalek::SigningKey::from_bytes(&[73; 32])
-                    .verifying_key()
-                    .as_bytes(),
-            ),
-        )
-        .unwrap(),
-        endpoint: arkret_sdk::EndpointId::Device {
-            device_id: arkret_sdk::DeviceId::new(DEVICE).unwrap(),
-        },
-        authorization_event_ref: arkret_sdk::EventId::from_digest(
-            arkret_sdk::DigestSuite::Sha256,
-            [74; 32],
-        ),
-    };
-    let genesis_intent: EventIntent = serde_json::from_value(json!({
-        "kind": "ak.mls.genesis",
-        "scope_ref": {"kind": "realm", "realm_id": REALM},
-        "actor_id": account_actor(),
-        "created_at": "2026-05-19T00:00:00.000Z",
-        "payload": {
-            "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-            "group_info_ref": format!("ak:blob:sha256:{}", "11".repeat(32)),
-            "ratchet_tree_ref": format!("ak:blob:sha256:{}", "22".repeat(32)),
-            "governance_binding": binding,
-            "creator_leaf_authority": creator
-        }
-    }))
-    .unwrap();
-    let genesis = author_and_sign(genesis_intent, &signer);
-
-    let queued = snapshot_of(vec![(genesis.clone(), SendQueueStatus::Queued)]);
-    assert!(durable_mls_genesis_for_realm_from_snapshot(&queued, REALM));
-
-    let committed = snapshot_of(vec![(genesis.clone(), SendQueueStatus::Committed)]);
-    assert!(
-        durable_mls_genesis_for_realm_from_snapshot(&committed, REALM),
-        "the window between commit and local projection is not absence"
-    );
-
-    let foreign = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
-            arkret_sdk::DigestSuite::Sha256,
-            [75; 32],
-        )),
-    };
-    let mut foreign_intent = serde_json::to_value(EventIntent::from_authored(&genesis)).unwrap();
-    foreign_intent["scope_ref"] = serde_json::to_value(&foreign).unwrap();
-    foreign_intent["payload"]["governance_binding"] = serde_json::to_value(
-        arkret_sdk::MlsGovernanceBindingPayload::new(foreign, None, 0, 0, 0).unwrap(),
-    )
-    .unwrap();
-    let foreign_genesis = author_and_sign(serde_json::from_value(foreign_intent).unwrap(), &signer);
-    for status in [SendQueueStatus::Queued, SendQueueStatus::Committed] {
-        assert!(
-            !durable_mls_genesis_for_realm_from_snapshot(
-                &snapshot_of(vec![(foreign_genesis.clone(), status)]),
-                REALM
-            ),
-            "an unrelated Genesis cannot activate this Realm"
-        );
-    }
-
-    let cancelled = snapshot_of(vec![(genesis, SendQueueStatus::Cancelled)]);
-    assert!(!durable_mls_genesis_for_realm_from_snapshot(
-        &cancelled, REALM
-    ));
-    assert!(!durable_mls_genesis_for_realm_from_snapshot(
-        &committed,
-        OTHER_REALM
-    ));
-}
-
-#[test]
 fn mls_candidate_release_requires_a_definitive_negative_authority_answer() {
     let signer = test_signer();
     let mut snapshot = snapshot_of(vec![(mls_commit_event(&signer), SendQueueStatus::Failed)]);
@@ -969,39 +829,6 @@ fn accepted_mls_submission_owns_transition_until_private_state_is_installed() {
         "another-realm",
         |_| false
     ));
-}
-
-#[test]
-fn mls_genesis_event_lookup_filters_kind_and_realm() {
-    let expected =
-        arkret_sdk::EventId::new("ak:event:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy").unwrap();
-    let events = vec![
-        event_with_kind(
-            "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
-            REALM,
-            "ak.message.create",
-            json!({}),
-        ),
-        event_with_kind(
-            "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
-            OTHER_REALM,
-            "ak.mls.genesis",
-            json!({}),
-        ),
-        event_with_kind(expected.as_str(), REALM, "ak.mls.genesis", json!({})),
-    ];
-
-    assert_eq!(
-        mls_genesis_event_id_from_events(&events, REALM),
-        Some(expected)
-    );
-    assert_eq!(
-        mls_genesis_event_id_from_events(
-            &events,
-            "ak:realm:AfXCJ1DUe3g7MVHuVBpMsl89749WyrXAJP7EvoU9mwBH"
-        ),
-        None
-    );
 }
 
 // ─────────────────────── optimistic-row reconciliation ─────────────────────
@@ -2400,27 +2227,6 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
     );
     assert_eq!(restored.items().len(), 1);
     assert_eq!(restored.items()[0].request(), &queued.request);
-    // The creator selector and all four original Events survive the same
-    // durable cut before any authority response or epoch-zero randomness.
-    let intent =
-        creator_intent_for_submission(&queued, arkret_sdk::DeviceId::new(DEVICE).unwrap()).unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let queue_path = directory.path().join("direct-founding.json");
-    let vault = InksonOutboundStore::for_test_path(queue_path.clone());
-    vault
-        .freeze_creator_intent(intent.clone(), queued.clone())
-        .await
-        .unwrap();
-    drop(vault);
-    let reopened = InksonOutboundStore::for_test_path(queue_path);
-    let record = reopened
-        .creator_record(intent.owner_actor_id(), intent.effective_scope())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(record.intent(), &intent);
-    assert!(record.accepted_create().is_none());
-    assert!(record.epoch_zero().is_none());
     let outcome = DirectConversationFoundingAcceptanceOutcome {
         unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
         status: AggregateAcceptanceStatus::Committed,
@@ -2474,7 +2280,15 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
         },
         submits: calls.clone(),
     });
-    let engine = OutboundEngine::new(reopened, InksonHostClock);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("direct-founding.json");
+    let engine = OutboundEngine::new(
+        InksonOutboundStore::for_test_path(path.clone()),
+        InksonHostClock,
+    );
+    engine.enqueue(queued.clone()).await.unwrap();
+    drop(engine);
+    let engine = OutboundEngine::new(InksonOutboundStore::for_test_path(path), InksonHostClock);
     let persisted_original = engine.snapshot().await.unwrap();
     assert_eq!(persisted_original.items.len(), 1);
     assert_eq!(persisted_original.items[0].request(), &queued.request);
@@ -2509,10 +2323,7 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
     assert!(body.get("idempotency_key").is_none());
     assert_eq!(body["events"].as_array().unwrap().len(), 4);
     assert_eq!(
-        record
-            .intent()
-            .signed_scope_create_unit()
-            .http_idempotency_key(),
+        accepted.items[0].request().http_idempotency_key(),
         Some(frozen_key)
     );
     let mut changed = outcome.clone();
@@ -2733,82 +2544,6 @@ pub(crate) fn queue_message_operation_for_test(operation: &LocalOperation) -> Qu
     );
     assert_eq!(restored.items[0].status, SendQueueStatus::Queued);
     queued
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[tokio::test]
-async fn founding_default_strand_waits_for_verified_governance_on_the_exact_realm() {
-    check_founding_projection_wait(true).await;
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[tokio::test]
-async fn founding_epoch_zero_waits_for_verified_governance_on_the_exact_realm() {
-    check_founding_projection_wait(false).await;
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-async fn check_founding_projection_wait(holding_writer: bool) {
-    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
-    let mut local = local_state_store("founding-current");
-    local.promote_accepted_context_for_test(&arkret_sdk::Did::new(PRINCIPAL).unwrap());
-    let authority = local.active_authority().unwrap();
-    local.set_current_reset_required(false);
-    local
-        .install_current_product_view(
-            crate::current_projection::RealmCurrentView::new(REALM, vec![], false).unwrap(),
-        )
-        .unwrap();
-    assert!(local.realm_projection_is_invalid(REALM));
-    let state = std::sync::Arc::new(std::sync::Mutex::new(local));
-    let read = state.clone();
-    let write = state.clone();
-    let handle = crate::runtime::input::StateStoreHandle::new(
-        move |callback| callback(&read.lock().unwrap()),
-        move |callback| callback(&mut write.lock().unwrap()),
-    );
-    let http = arkret_sdk::http_client::Client::builder("http://127.0.0.1:1/".parse().unwrap())
-        .allow_insecure_localhost()
-        .build()
-        .unwrap();
-    let submitter = EventSubmitter::new(http)
-        .with_authority(authority)
-        .with_state_store(handle)
-        .for_founding_realm(realm_id(REALM));
-    let realm = realm_id(REALM);
-    let waiting = async {
-        if holding_writer {
-            let mut writer = OutboundWriter::acquire().await;
-            submitter
-                .wait_for_founding_projection(&realm, &mut writer)
-                .await
-        } else {
-            submitter.wait_for_founding_current(&realm, None).await
-        }
-    };
-    tokio::pin!(waiting);
-    let publish = |realm| {
-        let mut entries = Vec::new();
-        crate::test_support::complete_realm_baseline(
-            &mut entries,
-            arkret_sdk::RealmPurpose::Collaboration,
-        );
-        crate::test_support::install_current_entries(&mut state.lock().unwrap(), realm, entries);
-    };
-    tokio::select! {
-        result = &mut waiting => panic!("empty current authorized founding: {result:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(50)) => {}
-    }
-    publish(OTHER_REALM);
-    tokio::select! {
-        result = &mut waiting => panic!("another Realm authorized founding: {result:?}"),
-        _ = tokio::time::sleep(Duration::from_millis(300)) => {}
-    }
-    publish(REALM);
-    tokio::time::timeout(Duration::from_secs(2), waiting)
-        .await
-        .unwrap()
-        .unwrap();
 }
 
 #[cfg(not(target_arch = "wasm32"))]

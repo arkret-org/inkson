@@ -288,6 +288,12 @@ fn pcr_genesis_coordinates_require_exact_ordered_realm_positions() {
     let commits = [
         committed_ref(create_id.as_str(), 1, &realm_id, 0),
         committed_ref(authorize_id.as_str(), 2, &realm_id, 1),
+        committed_ref(
+            "ak:event:AXNgY3Sr96gsKv4_I4xfFf7FBcqarvyU7Z0p7VHhWnwS",
+            3,
+            &realm_id,
+            2,
+        ),
     ];
 
     validate_pcr_genesis_coordinates(&realm_id, &create_id, &authorize_id, &commits).unwrap();

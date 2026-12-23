@@ -1,40 +1,26 @@
-//! Explicit private JSON handoff between the target and its designated committer.
+//! First-leaf publication and designated replacement handoff.
 use super::*;
 
 #[derive(Clone, Copy)]
 enum Operation {
-    Endpoint,
-    EndPreparation,
-    Renew,
+    FirstLeaf,
     SignLeaf,
-    PrepareOriginal,
-    ExportOriginal,
     Settings,
-    Sign,
-    Issue,
     Leaf,
-    Publish,
 }
 
 const OPERATIONS: &[(Operation, &str)] = &[
-    (Operation::Endpoint, "mls.private.endpoint"),
+    (Operation::FirstLeaf, "mls.private.first_leaf"),
     (Operation::Settings, "mls.private.settings"),
-    (Operation::PrepareOriginal, "mls.private.prepare_event"),
-    (Operation::ExportOriginal, "mls.private.load_event"),
-    (Operation::EndPreparation, "mls.private.end"),
-    (Operation::Sign, "mls.private.sign"),
-    (Operation::Issue, "mls.private.issue"),
     (Operation::SignLeaf, "mls.private.sign_leaf"),
     (Operation::Leaf, "mls.private.leaf"),
-    (Operation::Renew, "mls.private.renew"),
-    (Operation::Publish, "mls.private.publish"),
 ];
 
 pub(crate) fn panel(context: Rc<InksonContext>, selected_realm: Option<String>) -> View {
     reactive(context.session_generation, move |scope, _| {
         let fixed = selected_realm.is_some();
         let realm = scope.cage(selected_realm.clone().unwrap_or_default());
-        let selected = scope.cage("mls.private.prepare_event".to_owned());
+        let selected = scope.cage("mls.private.first_leaf".to_owned());
         let options = OPERATIONS
             .iter()
             .map(|(_, key)| (key.to_string(), context.tr(key)))
@@ -144,25 +130,10 @@ fn form(
     let busy = scope.cage(false);
     let exported = scope.cage(None::<(u64, &'static str, String)>);
     let fields: &[(&str, Cage<String>)] = match operation {
-        Operation::PrepareOriginal | Operation::ExportOriginal | Operation::Endpoint => &[],
-        Operation::Settings => &[("mls.private.successor", material)],
-        Operation::Sign => &[
-            ("mls.private.event", original),
-            ("mls.private.input_settings", material),
-        ],
+        Operation::FirstLeaf | Operation::Settings => &[],
         Operation::SignLeaf => &[
             ("mls.private.input_settings", material),
             ("mls.private.replaced", original),
-        ],
-        Operation::Issue => &[
-            ("mls.private.event", original),
-            ("mls.private.input_reservation", material),
-        ],
-        Operation::EndPreparation => &[("mls.private.end_original", original)],
-        Operation::Renew => &[("mls.private.event", original)],
-        Operation::Publish => &[
-            ("mls.private.event", original),
-            ("mls.private.input_receipt", material),
         ],
         Operation::Leaf => &[("mls.private.input_leaf", material)],
     };
@@ -209,51 +180,21 @@ fn form(
                     |http| async move {
                         use crate::mls::private_admission as admission;
                         Ok(match operation {
-                            Operation::Endpoint => Some((
-                                "mls-device-endpoint.json",
-                                admission::export_endpoint(&http, &device).await?,
-                            )),
-                            Operation::Settings => Some((
-                                "mls-reservation-settings.json",
-                                admission::prepare_settings(
+                            Operation::FirstLeaf => {
+                                admission::publish_first_leaf(
                                     &http,
                                     &device,
                                     &realm,
-                                    &input,
                                     &state_handle,
                                 )
-                                .await?,
-                            )),
-                            Operation::EndPreparation => {
-                                admission::end_preparation(&device, &realm, &event).await?;
+                                .await?;
                                 None
                             }
-                            Operation::PrepareOriginal => {
-                                admission::prepare_original(&device, &realm).await?;
-                                None
-                            }
-                            Operation::ExportOriginal => Some((
-                                "mls-member-event.json",
-                                admission::export_original(&device, &realm)?,
-                            )),
-                            Operation::Sign => Some((
-                                "mls-join-reservation.json",
-                                admission::sign_reservation(&http, &device, &realm, &event, &input)
+                            Operation::Settings => Some((
+                                "mls-leaf-settings.json",
+                                admission::prepare_settings(&http, &device, &realm, &state_handle)
                                     .await?,
                             )),
-                            Operation::Issue => Some((
-                                "mls-join-admission-receipt.json",
-                                admission::issue(&http, &device, &realm, &event, &input).await?,
-                            )),
-                            Operation::Publish => {
-                                admission::custody::publish(&http, &device, &realm, &event, &input)
-                                    .await?;
-                                None
-                            }
-                            Operation::Renew => {
-                                admission::renew_join_claim(&http, &device, &realm, &event).await?;
-                                None
-                            }
                             Operation::SignLeaf => Some((
                                 "mls-leaf-allocation.json",
                                 admission::sign_leaf(
@@ -281,9 +222,10 @@ fn form(
                     Ok(output) => {
                         exported
                             .revise(|v| *v = output.map(|(name, json)| (generation, name, json)));
-                        match operation {
-                            Operation::Publish => "mls.private.accepted",
-                            _ => "mls.private.saved",
+                        if matches!(operation, Operation::FirstLeaf) {
+                            "mls.private.first_leaf_saved"
+                        } else {
+                            "mls.private.saved"
                         }
                     }
                     Err(_) => "mls.private.failed",
@@ -293,33 +235,37 @@ fn form(
             });
         },
     ));
-    let session_generation = context.session_generation;
-    let export_context = context.clone();
-    rows.push(action(
-        scope,
-        context.clone(),
-        "admission-export",
-        "mls.private.export",
-        "secondary",
-        scope.bond(move || {
-            exported
-                .get()
-                .is_some_and(|(g, ..)| g == session_generation.get())
-        }),
-        move || {
-            if let Some((generation, name, json)) = exported.get_untracked()
-                && generation == session_generation.get_untracked()
-            {
-                match crate::components::platform_io::try_download_text_as_file(name, &json) {
-                    Ok(true) => message.revise(|v| *v = export_context.tr("mls.private.exported")),
-                    Ok(false) => {}
-                    Err(_) => {
-                        message.revise(|v| *v = export_context.tr("mls.private.export_failed"))
+    if matches!(operation, Operation::Settings | Operation::SignLeaf) {
+        let session_generation = context.session_generation;
+        let export_context = context.clone();
+        rows.push(action(
+            scope,
+            context.clone(),
+            "admission-export",
+            "mls.private.export",
+            "secondary",
+            scope.bond(move || {
+                exported
+                    .get()
+                    .is_some_and(|(g, ..)| g == session_generation.get())
+            }),
+            move || {
+                if let Some((generation, name, json)) = exported.get_untracked()
+                    && generation == session_generation.get_untracked()
+                {
+                    match crate::components::platform_io::try_download_text_as_file(name, &json) {
+                        Ok(true) => {
+                            message.revise(|v| *v = export_context.tr("mls.private.exported"))
+                        }
+                        Ok(false) => {}
+                        Err(_) => {
+                            message.revise(|v| *v = export_context.tr("mls.private.export_failed"))
+                        }
                     }
                 }
-            }
-        },
-    ));
+            },
+        ));
+    }
     rows.push(status(message));
     stack("mls-private-admission", rows)
 }

@@ -402,6 +402,7 @@ pub(crate) async fn resolve_mls_governance_station(
             if is_sidecar {
                 let route = http.open_service_resolution(&account.station_id).await?;
                 route.validate_shape(&account.station_id, crate::clock::now_utc())?;
+        crate::station_connection::STATION_HISTORY.remember(&account.station_id, route.clone())?;
                 return Ok((account.station_id.clone(), 0));
             }
             let request = arkret_sdk::RealmAuthorityBundleRequestBody {

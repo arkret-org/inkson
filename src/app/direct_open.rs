@@ -308,8 +308,7 @@ pub(crate) fn open_direct_conversation(
 }
 
 /// The founder authors the Direct Conversation's one scope-derived MLS Genesis
-/// right after its founding unit is accepted: the bootstrap send and Add
-/// phases both require that accepted Genesis
+/// after its founding unit is accepted. The first peer Add requires that Genesis
 /// (`identity/contact-and-direct-conversation.md` 7.2 / 7.3). A failure here
 /// does not block opening the conversation; the background creator bootstrap
 /// resumes the founder's outstanding Genesis.

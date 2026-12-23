@@ -22,27 +22,6 @@ fn creator_bootstrap_lock(key: String) -> std::sync::Arc<tokio::sync::Mutex<()>>
     lock
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CreatorGenesisResumeAction {
-    Author,
-    ConvergeAccepted,
-}
-
-fn creator_genesis_resume_action(
-    accepted_event_id: Option<&arkret_sdk::EventId>,
-    emitted: bool,
-) -> Result<CreatorGenesisResumeAction, String> {
-    if accepted_event_id.is_some() {
-        return Ok(CreatorGenesisResumeAction::ConvergeAccepted);
-    }
-    if emitted {
-        return Err(
-            "MLS genesis is marked emitted but its accepted Event is unavailable".to_owned(),
-        );
-    }
-    Ok(CreatorGenesisResumeAction::Author)
-}
-
 /// Whether local epoch-zero work for a Realm is still incomplete.
 ///
 /// Cheap and synchronous so UI effects can gate on it without spawning. The
@@ -125,52 +104,6 @@ pub(crate) fn creator_scope_mls_bootstrap_pending_reason(
     None
 }
 
-async fn publish_accepted_creator_genesis(
-    state: &StateStoreHandle,
-    realm_id: &str,
-    accepted_event_id: &arkret_sdk::EventId,
-) -> Result<(), String> {
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|error| error.to_string())?,
-    };
-    publish_accepted_scope_creator_genesis(state, &scope, accepted_event_id).await
-}
-
-async fn publish_accepted_scope_creator_genesis(
-    state: &StateStoreHandle,
-    scope: &arkret_sdk::ScopeRef,
-    accepted_event_id: &arkret_sdk::EventId,
-) -> Result<(), String> {
-    let authority = state
-        .read(|store| store.active_authority())
-        .ok_or_else(|| "creator publication has no active account".to_owned())?;
-    let vault = crate::outbound_store::InksonOutboundStore::open(
-        &authority,
-        crate::outbound_store::OutboundLane::Standard,
-    )
-    .map_err(|error| error.to_string())?;
-    if let Some(record) = vault
-        .creator_record(&arkret_sdk::ActorId::account(authority), scope)
-        .await
-        .map_err(|error| error.to_string())?
-        && record
-            .accepted_genesis()
-            .is_none_or(|accepted| &accepted.accepted().event.event_id != accepted_event_id)
-    {
-        return Err("creator publication cannot adopt a losing or unaccepted private unit".into());
-    }
-    let barrier = state.write(|store| {
-        store.mark_mls_genesis_emitted_for_effective_scope_with_event(
-            scope.effective_scope_key().map_err(|e| e.to_string())?,
-            accepted_event_id,
-        )
-    })?;
-    let result = barrier.wait().await.map_err(|error| error.to_string());
-    // Re-evaluate durable readiness after the commit or its failure is visible.
-    state.write(|_| {});
-    result
-}
-
 // This only gates a background creator probe. Current purpose never proves
 // accepted inception provenance, transferability or authority to author.
 fn creator_probe_current_purpose(
@@ -200,37 +133,11 @@ fn creator_probe_current_purpose(
     Some(genesis.purpose)
 }
 
+#[cfg(test)]
 fn has_staged_creator_genesis(store: &LocalStateStore, realm_id: &str) -> bool {
     store
         .mls_checkpoint_for(realm_id)
         .is_some_and(|checkpoint| checkpoint.epoch == 0)
-}
-
-fn creator_genesis_has_resume_evidence(
-    accepted: bool,
-    staged_checkpoint: bool,
-    durable_queued_genesis: bool,
-) -> bool {
-    if accepted {
-        staged_checkpoint
-    } else {
-        staged_checkpoint || durable_queued_genesis
-    }
-}
-
-/// Compare the complete account identity with exact accepted founding authority.
-pub(crate) async fn authenticated_account_is_realm_creator(
-    api: &crate::transport::TransportClient,
-    _state_store: &StateStoreHandle,
-    realm_id: &str,
-    authority: &arkret_sdk::AccountId,
-) -> Result<bool, String> {
-    api.event_submitter()
-        .map_err(|error| format!("MLS creator classification client: {error}"))?
-        .accepted_scope_genesis_author(realm_id, authority)
-        .await
-        .map(|(genesis_author, _)| genesis_author)
-        .map_err(|error| format!("resolve accepted Realm creator: {error}"))
 }
 
 /// Ready is the durable terminal cut; later epochs belong to MLS convergence.
@@ -267,99 +174,20 @@ pub(crate) async fn should_resume_creator_genesis(
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|e| e.to_string())?,
     };
-    if submitter
+    if let Some(record) = submitter
         .creator_bootstrap_record(&scope)
         .await
-        .map_err(|error| error.to_string())?
-        .is_some_and(|record| !creator_record_needs_background_resume(&record))
+        .map_err(|e| e.to_string())?
     {
-        return Ok(false);
+        return Ok(creator_record_needs_background_resume(&record));
     }
-    let durable_intent = submitter
-        .creator_bootstrap_intent(&scope)
-        .await
-        .map_err(|e| format!("read durable creator intent: {e}"))?;
-    let staged_checkpoint = state_store.read(|store| has_staged_creator_genesis(store, realm_id));
-    let durable_queued_genesis = if staged_checkpoint {
-        false
-    } else {
-        submitter
-            .has_durable_mls_genesis_for_realm(realm_id)
-            .await
-            .map_err(|e| e.to_string())?
-    };
-    // A later member's since-join window need not disclose the original
-    // create or the original MLS Genesis. Check the accepted current
-    // before any historical read, regardless of whether MLS is activated.
-    // This only declines creator work: Welcome/commit recovery and the send
-    // gate still verify their own accepted evidence. It grants no authority.
-    if durable_intent.is_none()
-        && !creator_genesis_has_resume_evidence(false, staged_checkpoint, durable_queued_genesis)
+    if state_store
+        .read(|store| creator_probe_current_purpose(store, realm_id))
+        .is_none()
     {
-        let purpose = state_store
-            .read(|store| creator_probe_current_purpose(store, realm_id))
-            .ok_or_else(|| {
-                "MLS creator recovery awaits a complete current Realm origin".to_owned()
-            })?;
-        if matches!(
-            purpose,
-            arkret_sdk::RealmPurpose::Collaboration | arkret_sdk::RealmPurpose::DirectConversation
-        ) {
-            // A Direct founder's original transaction is frozen before its
-            // four-Event creation can leave the holder. A matching Account on
-            // another device must not silently open another creator attempt.
-            return Ok(false);
-        }
+        return Err("MLS creator recovery awaits a complete current Realm origin".into());
     }
-    let accepted = submitter
-        .find_mls_genesis_event_id(realm_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    if accepted.is_some() && durable_intent.is_some() {
-        return authenticated_account_is_realm_creator(api, state_store, realm_id, authority).await;
-    }
-    if accepted.is_some() {
-        return Ok(creator_genesis_has_resume_evidence(
-            true,
-            staged_checkpoint,
-            false,
-        ));
-    }
-    // A Direct Conversation is MLS-backed from its founding: retained original
-    // creator work resumes its one scope-derived Genesis
-    // (`identity/contact-and-direct-conversation.md` 7.2 / 7.3). The Account's
-    // founder qualification still cannot replace the local intent or checkpoint.
-    let (genesis_author, direct_conversation) = submitter
-        .accepted_scope_genesis_author(realm_id, authority)
-        .await
-        .map_err(|error| format!("resolve accepted Realm creator: {error}"))?;
-    if !direct_conversation
-        && durable_intent.is_none()
-        && !creator_genesis_has_resume_evidence(false, staged_checkpoint, durable_queued_genesis)
-    {
-        return Ok(false);
-    }
-    Ok(genesis_author)
-}
-
-async fn converge_accepted_creator_genesis(
-    api: &crate::transport::TransportClient,
-    state_store: &StateStoreHandle,
-    realm_id: &str,
-    authority: &arkret_sdk::AccountId,
-    device_id: &arkret_sdk::DeviceId,
-    accepted_event_id: &arkret_sdk::EventId,
-) -> Result<(), String> {
-    if state_store.read(|store| store.mls_checkpoint_for(realm_id).is_none()) {
-        return Err(format!(
-            "accepted MLS genesis exists for {realm_id}, but the local snapshot is missing; restore this device before retrying creator bootstrap"
-        ));
-    }
-    publish_accepted_creator_genesis(state_store, realm_id, accepted_event_id).await?;
-    // Genesis carries no MLS message, so nothing has to be merged: the accepted
-    // Event id recorded above is what makes the epoch-zero group usable.
-    let _ = (api, authority, device_id);
-    Ok(())
+    Ok(false)
 }
 
 /// Explicitly start MLS after Realm creation. This does not change the
@@ -435,167 +263,6 @@ pub(crate) async fn ensure_creator_realm_mls_genesis(
     .await
 }
 
-/// A completed creator resumes the accepted current group, never its epoch-zero
-/// installation. Missing current evidence is pending, not private corruption.
-pub(crate) async fn verify_ready_creator_scope(
-    state_store: &StateStoreHandle,
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-) -> anyhow::Result<()> {
-    if state_store
-        .read(|store| store.active_authority().map(arkret_sdk::ActorId::account))
-        .as_ref()
-        != Some(record.intent().owner_actor_id())
-    {
-        anyhow::bail!("ready creator belongs to another active account");
-    }
-    let receipt = record
-        .ready_receipt()
-        .ok_or_else(|| anyhow::anyhow!("creator has no durable ready receipt"))?;
-    let scope = record.intent().effective_scope();
-    let input = crate::mls::send_gate::MlsSendGateInput::capture(state_store, scope);
-    let gate = crate::mls::send_gate::resolve_restorable_mls_send_gate(
-        &input,
-        scope,
-        record.intent().creator_device_id(),
-    )
-    .await?;
-    match gate {
-        crate::mls::send_gate::MlsSendGate::Encrypted(current)
-            if &current.genesis_event_ref == receipt.accepted_genesis_event_id() =>
-        {
-            Ok(())
-        }
-        _ => Err(anyhow::anyhow!(
-            "ready creator current does not name its accepted Genesis"
-        )),
-    }
-}
-
-async fn confirm_ready_creator_scope(
-    api: &crate::transport::TransportClient,
-    state_store: &StateStoreHandle,
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    authority: &arkret_sdk::AccountId,
-) -> Result<(), String> {
-    use crate::mls::send_gate::MlsSendGateBlocked;
-    match verify_ready_creator_scope(state_store, record).await {
-        Ok(()) => return Ok(()),
-        Err(error) => match error.downcast_ref::<MlsSendGateBlocked>() {
-            Some(
-                MlsSendGateBlocked::GenesisPending
-                | MlsSendGateBlocked::DetailBaselinePending
-                | MlsSendGateBlocked::NotReady(_),
-            ) => {}
-            _ => return Err(error.to_string()),
-        },
-    }
-    // The durable creator receipt can precede the local replica's signed cut.
-    // Catch up through the account's Station before checking the same receipt again.
-    let realm = record
-        .intent()
-        .effective_scope()
-        .require_realm_id()
-        .map_err(|e| e.to_string())?;
-    crate::runtime::boxed_future_from(|| {
-        crate::realm_events_engine::refresh_joined_realm(
-            api.http(),
-            authority,
-            realm,
-            state_store.clone(),
-        )
-    })
-    .await
-    .map_err(|error| format!("refresh accepted creator current: {error}"))?;
-    verify_ready_creator_scope(state_store, record)
-        .await
-        .map_err(|error| format!("ready creator awaits verified current private state: {error}"))
-}
-
-async fn resume_durable_scope_creator(
-    api: &crate::transport::TransportClient,
-    state_store: &StateStoreHandle,
-    submitter: &crate::event_submit::EventSubmitter,
-    scope: &arkret_sdk::ScopeRef,
-    authority: &arkret_sdk::AccountId,
-    explicit_retry: bool,
-) -> Result<(), String> {
-    let record = submitter
-        .creator_bootstrap_record(scope)
-        .await
-        .map_err(|error| format!("read committed creator state: {error}"))?;
-    if let Some(ready) = record
-        .as_ref()
-        .filter(|record| record.ready_receipt().is_some())
-    {
-        return confirm_ready_creator_scope(api, state_store, ready, authority).await;
-    }
-    if explicit_retry && record.is_some_and(|record| record.rejection().is_some()) {
-        submitter
-            .reopen_rejected_creator(scope)
-            .await
-            .map_err(|error| format!("reopen rejected creator attempt: {error}"))?;
-    }
-    let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    crate::mls::runtime::ensure_existing_account_mls_secret_durable(
-        secure_store.as_ref(),
-        authority,
-    )
-    .await
-    .map_err(|error| format!("persist existing MLS root: {error}"))?;
-    // Resolve the exact winner before restoring or authoring anything.
-    // The original pin is immutable; unavailable evidence cannot mint.
-    // Keep the durable phases out of this poll frame, including the temporary
-    // used to construct each future. Cancellation and the original FSM remain
-    // owned by the caller; a boundary does not spawn independent work.
-    crate::runtime::boxed_future_from(|| submitter.persist_creator_governance_pin(scope))
-        .await
-        .map_err(|error| format!("persist creator pin: {error}"))?;
-    let mut accepted = submitter
-        .reconcile_creator_genesis(scope)
-        .await
-        .map_err(|error| format!("verify exact creator Genesis: {error}"))?;
-    let (record, _) = crate::runtime::boxed_future_from(|| {
-        submitter.persist_creator_epoch_zero(scope, secure_store.as_ref())
-    })
-    .await
-    .map_err(|error| format!("restore committed creator epoch zero: {error}"))?;
-    if accepted.is_none() {
-        let result =
-            crate::runtime::boxed_future_from(|| submitter.submit_creator_genesis(record)).await;
-        // Even a lost response is settled only by exact verified bytes.
-        accepted = submitter
-            .reconcile_creator_genesis(scope)
-            .await
-            .map_err(|error| format!("verify creator acceptance after submit: {error}"))?;
-        if accepted.is_none() {
-            return Err(format!(
-                "original Genesis remains pending: {}",
-                result
-                    .err()
-                    .map(|error| error.to_string())
-                    .unwrap_or_else(|| "no exact accepted result".into())
-            ));
-        }
-    }
-    let accepted = accepted.ok_or_else(|| "creator exact acceptance missing".to_owned())?;
-    crate::runtime::boxed_future_from(|| {
-        submitter.converge_creator_artifacts(scope, secure_store.as_ref())
-    })
-    .await
-    .map_err(|error| format!("install exact creator artifacts: {error}"))?;
-    publish_accepted_scope_creator_genesis(state_store, scope, &accepted).await?;
-    submitter
-        .publish_creator_ready(scope, secure_store.as_ref())
-        .await
-        .map_err(|error| format!("publish durable creator readiness: {error}"))?;
-    let ready = submitter
-        .creator_bootstrap_record(scope)
-        .await
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "published creator receipt is missing".to_owned())?;
-    confirm_ready_creator_scope(api, state_store, &ready, authority).await
-}
-
 async fn bootstrap_creator_realm_mls_genesis(
     api: &crate::transport::TransportClient,
     state_store: &StateStoreHandle,
@@ -605,13 +272,12 @@ async fn bootstrap_creator_realm_mls_genesis(
     explicit_start: bool,
     explicit_retry: bool,
 ) -> Result<(), String> {
-    let actor_id = authority.principal_id.as_str();
     let realm_id = realm_id.trim();
     if realm_id.is_empty() {
         return Err("realm_id is required for creator MLS bootstrap".to_owned());
     }
     // Effects and the create flow can overlap. Recheck accepted/local state
-    // only after the preceding attempt finishes, so a second proposal cannot
+    // only after the preceding attempt finishes, so another attempt cannot
     // replace the staged group while its Genesis is being accepted.
     let lock = creator_bootstrap_lock(format!(
         "{}|{}|{}|{}",
@@ -626,337 +292,31 @@ async fn bootstrap_creator_realm_mls_genesis(
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::new(realm_id).map_err(|e| e.to_string())?,
     };
-    let durable_intent = submitter
-        .creator_bootstrap_intent(&scope)
+    let previous = submitter
+        .creator_bootstrap_record(&scope)
         .await
-        .map_err(|e| format!("read durable creator intent: {e}"))?;
-    if let Some(intent) = &durable_intent
-        && intent.creator_device_id() != device_id
-    {
-        return Err(
-            "creator intent belongs to another device; use Welcome or device recovery".into(),
-        );
-    }
-    // Resolve exact accepted authority; a local presentation row is not evidence.
-    if !authenticated_account_is_realm_creator(api, state_store, realm_id, authority).await? {
-        return Err("the authenticated actor is not the accepted Realm creator".to_owned());
-    }
-    if let Some(durable_intent) = &durable_intent {
-        let submitter = submitter
-            .for_founding_realm(scope.require_realm_id().map_err(|e| e.to_string())?.clone());
-        if matches!(durable_intent.signed_scope_create_unit(),
-            arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
-            submitter.ensure_creator_realm_default_discussion(scope.require_realm_id().map_err(|e|e.to_string())?).await
-                .map_err(|error| format!("resume creator default discussion: {error}"))?;
+        .map_err(|e| e.to_string())?;
+    if let Some(record) = previous.as_ref() {
+        if record.intent().creator_device_id() != device_id {
+            return Err("creator belongs to another device".into());
         }
-        return crate::runtime::boxed_future_from(|| {
-            resume_durable_scope_creator(
-                api,
-                state_store,
-                &submitter,
-                &scope,
-                authority,
-                explicit_retry,
-            )
-        })
-        .await;
-    }
-    // The staged-checkpoint recovery path has large authoring futures of its
-    // own. It must not inflate the poll frame of the durable-intent path.
-    crate::runtime::boxed_future_from(|| async {
-    // An accepted Genesis is the authoritative completion record. Resolve it,
-    // or drain its byte-identical durable queue item, before reading or
-    // rebuilding any pre-Genesis proposal, proof, or epoch-0 authoring state.
-    // This ordering is required by encryption-and-audit.md §5.1.3: refreshing
-    // the proof first can invalidate a perfectly valid staged snapshot after
-    // the Event has already been accepted.
-    let mut accepted_before_authoring = submitter
-        .find_mls_genesis_event_id(realm_id)
-        .await
-        .map_err(|error| format!("resolve accepted ak.mls.genesis Event: {error}"))?;
-    if accepted_before_authoring.is_none()
-        && submitter
-            .has_durable_mls_genesis_for_realm(realm_id)
+        if record.ready_receipt().is_some() {
+            return Ok(());
+        }
+    } else {
+        let (creator, direct) = submitter
+            .accepted_scope_genesis_author(realm_id, authority)
             .await
-            .map_err(|error| format!("inspect queued ak.mls.genesis Event: {error}"))?
-    {
-        submitter
-            .drain_outbound()
-            .await
-            .map_err(|error| format!("resume queued ak.mls.genesis Event: {error}"))?;
-        accepted_before_authoring = submitter
-            .find_mls_genesis_event_id(realm_id)
-            .await
-            .map_err(|error| format!("resolve retried ak.mls.genesis Event: {error}"))?;
-        if accepted_before_authoring.is_none() {
-            return Err(
-                "the byte-identical ak.mls.genesis transaction remains durably queued".to_owned(),
-            );
+            .map_err(|e| e.to_string())?;
+        if !creator || !(explicit_start || explicit_retry || direct) {
+            return Err("activation requires explicit creator intent".into());
         }
     }
-    if let Some(accepted_event_id) = accepted_before_authoring.as_ref() {
-        return converge_accepted_creator_genesis(
-            api,
-            state_store,
-            realm_id,
-            authority,
-            device_id,
-            accepted_event_id,
-        )
-        .await;
-    }
-    if !explicit_start
-        && durable_intent.is_none()
-        && !state_store.read(|store| has_staged_creator_genesis(store, realm_id))
-    {
-        return Err(
-            "creator MLS resume has no accepted Genesis or staged local checkpoint".to_owned(),
-        );
-    }
-    if state_store.read(|store| store.mls_genesis_emitted_for(realm_id)) {
-        // A local marker cannot overrule the Station's complete accepted Event
-        // history. Repair only unaccepted epoch-0 authoring state.
-        state_store.write(|store| store.clear_unaccepted_creator_mls_genesis(realm_id))?;
-    }
-
-    if state_store.read(|store| {
-        store.mls_genesis_emitted_for(realm_id) && store.mls_checkpoint_for(realm_id).is_none()
-    }) {
-        return Err(format!(
-            "accepted MLS genesis exists for {realm_id}, but the local snapshot is missing; restore this device before retrying creator bootstrap"
-        ));
-    }
-
-    // Resolve server acceptance before touching the pre-Genesis authoring
-    // proof. A cancelled create task can leave an accepted Genesis plus its
-    // epoch-0 snapshot while the pinned checkpoint still predates Genesis.
-    // Re-fetching a current 0->0 proof first changes the cached binding and
-    // then makes the perfectly valid staged snapshot look corrupt. Once the
-    // Event is accepted, its verified checkpoint + artifact convergence is the
-    // only remaining work; Genesis authoring material must not be rebuilt.
-    let mut accepted_event_id = submitter
-        .find_mls_genesis_event_id(realm_id)
-        .await
-        .map_err(|error| format!("resolve accepted ak.mls.genesis Event: {error}"))?;
-    if accepted_event_id.is_none()
-        && submitter
-            .has_durable_mls_genesis_for_realm(realm_id)
-            .await
-            .map_err(|error| format!("inspect queued ak.mls.genesis Event: {error}"))?
-    {
-        // encryption-and-audit.md §5.1.3 requires byte-identical retry of the
-        // persisted epoch-0 transaction. A retryable foreground result means
-        // Garth already owns those signed bytes; drain that lane and never
-        // build another Genesis merely because this UI effect was re-entered.
-        submitter
-            .drain_outbound()
-            .await
-            .map_err(|error| format!("resume queued ak.mls.genesis Event: {error}"))?;
-        accepted_event_id = submitter
-            .find_mls_genesis_event_id(realm_id)
-            .await
-            .map_err(|error| format!("resolve retried ak.mls.genesis Event: {error}"))?;
-        if accepted_event_id.is_none() {
-            return Err(
-                "the byte-identical ak.mls.genesis transaction remains durably queued".to_owned(),
-            );
-        }
-    }
-    let mut genesis_emitted = state_store.read(|store| store.mls_genesis_emitted_for(realm_id));
-    if accepted_event_id.is_none() && genesis_emitted {
-        // The Station's complete accepted-event history is the authority for
-        // protocol completion. A browser can retain a stale local marker after
-        // an interrupted/rolled-back development run; treating it as success
-        // violates encryption-and-audit.md §5.1 and permanently suppresses
-        // the required Genesis retry. Repair only epoch-0 authoring state with
-        // no durably accepted local artifact, then author a fresh queue item.
-        state_store.write(|store| store.clear_unaccepted_creator_mls_genesis(realm_id))?;
-        genesis_emitted = false;
-    }
-    match creator_genesis_resume_action(accepted_event_id.as_ref(), genesis_emitted)? {
-        CreatorGenesisResumeAction::ConvergeAccepted => {
-            let accepted_event_id = accepted_event_id.as_ref().ok_or_else(|| {
-                "creator MLS convergence is missing its accepted Event id".to_owned()
-            })?;
-            if state_store.read(|store| store.mls_checkpoint_for(realm_id).is_none()) {
-                return Err(format!(
-                    "accepted MLS genesis exists for {realm_id}, but the local snapshot is missing; restore this device before retrying creator bootstrap"
-                ));
-            }
-            publish_accepted_creator_genesis(state_store, realm_id, accepted_event_id).await?;
-        }
-        CreatorGenesisResumeAction::Author => {
-            // encryption-and-audit.md \u00a75.1 requires creator bootstrap to
-            // converge even while account current-sync has not installed the
-            // authority-root projection yet. The exact creator was resolved
-            // above and the accepted governance frontier was refreshed before
-            // this branch, so bypass only the redundant local-detail gate for
-            // this one Realm; normal authoring and server admission still run.
-            let founding_realm = arkret_sdk::RealmId::new(realm_id.to_owned())
-                .map_err(|error| format!("invalid creator bootstrap Realm id: {error}"))?;
-            let submitter = submitter.for_founding_realm(founding_realm);
-
-            let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-            // The verified first-enrollment flow creates the account MLS root. Realm
-            // creation may only re-commit that existing root before writing the first
-            // dependent snapshot; it must never mint a replacement from a feature API.
-            crate::mls::runtime::ensure_existing_account_mls_secret_durable(
-                secure_store.as_ref(),
-                authority,
-            )
-            .await
-            .map_err(|error| {
-                format!("durably persisting the account MLS secret failed: {error}")
-            })?;
-            let (creator_record, summary) = if durable_intent.is_some() {
-                let (record, summary) = submitter
-                    .persist_creator_epoch_zero(&scope, secure_store.as_ref())
-                    .await
-                    .map_err(|error| {
-                        format!("persist creator epoch-zero recovery unit: {error}")
-                    })?;
-                (Some(record), Some(summary))
-            } else {
-                let fresh_summary = state_store
-                    .write(|store| {
-                        crate::mls::runtime::ensure_creator_mls_checkpoint_with_pinned_binding(
-                            store,
-                            secure_store.as_ref(),
-                            realm_id,
-                            authority,
-                            device_id,
-                            None,
-                        )
-                    })
-                    .map_err(|error| {
-                        format!("MLS initial group setup failed: {}", error.user_message())
-                    })?;
-                // The interesting recovery case is "snapshot persisted, genesis never
-                // accepted": `ensure_creator_mls_checkpoint` short-circuits to `None` there,
-                // and the genesis builder refuses to emit without epoch-0 material. Restore
-                // that material from the stored epoch-0 snapshot — the same fallback the
-                // direct-conversation and Agent PCR bootstraps use — so the submit is
-                // actually retried instead of silently skipped.
-                let summary = match fresh_summary {
-                    Some(summary) => Some(summary),
-                    None => {
-                        let restored_summary = state_store.read(|store| {
-                            crate::mls::runtime::initial_mls_checkpoint_summary_from_existing(
-                                store,
-                                secure_store.as_ref(),
-                                realm_id,
-                                authority,
-                                device_id,
-                            )
-                        });
-                        match restored_summary {
-                            Ok(summary) => summary,
-                            Err(error) => {
-                                return Err(format!(
-                                    "restoring the epoch-0 MLS summary failed: {}",
-                                    error.user_message()
-                                ));
-                            }
-                        }
-                    }
-                };
-                (None, summary)
-            };
-            let genesis_event = if creator_record.is_none() {
-                Some(
-                    state_store
-                        .write(|store| {
-                            crate::mls::group_events::build_creator_mls_genesis_event(
-                                store,
-                                realm_id,
-                                actor_id,
-                                summary.as_ref(),
-                            )
-                        })
-                        .map_err(|error| format!("building ak.mls.genesis event failed: {error}"))?
-                        .ok_or_else(|| {
-                            "creator MLS Genesis authoring returned no Event".to_owned()
-                        })?,
-                )
-            } else {
-                None
-            };
-            let genesis_material = summary.as_ref().ok_or_else(|| {
-                "ak.mls.genesis was built without recoverable epoch-0 public material".to_owned()
-            })?;
-            let result = match creator_record {
-                Some(record) => submitter.submit_creator_genesis(record).await,
-                None => {
-                    submitter
-                        .submit_genesis(
-                            genesis_event
-                                .as_ref()
-                                .ok_or_else(|| "creator Genesis operation missing".to_owned())?,
-                            genesis_material.public_material(),
-                        )
-                        .await
-                }
-            };
-            let accepted = match result {
-                Ok(accepted) => {
-                    arkret_sdk::EventId::new(accepted.event_id.clone()).map_err(|error| {
-                        anyhow::anyhow!(
-                            "accepted ak.mls.genesis carries an invalid Event id: {error}"
-                        )
-                    })
-                }
-                // `mls_genesis_already_exists` is reserved, not an active
-                // Station response. An ambiguous failure is not proof of
-                // acceptance; the next run recovers only an exact committed
-                // genesis Event through the lookup above.
-                Err(error) => Err(error),
-            };
-            match accepted {
-                Ok(event_id) => {
-                    publish_accepted_creator_genesis(state_store, realm_id, &event_id).await?;
-                    accepted_event_id = Some(event_id);
-                }
-                Err(error) => {
-                    // The local snapshot and pinned checkpoint stay persisted, but the
-                    // bootstrap is not complete until genesis is accepted and its
-                    // exact Event id is recorded. Propagate the failure so the
-                    // background effect clears its dedup key and retries; returning
-                    // success here used to strand first-Realm writes permanently.
-                    tracing::warn!(
-                        error = %error,
-                        realm = %realm_id,
-                        "ak.mls.genesis submit failed; creator MLS bootstrap will retry",
-                    );
-                    return Err(format!("submitting ak.mls.genesis failed: {error}"));
-                }
-            }
-        }
-    }
-
-    let accepted_event_id = accepted_event_id.ok_or_else(|| {
-        "MLS genesis is marked emitted but its accepted Event is unavailable".to_owned()
-    })?;
-    // The accepted Genesis Event id is bound to the epoch-zero checkpoint by
-    // `mark_mls_genesis_emitted_*`; that binding is the completion boundary.
-    if !state_store.read(|store| {
-        let Some(checkpoint) = store.mls_checkpoint_for(realm_id) else {
-            return false;
-        };
-        checkpoint.group_state_event_id.as_ref() == Some(&accepted_event_id)
-            && store
-                .mls_group_state_ref_for_effective_scope(
-                    realm_id,
-
-                    &checkpoint.group_id,
-                    checkpoint.epoch,
-                )
-                .is_ok()
-    }) {
-        return Err("accepted MLS Genesis did not become durably ready".to_owned());
-    }
-
-    Ok(())
-    }).await
+    crate::runtime::boxed_future_from(|| {
+        submitter.activate_creator(&scope, device_id, explicit_retry)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Confirm that this device's durable MLS epoch names the accepted transition

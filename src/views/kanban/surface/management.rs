@@ -440,7 +440,6 @@ pub(super) fn board_allowed(scope: &Scope, board: Board) -> View {
             match feedback.get() {
                 BoardFeedback::Message(message) => ("activity", message),
                 BoardFeedback::Pending => ("refresh", app.tr("kanban.sync.pending")),
-                BoardFeedback::Placing => ("refresh", app.tr("kanban.sync.placing")),
                 BoardFeedback::Complete => ("check", app.tr("kanban.sync.complete")),
                 BoardFeedback::Failed(reason) => (
                     "alert",

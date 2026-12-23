@@ -4,8 +4,7 @@ use garth::call_capture::{CaptureSegment, CaptureState};
 use glory::prelude::*;
 
 use super::media::{
-    FocusChange, install_and_capture, join_and_build_transport, media_error_label,
-    submit_call_state_participant,
+    activate_call, install_and_capture, join_and_build_transport, media_error_label,
 };
 use super::projection::{
     build_roster, call_state_participant_actor_devices_map, call_state_participant_device_map,
@@ -506,6 +505,9 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     None => existing_call,
                 };
                 let origin = async {
+                    if fresh_call {
+                        return Ok(());
+                    }
                     let scope = crate::transport::media::call_scope::parent_scope(&realm_id)?;
                     let id = arkret_sdk::CallId::new(call.clone())?;
                     let http =
@@ -578,36 +580,6 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                 {
                     let next_value = "placing call".to_owned();
                     status.revise(|value| *value = next_value);
-                };
-                // Evaluator-produced route material (service-surface.md §2.6
-                // L183): fetch + verify the media service's signed resolution
-                // and run it through the durable-floor / fail-closed route
-                // evaluator. Any failure ends the call attempt visibly — the
-                // token exchange never runs with unverified or empty routes.
-                let verified_media_bindings = if mode == CallStartMode::P2p {
-                    Vec::new()
-                } else {
-                    match crate::media::service_route::evaluate_media_routes(
-                        &base,
-                        &realm_id,
-                        &media_service_ids,
-                    )
-                    .await
-                    {
-                        Ok(routes) => routes,
-                        Err(error) => {
-                            {
-                                let next_value =
-                                    format!("media route evaluation failed: {error:#}");
-                                last_error.revise(|value| *value = next_value);
-                            };
-                            {
-                                let next_value = CallStage::Ended;
-                                stage.revise(|value| *value = next_value);
-                            };
-                            return;
-                        }
-                    }
                 };
                 // An Invite carries no SDP. The first Offer follows the winning
                 // peer leg and the installation of its independent Call epoch.
@@ -690,23 +662,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         DesiredMedia::audio_only()
                     },
                     media_service_ids,
-                    verified_media_bindings,
+                    verified_media_bindings: Vec::new(),
                     governance_evidence: None,
                     media_service_decryption_requested: false,
                 };
-                if mode == CallStartMode::P2p {
-                    let result: std::result::Result<(), String> = async {
-                        let local_join =
-                            super::media::submit_peer_leg(&base, &api_token, &join, None).await?;
-                        crate::mls::call::start(
-                            &base,
-                            &api_token,
-                            &signal_store,
-                            &join,
-                            &local_join,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
+                let ring = async {
+                    if fresh_call || mode == CallStartMode::P2p {
                         let next = call_seq.get() + 1;
                         call_seq.revise(|seq| *seq = next);
                         super::signaling::emit_targeted_signal(
@@ -727,6 +688,22 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             }),
                             Some(&holders),
                             &signal_store,
+                        )
+                        .await?;
+                    }
+                    Ok::<(), String>(())
+                };
+                if mode == CallStartMode::P2p {
+                    let result: std::result::Result<(), String> = async {
+                        let (_, local_join) = futures_util::future::try_join(
+                            ring,
+                            super::media::submit_peer_leg(
+                                &base,
+                                &api_token,
+                                &signal_store,
+                                &join,
+                                None,
+                            ),
                         )
                         .await?;
                         // The ringing notification has no SDP. Only an admitted peer leg can
@@ -847,58 +824,40 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     }
                     return;
                 }
-                let (credentials, local_join) = match super::media::admit_focus_leg(
-                    &base,
-                    &api_token,
-                    &join,
-                    if fresh_call {
-                        super::media::FocusAdmission::Origin
-                    } else {
-                        super::media::FocusAdmission::Existing
-                    },
-                )
-                .await
-                {
-                    Ok(result) => result,
-                    Err(error) => {
-                        last_error.revise(|v| *v = error);
-                        stage.revise(|v| *v = CallStage::Ended);
-                        return;
-                    }
-                };
-                if fresh_call {
-                    let admission: Result<(), String> = async {
-                        crate::mls::call::start(
+                let (_, (credentials, local_join)) =
+                    match futures_util::future::try_join(ring, async {
+                        join.verified_media_bindings =
+                            crate::media::service_route::evaluate_media_routes(
+                                &base,
+                                &realm_id,
+                                &join.media_service_ids,
+                            )
+                            .await
+                            .map_err(|error| format!("media route evaluation failed: {error:#}"))?;
+                        super::media::admit_focus_leg(
                             &base,
                             &api_token,
                             &signal_store,
                             &join,
-                            &local_join,
+                            if fresh_call {
+                                super::media::FocusAdmission::Origin
+                            } else {
+                                super::media::FocusAdmission::Existing
+                            },
                         )
                         .await
-                        .map_err(|e| e.to_string())?;
-                        let next = call_seq.get() + 1;
-                        call_seq.revise(|seq| *seq = next);
-                        super::signaling::emit_targeted_signal(
-                            &base,
-                            &api_token,
-                            &realm_id,
-                            &call,
-                            &actor,
-                            &device,
-                            next,
-                            arkret_sdk::CallSignalData::Invite(arkret_sdk::CallInviteSignalData {
-                                lifetime_ms: 60_000,
-                                media: arkret_sdk::CallMediaSelection {
-                                    audio: true,
-                                    video: want_video,
-                                    screen: Some(false),
-                                },
-                            }),
-                            Some(&holders),
-                            &signal_store,
-                        )
-                        .await?;
+                    })
+                    .await
+                    {
+                        Ok(result) => result,
+                        Err(error) => {
+                            last_error.revise(|v| *v = error);
+                            stage.revise(|v| *v = CallStage::Ended);
+                            return;
+                        }
+                    };
+                if fresh_call {
+                    let admission: Result<(), String> = async {
                         status.revise(|v| *v = "awaiting answer".to_owned());
                         crate::mls::call::admit_invited(
                             &base,
@@ -1612,6 +1571,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             let local_join = super::media::submit_peer_leg(
                                 &base,
                                 &api_token,
+                                &signal_store,
                                 &join,
                                 Some(proof),
                             )
@@ -1679,6 +1639,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         super::media::admit_focus_leg(
                             &base,
                             &api_token,
+                            &signal_store,
                             &join,
                             super::media::FocusAdmission::Invitation {
                                 proof,
@@ -1794,14 +1755,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         return;
                                     }
                                     if first_answer
-                                        && let Err(reason) = submit_call_state_participant(
-                                            &base,
-                                            &api_token,
-                                            &realm_id,
-                                            &call,
-                                            &actor,
-                                            &device,
-                                            FocusChange::Activate,
+                                        && let Err(reason) = activate_call(
+                                            &base, &api_token, &realm_id, &call, &actor, &device,
                                             &session,
                                         )
                                         .await

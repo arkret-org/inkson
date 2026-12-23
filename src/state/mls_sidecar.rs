@@ -1170,17 +1170,6 @@ impl LocalStateStore {
         Ok(())
     }
 
-    pub(crate) fn mark_mls_genesis_emitted_for_effective_scope_with_event(
-        &mut self,
-        realm_id: impl Into<String>,
-
-        genesis_event_id: &arkret_sdk::EventId,
-    ) -> Result<LocalStatePersistBarrier, String> {
-        let realm_id = realm_id.into();
-        let scope = mls_realm_scope(&realm_id)?;
-        self.mark_mls_genesis_emitted_for_scope_with_event(&scope, genesis_event_id)
-    }
-
     pub(crate) fn mark_mls_genesis_emitted_for_scope_with_event(
         &mut self,
         effective_scope: &arkret_sdk::ScopeRef,
@@ -1254,49 +1243,6 @@ impl LocalStateStore {
         self.persist_e2ee_plaintext_cache_if_ready();
         self.begin_durable_flush()
             .map_err(|error| error.to_string())
-    }
-
-    /// Remove a creator-side Genesis completion marker after the authenticated
-    /// Station authoritatively reports that no accepted Genesis exists.
-    ///
-    /// This is intentionally limited to an epoch-0 Realm snapshot and refuses
-    /// to discard a transition that the accepted-artifact consumer has made
-    /// durable. Callers must perform the remote absence check before entering
-    /// this local repair boundary.
-    pub(crate) fn clear_unaccepted_creator_mls_genesis(
-        &mut self,
-        realm_id: &str,
-    ) -> Result<(), String> {
-        self.ensure_cached_loaded();
-        let scope = mls_realm_scope(realm_id)?;
-        let key = mls_scope_checkpoint_key(&scope)?;
-        let snapshot = self
-            .cached
-            .mls_local_checkpoints
-            .get(&key)
-            .ok_or_else(|| "cannot repair a missing creator MLS snapshot".to_owned())?;
-        if snapshot.epoch != 0 {
-            return Err("refusing to repair creator MLS state beyond epoch 0".to_owned());
-        }
-        // The scope's own current MLS group state is the authority on whether a
-        // Genesis was accepted. Repair is only ever the removal of an
-        // unaccepted local marker, never the discarding of a transition the
-        // Station has already committed.
-        if self.current_mls_group_for_scope(&scope).is_some() {
-            return Err("refusing to discard an accepted creator MLS transition".to_owned());
-        }
-
-        let mut changed = self.cached.mls_genesis_emitted.remove(&key).is_some();
-        changed |= self.cached.mls_group_state_refs.remove(&key).is_some();
-        if let Some(snapshot) = self.cached.mls_local_checkpoints.get_mut(&key)
-            && snapshot.group_state_event_id.take().is_some()
-        {
-            changed = true;
-        }
-        if changed {
-            self.flush().map_err(|error| error.to_string())?;
-        }
-        Ok(())
     }
 
     /// Resolve the only valid MLS group-state reference for an exact local

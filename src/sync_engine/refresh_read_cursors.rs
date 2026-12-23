@@ -338,8 +338,8 @@ impl InksonAccountProjector {
         if !self.fence() {
             return Ok(());
         }
-        // Preview committed rows stay display-only. Current can cross this
-        // boundary only with an independently verified signed Snapshot.
+        // Preview rows stay display-only. Current requires a verified baseline
+        // or an authenticated continuous extension of that baseline.
         let frame = &verified.product_frame(frame);
         if !verified.preview_streams().is_empty() {
             tracing::info!(

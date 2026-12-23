@@ -183,15 +183,8 @@ fn queued_space_operation_body(
 
 /// Queued op-log record written by `submit_kanban_card_create`.
 ///
-/// `body` is the ONLY part of this row that ever reaches the wire, and it is
-/// the typed `ak.strand.create` payload — which carries no placement. `cell`
-/// and `effect` are holder-local columns of the durable op log: they name the
-/// position cell this write is heading for and remember the column the user
-/// dropped the card into, so the board can render the card during the round
-/// trip and so the follow-up `ak.strand.move` has its target. Neither is ever
-/// copied into a payload; `strand.schema.json` forbids `board_space_id` /
-/// `list_space_id` / `rank` on a Strand, and placement has exactly one command
-/// surface, `ak.strand.move` / `ak.strand.reorder`.
+/// The signed body includes initial placement. The local cell and effect
+/// render the optimistic draft while its single creation is pending.
 #[derive(Serialize)]
 struct QueuedCardCreateRecord<'a> {
     kind: &'static str,

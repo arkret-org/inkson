@@ -45,16 +45,3 @@ test("configured recovery session can create a Realm", async ({ page }) => {
   );
   await expect(page.locator("[class~=\"realm-setup-done\"]")).toBeVisible();
 });
-
-test("new Recovery Key session cannot bypass the encrypted Realm recovery gate", async ({
-  page,
-}) => {
-  await advanceToCreate(page);
-
-  await page.locator("[class~=\"create-realm-button\"]").click();
-
-  const gate = page.locator("[class~=\"encrypted-realm-recovery-gate\"]");
-  await expect(gate).toBeVisible();
-  await expect(gate.locator("[class~=\"encrypted-realm-recovery-gate-setup\"]")).toBeVisible();
-  await expect(gate.locator("[class~=\"encrypted-realm-recovery-gate-override\"]")).toHaveCount(0);
-});

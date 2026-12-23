@@ -215,21 +215,13 @@ pub(super) async fn incoming_call_focus(
     ))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum FocusChange {
-    Join,
-    Activate,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn submit_call_state_participant(
+pub(super) async fn activate_call(
     base: &str,
     api_token: &str,
     realm_id: &str,
     call_id: &str,
     actor: &str,
     device: &str,
-    change: FocusChange,
     session: &JoinedMediaSession,
 ) -> Result<arkret_sdk::StreamCommitId, String> {
     let call_id = arkret_sdk::CallId::new(call_id.to_owned()).map_err(|err| err.to_string())?;
@@ -243,51 +235,18 @@ pub(super) async fn submit_call_state_participant(
         return Err("call participant session differs from the authenticated leg".to_owned());
     }
     use arkret_sdk::CallLifecycleState::{Active, Connecting};
-    let state_transition = match change {
-        FocusChange::Activate => Some((Connecting, Active)),
-        FocusChange::Join => None,
-    }
-    .map(|(from, to)| arkret_sdk::CallStateTransition {
-        from,
-        to,
-        failure_reason_code: None,
-        timeout_basis: None,
-    });
-    let (focus, roster_delta) = if change != FocusChange::Activate {
-        let binding = &session.participant_binding;
-        let participant_binding = binding.clone();
-        let participant = arkret_sdk::CallParticipant {
-            answer_invitation: None,
-            actor_id: session.actor_id.clone(),
-            endpoint: arkret_wire::EndpointId::Device {
-                device_id: arkret_sdk::DeviceId::new(session.device_id.clone())
-                    .map_err(|e| e.to_string())?,
-            },
-            joined_at: None,
-            foci_preferred: Some(vec![session.focus_id.clone()]),
-            participant_id: Some(session.participant_id.clone()),
-            participant_binding: Some(participant_binding),
-            focus_id: Some(session.focus_id.clone()),
-            media: Some(arkret_sdk::CallParticipantMedia {
-                audio: Some(session.desired_media.audio),
-                video: Some(session.desired_media.video),
-                screen: Some(session.desired_media.screen),
-            }),
-        };
-        (
-            None,
-            Some(arkret_sdk::CallRosterDelta::Join { participant }),
-        )
-    } else {
-        (None, None)
-    };
     let payload = arkret_sdk::CallStatePayload {
-        call_id: call_id.clone(),
-        state_transition,
-        focus,
+        call_id,
+        state_transition: Some(arkret_sdk::CallStateTransition {
+            from: Connecting,
+            to: Active,
+            failure_reason_code: None,
+            timeout_basis: None,
+        }),
+        focus: None,
         recording_transition: None,
         transcript_transition: None,
-        roster_delta,
+        roster_delta: None,
         moderation_delta: None,
     };
     submit_call_payload(base, api_token, realm_id, actor, payload).await
@@ -306,6 +265,7 @@ pub(super) enum FocusAdmission {
 pub(super) async fn admit_focus_leg(
     base: &str,
     token: &str,
+    store: &StateStoreHandle,
     join: &MediaJoinRequest,
     admission: FocusAdmission,
 ) -> Result<(VerifiedFocusCredentials, arkret_sdk::StreamCommitId), String> {
@@ -316,6 +276,7 @@ pub(super) async fn admit_focus_leg(
         .await
         .map_err(media_error_label)?;
     let outcome = &credentials.outcome;
+    let originating = matches!(&admission, FocusAdmission::Origin);
     let (focus, state_transition, answer_invitation) = match admission {
         FocusAdmission::Origin => (
             Some(arkret_sdk::CallFocus {
@@ -364,13 +325,20 @@ pub(super) async fn admit_focus_leg(
         moderation_delta: None,
         roster_delta: Some(arkret_sdk::CallRosterDelta::Join { participant }),
     };
-    let receipt = submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await?;
+    let receipt = if originating {
+        crate::mls::call::start(base, token, store, join, payload)
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await?
+    };
     Ok((credentials, receipt))
 }
 
 pub(super) async fn submit_peer_leg(
     base: &str,
     token: &str,
+    store: &StateStoreHandle,
     join: &MediaJoinRequest,
     answer: Option<arkret_sdk::CallAnswerInvitation>,
 ) -> Result<arkret_sdk::StreamCommitId, String> {
@@ -411,7 +379,13 @@ pub(super) async fn submit_peer_leg(
         transcript_transition: None,
         moderation_delta: None,
     };
-    submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await
+    if originating {
+        crate::mls::call::start(base, token, store, join, payload)
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        submit_call_payload(base, token, &join.realm_id, &join.actor_id, payload).await
+    }
 }
 
 pub(super) async fn peer_transport(
@@ -602,7 +576,9 @@ fn focus_leg(session: &JoinedMediaSession) -> FocusLeg<'_> {
         device: &session.device_id,
         participant: &session.participant_id,
         focus: &session.focus_id,
-        binding: &session.participant_binding,
+        audio: session.desired_media.audio,
+        video: session.desired_media.video,
+        screen: session.desired_media.screen,
     }
 }
 
@@ -774,27 +750,6 @@ pub(super) async fn renew_sfu_credentials(
                         previous = Some(cut);
                         continue;
                     }
-                    let receipt = submit_call_state_participant(
-                        base,
-                        token,
-                        &request.realm_id,
-                        &request.call_id,
-                        &request.actor_id,
-                        &request.device_id,
-                        FocusChange::Join,
-                        &next,
-                    )
-                    .await;
-                    let commit = match receipt {
-                        Ok(commit) => commit,
-                        Err(error) => {
-                            tracing::debug!(%error, "deferred paused media roster refresh");
-                            previous = Some(cut);
-                            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(1))
-                                .await;
-                            continue;
-                        }
-                    };
                     if !finish_sfu_refresh(
                         transport,
                         controls,
@@ -803,7 +758,6 @@ pub(super) async fn renew_sfu_credentials(
                         &cut,
                         &next,
                         keys,
-                        commit,
                         &still_active,
                     )
                     .await?
@@ -897,17 +851,6 @@ pub(super) async fn renew_sfu_credentials(
                 "renewed credentials differ from the established participant or focus".into(),
             );
         }
-        let commit = submit_call_state_participant(
-            base,
-            token,
-            &request.realm_id,
-            &request.call_id,
-            &request.actor_id,
-            &request.device_id,
-            FocusChange::Join,
-            &next,
-        )
-        .await?;
         if !finish_sfu_refresh(
             transport,
             controls,
@@ -916,7 +859,6 @@ pub(super) async fn renew_sfu_credentials(
             expected,
             &next,
             keys,
-            commit,
             &still_active,
         )
         .await?
@@ -935,8 +877,7 @@ pub(super) async fn renew_sfu_credentials(
     }
 }
 
-/// Both periodic renewal and epoch repair have already submitted exactly one
-/// join. Keep its credentials until its own synchronized lease can be used.
+/// A short-lived credential is usable only under the original durable join.
 #[allow(clippy::too_many_arguments)]
 async fn finish_sfu_refresh(
     transport: &SharedTransport,
@@ -946,10 +887,15 @@ async fn finish_sfu_refresh(
     expected: &CallMediaEpochCut,
     next: &JoinedMediaSession,
     keys: PerSenderFrameKeys,
-    commit: arkret_wire::StreamCommitId,
     still_active: impl Fn() -> bool,
 ) -> Result<bool, String> {
     use garth::call_media_lease::{PendingRefresh, RefreshDecision};
+    let Some(commit) = leg.0.borrow().join(session_cache_epoch()).cloned() else {
+        return Ok(false);
+    };
+    if expected.accepted_join(focus_leg(next), &commit).is_none() {
+        return Ok(false);
+    }
     let pending = PendingRefresh {
         authority: expected.authority(),
         commit: &commit,
@@ -977,7 +923,7 @@ async fn finish_sfu_refresh(
             (decision, latest, grant)
         })
     };
-    let refreshed = loop {
+    let refreshed = {
         if !still_active() {
             return Ok(false);
         }
@@ -985,9 +931,6 @@ async fn finish_sfu_refresh(
             transport.borrow().state() == crate::rtc_transport::TransportState::Connected;
         let (decision, latest, grant) = observe(connected);
         match decision {
-            RefreshDecision::Wait => {
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(100)).await;
-            }
             RefreshDecision::Discard => return Ok(false),
             RefreshDecision::UpdateCredentials => {
                 let Some(grant) = grant else { return Ok(false) };
@@ -1009,7 +952,7 @@ async fn finish_sfu_refresh(
                 let Some(latest) = latest else {
                     return Ok(false);
                 };
-                break latest;
+                latest
             }
         }
     };
@@ -1177,6 +1120,7 @@ pub(super) fn accepted_leave(
             call_id,
             state_transition: None,
             roster_delta: Some(arkret_sdk::CallRosterDelta::Leave {
+                end_if_empty: Some(true),
                 actor_id,
                 endpoint: arkret_wire::EndpointId::Device {
                     device_id: arkret_sdk::DeviceId::new(device_id.to_owned()).ok()?,

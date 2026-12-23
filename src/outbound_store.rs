@@ -16,16 +16,12 @@ mod agent_provision;
 pub(crate) mod applet_audit;
 pub(crate) mod applet_configuration;
 mod attachments;
-pub(crate) mod card_placement;
-mod creator_discussion;
 pub(crate) mod creator_protection;
 mod creator_quarantine;
 mod pages;
 use arkret_models_collaboration::mls_creator_bootstrap::{
-    MlsCreatorBootstrapIntent, MlsCreatorBootstrapRecord, MlsCreatorBootstrapRejection,
-    MlsCreatorBootstrapVerifiedAbsence,
+    MlsCreatorBootstrapIntent, MlsCreatorBootstrapRecord,
 };
-pub(crate) use creator_discussion::CreatorDiscussionStep;
 use garth::OutboundQueueStore;
 use garth::outbound::BoxOutboundFuture;
 
@@ -151,8 +147,6 @@ type ScheduledDispatches =
 #[serde(deny_unknown_fields)]
 struct DurableOutboundState {
     items: Vec<garth::SendQueueItem>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    card_placements: std::collections::BTreeMap<arkret_sdk::EventId, card_placement::CardPlacement>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attachments: Vec<crate::attachments::AttachmentObject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -175,73 +169,39 @@ struct DurableOutboundState {
         std::collections::BTreeMap<arkret_identifiers::ScheduledSendId, ScheduledCandidate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     creator_bootstrap_records: Vec<MlsCreatorBootstrapRecord>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    creator_realm_discussions:
-        std::collections::BTreeMap<arkret_sdk::RealmId, creator_discussion::CreatorRealmDiscussion>,
     #[serde(default)]
     commit_position: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    creator_ready_index:
-        Vec<arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapReadyReceipt>,
 }
 
 impl DurableOutboundState {
-    fn settle_creator_rejections(
-        &mut self,
-        decision: &Option<(
-            arkret_sdk::EventId,
-            MlsCreatorBootstrapVerifiedAbsence,
-            Option<arkret_sdk::http_client::own_station_results::OwnStationStateClient>,
-        )>,
-    ) -> garth::Result<()> {
+    fn settle_creator_rejections(&mut self) -> garth::Result<()> {
         for record in &mut self.creator_bootstrap_records {
-            let Some(queued) = record.queued_genesis() else {
+            if record.request().is_none() {
                 continue;
-            };
+            }
             let Some(item) = self
                 .items
                 .iter()
-                .find(|item| item.event_id() == queued.signed_genesis().event_id())
+                .find(|item| item.event_id() == record.queue_id())
             else {
                 continue;
             };
-            let terminal_problem = item.last_problem.as_deref().filter(|problem| {
-                item.status == garth::SendQueueStatus::Failed
-                    && MlsCreatorBootstrapRejection::terminal_problem_reason(problem).is_some()
-            });
-            let reason = match &item.submission.state {
-                garth::SubmissionState::Rejected {
-                    status: arkret_wire::AuthorityRejectionStatus::Rejected,
-                    reason_code,
-                } if item.status == garth::SendQueueStatus::Rejected => Some(reason_code),
-                _ if terminal_problem.is_some() => None,
-                _ => continue,
-            };
-            let Some((_, absence, source)) =
-                decision.as_ref().filter(|(id, ..)| id == item.event_id())
-            else {
-                return Err(garth::Error::Storage(
-                    "creator rejection has no verified decision for this send attempt".into(),
-                ));
-            };
-            check_creator_own_source(source.as_ref(), record.intent())?;
-            let rejection = match terminal_problem {
-                Some(problem) => MlsCreatorBootstrapRejection::from_problem(
-                    record,
-                    problem.clone(),
-                    absence.clone(),
-                )?,
-                None => MlsCreatorBootstrapRejection::new(
-                    record,
-                    reason
-                        .ok_or_else(|| {
-                            garth::Error::Storage("typed authority rejection has no reason".into())
-                        })?
-                        .clone(),
-                    absence.clone(),
-                )?,
-            };
-            record.reject(rejection)?;
+            if let garth::SubmissionState::Rejected {
+                status: arkret_wire::AuthorityRejectionStatus::Rejected,
+                reason_code,
+            } = &item.submission.state
+                && item.status == garth::SendQueueStatus::Rejected
+                && matches!(
+                    reason_code.as_str(),
+                    "failed_precondition"
+                        | "schema_violation"
+                        | "digest_mismatch"
+                        | "signature_invalid"
+                        | "payload_too_large"
+                )
+            {
+                record.reject_zero_write(reason_code.clone())?;
+            }
         }
         Ok(())
     }
@@ -289,7 +249,6 @@ impl DurableOutboundState {
                 ));
             }
         }
-        self.validate_creator_discussions()?;
         for (index, record) in self.creator_bootstrap_records.iter().enumerate() {
             record.validate()?;
             let intent = record.intent();
@@ -301,167 +260,20 @@ impl DurableOutboundState {
                     "duplicate creator bootstrap logical key in authoring vault".into(),
                 ));
             }
-            if record.quarantine_diagnostic().is_some() {
-                continue;
-            }
-            let item = self
-                .items
-                .iter()
-                .find(|item| item.event_id() == intent.scope_create_event_id())
-                .ok_or_else(|| {
-                    garth::Error::Storage(
-                        "creator intent lost its frozen scope-create queue item".into(),
-                    )
-                })?;
-            if item.request() != intent.signed_scope_create_unit() {
-                return Err(garth::Error::Storage(
-                    "creator intent disagrees with its frozen scope-create queue item".into(),
-                ));
-            }
-        }
-        for record in &self.creator_bootstrap_records {
-            if let Some(diagnostic) = record.quarantine_diagnostic() {
-                for item in &self.items {
-                    let serialized_item = serde_json::to_value(item)?;
-                    if creator_quarantine::belongs_to_attempt(
-                        &serialized_item,
-                        record.intent(),
-                        diagnostic.recovery_record(),
-                    ) || diagnostic.related_recovery_records().iter().any(|raw| {
-                        creator_quarantine::belongs_to_attempt(
-                            &serialized_item,
-                            record.intent(),
-                            raw,
-                        )
-                    }) {
-                        if item.status.is_terminal() {
-                            continue;
-                        }
-                        return Err(garth::Error::Storage(
-                            "quarantined creator queue was reactivated".into(),
-                        ));
-                    }
-                }
-                continue;
-            }
-            if record.closed_attempts().iter().any(|closed| {
-                self.items
-                    .iter()
-                    .any(|item| item.event_id() == closed.event_id())
-            }) {
-                return Err(garth::Error::Storage(
-                    "closed creator attempt queue item was reintroduced".into(),
-                ));
-            }
-            if let MlsCreatorBootstrapRecord::Rejected {
-                rejection,
-                rejected_record,
-                ..
-            } = record
-            {
-                let queued = rejected_record.queued_genesis().ok_or_else(|| {
-                    garth::Error::Storage("rejected creator lost its signed diagnostic".into())
-                })?;
-                let expected = crate::event_submit::creator_genesis_submission(
-                    rejected_record,
-                    queued.signed_genesis(),
-                )
-                .map_err(|error| garth::Error::Storage(error.to_string()))?;
+            if let Some(request) = record.request() {
                 let item = self
                     .items
                     .iter()
-                    .find(|item| item.event_id() == rejection.event_id())
+                    .find(|item| item.event_id() == record.queue_id())
                     .ok_or_else(|| {
-                        garth::Error::Storage("rejected creator lost its stopped queue item".into())
+                        garth::Error::Storage("creator lost frozen submission".into())
                     })?;
-                if item.request() != &expected.request
-                    || match rejection.authority_problem() {
-                        Some(problem) => {
-                            item.status != garth::SendQueueStatus::Failed
-                                || item.last_problem.as_deref() != Some(problem)
-                        }
-                        None => {
-                            item.status != garth::SendQueueStatus::Rejected
-                                || item.rejection_reason_code() != Some(rejection.reason_code())
-                        }
-                    }
-                    || item.settled_at.is_none()
-                {
+                if item.request() != request {
                     return Err(garth::Error::Storage(
-                        "rejected creator disagrees with its original queue outcome".into(),
+                        "creator queue bytes differ from frozen unit".into(),
                     ));
                 }
             }
-            if let MlsCreatorBootstrapRecord::Superseded {
-                loser_genesis: Some((id, _)),
-                ..
-            } = record
-                && self.items.iter().any(|item| item.event_id() == id)
-            {
-                return Err(garth::Error::Storage(
-                    "superseded creator loser queue item was reintroduced".into(),
-                ));
-            }
-            if let Some(queued) = record.queued_genesis() {
-                let item = self
-                    .items
-                    .iter()
-                    .find(|item| item.event_id() == queued.outbound_queue_item_id())
-                    .ok_or_else(|| {
-                        garth::Error::Storage(
-                            "creator transaction lost its original Genesis queue item".into(),
-                        )
-                    })?;
-                let expected = crate::event_submit::creator_genesis_submission(
-                    record,
-                    queued.signed_genesis(),
-                )
-                .map_err(|error| garth::Error::Storage(error.to_string()))?;
-                if item.request() != &expected.request {
-                    return Err(garth::Error::Storage(
-                        "creator transaction disagrees with its original Genesis queue bytes"
-                            .into(),
-                    ));
-                }
-                if let Some(accepted) = record.accepted_genesis()
-                    && (item.status != garth::SendQueueStatus::Committed
-                        || item.commit() != Some(&accepted.accepted().commit)
-                        || item.settled_at.is_none())
-                {
-                    return Err(garth::Error::Storage(
-                        "accepted creator queue is not completed and retained".into(),
-                    ));
-                }
-            }
-        }
-        for record in &self.creator_bootstrap_records {
-            let entries: Vec<_> = self
-                .creator_ready_index
-                .iter()
-                .filter(|receipt| receipt.effective_scope() == record.intent().effective_scope())
-                .collect();
-            match record.ready_receipt() {
-                Some(receipt)
-                    if entries.len() == 1
-                        && entries[0] == receipt
-                        && receipt.ready_commit_position() <= self.commit_position => {}
-                None if entries.is_empty() => {}
-                _ => {
-                    return Err(garth::Error::Storage(
-                        "creator ready record and send-gate index disagree".into(),
-                    ));
-                }
-            }
-        }
-        if self.creator_ready_index.iter().any(|receipt| {
-            !self
-                .creator_bootstrap_records
-                .iter()
-                .any(|record| record.ready_receipt() == Some(receipt))
-        }) {
-            return Err(garth::Error::Storage(
-                "orphan creator send-gate index".into(),
-            ));
         }
         for event_id in self.scheduled_dispatches.values() {
             let item = self
@@ -490,36 +302,40 @@ impl DurableOutboundState {
 
     /// First registry cut: retain the whole closed intent and the exact create
     /// queue item in the same durable unit. A second holder can only join it.
-    fn freeze_creator_intent(
+    fn stage_creator(
         &mut self,
-        intent: MlsCreatorBootstrapIntent,
+        record: MlsCreatorBootstrapRecord,
         submission: garth::QueuedSubmission,
+        prior: Option<&MlsCreatorBootstrapRecord>,
     ) -> garth::Result<()> {
-        intent.validate()?;
-        if &submission.request != intent.signed_scope_create_unit() {
-            return Err(garth::Error::Protocol(
-                "creator intent does not name the exact frozen create submission".into(),
+        record.validate()?;
+        if record.request() != Some(&submission.request)
+            || record.queue_id() != &submission.event_id
+        {
+            return Err(garth::Error::Storage(
+                "creator queue binding mismatch".into(),
             ));
         }
-        if let Some(existing) = self
+        let position = self
             .creator_bootstrap_records
             .iter()
-            .find(|existing| existing.intent().effective_scope() == intent.effective_scope())
-        {
-            if existing.quarantine_diagnostic().is_some() {
+            .position(|old| old.intent().effective_scope() == record.intent().effective_scope());
+        if position.map(|i| &self.creator_bootstrap_records[i]) != prior {
+            return Err(garth::Error::Storage(
+                "another holder already staged this creator".into(),
+            ));
+        }
+        if let Some(i) = position {
+            if self.creator_bootstrap_records[i].rejection().is_none() {
                 return Err(garth::Error::Storage(
-                    "quarantined creator cannot reopen its original authoring intent".into(),
+                    "creator replacement requires definite rejection".into(),
                 ));
             }
-            if existing.intent() != &intent {
-                return Err(garth::Error::Protocol(
-                    "creator bootstrap already belongs to another immutable intent or holder"
-                        .into(),
-                ));
-            }
+            let old_id = self.creator_bootstrap_records[i].queue_id();
+            self.items.retain(|item| item.event_id() != old_id);
+            self.creator_bootstrap_records[i] = record;
         } else {
-            self.creator_bootstrap_records
-                .push(MlsCreatorBootstrapRecord::new(intent)?);
+            self.creator_bootstrap_records.push(record);
         }
         let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
             items: std::mem::take(&mut self.items),
@@ -536,12 +352,10 @@ impl DurableOutboundState {
                 SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => {
                     Some(&unit.idempotency_key)
                 }
-                SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => {
-                    Some(&unit.idempotency_key)
-                }
                 _ => None,
             }
-            .map(|key| key.as_uuid().to_string());
+            .map(|key| key.as_uuid().to_string())
+            .or_else(|| Some(submission.event_id.to_string()));
             queue.enqueue_with_local_operation(submission, crate::clock::now_utc(), owner)?;
         }
         self.items = queue.into_snapshot().items;
@@ -999,16 +813,9 @@ async fn mutate_state_in_file<R>(
     result
 }
 
-type CreatorDecision = (
-    arkret_sdk::EventId,
-    MlsCreatorBootstrapVerifiedAbsence,
-    Option<arkret_sdk::http_client::own_station_results::OwnStationStateClient>,
-);
-
 #[derive(Clone)]
 pub(crate) struct InksonOutboundStore {
     lane: OutboundLane,
-    creator_decision: std::sync::Arc<std::sync::Mutex<Option<CreatorDecision>>>,
     #[cfg(not(target_arch = "wasm32"))]
     path: std::path::PathBuf,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1055,24 +862,8 @@ fn outbound_storage_scope(
     Ok(format!("{authority_digest}.{}", lane.suffix()))
 }
 
-fn check_creator_own_source(
-    own_client: Option<&arkret_sdk::http_client::own_station_results::OwnStationStateClient>,
-    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-) -> garth::Result<()> {
-    if let Some(client) = own_client {
-        let session = client.session()?;
-        if intent.owner_actor_id().as_account_id() != Some(session.account_id()) {
-            return Err(garth::Error::Protocol(
-                "creator durable publication changed the complete holder Account".into(),
-            ));
-        }
-        client.check_session()?;
-    }
-    Ok(())
-}
-
-mod accept_creator_realm_guarded;
 mod account_id;
+mod creator_transaction;
 
 impl OutboundQueueStore for InksonOutboundStore {
     fn outbound_snapshot(&self) -> BoxOutboundFuture<'_, garth::SendQueueSnapshot> {
@@ -1091,11 +882,6 @@ impl OutboundQueueStore for InksonOutboundStore {
         R: garth::MaybeSend + 'a,
     {
         Box::pin(async move {
-            let decision = self
-                .creator_decision
-                .lock()
-                .map_err(|_| garth::Error::Storage("creator decision lock poisoned".into()))?
-                .clone();
             self.mutate_state(|state| {
                 let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
                     items: std::mem::take(&mut state.items),
@@ -1122,7 +908,7 @@ impl OutboundQueueStore for InksonOutboundStore {
                         }
                     }
                 }
-                state.settle_creator_rejections(&decision)?;
+                state.settle_creator_rejections()?;
                 Ok(result)
             })
             .await
@@ -1144,33 +930,6 @@ impl OutboundQueueStore for InksonOutboundStore {
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub mod test_api {
-    pub async fn freeze_creator_intent(
-        store: &dyn crate::secure_key_store::SecureKeyStore,
-        storage_key: &str,
-        intent: arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-        submission: garth::QueuedSubmission,
-    ) -> garth::Result<()> {
-        super::mutate_state_in_store(store, storage_key, |state| {
-            state.freeze_creator_intent(intent, submission)
-        })
-        .await
-    }
-
-    pub async fn creator_intents(
-        store: &dyn crate::secure_key_store::SecureKeyStore,
-        storage_key: &str,
-    ) -> garth::Result<
-        Vec<arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent>,
-    > {
-        super::mutate_state_in_store(store, storage_key, |state| {
-            Ok(state
-                .creator_bootstrap_records
-                .iter()
-                .map(|record| record.intent().clone())
-                .collect())
-        })
-        .await
-    }
     pub async fn mutate_outbound_queue<R>(
         store: &dyn crate::secure_key_store::SecureKeyStore,
         storage_key: &str,

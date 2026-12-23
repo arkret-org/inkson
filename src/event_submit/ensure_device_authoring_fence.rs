@@ -253,7 +253,7 @@ impl EventSubmitter {
                 request_attestation: None,
                 recovery_policy_approval: None,
                 mls_group_state_material: None,
-                mls_join_admission_receipt: None,
+                mls_join_keypackage_grant: None,
                 event: event.event().clone(),
                 approval_signatures: None,
                 agent_runtime_key_claim: None,
@@ -284,7 +284,7 @@ impl EventSubmitter {
             request_attestation: None,
             recovery_policy_approval: None,
             mls_group_state_material: None,
-            mls_join_admission_receipt: None,
+            mls_join_keypackage_grant: None,
             event: event.event().clone(),
             approval_signatures: None,
             agent_runtime_key_claim: None,
@@ -320,7 +320,6 @@ impl EventSubmitter {
             intent.actor_id().as_account_id() == Some(authority),
             "Withdrawal author differs from the authenticated original issuer"
         );
-        self.ensure_recovery_material_ready(intent).await?;
         self.verify_actor_authority(intent).await?;
         let mut writer = OutboundWriter::acquire().await;
         let event = self.author_prepared_intent(intent).await?;
@@ -346,10 +345,9 @@ impl EventSubmitter {
     ) -> anyhow::Result<EventSubmissionProgress> {
         // The UI task and first-use key-backup publication both enter here.
         // Keep the full writer state out of their browser call frames.
-        let result = crate::runtime::boxed_future_from(|| {
-            self.submit_sdk_event_inner(operation, None, None, None)
-        })
-        .await;
+        let result =
+            crate::runtime::boxed_future_from(|| self.submit_sdk_event_inner(operation, None))
+                .await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         if let Err(error) = &result {
             tracing::warn!(kind = %operation.intent().kind().as_str(), error = %error,
@@ -358,13 +356,51 @@ impl EventSubmitter {
         result
     }
 
-    pub(crate) async fn submit_genesis(
+    pub(crate) async fn submit_call_founder(
         &self,
-        operation: &LocalOperation,
+        leg: &LocalOperation,
+        genesis: &LocalOperation,
         material: arkret_wire::MlsGroupStateMaterial,
-    ) -> anyhow::Result<EventSubmissionProgress> {
-        self.submit_sdk_event_inner(operation, None, Some(material), None)
-            .await
+    ) -> anyhow::Result<(arkret_wire::StreamCommitId, arkret_wire::EventId)> {
+        use arkret_models_kernel::authority_commit::{
+            CallFounderSubmission, CallFounderUnitKind, SelfAuthoritySubmitResponseBody,
+        };
+        let mut writer = OutboundWriter::acquire().await;
+        let authored = self
+            .author_independent_events(vec![leg.intent().clone(), genesis.intent().clone()])
+            .await?;
+        let mut events: [arkret_wire::EventAdmissionSubmission; 2] = self
+            .prepare_initial_submissions(&authored)
+            .await?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Call founder requires two Events"))?;
+        events[1].mls_group_state_material = Some(material);
+        let submission = QueuedSubmission::call_founder(CallFounderSubmission {
+            unit_kind: CallFounderUnitKind::CallFounderJoinAndMlsGenesis,
+            events,
+        })?;
+        let item = self
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
+                    local_operation_id: leg.local_operation_id().to_string(),
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
+            .await?;
+        let garth::SubmissionState::UnitCommitted { outcome } = &item.submission.state else {
+            anyhow::bail!("Call founder has no verified acceptance");
+        };
+        let SelfAuthoritySubmitResponseBody::CallFounder(result) = outcome.as_ref() else {
+            anyhow::bail!("Call founder outcome differs from its request");
+        };
+        Ok((
+            result.commits[0].commit_id.clone(),
+            result.commits[1].event_ref.clone(),
+        ))
     }
 
     pub(crate) async fn submit_runtime_authorization(
@@ -377,33 +413,21 @@ impl EventSubmitter {
                 && self.authority()? == &claim.controller_account_id,
             "Agent runtime claim requires its original controller"
         );
-        self.submit_sdk_event_inner(operation, None, None, Some(claim))
-            .await
+        self.submit_sdk_event_inner(operation, Some(claim)).await
     }
 
     pub(super) async fn submit_sdk_event_inner(
         &self,
         operation: &LocalOperation,
-        card_placement: Option<crate::outbound_store::card_placement::CardPlacement>,
-        genesis_material: Option<arkret_wire::MlsGroupStateMaterial>,
         runtime_claim: Option<arkret_wire::agent_runtime_key_claim::AgentRuntimeKeyClaim>,
     ) -> anyhow::Result<EventSubmissionProgress> {
         let intent = operation.intent().clone();
-        self.ensure_recovery_material_ready(&intent).await?;
         self.await_application_current(&intent).await?;
         let intent = crate::runtime::boxed_future_from(|| self.prepare_metadata(intent)).await?;
         self.ensure_application_send_gate(&intent).await?;
         self.refresh_direct_message_authority(&intent, None).await?;
         let local_operation_id = operation.local_operation_id().to_string();
         let mut writer = OutboundWriter::acquire().await;
-        if matches!(
-            intent.kind(),
-            arkret_sdk::EventKind::StrandCreate | arkret_sdk::EventKind::RealmDefaultStrandSet
-        ) && let Some(realm) = intent.realm_id_opt()
-        {
-            self.wait_for_founding_projection(realm, &mut writer)
-                .await?;
-        }
         if garth::sidecar_solo::is_audience_transition(intent.kind()) {
             let snapshot = self.outbound(OutboundLane::Standard)?.snapshot().await?;
             if let Some(retained) =
@@ -411,15 +435,6 @@ impl EventSubmitter {
             {
                 return settled_outbound_result(retained);
             }
-        }
-        if intent.kind() == &arkret_sdk::EventKind::DirectConversationBound {
-            ensure_direct_confirmation_settled(
-                self.authority()?,
-                intent
-                    .realm_id_opt()
-                    .ok_or_else(|| anyhow::anyhow!("Direct confirmation omits Realm"))?,
-            )
-            .await?;
         }
         if intent.kind() == &arkret_sdk::EventKind::ConsentReplace {
             let replacement = intent.typed_payload::<arkret_sdk::event_spec::ConsentReplace>()?;
@@ -449,35 +464,26 @@ impl EventSubmitter {
             event_id = %event.event_id,
             "producer Event authored; enqueueing durable submission"
         );
-        if crate::mls::private_admission::capture_prepared_original(
-            event.event(),
-            self.authority()?,
-        )
-        .await?
-        {
-            return Err(crate::mls::private_admission::PreparedMembershipOriginal.into());
-        }
-        let submission = match (genesis_material, runtime_claim) {
-            (Some(material), None) => garth::event_authoring::genesis_submission(&event, material)?,
-            (None, Some(claim)) => {
-                QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
-                    arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
-                        event.event().clone(),
-                        claim,
-                    ),
-                ))?
+        let submission = match runtime_claim {
+            Some(claim) => QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(
+                arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
+                    event.event().clone(),
+                    claim,
+                ),
+            ))?,
+            None => {
+                if let Some(grant) =
+                    crate::mls::private_admission::membership_grant(&self.http, event.event())
+                        .await?
+                {
+                    let mut sub = arkret_wire::EventAdmissionSubmission::new(event.event().clone());
+                    sub.mls_join_keypackage_grant = Some(Box::new(grant));
+                    QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(sub))?
+                } else {
+                    event_submission(&event)?
+                }
             }
-            (None, None) => event_submission(&event)?,
-            _ => anyhow::bail!("MLS material cannot accompany a runtime key claim"),
         };
-        let outbound = self.outbound(OutboundLane::Standard)?;
-        let continue_card_placement = card_placement.is_some();
-        if let Some(placement) = card_placement {
-            outbound
-                .store()
-                .freeze_card_create(submission.clone(), placement)
-                .await?;
-        }
         let item = self
             .enqueue_and_drive(
                 &mut writer,
@@ -491,39 +497,6 @@ impl EventSubmitter {
             )
             .await?;
         let result = settled_outbound_result(&item)?;
-        // Product continuation is owned by the durable writer, even if the
-        // component is gone or the create was recovered by another drain.
-        let pending = if continue_card_placement {
-            match self
-                .resume_card_placements(&outbound, Some(&event.event_id))
-                .await
-            {
-                Ok(pending) => pending,
-                Err(error) => {
-                    tracing::warn!(%error, "accepted card retains its durable placement intent");
-                    Vec::new()
-                }
-            }
-        } else {
-            Vec::new()
-        };
-        for submission in pending {
-            if let Err(error) = self
-                .enqueue_and_drive(
-                    &mut writer,
-                    QueuedWrite {
-                        lane: OutboundLane::Standard,
-                        local_operation_id: submission.event_id.to_string(),
-                        submission,
-                        post_accept: PostAccept::None,
-                        retry_scope: InteractiveRetryScope::Ordinary,
-                    },
-                )
-                .await
-            {
-                tracing::debug!(%error, "card placement retained for background recovery");
-            }
-        }
         Ok(result)
     }
 }

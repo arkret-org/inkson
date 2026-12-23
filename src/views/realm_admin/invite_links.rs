@@ -454,7 +454,8 @@ pub(crate) fn page(
             gate_input,
             Purpose::Password,
         ));
-        children.push(paragraph("", "Confirming signs these proofs into your acceptance. Your Station, the reserving Station and recipients authorized to read the membership Event can see them."));
+        children.push(paragraph("muted", context.tr("mls.join.grant_notice")));
+        children.push(paragraph("", "Confirming signs these proofs into your acceptance. Your Station, the governing Station and recipients authorized to read the membership Event can see them."));
         let mut actions = Vec::new();
         for (label, accept) in [
             ("Preview without joining", false),
@@ -564,9 +565,6 @@ pub(crate) fn page(
                             busy.revise(|value| *value = false);
                             match result {
                                 Ok(value) => message.revise(|current| *current = value),
-                                Err(error) if accept && error.inner().is::<crate::mls::private_admission::PreparedMembershipOriginal>() => message.revise(|value| {
-                                    *value = error.display()
-                                }),
                                 Err(_) if accept && accepted_join.get_untracked().is_some() => message.revise(|value| {
                                     *value = "Membership is accepted, but live synchronization is pending. Confirm again to retry synchronization without submitting another invitation.".into()
                                 }),

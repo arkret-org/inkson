@@ -7,7 +7,6 @@ impl EventSubmitter {
             authority: crate::secure_key_store::active_device_seed_scope()
                 .map(|scope| scope.authority),
             state_store: None,
-            founding_realm: None,
         }
     }
 
@@ -21,11 +20,6 @@ impl EventSubmitter {
 
     pub(crate) fn with_authority(mut self, authority: arkret_sdk::AccountId) -> Self {
         self.authority = Some(authority);
-        self
-    }
-
-    pub(crate) fn for_founding_realm(mut self, realm_id: arkret_sdk::RealmId) -> Self {
-        self.founding_realm = Some(realm_id);
         self
     }
 
@@ -228,63 +222,14 @@ impl EventSubmitter {
 
     /// Current server metadata.
     pub async fn service_describe(&self) -> anyhow::Result<arkret_sdk::ServiceDescribe> {
-        self.http
+        let description = self.http
             .describe_for_role(arkret_sdk::ServiceKind::Station)
             .await
-            .map_err(|error| anyhow::anyhow!("server describe: {error}"))
-    }
-
-    pub(super) async fn wait_for_founding_projection(
-        &self,
-        realm: &arkret_sdk::RealmId,
-        writer: &mut OutboundWriter,
-    ) -> anyhow::Result<()> {
-        self.wait_for_founding_current(realm, Some(writer)).await
-    }
-
-    pub(super) async fn wait_for_founding_current(
-        &self,
-        realm: &arkret_sdk::RealmId,
-        mut writer: Option<&mut OutboundWriter>,
-    ) -> anyhow::Result<()> {
-        if self.founding_realm.as_ref() != Some(realm) {
-            return Ok(());
+            .map_err(|error| anyhow::anyhow!("server describe: {error}"))?;
+        if self.authority.as_ref().is_some_and(|account| account.station_id == description.service_id) {
+            crate::station_connection::STATION_HISTORY.observe(&description.service_id, &description.service_resolution)?;
         }
-        let Some(store) = self.state_store.as_ref() else {
-            return Ok(());
-        };
-        if !store.read(|state| state.realm_projection_is_invalid(realm.as_str())) {
-            return Ok(());
-        }
-        let authority = self.authority()?;
-        let epoch = crate::identity::device_directory::session_cache_epoch();
-        for _ in 0..60 {
-            // Account synchronization drains this same lane between frames.
-            // Release it while waiting, then recheck under the reacquired lock.
-            let delay = Duration::from_millis(250);
-            if let Some(writer) = writer.as_deref_mut() {
-                writer.wait_for_retry(delay).await;
-            } else {
-                crate::runtime_helpers::sleep_for(delay).await;
-            }
-            anyhow::ensure!(
-                crate::identity::device_directory::session_cache_epoch() == epoch
-                    && store.read(|state| state.active_authority().as_ref() == Some(authority)),
-                "Realm founding crossed its session or Account fence"
-            );
-            // Once a partial cut has been observed, losing the selection or
-            // switching to a different Realm cannot authorize this write.
-            if store.read(|state| {
-                !state.current_reset_required()
-                    && state.current_product_view_ready(realm.as_str())
-                    && !state.realm_projection_is_invalid(realm.as_str())
-            }) {
-                return Ok(());
-            }
-        }
-        Err(anyhow::Error::new(arkret_sdk::Error::Http(
-            "Realm founding is waiting for a complete current view".to_owned(),
-        )))
+        Ok(description)
     }
 
     pub(super) async fn ensure_realm_detail_current(&self, realm_id: &str) -> anyhow::Result<()> {
@@ -297,11 +242,7 @@ impl EventSubmitter {
                 .state_store
                 .as_ref()
                 .is_some_and(|store| store.read(|store| store.realm_detail_invalidated(realm_id)));
-            if !local_detail_blocks_authoring(
-                self.founding_realm.as_ref(),
-                realm_id,
-                invalidated_without_projection,
-            ) {
+            if !invalidated_without_projection {
                 return Ok(());
             }
             crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
@@ -337,36 +278,17 @@ impl EventSubmitter {
         self.scan_stream(&stream_ref, None, STREAM_SCAN_PAGE).await
     }
 
-    /// Every Event committed to the Realm's own stream, following pagination
-    /// to the tail.
-    pub(super) async fn realm_stream_events(
-        &self,
-        realm_id: &str,
-    ) -> anyhow::Result<Vec<arkret_sdk::Event>> {
-        let stream_ref = arkret_wire::StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
-        };
-        let mut events = Vec::new();
-        let mut after_position = None;
-        loop {
-            let page = self
-                .scan_stream(&stream_ref, after_position, STREAM_SCAN_PAGE)
-                .await?;
-            events.extend(page.events());
-            match page.last_position() {
-                Some(position) if page.truncated() => after_position = Some(position),
-                _ => return Ok(events),
-            }
-        }
-    }
-
     /// The `ak.mls.genesis` that activated encryption for the Realm scope.
     pub(crate) async fn find_mls_genesis_event_id(
         &self,
         realm_id: &str,
     ) -> anyhow::Result<Option<arkret_sdk::EventId>> {
-        let events = self.realm_stream_events(realm_id).await?;
-        Ok(mls_genesis_event_id_from_events(&events, realm_id))
+        let realm = arkret_sdk::RealmId::new(realm_id)?;
+        let request = garth::mls::creator::group_request(realm);
+        Ok(
+            garth::mls::creator::current_group(self.exact_current_state(&request).await?)?
+                .map(|entry| entry.value.genesis_event_ref),
+        )
     }
 
     /// Read the immutable founding Event from position zero of the Realm's own

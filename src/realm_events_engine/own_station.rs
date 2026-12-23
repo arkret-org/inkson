@@ -79,7 +79,7 @@ async fn refresh_history(
             &mut current,
         )
         .await;
-        if !super::creator_cut_changed(&result) || attempt == 2 {
+        if !super::snapshot_cut_changed(&result) || attempt == 2 {
             result?;
             client.check_session()?;
             return Ok(());
@@ -186,6 +186,178 @@ fn require_accepted_sidecar_event(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod accepted_readback_tests;
 
+async fn admit_account_delta(
+    client: &OwnStationStateClient,
+    realm_id: &arkret_sdk::RealmId,
+    entry: &arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry,
+    recovery: &mut super::AccountRecoveryHistory,
+    accepted: &mut VerifiedAccountFrame,
+) -> garth::Result<bool> {
+    let Some(current) = &entry.current else {
+        return Ok(false);
+    };
+    let Some((session, baseline)) = recovery.current_by_realm.get(realm_id) else {
+        return Ok(false);
+    };
+    let Some(snapshot) = baseline.snapshot() else {
+        return Ok(false);
+    };
+    let windows = entry.streams.as_deref().unwrap_or_default();
+    if client.session()? != session
+        || entry.baseline.is_some()
+        || entry.streams_limited == Some(true)
+        || current.realm_id != *realm_id
+        || current.governance_generation != snapshot.governance_generation
+        || current.stream_heads.len() != snapshot.visible_stream_heads.len()
+        || current.stream_heads.iter().any(|h| {
+            !snapshot
+                .visible_stream_heads
+                .iter()
+                .any(|s| s.stream_ref == h.stream_ref)
+        })
+        || windows.iter().any(|w| {
+            !w.complete
+                || w.limited
+                || w.preview_only == Some(true)
+                || snapshot_window_basis(w).is_some()
+        })
+    {
+        return Ok(false);
+    }
+    current.validate().map_err(protocol)?;
+    let mut claimed: BTreeMap<_, Vec<_>> = claimed_rows_by_stream(realm_id, entry)?
+        .into_iter()
+        .map(|(stream, rows)| (stream, rows.into_iter().cloned().collect()))
+        .collect();
+    let mut gap = None;
+    for h in &current.stream_heads {
+        let Some(old) = recovery
+            .prefixes
+            .get(&h.stream_ref)
+            .and_then(|p| p.head(&h.stream_ref))
+        else {
+            return Ok(false);
+        };
+        if !windows.iter().any(|w| w.stream_ref == h.stream_ref) && h != old {
+            return Ok(false);
+        }
+    }
+    for w in windows {
+        let Some(head) = current
+            .stream_heads
+            .iter()
+            .find(|h| h.stream_ref == w.stream_ref)
+        else {
+            return Ok(false);
+        };
+        let old = recovery.prefixes[&w.stream_ref]
+            .head(&w.stream_ref)
+            .unwrap();
+        let rows = claimed
+            .get(&w.stream_ref)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if head.stream_position.checked_add(1) != Some(w.next_position)
+            || head.commit_id != w.head_commit_ref
+            || rows.len() > 200
+            || rows
+                .iter()
+                .any(|r| !matches!(r, CommittedEventView::Full(_)))
+        {
+            return Ok(false);
+        }
+        let Some(count) = head.stream_position.checked_sub(old.stream_position) else {
+            return Err(protocol("Account head rollback"));
+        };
+        if count > 200 || count < rows.len() as u64 || count > rows.len() as u64 + 1 {
+            return Ok(false);
+        }
+        let mut supplied = rows.iter().peekable();
+        for offset in 1..=count {
+            let position = old.stream_position + offset;
+            if supplied
+                .peek()
+                .is_some_and(|r| r.commit().stream_position == position)
+            {
+                supplied.next();
+            } else if gap
+                .replace((w.stream_ref.clone(), position, (offset - 1) as usize))
+                .is_some()
+            {
+                return Ok(false);
+            }
+        }
+        if supplied.next().is_some() {
+            return Err(protocol("Account rows outside the continuous segment"));
+        }
+        if count == 0 && old != head {
+            return Err(protocol("Account head fork"));
+        }
+    }
+    if let Some((stream, position, index)) = gap {
+        let reply = client
+            .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
+                stream_ref: stream.clone(),
+                direction: arkret_wire::StreamScanDirection::After(Some(position - 1)),
+                limit: 1,
+            })
+            .await?;
+        let [row @ CommittedEventView::Full(_)] = reply.value()?.committed_events.as_slice() else {
+            return Ok(false);
+        };
+        if row.commit().stream_ref != stream || row.commit().stream_position != position {
+            return Err(protocol(
+                "Account missing original does not match its position",
+            ));
+        }
+        claimed
+            .entry(stream)
+            .or_default()
+            .insert(index, row.clone());
+    }
+    let authority = if claimed.values().any(|rows| !rows.is_empty()) {
+        Some(
+            crate::transport::own_station_results::current_realm_authority_verified(
+                &client.http_client()?,
+                realm_id,
+            )
+            .await
+            .map_err(protocol)?,
+        )
+    } else {
+        None
+    };
+    for w in windows {
+        let rows = claimed.remove(&w.stream_ref).unwrap_or_default();
+        if rows.is_empty() {
+            continue;
+        }
+        let mut replica = recovery.prefixes[&w.stream_ref].clone();
+        let (_, authority, keys) = authority
+            .as_ref()
+            .ok_or_else(|| protocol("missing Account authority"))?;
+        let page = replica
+            .apply_account_segment(client, &w.stream_ref, rows, authority, keys)
+            .await?;
+        if replica
+            .head(&w.stream_ref)
+            .is_none_or(|h| h.commit_id != w.head_commit_ref)
+        {
+            return Err(protocol("Account segment tail mismatch"));
+        }
+        recovery
+            .prefixes
+            .insert(w.stream_ref.clone(), replica.clone());
+        accepted.own_replicas.insert(w.stream_ref.clone(), replica);
+        accepted.own_pages.push(page);
+        accepted.own_windows.push((w.clone(), 1));
+    }
+    if !claimed.is_empty() {
+        return Err(protocol("Account originals outside stream windows"));
+    }
+    Ok(true)
+}
+
 pub(super) async fn account_frame(
     client: OwnStationStateClient,
     frame: &arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame,
@@ -201,16 +373,40 @@ pub(super) async fn account_frame(
             recovery
                 .current_by_realm
                 .retain(|id, _| id.as_str() != realm);
+            recovery
+                .prefixes
+                .retain(|stream, _| stream.realm_id().is_none_or(|id| id.as_str() != realm));
             continue;
         }
         let realm_id = arkret_sdk::RealmId::new(realm.clone()).map_err(protocol)?;
-        let response = Some(
-            client
-                .snapshot_head(&StreamRef::Realm {
-                    realm_id: realm_id.clone(),
-                })
-                .await?,
-        );
+        if frame.kind == arkret_sdk::sync::AccountSubscribeFrameKind::Delta
+            && crate::runtime::boxed_future_from(|| {
+                admit_account_delta(&client, &realm_id, entry, recovery, &mut accepted)
+            })
+            .await?
+        {
+            continue;
+        }
+        recovery
+            .prefixes
+            .retain(|stream, _| stream.realm_id() != Some(&realm_id));
+        let historical_only = entry.current.is_none()
+            && entry
+                .streams
+                .iter()
+                .flatten()
+                .all(|w| snapshot_window_basis(w).is_some() || w.preview_only == Some(true));
+        let response = if historical_only {
+            None
+        } else {
+            Some(
+                client
+                    .snapshot_head(&StreamRef::Realm {
+                        realm_id: realm_id.clone(),
+                    })
+                    .await?,
+            )
+        };
         let session = client.session()?;
         let mut current_replica = recovery
             .current_by_realm
@@ -302,20 +498,30 @@ pub(super) async fn account_frame(
             if let Some(transition) = transition {
                 accepted.pin_disclosures.insert(realm.clone(), transition);
             }
-            if snapshot.current_state_entries.iter().any(|row| {
-                matches!(
-                    row,
-                    arkret_wire::CurrentState::Value {
-                        selector: arkret_wire::CurrentSelector::Pin { .. },
-                        ..
-                    }
-                )
-            }) {
-                recovery
-                    .current_by_realm
-                    .insert(realm_id.clone(), (session.clone(), current_replica));
-            } else {
-                recovery.current_by_realm.remove(&realm_id);
+            if recovery.current_by_realm.len() >= 128
+                && !recovery.current_by_realm.contains_key(&realm_id)
+            {
+                recovery.current_by_realm.clear();
+                recovery.prefixes.clear();
+            }
+            recovery
+                .current_by_realm
+                .insert(realm_id.clone(), (session.clone(), current_replica));
+            if accepted.stream_interruption.is_none()
+                && snapshot.visible_stream_heads.iter().all(|head| {
+                    accepted
+                        .own_replicas
+                        .get(&head.stream_ref)
+                        .and_then(|p| p.head(&head.stream_ref))
+                        == Some(head)
+                })
+            {
+                for head in &snapshot.visible_stream_heads {
+                    recovery.prefixes.insert(
+                        head.stream_ref.clone(),
+                        accepted.own_replicas[&head.stream_ref].clone(),
+                    );
+                }
             }
             accepted.current_snapshots.insert(
                 realm.clone(),
@@ -385,7 +591,7 @@ pub(super) async fn account_frame(
 
 async fn admit_window(
     client: &OwnStationStateClient,
-    response: Option<&super::CreatorOwnSnapshot>,
+    response: Option<&super::OwnRealmSnapshot>,
     recovery: &mut super::AccountRecoveryHistory,
     accepted: &mut VerifiedAccountFrame,
     window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
@@ -434,7 +640,7 @@ async fn admit_window(
         Some(pages) => Some(pages),
         None => {
             match crate::runtime::boxed_future_from(|| {
-                window_pages(client, response, &mut replica, window)
+                window_pages(client, response, &mut replica, &mut recovery.bases, window)
             })
             .await
             {

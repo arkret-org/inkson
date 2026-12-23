@@ -3,7 +3,10 @@
 //! private RFC 9420 state and the producer-signed Genesis.
 
 use anyhow::Context as _;
-use garth::OutboundQueueStore;
+use arkret_models_collaboration::sidecar_operations::{
+    SidecarEnsureHttpBody, SidecarEnsureJournalEntry, SidecarEnsureResponseBody,
+    SidecarMlsGenesisSubmission,
+};
 
 use crate::runtime::input::StateStoreHandle;
 
@@ -87,20 +90,62 @@ async fn ensure_sidecar_mls_genesis(
         .event_submitter()?
         .with_authority(authority.clone())
         .with_state_store(state.clone());
-    // A lost response must replay its original signed unit before any new
-    // material is generated. No Sidecar creator-FSM record is opened here.
-    trace_preparation_stage("genesis_outbound_drain_started");
-    submitter.drain_outbound().await?;
-    trace_preparation_stage("genesis_outbound_drain_finished");
-    guard()?;
     let http = api.sdk_http_client()?;
-    let view = garth::sidecar_query::get(
-        &http,
-        authority,
-        &expected.sidecar.id,
-        Some(expected.sidecar.source_realm_id.as_str()),
-    )
-    .await?;
+    let key = format!("sidecar-genesis/{authority}/{device}/{group_id}");
+    let frozen = state
+        .read(|store| store.load_plain_local_data(&key))
+        .map(|raw| serde_json::from_str::<SidecarEnsureJournalEntry>(&raw))
+        .transpose()?;
+    let forget = || {
+        state.write(|store| {
+            store.remove_plain_local_data(&key);
+            store.begin_durable_flush()
+        })
+    };
+    let submit = |request: SidecarEnsureJournalEntry| {
+        let verified = submitter.verify_publication(request);
+        let http = http.clone();
+        async move {
+            let verified = verified?;
+            let event = &verified
+                .body
+                .mls_genesis_submission
+                .as_ref()
+                .context("Missing Sidecar MLS genesis")?
+                .event;
+            anyhow::ensure!(
+                event.actor_id.as_account_id() == Some(authority)
+                    && event.scope_ref.realm_id() == Some(&expected.sidecar.id),
+                "Sidecar genesis target changed"
+            );
+            let current = match http.sidecar_ensure(&verified).await? {
+                SidecarEnsureResponseBody::Committed { sidecar_view, .. }
+                | SidecarEnsureResponseBody::Duplicate { sidecar_view, .. } => *sidecar_view,
+                SidecarEnsureResponseBody::Existing { .. } => {
+                    anyhow::bail!("Sidecar Genesis was not committed")
+                }
+            };
+            anyhow::ensure!(
+                current
+                    .mls_context
+                    .as_ref()
+                    .is_some_and(|c| c.genesis_event_ref == event.event_id),
+                "Sidecar Genesis acknowledgment differs from the signed original"
+            );
+            Ok::<_, anyhow::Error>(current)
+        }
+    };
+    let view = if let Some(request) = &frozen {
+        submit(request.clone()).await?
+    } else {
+        garth::sidecar_query::get(
+            &http,
+            authority,
+            &expected.sidecar.id,
+            Some(expected.sidecar.source_realm_id.as_str()),
+        )
+        .await?
+    };
     guard()?;
     anyhow::ensure!(
         view.participant_authority == expected.participant_authority,
@@ -132,38 +177,17 @@ async fn ensure_sidecar_mls_genesis(
                     || checkpoint.group_state_event_id.as_ref() == Some(&accepted),
                 "local Sidecar Genesis differs from the accepted winner"
             );
+            if frozen.is_some() {
+                forget()?.wait().await?;
+            }
             trace_preparation_stage("genesis_existing_checkpoint_ready");
             return Ok(view);
         }
-        // Acceptance may have landed just before a crash interrupted local
-        // publication. Recover only this vault's exact committed producer
-        // unit, never bind arbitrary epoch-zero keys to a server reference.
-        let vault = crate::outbound_store::InksonOutboundStore::open(
-            authority,
-            crate::outbound_store::OutboundLane::Standard,
-        )?;
-        let queued = vault
-            .mutate_outbound(|queue| Ok(queue.snapshot().items))
-            .await?;
-        guard()?;
-        let original = queued
-            .iter()
-            .find(|item| item.event_id() == &accepted)
-            .ok_or_else(|| {
-                anyhow::anyhow!("accepted Sidecar Genesis has no original local submission")
-            })?;
-        let event = original.submission.primary_event();
-        let commit = original
-            .commit()
-            .ok_or_else(|| anyhow::anyhow!("Sidecar Genesis submission is not committed yet"))?;
-        let transition =
-            garth::mls::accepted_artifact::accepted_from_submission(event.clone(), commit.clone())
-                .map_err(anyhow::Error::msg)?;
-        anyhow::ensure!(
-            transition.effective_scope == scope
-                && event.actor_id == arkret_sdk::ActorId::account(authority.clone()),
-            "accepted Sidecar Genesis belongs to another scope or Account"
-        );
+        let event = &frozen
+            .as_ref()
+            .and_then(|r| r.body.mls_genesis_submission.as_ref())
+            .context("No local signed Sidecar genesis")?
+            .event;
         let payload: arkret_sdk::MlsGenesisPayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
         let restored = state
@@ -198,6 +222,7 @@ async fn ensure_sidecar_mls_genesis(
         );
         trace_preparation_stage("genesis_recovery_publish_started");
         publish_genesis(state, &scope, &accepted).await?;
+        forget()?.wait().await?;
         trace_preparation_stage("genesis_recovery_publish_finished");
         guard()?;
         return Ok(view);
@@ -268,32 +293,40 @@ async fn ensure_sidecar_mls_genesis(
         .ok_or_else(|| anyhow::anyhow!("Sidecar Genesis authoring returned no original unit"))?;
     guard()?;
     trace_preparation_stage("genesis_submit_started");
-    let result = submitter
-        .submit_genesis(&operation, summary.public_material())
-        .await?;
+    let event = submitter
+        .author_independent_events(vec![operation.into_intent()])
+        .await?
+        .pop()
+        .context("Missing signed Sidecar genesis")?
+        .into_event();
+    let accepted = event.event_id.clone();
+    let request = SidecarEnsureJournalEntry {
+        idempotency_key: arkret_sdk::IdempotencyKey::new(crate::operation::uuid_v7())
+            .map_err(anyhow::Error::msg)?,
+        body: SidecarEnsureHttpBody {
+            realm_id: Some(view.sidecar.id.clone()),
+            mls_genesis_submission: Some(SidecarMlsGenesisSubmission {
+                event,
+                mls_group_state_material: summary.public_material(),
+            }),
+            ..Default::default()
+        },
+    };
+    guard()?;
+    let raw = serde_json::to_string(&request)?;
+    let barrier = state.write(|store| {
+        store.save_plain_local_data(key.clone(), raw);
+        store.begin_durable_flush()
+    })?;
+    barrier.wait().await?;
+    guard()?;
+    let current = submit(request).await?;
     trace_preparation_stage("genesis_submit_finished");
     guard()?;
-    let accepted = arkret_sdk::EventId::new(result.event_id)?;
-    trace_preparation_stage("genesis_publish_started");
-    publish_genesis(state, &scope, &accepted).await?;
-    trace_preparation_stage("genesis_publish_finished");
-    guard()?;
-    let current = garth::sidecar_query::get(
-        &http,
-        authority,
-        &view.sidecar.id,
-        Some(view.sidecar.source_realm_id.as_str()),
-    )
-    .await?;
-    guard()?;
     genesis_binding(&current, authority)?;
-    anyhow::ensure!(
-        current
-            .mls_context
-            .as_ref()
-            .is_some_and(|c| c.genesis_event_ref == accepted),
-        "Sidecar current has not converged to its accepted Genesis"
-    );
+    publish_genesis(state, &scope, &accepted).await?;
+    forget()?.wait().await?;
+    guard()?;
     Ok(current)
 }
 
@@ -571,8 +604,8 @@ async fn reconcile_existing_sidecar_leaves(
 }
 
 /// Withdraw obsolete endpoints, rotate the access cut, and add missing endpoints through the
-/// existing durable atomic Commit/Welcome lane. Effective access stays pending until
-/// the recipients have actually consumed their exact Welcome deliveries.
+/// existing durable atomic Commit/Welcome lane. The controller can send after
+/// enqueue while Agent reads require durable consumption.
 pub(crate) async fn reconcile_sidecar_mls(
     api: &crate::transport::TransportClient,
     state: &StateStoreHandle,
@@ -587,9 +620,17 @@ pub(crate) async fn reconcile_sidecar_mls(
         authority,
         device,
         expected,
+        &[],
         std::rc::Rc::new(move || fence.check()),
     )
     .await
+}
+
+pub(crate) struct ConfirmedAgentClaim {
+    pub endpoint: arkret_sdk::MlsEndpointIdentity,
+    pub agent: arkret_sdk::AccountId,
+    pub token: String,
+    pub outcome: arkret_sdk::KeyPackagesClaimResponseBody,
 }
 
 pub(crate) async fn reconcile_sidecar_mls_with_guard(
@@ -598,11 +639,22 @@ pub(crate) async fn reconcile_sidecar_mls_with_guard(
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
     expected: &arkret_sdk::SidecarView,
+    inline: &[ConfirmedAgentClaim],
     guard: ReconciliationGuard,
 ) -> anyhow::Result<arkret_sdk::SidecarView> {
     retry_sidecar_preparation(
         &guard,
-        || reconcile_sidecar_mls_attempt(api, state, authority, device, expected, guard.clone()),
+        || {
+            reconcile_sidecar_mls_attempt(
+                api,
+                state,
+                authority,
+                device,
+                expected,
+                inline,
+                guard.clone(),
+            )
+        },
         || crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)),
     )
     .await
@@ -664,6 +716,7 @@ async fn reconcile_sidecar_mls_attempt(
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
     expected: &arkret_sdk::SidecarView,
+    inline: &[ConfirmedAgentClaim],
     guard: ReconciliationGuard,
 ) -> anyhow::Result<arkret_sdk::SidecarView> {
     trace_preparation_stage("reconciliation_entered");
@@ -957,26 +1010,40 @@ async fn reconcile_sidecar_mls_attempt(
             current.current_key_access_revision,
             view.participant_authority.digest()?,
         )?;
-        let claim_id = crate::mls_api_helpers::generate_mls_claim_request_token()?;
-        let clients = crate::transport::EndpointClients::from_http(http.clone());
-        trace_preparation_stage("endpoint_claim_started");
-        let outcome = clients
-            .mls()
-            .claim_key_package(
-                agent.as_str(),
-                &scope,
-                authority.principal_id.as_str(),
-                device.as_str(),
-                Some(authority.station_id.as_str()),
-                &claim_id,
-                target_device.as_ref().map(|device| device.as_str()),
-                group_id.as_str(),
-                target_device.is_none().then_some(&endpoint),
-                None,
-                None,
-            )
-            .await?;
-        trace_preparation_stage("endpoint_claim_finished");
+        let (claim_id, outcome) = if let Some(claim) = inline.iter().find(|item| {
+            target_device.is_none()
+                && Some(&item.agent) == target_actor.as_account_id()
+                && item.endpoint == endpoint
+        }) {
+            anyhow::ensure!(
+                claim.outcome.claim_receipt.expires_at > arkret_canonical::Timestamp::now(),
+                "Sidecar claim expired"
+            );
+            (claim.token.clone(), claim.outcome.clone())
+        } else {
+            let claim_id = crate::mls_api_helpers::generate_mls_claim_request_token()?;
+            let clients = crate::transport::EndpointClients::from_http(http.clone());
+            trace_preparation_stage("endpoint_claim_started");
+            let outcome = clients
+                .mls()
+                .claim_key_package(
+                    agent.as_str(),
+                    &scope,
+                    authority.principal_id.as_str(),
+                    device.as_str(),
+                    Some(authority.station_id.as_str()),
+                    &claim_id,
+                    target_device.as_ref().map(|device| device.as_str()),
+                    group_id.as_str(),
+                    target_device.is_none().then_some(&endpoint),
+                    None,
+                    None,
+                    target_device.is_none().then_some(&view),
+                )
+                .await?;
+            trace_preparation_stage("endpoint_claim_finished");
+            (outcome.claim_request_token.to_string(), outcome)
+        };
         guard()?;
         anyhow::ensure!(
             outcome.claims.len() == 1,
@@ -1027,8 +1094,7 @@ async fn reconcile_sidecar_mls_attempt(
     }
     reconcile_existing_sidecar_leaves(api, state, authority, device, &view, false, &guard).await?;
     guard()?;
-    // A controller current read reports actual recipient consume/readiness;
-    // local staging or a successful Commit never substitutes for that gate.
+    // Recheck the owner audience and exact Add/Welcome delivery cut.
     garth::sidecar_query::get(
         &http,
         authority,

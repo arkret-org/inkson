@@ -290,11 +290,7 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
             ),
         );
         let _guard = crate::event_signer::ActiveSignerTestGuard::replace(Some(signer));
-        let authority = match (&model.mls_join_admission_receipt, &model.leaf_allocation) {
-            (Some(r), None) => ClaimAuthority::Join(r.clone()),
-            (None, Some(g)) => ClaimAuthority::Leaf(g.clone()),
-            _ => panic!("fixture needs one authority"),
-        };
+        let authority = model.leaf_allocation.clone().map(ClaimAuthority::Leaf);
         let request = mls_api_helpers::build_mls_keypackage_claim_request(
             model
                 .target_account_id
@@ -318,13 +314,9 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
             model.mls_group_id.as_str(),
             None,
             model.target_membership_commit_id.as_ref(),
-            Some(&authority),
+            authority.as_ref(),
         )
         .unwrap();
-        assert_eq!(
-            request.mls_join_admission_receipt,
-            model.mls_join_admission_receipt
-        );
         let on_wire: arkret_sdk::KeyPackagesClaimRequestBody =
             serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap();
         assert_eq!(on_wire.unsigned_request(), request.unsigned_request());
@@ -332,10 +324,6 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
         assert_eq!(
             request.unsigned_request().leaf_allocation,
             model.leaf_allocation
-        );
-        assert_eq!(
-            request.unsigned_request().mls_join_admission_receipt,
-            model.mls_join_admission_receipt
         );
         let bytes = arkret_sdk::keypackage_claim_authorization_signing_bytes(
             &request.unsigned_request(),

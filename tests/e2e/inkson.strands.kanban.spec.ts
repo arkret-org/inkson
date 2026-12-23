@@ -676,18 +676,12 @@ test("an interrupted Board draft can be retried once after reload", async ({ pag
 test("kanban submits canonical card-create events", async ({ page }) => {
   await openKanban(page);
   await byClass(page, "add-card-button").first().click();
-  await inputByClass(page, "new-card-title-input").fill("Move-backed card");
+  await inputByClass(page, "new-card-title-input").fill("Placed card");
   const eventSubmit = page.waitForRequest(
     (request) =>
       request.url().includes("/_arkret/self/events") &&
       request.method() === "POST",
   );
-  const moveSubmit = page.waitForRequest((request) => {
-    if (!request.url().includes("/_arkret/self/events") || request.method() !== "POST") {
-      return false;
-    }
-    return submittedEvent(request.postDataJSON())?.kind === "ak.strand.move";
-  });
   await byClass(page, "save-card-button").click();
   const eventBody = submittedEvent(
     await eventSubmit.then((request) => request.postDataJSON()),
@@ -697,62 +691,17 @@ test("kanban submits canonical card-create events", async ({ page }) => {
   expect(eventBody.payload.object.metadata.fields.list_space_id).toBeUndefined();
   expect(eventBody.payload.object.metadata.fields.rank).toBeUndefined();
   expect(eventBody.payload.components).toBeUndefined();
-  const moveBody = submittedEvent(
-    await moveSubmit.then((request) => request.postDataJSON()),
-  );
-  expect(moveBody.payload.board_space_id).toBe(DEMO_BOARD_SPACE);
-  expect(moveBody.payload.target_space_id).toMatch(/^ak:space:/);
-  expect(moveBody.payload.strand_id).toMatch(/^ak:strand:/);
+  expect(eventBody.payload.initial_placement.board_space_id).toBe(DEMO_BOARD_SPACE);
+  expect(eventBody.payload.initial_placement.target_space_id).toMatch(/^ak:space:/);
+  expect(eventBody.payload.initial_placement.rank).toMatch(/^[a-zA-Z0-9]{1,128}$/);
   await expect(page.locator(".topbar-context").getByRole("button", { name: "Changes saved" })).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
   await dismissHistoryRecoveryModal(page);
   await dismissBlockingRecoveryModal(page);
   await expect(byClass(page, "kanban-panel")).toBeVisible();
   await expect(byClass(page, "kanban-board-grid")).toContainText(
-    "Move-backed card",
+    "Placed card",
   );
-});
-
-test("restart resumes a committed Card create before its Move was persisted", async ({ page }) => {
-  await openKanban(page);
-  // Stop the encryption of the first vault write that binds the Move. The
-  // previous committed Create and its unplaced plan survive the reload.
-  await page.evaluate(() => {
-    const encrypt = SubtleCrypto.prototype.encrypt;
-    SubtleCrypto.prototype.encrypt = function (algorithm, key, data) {
-      const text = new TextDecoder().decode(data);
-      if (text.includes('"card_placements"') && text.includes('"move_event"')) {
-        document.documentElement.dataset.moveWriteHeld = "true";
-        return new Promise<ArrayBuffer>(() => {});
-      }
-      return encrypt.call(this, algorithm, key, data);
-    };
-  });
-  const creates: string[] = [];
-  const moves: string[] = [];
-  page.on("request", request => {
-    if (request.method() !== "POST" || !request.url().endsWith("/_arkret/self/events")) return;
-    const event = submittedEvent(request.postDataJSON());
-    if (event?.kind === "ak.strand.create") creates.push(event.event_id);
-    if (event?.kind === "ak.strand.move") moves.push(event.payload.strand_id);
-  });
-  await byClass(page, "add-card-button").first().click();
-  await inputByClass(page, "new-card-title-input").fill("Restarted placement");
-  await byClass(page, "save-card-button").click();
-  await expect(page.locator("html")).toHaveAttribute("data-move-write-held", "true");
-  expect(creates).toHaveLength(1);
-  expect(moves).toEqual([]);
-  const receipt = page.waitForResponse(response => {
-    const request = response.request();
-    return request.method() === "POST" && request.url().endsWith("/_arkret/self/events") &&
-      submittedEvent(request.postDataJSON())?.kind === "ak.strand.move";
-  });
-  await page.reload({ waitUntil: "domcontentloaded" });
-  const response = await receipt;
-  const move = submittedEvent(response.request().postDataJSON());
-  expect((await response.json()).commit.event_id).toBe(move.event_id);
-  expect(creates).toHaveLength(1);
-  expect(moves).toEqual([creates[0].replace("ak:event:", "ak:strand:")]);
 });
 
 test("a card flashes its creation receipt once and stays clear after reload", async ({ page }) => {
@@ -1304,7 +1253,7 @@ test("card stays visible through create, reorder and cross-list receipts", async
   await inputByClass(page, "new-card-title-input").fill(title);
   await byClass(page, "save-card-button").click();
   await expect(tile).toBeVisible();
-  await expect.poll(() => accepted).toContain("ak.strand.move");
+  await expect.poll(() => accepted).toContain("ak.strand.create");
   await expect(tile).not.toHaveClass(/is-draft/);
   const trace = () => page.evaluate(() => (window as Window & { cardTrace?: { frames: string[] } }).cardTrace!.frames);
   expect(await trace()).toEqual(["To Do/1"]);

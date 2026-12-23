@@ -140,7 +140,7 @@ pub(crate) async fn reconcile(
     source: &OwnStationStateClient,
     state: &StateStoreHandle,
     realm: &RealmId,
-    snapshot: &crate::realm_events_engine::CreatorOwnSnapshot,
+    snapshot: &crate::realm_events_engine::OwnRealmSnapshot,
 ) -> anyhow::Result<()> {
     let active = require_reader(source, state)?;
     let actor = ActorId::account(active.authority.clone());

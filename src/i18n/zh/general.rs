@@ -9,6 +9,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("attention.requests", "收到的请求");
     dict.set("attention.approvals", "待审批请求");
     dict.set("attention.actions", "待处理事项");
+    dict.set("mls.join.grant_notice", "加入加密群时，本设备授权分配一只一次性密钥包。五分钟内若没有获准的添加提交且本设备仍无活跃叶，治理站可代为退出本次加入。");
     dict.set("attention.join", "加入 Realm");
     dict.set("attention.show_all", "查看全部");
     dict.set("attention.only_unread", "只看未读");
@@ -383,18 +384,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("agents.key.verified", "持钥证明与目标已核验");
     dict.set("agents.key.details_toggle", "展开完整标识与指纹");
     dict.set("agents.key.replaces", "将被替换的密钥");
-    dict.set(
-        "agents.key.exchange_instructions",
-        "将请求发给 Agent 运行端，粘贴其签名响应后再确认授权。",
-    );
-    dict.set(
-        "agents.key.response_invalid",
-        "签名响应无效、已过期或与当前请求不符。请重新核对请求。",
-    );
-    dict.set(
-        "agents.key.response_verified",
-        "已核验运行端对本次请求的签名",
-    );
     dict.set("agents.key.sign_authorize", "签名并授权");
     dict.set("agents.key.submitting", "待接纳…");
     dict.set("agents.key.accepted", "已接纳");
@@ -648,40 +637,20 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.received", "接收时间");
     dict.set("diagnostics.payload", "记录数据");
     dict.set("diagnostics.no_signer", "未配置");
-    dict.set("mls.private.publish", "凭已签回执提交成员事件");
-    dict.set("mls.private.accepted", "成员事件已接纳");
     dict.set("mls.private.settings", "导出我的提交设备和已验证群状态");
+    dict.set("mls.private.first_leaf", "确认接收加密消息");
+    dict.set("mls.private.first_leaf_saved", "已确认，当前群成员可将这台设备加入加密群。");
     dict.set("mls.private.realm", "Realm 标识");
-    dict.set("mls.private.prepare_event", "为下一次入群操作保留签名原件");
-    dict.set("mls.private.load_event", "读取已保存的成员 Event");
-    dict.set(
-        "mls.private.original_ready",
-        "已将签名原件保存在本设备。请在私有准入面板读取成员 Event 并完成交接。",
-    );
-    dict.set("mls.private.sign_leaf", "签署首叶或替换叶授权");
-    dict.set("mls.private.endpoint", "导出本设备的授权端点");
-    dict.set("mls.private.successor", "接手设备端点（留空使用提交设备）");
-    dict.set("mls.private.end", "结束本设备上的入群准备");
-    dict.set(
-        "mls.private.end_original",
-        "已导出的成员事件原件（尚未生成时留空）",
-    );
+    dict.set("mls.private.sign_leaf", "签署替换叶授权");
     dict.set("mls.private.exported", "已导出 JSON 原件");
     dict.set("mls.private.export_failed", "导出失败，请重新选择保存位置");
     dict.set("mls.private.operation", "本次操作");
     dict.set("mls.private.open_json", "选择 JSON 文件");
     dict.set("mls.private.input_settings", "提交设备提供的群状态和端点");
-    dict.set("mls.private.replaced", "要替换的原叶（分配首叶时留空）");
-    dict.set("mls.private.input_reservation", "目标设备已签预约");
-    dict.set("mls.private.input_receipt", "Station 已签入群回执");
-    dict.set("mls.private.input_submission", "已签名的入群提交文件");
-    dict.set("mls.private.input_leaf", "首叶或替换叶授权");
-    dict.set("mls.private.renew", "向签发 Station 申请在零分配终局后重试");
+    dict.set("mls.private.replaced", "要替换的原叶");
+    dict.set("mls.private.input_leaf", "替换叶授权");
     dict.set("mls.private.title", "MLS 私有准入");
-    dict.set("mls.private.event", "已签成员 Event（JSON 原件）");
-    dict.set("mls.private.sign", "用本设备签署预约");
-    dict.set("mls.private.issue", "导入预约并向本站申请回执");
-    dict.set("mls.private.leaf", "导入首叶或替换叶授权");
+    dict.set("mls.private.leaf", "导入替换叶授权");
     dict.set("mls.private.export", "导出签名 JSON");
     dict.set("mls.private.saved", "已保存到本账号的设备私有存储");
     dict.set(

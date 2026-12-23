@@ -1,45 +1,36 @@
-pub use crate::components::platform_io::write_private_json;
-pub use crate::mls::private_admission::custody::publish;
-pub use crate::mls::private_admission::{
-    capture_prepared_original, end_preparation, export_endpoint, export_original, issue,
-    prepare_original, prepare_settings, sign_reservation,
-};
+pub use crate::mls::private_admission::membership_grant;
 
-/// Claim through the ordinary endpoint with the saved original and its preregistered ID.
 pub async fn claim(
     http: arkret_sdk::http_client::Client,
     device: &crate::secure_key_store::ActiveDeviceSeedScope,
-    original: &arkret_wire::Event,
+    target: &arkret_wire::MlsJoinSigner,
+    scope: &arkret_wire::ScopeRef,
     join: &arkret_wire::StreamCommit,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
     use anyhow::Context as _;
-    anyhow::ensure!(
-        join.event_ref == original.event_id && join.stream_ref == original.stream_ref()?
-    );
-    let claim = crate::mls::private_admission::load_join(device, original)?
-        .context("committer lacks its issued receipt")?;
-    let target = claim.target();
+    let id = crate::mls::private_admission::join_request_id(device, &join.commit_id).await?;
     let account = target
         .actor_id
         .as_account_id()
-        .context("expected the target account")?;
+        .context("expected account")?;
     let arkret_wire::EndpointId::Device { device_id } = &target.endpoint else {
-        anyhow::bail!("expected a target device")
+        anyhow::bail!("expected device")
     };
     crate::transport::EndpointClients::from_http(http)
         .mls()
         .claim_key_package(
             account.principal_id.as_str(),
-            &original.scope_ref,
+            scope,
             device.authority.principal_id.as_str(),
             device.device_id.as_str(),
             Some(account.station_id.as_str()),
-            &claim.request_id,
+            &id,
             Some(device_id.as_str()),
-            original.scope_ref.canonical_mls_group_id()?.as_str(),
+            scope.canonical_mls_group_id()?.as_str(),
             None,
             Some(&join.commit_id),
-            Some(&claim.authority),
+            None,
+            None,
         )
         .await
 }

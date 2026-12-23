@@ -16,15 +16,12 @@ use crate::views::settings::widgets::*;
 mod presentation;
 #[derive(Clone)]
 struct BootstrapProgressStrings {
-    accepted: String,
     created: String,
     canonical_policy: String,
     plaintext_services: String,
     mls_ready_local: String,
     signer_not_ready: String,
     create_failed: String,
-    created_then_failed: String,
-    mls_activation_failed: String,
     invalid_server_url: String,
     session_expired: String,
 }
@@ -32,15 +29,12 @@ struct BootstrapProgressStrings {
 impl BootstrapProgressStrings {
     fn resolve() -> Self {
         Self {
-            accepted: tr("setup.progress.accepted"),
             created: tr("setup.progress.created"),
             canonical_policy: tr("setup.progress.canonical_policy"),
             plaintext_services: tr("setup.progress.plaintext_services"),
             mls_ready_local: tr("setup.progress.mls_ready_local"),
             signer_not_ready: tr("setup.error.signer_not_ready"),
             create_failed: tr("setup.error.create_failed"),
-            created_then_failed: tr("setup.error.created_then_failed"),
-            mls_activation_failed: tr("setup.error.mls_activation_failed"),
             invalid_server_url: tr("setup.error.invalid_server_url"),
             session_expired: tr("setup.error.session_expired"),
         }
@@ -72,88 +66,6 @@ fn realm_create_available(
         && !has_created_realm
 }
 
-/// Recovery readiness has three states because `None` means the authoritative
-/// server check has not completed (or could not complete), not that Recovery
-/// is absent. Treating it as `false` makes a transient request race look like a
-/// request to configure a second Recovery Key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EncryptedRealmRecoveryGateState {
-    Ready,
-    Checking,
-    Missing,
-}
-
-async fn create_initial_default_discussion(
-    api: &crate::transport::TransportClient,
-    realm_id: &str,
-    actor: &str,
-) -> anyhow::Result<String> {
-    let founding_realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
-    let submitter = api
-        .event_submitter()?
-        .for_founding_realm(founding_realm.clone());
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: founding_realm.clone(),
-    };
-    if submitter.creator_bootstrap_intent(&scope).await?.is_some() {
-        return Ok(submitter
-            .ensure_creator_realm_default_discussion(&founding_realm)
-            .await?
-            .into_string());
-    }
-    let create =
-        crate::operation::ak_ops::initial_default_discussion_strand_create(realm_id, actor)?
-            .build_sdk_event("inkson")?;
-    let accepted = submitter.submit_sdk_event(&create).await?;
-    let event_id = arkret_sdk::EventId::new(accepted.event_id).map_err(|error| {
-        anyhow::anyhow!(tr_args(
-            "setup.error.invalid_default_strand_id",
-            &[("error", error.to_string())],
-        ))
-    })?;
-    let strand_id = arkret_sdk::StrandId::from_event_id(&event_id).into_string();
-    let set_default =
-        crate::operation::ak_ops::realm_set_default_strand(realm_id, actor, &strand_id)?
-            .build_sdk_event("inkson")?;
-    submitter.submit_sdk_event(&set_default).await?;
-    Ok(strand_id)
-}
-
-/// Accepted server policy is the account-level authority for Recovery setup.
-/// Local metadata and the MLS backup marker remain useful offline fallbacks,
-/// but a missing local cache must not contradict an already accepted policy.
-fn encrypted_realm_recovery_gate_state(
-    account_recovery_configured: Option<bool>,
-    local_recovery_configured: bool,
-    mls_recovery_backup_configured: bool,
-) -> EncryptedRealmRecoveryGateState {
-    if matches!(account_recovery_configured, Some(true))
-        || local_recovery_configured
-        || mls_recovery_backup_configured
-    {
-        EncryptedRealmRecoveryGateState::Ready
-    } else if matches!(account_recovery_configured, Some(false)) {
-        EncryptedRealmRecoveryGateState::Missing
-    } else {
-        EncryptedRealmRecoveryGateState::Checking
-    }
-}
-
-fn current_recovery_gate(ctx: &InksonContext) -> EncryptedRealmRecoveryGateState {
-    if ctx.active_account.get().is_none() {
-        return EncryptedRealmRecoveryGateState::Checking;
-    }
-    let policy = ctx.account_recovery_configured.get();
-    let _ = ctx.state_revision.get();
-    ctx.state_store.read(|store| {
-        encrypted_realm_recovery_gate_state(
-            policy,
-            crate::views::recovery::recovery_options_configured(store),
-            crate::components::mls_recovery_backup_configured(store),
-        )
-    })
-}
-
 impl super::SetupDraft {
     pub(super) fn create_realm(self, context: Rc<InksonContext>) {
         let token = context.token;
@@ -177,7 +89,6 @@ impl super::SetupDraft {
         let realm_state = self.realm_state;
         let realm_create_busy = self.realm_create_busy;
         let created_realm_id = self.created_realm_id;
-        let pending_recovery_gate = self.pending_recovery_gate;
         let _new_space_realm_id = self.new_space_realm_id;
         let _new_space_title = self.new_space_title;
         let _new_space_summary = self.new_space_summary;
@@ -201,30 +112,6 @@ impl super::SetupDraft {
                         *value = tr(hint);
                     });
                     return;
-                }
-                // `recovery_material_pending` is a normative hard gate:
-                // explicit MLS initialization requires a recovery path.
-                if request_mls_genesis {
-                    match current_recovery_gate(&context) {
-                        EncryptedRealmRecoveryGateState::Ready => {}
-                        EncryptedRealmRecoveryGateState::Missing => {
-                            pending_recovery_gate.revise(|value| {
-                                *value = true;
-                            });
-                            return;
-                        }
-                        EncryptedRealmRecoveryGateState::Checking => {
-                            let message = tr("setup.recovery_gate.checking");
-                            realm_state.revise(|value| {
-                                *value = message;
-                            });
-                            crate::components::feedback::toast_info(
-                                "setup.recovery_gate.checking",
-                                vec![],
-                            );
-                            return;
-                        }
-                    }
                 }
                 realm_create_busy.revise(|value| {
                     *value = true;
@@ -301,7 +188,7 @@ impl super::SetupDraft {
                                                     let plaintext_services = plaintext_services_for_policy(description.service_id.as_str());
                                                     let trust_domain = description.trust_domain.as_str();
                                                     let submitter = match api.event_submitter() {
-                                                        Ok(submitter) => submitter,
+                                                        Ok(submitter) => submitter.with_state_store(state_store.handle()),
                                                         Err(error) => {
                                                             let message = BootstrapProgressStrings::fill(
                                                                 &strings.create_failed,
@@ -334,28 +221,7 @@ impl super::SetupDraft {
                                                         request_mls_genesis.then_some(&account_device_id),
                                                     ).await {
                                                     Ok(realm) => {
-                                                        // R15: ak.realm.create now returns
-                                                        // RealmCreationView with the new
-                                                        // `ak:realm:*` id under `realm_id`.
                                                         let realm_id = realm.realm_id.clone();
-                                                        if realm.first_commit.realm_id().is_none_or(|id|id.as_str()!=realm_id)
-                                                            || realm.first_commit.stream_position != 0
-                                                        {
-                                                            let error = tr("setup.error.non_genesis_commit")
-                                                                .replace("{commit}", realm.first_commit.commit_id.as_ref());
-                                                            let message = BootstrapProgressStrings::fill(
-                                                                &strings.created_then_failed,
-                                                                &[("id", realm_id.clone()), ("error", error)],
-                                                            );
-                                                            realm_create_busy.revise(|value|{*value=false;});
-                                                            realm_state.revise(|value|{*value=message.clone();});
-                                                            crate::components::feedback::toast_error(
-                                                                "feedback.realm_create_failed",
-                                                                vec![],
-                                                                Some(message),
-                                                            );
-                                                            return;
-                                                        }
                                                         tracing::debug!(
                                                             realm_id = %realm_id,
                                                             commit_id = %realm.first_commit.commit_id,
@@ -401,99 +267,7 @@ impl super::SetupDraft {
                                                             realm_id.clone(),
                                                             projection_body,
                                                         ));
-                                                        // The first authority-signed StreamCommit is the sole
-                                                        // completion boundary. Keep the committed Realm
-                                                        // reachable even when later product initialization
-                                                        // (default discussion / MLS artifacts) needs recovery.
                                                         create_step.revise(|value|{*value=NewRealmStep::Done;});
-                                                        if let Err(err) = create_initial_default_discussion(
-                                                            &api,
-                                                            &realm_id,
-                                                            &actor,
-                                                        )
-                                                        .await
-                                                        {
-                                                            let message = BootstrapProgressStrings::fill(
-                                                                &strings.created_then_failed,
-                                                                &[
-                                                                    ("id", realm_id.clone()),
-                                                                    ("error", err.to_string()),
-                                                                ],
-                                                            );
-                                                            realm_create_busy.revise(|value|{*value=false;});
-                                                            realm_state.revise(|value|{*value=message.clone();});
-                                                            crate::components::feedback::toast_error(
-                                                                "feedback.realm_create_failed",
-                                                                vec![],
-                                                                Some(message),
-                                                            );
-                                                            return;
-                                                        }
-                                                        // The accepted Realm remains on Done throughout
-                                                        // post-create setup; keep its progress visible while
-                                                        // MLS initialization and backup finish below.
-                                                        realm_state.revise(|value|{*value=BootstrapProgressStrings::fill(
-                                                            &strings.accepted,
-                                                            &[("id", realm_id.clone())],
-                                                        );});
-
-                                                        if request_mls_genesis {
-                                                            tracing::debug!(
-                                                                realm_id = %realm_id,
-                                                                phase = "mls_genesis",
-                                                                state = "pending",
-                                                                "Realm setup phase started"
-                                                            );
-                                                            // Acquiring the accepted Commit view, verifying + pinning the
-                                                            // governance proof, creating the epoch-0 group and landing
-                                                            // `ak.mls.genesis` all live in the shared creator bootstrap so
-                                                            // an interrupted attempt (unmount / network / closed tab) is
-                                                            // replayed by the per-Realm bootstrap effect instead of leaving
-                                                            // the Realm permanently unable to perform encrypted writes.
-                                                            match crate::mls::creator_bootstrap::start_creator_realm_mls_genesis(
-                                                                     &api,
-                                                                     &state_store.handle(),
-                                                                     &realm_id,
-                                                                     &authority,
-                                                                     &account_device_id,
-                                                                )
-                                                                .await
-                                                                {
-                                                                    Ok(()) => {
-                                                                        tracing::debug!(
-                                                                            realm_id = %realm_id,
-                                                                            phase = "mls_genesis",
-                                                                            state = "accepted",
-                                                                            "Realm setup phase completed"
-                                                                        );
-                                                                    }
-                                                                    Err(err) => {
-                                                                        tracing::warn!(
-                                                                            realm_id = %realm_id,
-                                                                            phase = "mls_genesis",
-                                                                            state = "failed",
-                                                                            error = %err,
-                                                                            "Realm setup phase failed"
-                                                                        );
-                                                                        let message = BootstrapProgressStrings::fill(
-                                                                            &strings.mls_activation_failed,
-                                                                            &[
-                                                                                ("id", realm_id.clone()),
-                                                                                ("error", err.to_string()),
-                                                                            ],
-                                                                        );
-                                                                        realm_create_busy.revise(|value|{*value=false;});
-                                                                        realm_state.revise(|value|{*value=message.clone();});
-                                                                        crate::components::feedback::toast_error(
-                                                                            "feedback.realm_create_failed",
-                                                                            vec![],
-                                                                            Some(message),
-                                                                        );
-                                                                        return;
-                                                                    }
-                                                                }
-                                                        }
-
                                                         let fill = BootstrapProgressStrings::fill;
                                                         let mut steps = vec![fill(
                                                             &strings.created,
@@ -624,19 +398,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, draft: super::Setu
                 ctx.secure_store_bootstrap_ready.get(),
                 draft.realm_create_busy.get(),
                 !draft.created_realm_id.get().is_empty(),
-            ) && (!mls_activation_requested(&draft.realm_mls_activation.get())
-                || current_recovery_gate(&ctx) != EncryptedRealmRecoveryGateState::Checking)
+            )
         })
     };
-    {
-        let ctx = context.clone();
-        scope.effect(move || {
-            let ready = current_recovery_gate(&ctx) == EncryptedRealmRecoveryGateState::Ready;
-            if ready && draft.pending_recovery_gate.get_untracked() {
-                draft.pending_recovery_gate.revise(|v| *v = false);
-            }
-        });
-    }
     let stepper = {
         let ctx = context.clone();
         reactive(draft.create_step, move |scope, current| {
@@ -930,11 +694,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, draft: super::Setu
                                 Some("setup.blocker.secure_store")
                             } else if draft.realm_create_busy.get() {
                                 Some("setup.blocker.creating")
-                            } else if mls_activation_requested(&draft.realm_mls_activation.get())
-                                && current_recovery_gate(&blocker_context)
-                                    == EncryptedRealmRecoveryGateState::Checking
-                            {
-                                Some("setup.recovery_gate.checking")
                             } else {
                                 None
                             }
@@ -1018,9 +777,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, draft: super::Setu
                                         .fill(glory::ui::text().content(label))
                                         .on(glory::render::EventKind::Activate, move |_| navigate.navigate(Route::Realm { realm_id: realm.get_untracked() }))) as View,
                                     action(scope, navigation_context.clone(), "new-realm-start-another", "setup.new_realm", "secondary",
-                                        scope.bond(move || !draft.realm_create_busy.get() && !draft.pending_recovery_gate.get()),
+                                        scope.bond(move || !draft.realm_create_busy.get()),
                                         move || {
-                                            if draft.created_realm_id.get_untracked().trim().is_empty() || draft.realm_create_busy.get_untracked() || draft.pending_recovery_gate.get_untracked() { return; }
+                                            if draft.created_realm_id.get_untracked().trim().is_empty() || draft.realm_create_busy.get_untracked() { return; }
                                             draft.created_realm_id.revise(|value| value.clear());
                                             draft.realm_title.revise(|value| value.clear());
                                             draft.realm_summary.revise(|value| value.clear());
@@ -1054,49 +813,12 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, draft: super::Setu
             stack("setup-step-panel new-realm-editor", nodes)
         })
     };
-    let ctx = context.clone();
-    let gate =
-        reactive(draft.pending_recovery_gate, move |scope, open| {
-            if !open {
-                return empty();
-            }
-            let nav = ctx.clone();
-            confirmation(
-                scope,
-                ctx.clone(),
-                "encrypted-realm-recovery-gate",
-                ctx.translated(scope, "setup.recovery_gate.title"),
-                stack(
-                    "modal-body",
-                    vec![
-                        paragraph("muted", ctx.translated(scope, "setup.recovery_gate.body")),
-                        Box::new(
-                            crate::presentation::widgets::internal_link()
-                                .class("primary encrypted-realm-recovery-gate-setup")
-                                .target(Route::SettingsRecovery.to_string())
-                                .name(ctx.translated(scope, "setup.action.setup_recovery_key"))
-                                .fill(glory::ui::text().content(
-                                    ctx.translated(scope, "setup.action.setup_recovery_key"),
-                                ))
-                                .on(glory::render::EventKind::Activate, move |_| {
-                                    draft.pending_recovery_gate.revise(|v| *v = false);
-                                    nav.navigate(Route::SettingsRecovery);
-                                }),
-                        ) as View,
-                    ],
-                ),
-                move || draft.pending_recovery_gate.revise(|v| *v = false),
-            )
-        });
     stack(
         "setup-shell new-realm-shell realm-lifecycle-strand",
-        vec![
-            stack(
-                "setup-column",
-                vec![stack("event new-realm-stepper", vec![stepper, editor])],
-            ),
-            gate,
-        ],
+        vec![stack(
+            "setup-column",
+            vec![stack("event new-realm-stepper", vec![stepper, editor])],
+        )],
     )
 }
 #[cfg(test)]

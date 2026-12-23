@@ -263,7 +263,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("kanban.ui.strand_id", "Strand ID");
     dict.set("kanban.ui.sun", "Sun");
     dict.set("kanban.sync.pending", "Saving changes");
-    dict.set("kanban.sync.placing", "Placing card in list");
     dict.set("kanban.sync.complete", "Changes saved");
     dict.set("kanban.sync.failed", "Changes could not be saved");
     dict.set("kanban.ui.manage_boards", "Manage boards");

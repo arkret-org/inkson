@@ -107,10 +107,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
     );
 
     // Setup progress breadcrumbs, joined with " · " on the status line after creation.
-    dict.set(
-        "setup.progress.accepted",
-        "Realm {id} 已受理；正在完成后续设置",
-    );
     dict.set("setup.progress.created", "已创建 {id}");
     dict.set(
         "setup.progress.canonical_policy",
@@ -126,40 +122,13 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "签名密钥尚未就绪,无法创建 Realm。请稍后重试。详情:{error}",
     );
     dict.set("setup.error.create_failed", "创建失败:{error}");
-    dict.set(
-        "setup.error.non_genesis_commit",
-        "Realm 创建返回了非创世 StreamCommit {commit}",
-    );
-    dict.set("setup.error.created_then_failed", "已创建 {id};{error}");
-    dict.set(
-        "setup.error.mls_activation_failed",
-        "Realm {id} 已创建，但本设备尚未确认 MLS 激活；验证前请勿发送：{error}",
-    );
     dict.set("setup.error.invalid_server_url", "无效的服务器地址:{error}");
-    dict.set(
-        "setup.error.invalid_default_strand_id",
-        "服务器接受的默认 Strand 标识符无效:{error}",
-    );
 
     // Done.
     dict.set("setup.done.created_realm", "已创建的 Realm");
     dict.set("setup.done.empty", "请先创建 Realm，再打开下一个上下文。");
 
     // Recovery gate before explicitly bootstrapping MLS after creation.
-    dict.set(
-        "setup.recovery_gate.aria",
-        "启动此 Realm 的 MLS 前先设置恢复方式",
-    );
-    dict.set("setup.recovery_gate.title", "请先设置恢复方式");
-    dict.set("setup.recovery_gate.badge", "MLS 初始化");
-    dict.set(
-        "setup.recovery_gate.body",
-        "Realm 创建后才会请求启动 MLS。若丢失本设备且未配置恢复密钥或备份，加密内容可能无法恢复。请在请求 MLS Genesis 前先完成恢复设置。",
-    );
-    dict.set(
-        "setup.recovery_gate.checking",
-        "正在检查恢复设置，请稍后重试。",
-    );
 
     // Actions.
     dict.set("setup.action.back", "上一步");
@@ -173,7 +142,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("setup.action.retry_mls", "重试加密激活");
     dict.set("setup.action.open_realm", "打开 Realm");
-    dict.set("setup.action.setup_recovery_key", "设置恢复密钥");
 
     setup_option_strings(dict);
     setup_policy_hint_strings(dict);

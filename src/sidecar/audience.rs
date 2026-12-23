@@ -52,6 +52,7 @@ impl VerifiedAudience {
         let home = &owner.station_id;
         let resolution = http.open_service_resolution(home).await?;
         let mut proof = Self::authenticate(owner, stream, state, &resolution)?;
+        crate::station_connection::STATION_HISTORY.remember(home, resolution.clone())?;
         if let Some(previous) = previous {
             garth::check_sidecar_audience_refresh(previous, state)?;
             if garth::check_sidecar_audience_successor(previous, state).is_err() {

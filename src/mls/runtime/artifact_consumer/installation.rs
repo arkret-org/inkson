@@ -21,17 +21,6 @@ pub(crate) async fn install_accepted_transition(
     }
     let _install = welcome_install_lock().lock().await;
     let transition = accepted_mls_transition(item)?;
-    if item.event.kind == arkret_sdk::EventKind::MlsGenesis {
-        let vault = crate::outbound_store::InksonOutboundStore::open(
-            authority,
-            crate::outbound_store::OutboundLane::Standard,
-        )
-        .map_err(|error| error.to_string())?;
-        vault
-            .check_creator_artifact_candidate(&item.event)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
     if state.read(|store| {
         transition
             .effective_scope

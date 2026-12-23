@@ -1206,7 +1206,7 @@ mod durable_inbox_tests {
     }
 
     #[test]
-    fn card_placement_intent_is_not_copied_into_signed_events_or_redactions() {
+    fn private_draft_effect_is_not_copied_into_signed_events_or_redactions() {
         let existing = json!({
             "kind": "ak.strand.create",
             "effect": {"title": "Private card", "list_space_id": "local-list"}

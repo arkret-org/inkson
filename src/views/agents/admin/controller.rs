@@ -14,13 +14,18 @@ pub(super) enum RuntimeAuthorization {
     Reconfirm(String),
 }
 
+type RuntimeProvision = (
+    arkret_sdk::StationConnectionBinding,
+    arkret_sdk::AgentProvisionComplete,
+);
+
 async fn trusted_runtime_target(
     base: &str,
     receipt: Option<&arkret_sdk::AgentProvisionComplete>,
-) -> Option<arkret_sdk::AgentRuntimeTargetConfig> {
+) -> Option<RuntimeProvision> {
     let receipt = receipt?;
     let station = crate::station_connection::load_accepted(base).await.ok()?;
-    arkret_sdk::http_client::Client::agent_runtime_target(&station, receipt).ok()
+    Some((station, receipt.clone()))
 }
 
 async fn submit_lifecycle_event(
@@ -83,7 +88,7 @@ pub(super) struct AgentAdminController {
     pub(super) list_status: Cage<String>,
     pub(super) list_phase: Cage<AgentListPhase>,
     pub(super) last_op_status: Cage<String>,
-    pub(super) runtime_target: Cage<Option<arkret_sdk::AgentRuntimeTargetConfig>>,
+    pub(super) runtime_target: Cage<Option<RuntimeProvision>>,
     /// Guards against an out-of-order directory response overwriting a newer
     /// one: every refresh claims the next epoch and drops its own result once
     /// the epoch has moved on.

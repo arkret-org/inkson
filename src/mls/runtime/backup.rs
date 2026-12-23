@@ -118,14 +118,14 @@ pub(crate) fn backup_series_seq_of(body: &Value) -> u64 {
         .unwrap_or(0)
 }
 
-/// Adapter for callers that still name the backup class explicitly. There is
-/// exactly one class left, so a caller naming any other one selects nothing.
+/// Only account secrets have an active series.
 pub(crate) fn active_secret_storage_series_id_for(
     list_payload: &Value,
     backup_kind: arkret_sdk::BackupKind,
 ) -> Option<String> {
     match backup_kind {
         arkret_sdk::BackupKind::SecretStorage => active_secret_storage_series_id(list_payload),
+        arkret_sdk::BackupKind::ContentEpochRootDeposit => None,
     }
 }
 

@@ -970,6 +970,7 @@ pub(super) fn chat_composer(
         )
     });
     let primary_send = send.clone();
+    let resume_send = send.clone();
     let secure_send = send;
     let label_app = app.clone();
     let label = scope.bond(move || {
@@ -1056,13 +1057,25 @@ pub(super) fn chat_composer(
             .map(|a| format!("{} (#{})", a.agent_account_id, a.admission_generation))
             .collect::<Vec<_>>()
             .join(", ");
-        let key = match pending.audience.encryption_mode {
-            arkret_sdk::SidecarEncryptionMode::MlsRequired => "chat.sidecar.enable_private_reply",
-            arkret_sdk::SidecarEncryptionMode::PlaintextAllowed => {
+        let key = match (
+            pending.draft_versions.is_some(),
+            pending.audience.encryption_mode,
+        ) {
+            (true, arkret_sdk::SidecarEncryptionMode::MlsRequired) => {
+                "chat.sidecar.approve_and_send"
+            }
+            (true, arkret_sdk::SidecarEncryptionMode::PlaintextAllowed) => {
+                "chat.sidecar.approve_and_send_plaintext"
+            }
+            (false, arkret_sdk::SidecarEncryptionMode::MlsRequired) => {
+                "chat.sidecar.enable_private_reply"
+            }
+            (false, arkret_sdk::SidecarEncryptionMode::PlaintextAllowed) => {
                 "chat.sidecar.enable_private_reply_plaintext"
             }
         };
         let client_app = enrollment_app.clone();
+        let resume_send = resume_send.clone();
         let label = enrollment_app.translated_args(scope, key, move || {
             vec![("agents", label.clone()), ("audience", all.clone())]
         });
@@ -1085,26 +1098,53 @@ pub(super) fn chat_composer(
                 let base = client_app.base_url.get_untracked();
                 let token = current.token.get_untracked();
                 let selection = pending.clone();
+                let resume = resume_send.clone();
+                let draft = commands::PendingSidecarDraftFence::capture(
+                    controller.draft,
+                    controller.mention_picker_state,
+                    controller.selected_channel,
+                );
+                let resume_requested = selection.draft_versions.is_some()
+                    && selection.draft_versions == draft.versions;
+                let encrypted = selection.audience.encryption_mode
+                    == arkret_sdk::SidecarEncryptionMode::MlsRequired;
+                let owner = selection.owner.clone();
+                let device = current.device_id.clone();
+                let project = selection.project.clone();
+                let routing = current.sidecar_route_pending;
+                if routing.get_untracked() {
+                    return;
+                }
+                routing.revise(|value| *value = true);
                 let state_store = client_app.state_store.handle();
                 controller.sidecar_enrollment.revise(|value| *value = None);
                 super::task::dispatch(async move {
-                    if let Err(error) = crate::transport::auth::with_authed_sdk_client(
-                        &base,
-                        token,
-                        |http| async move {
+                    let result =
+                        crate::transport::auth::with_authed_api(&base, token, |api| async move {
                             crate::transport::agent_interaction::save_private_access(
-                                &http,
+                                &api,
+                                &api.sdk_http_client()?,
                                 &selection,
                                 state_store,
                             )
                             .await
-                        },
-                    )
-                    .await
-                    {
+                        })
+                        .await;
+                    routing.revise(|value| *value = false);
+                    if let Err(error) = result {
                         controller
                             .status_msg
                             .revise(|value| *value = error.display());
+                    } else if resume_requested && draft.finish() {
+                        let current = context.get_untracked();
+                        if current.authority == owner
+                            && current.device_id == device
+                            && current.selected_realm_id == project
+                            && draft_route(controller, &current)
+                                == arkret_sdk::AgentMentionRoute::Sidecar
+                        {
+                            resume(encrypted);
+                        }
                     }
                 });
             },

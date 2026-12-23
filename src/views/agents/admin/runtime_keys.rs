@@ -236,26 +236,70 @@ pub(super) fn runtime_key_section(
                 services,
                 scope.bond(move || !busy.get()),
             );
+            let provision = state.controller.runtime_target;
             let verify_state = key_state.clone();
             let verify_ctx = context.clone();
-            let verified = scope.bond(move || {
-                let raw = claim_input.get();
-                let Some(account) = verify_ctx.active_account.get() else {
-                    return Err("Active controller account is unavailable.".to_owned());
-                };
-                let selected_scope = requested_scope_for_presets(
+            let key_id = format!("agent-key-{}", crate::operation::uuid_v7());
+            let target = scope.bond(move || {
+                let (station, receipt) = provision.get()?;
+                let account = verify_ctx.active_account.get()?;
+                if account.authority != receipt.controller_account_id
+                    || receipt.agent_id != verify_state.agent_id
+                {
+                    return None;
+                }
+                let selected = requested_scope_for_presets(
                     &account.authority.principal_id,
                     &presets.get(),
                     &services.get(),
+                )?;
+                let generation =
+                    crate::identity::endpoint_issuance::controller_generation(&account.authority)
+                        .ok()?;
+                arkret_sdk::http_client::Client::agent_runtime_target(
+                    &station,
+                    &receipt,
+                    arkret_wire::AgentKeyId::new(key_id.clone()).ok()?,
+                    generation,
+                    selected,
                 )
-                .ok_or_else(|| crate::i18n::tr("agents.key.choose_scope").to_string())?;
-                verify_imported_agent_claim(
-                    &raw,
+                .ok()
+            });
+            let export = reactive(target, move |_, target| {
+                match target.and_then(|v| serde_json::to_string(&v).ok()) {
+                    Some(config) => paragraph("agent-runtime-target mono", config),
+                    None => paragraph(
+                        "muted",
+                        crate::i18n::tr("agents.key.choose_scope").to_string(),
+                    ),
+                }
+            });
+            let verify_state = key_state.clone();
+            let verify_ctx = context.clone();
+            let verified = scope.bond(move || {
+                let account = verify_ctx
+                    .active_account
+                    .get()
+                    .ok_or_else(|| "No active controller".to_owned())?;
+                let target = target
+                    .get()
+                    .ok_or_else(|| "No active enrollment target".to_owned())?;
+                review_runtime_enrollment(
+                    &claim_input.get(),
+                    &target,
                     &verify_state,
                     &account.authority,
-                    selected_scope,
                     crate::clock::now_utc_millis(),
+                    |subject, at| {
+                        crate::identity::endpoint_issuance::propose_for_candidate_issued_at(
+                            &account.authority,
+                            subject,
+                            at,
+                        )
+                        .map_err(|e| e.to_string())
+                    },
                 )
+                .map_err(|e| e.to_string())
             });
             let claim_field = Box::new(
                 sapid::field(format!("agent-key-claim-{}", scope.id().slot()))
@@ -291,30 +335,10 @@ pub(super) fn runtime_key_section(
                         let submit_state = state.clone();
                         let submit_key_state = key_state.clone();
                         let submit_id = id.clone();
-                        let runtime_key_id = format!("agent-key-{}", crate::operation::uuid_v7());
-                        let proposal = match runtime_subject(&valid, &key_state, &runtime_key_id)
-                            .map_err(anyhow::Error::from)
-                            .and_then(|subject| {
-                                crate::identity::endpoint_issuance::propose(
-                                    &key_state.controller_account_id,
-                                    subject,
-                                )
-                            }) {
-                            Ok(proposal) => proposal,
-                            Err(error) => return paragraph("callout danger", error.to_string()),
-                        };
-                        let pending = match valid.candidate(
-                            &key_state,
-                            proposal,
-                            crate::clock::now_utc_millis(),
-                        ) {
-                            Ok(pending) => pending,
-                            Err(error) => return paragraph("callout danger", error.to_string()),
-                        };
                         confirmation::view(
                             scope,
                             context.clone(),
-                            pending,
+                            valid,
                             busy,
                             move || {
                                 claim_input.revise(String::clear);
@@ -336,7 +360,6 @@ pub(super) fn runtime_key_section(
             stack(
                 "nested-card agent-key-import-form",
                 vec![
-                    claim_field,
                     heading(
                         3,
                         "agent-admin-section-head",
@@ -349,6 +372,8 @@ pub(super) fn runtime_key_section(
                         context.translated(scope, "agents.runtime_services"),
                     ),
                     stack("agent-admin-preset-list", service),
+                    export,
+                    claim_field,
                     preview,
                 ],
             )

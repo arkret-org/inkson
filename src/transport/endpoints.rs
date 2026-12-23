@@ -447,6 +447,7 @@ impl MlsEndpoints<'_> {
         target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
         target_membership_commit_id: Option<&arkret_sdk::StreamCommitId>,
         authority: Option<&crate::mls::private_admission::ClaimAuthority>,
+        sidecar: Option<&arkret_sdk::SidecarView>,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
         let destination_id = destination_id
             .map(str::trim)
@@ -479,33 +480,87 @@ impl MlsEndpoints<'_> {
             target_membership_commit_id,
             authority,
         )?;
-        let body = if authority.is_some() {
+        let body = if let Some(view) = sidecar {
+            crate::mls::private_admission::freeze_sidecar_claim(body, view).await?
+        } else if authority.is_some()
+            || (target_membership_commit_id.is_some()
+                && target_agent.is_none()
+                && matches!(body.intended_scope, arkret_sdk::ScopeRef::Realm { .. }))
+        {
             crate::mls::private_admission::freeze_claim(body).await?
         } else {
             body
         };
 
-        let expected_service_binding = body.service_binding.clone();
-        let expected_request_digest =
-            arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(&body)?)?;
         // A remote claim is relayed durably. Replay the exact frozen body
         // until its result arrives; re-signing or minting a new request would
         // reserve a different KeyPackage on every retry.
         let deadline = crate::clock::now_utc() + jiff::SignedDuration::from_secs(30);
-        let outcome = loop {
-            match self.transport.http().keypackages_claim(&body).await {
-                Ok(outcome) => break outcome,
-                Err(error)
-                    if source_id.as_str() != destination_id
-                        && error.error_code()
-                            == Some(arkret_sdk::ErrorCode::FailedPrecondition)
-                        && crate::clock::now_utc() < deadline =>
-                {
-                    crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(500)).await;
+        let outcome = if let Some(view) = sidecar {
+            use arkret_models_collaboration::sidecar_operations::{
+                SidecarEnsureHttpBody, SidecarEnsureJournalEntry, SidecarEnsureResponseBody,
+            };
+            let request = SidecarEnsureJournalEntry {
+                idempotency_key: arkret_sdk::IdempotencyKey::new(
+                    body.claim_request_token.to_string(),
+                )
+                .map_err(anyhow::Error::msg)?,
+                body: SidecarEnsureHttpBody {
+                    realm_id: Some(view.sidecar.id.clone()),
+                    claim_confirmed_agent_keypackages: Some(true),
+                    confirmed_agent_claim_requests: Some(vec![body.clone()]),
+                    ..Default::default()
+                },
+            };
+            let verified = arkret_sdk::VerifiedSubmission::verify(request, |_| {
+                unreachable!("claim-only request carries no Events")
+            })?;
+            let SidecarEnsureResponseBody::Existing {
+                sidecar_view,
+                mut claimed_agent_keypackages,
+            } = self.transport.http().sidecar_ensure(&verified).await?
+            else {
+                anyhow::bail!("unexpected Sidecar claim result")
+            };
+            anyhow::ensure!(
+                sidecar_view.participant_authority == view.participant_authority
+                    && !sidecar_view.audience_state.confirmation_pending
+                    && sidecar_view.audience_state.audience_revision
+                        == view.audience_state.audience_revision,
+                "Sidecar audience changed during claim"
+            );
+            claimed_agent_keypackages
+                .pop()
+                .ok_or_else(|| anyhow::anyhow!("Sidecar omitted claimed endpoint"))?
+        } else {
+            loop {
+                match self.transport.http().keypackages_claim(&body).await {
+                    Ok(outcome) => break outcome,
+                    Err(error)
+                        if source_id.as_str() != destination_id
+                            && error.error_code()
+                                == Some(arkret_sdk::ErrorCode::FailedPrecondition)
+                            && crate::clock::now_utc() < deadline =>
+                    {
+                        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(500))
+                            .await;
+                    }
+                    Err(error) => return Err(error.into()),
                 }
-                Err(error) => return Err(error.into()),
             }
         };
+        self.verify_claim(body, outcome).await
+    }
+
+    pub(crate) async fn verify_claim(
+        &self,
+        body: arkret_sdk::KeyPackagesClaimRequestBody,
+        outcome: arkret_sdk::KeyPackagesClaimResponseBody,
+    ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimResponseBody> {
+        let source_id = self.transport.describe_cached().await?.service_id.clone();
+        let expected_service_binding = body.service_binding.clone();
+        let expected_request_digest =
+            arkret_sdk::Hash::new(arkret_sdk::canonical::canonical_sha256(&body)?)?;
         outcome
             .validate_shape()
             .map_err(|error| anyhow::anyhow!("KeyPackage claim outcome is invalid: {error}"))?;

@@ -141,7 +141,7 @@ def validate(corpus, manifest, fixture_digest=None):
         assert response_schema, f"{identifier}: no registered JSON success schema"
         validate_schema(registry, response_schema, row["response_body"], f"{identifier}: response body")
         originals = list(walk(row["accepted_originals"]))
-        assert any("event" in item and "commit" in item for item in originals) or identifier == "ak.self.identity.resolution_audit.read.list.v1", identifier
+        assert any("event" in item and "commit" in item for item in originals), identifier
         for item in originals:
             if "event" in item and "commit" in item:
                 validate_schema(registry, "schemas/event-envelope.schema.json", item["event"], f"{identifier}: original Event")
@@ -165,7 +165,7 @@ def validate(corpus, manifest, fixture_digest=None):
         if ".mls.roster_authority.read.resolve." in identifier:
             roster = body.get("roster", body)
             assert roster["records"] and roster["manifest"]["signature"]
-        if identifier == "ak.self.identity.resolution_audit.read.list.v1": assert body["principal_genesis_event"] and len(body["genesis_commits"]) == 2
+        if identifier == "ak.self.identity.resolution_audit.read.list.v1": assert body["principal_genesis_event"] and len(body["genesis_commits"]) == 3 and body["initial_recovery_policy_event"]["event_id"] == body["genesis_commits"][2]["event_id"]
         if ".realm_actor.material.read.resolve." in identifier:
             assert any(item.get("status") == "present" and item.get("source_ref") for item in walk(body)), identifier
     return {"native_read_operations": len(archived_ids), "archival_replay_is_live_authorization": False}

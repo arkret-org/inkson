@@ -725,23 +725,19 @@ pub(super) async fn current_controller_backup_trust_anchor(
 }
 
 fn active_pointer_version(list_payload: &Value, kind: BackupRotationKind) -> Result<u64> {
-    let wire_kind = wire_backup_kind(kind);
-    list_payload
-        .get("active_series")
-        .and_then(|state| state.get(wire_kind))
-        .filter(|pointer| pointer.get("state").and_then(Value::as_str) == Some("active"))
-        .and_then(|record| {
-            record
-                .get("series_pointer_revision")
-                .or_else(|| record.get("series_pointer_version"))
-        })
-        .and_then(|value| {
-            value
-                .as_str()
-                .and_then(|raw| raw.parse::<u64>().ok())
-                .or_else(|| value.as_u64())
-        })
-        .ok_or_else(|| anyhow!("active {wire_kind} pointer version is unavailable"))
+    let current = super::current_basis::state_from_payload(list_payload)?;
+    match (kind, current.secret_storage) {
+        (
+            BackupRotationKind::SecretStorage,
+            arkret_sdk::BackupActiveSeriesPointer::Active {
+                series_pointer_revision,
+                ..
+            },
+        ) => Ok(series_pointer_revision),
+        (BackupRotationKind::SecretStorage, arkret_sdk::BackupActiveSeriesPointer::Absent {}) => {
+            Err(anyhow!("active secret storage pointer is unavailable"))
+        }
+    }
 }
 
 pub(super) fn wire_backup_kind(kind: BackupRotationKind) -> &'static str {

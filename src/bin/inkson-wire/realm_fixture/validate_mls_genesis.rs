@@ -329,6 +329,19 @@ impl Builder {
                 // Lifecycle is reducer-derived. Real create drafts omit it;
                 // only the accepted fixture projector stamps the initial state.
                 strand.state = Some(ObjectState::Active);
+                if let Some(p) = payload.initial_placement {
+                    self.row(
+                        full,
+                        CurrentSelector::StrandPosition {
+                            board_space_id: p.board_space_id,
+                            strand_id: id.clone(),
+                        },
+                        arkret_models_collaboration::objects::strand::StrandPositionCurrent {
+                            list_space_id: p.target_space_id,
+                            rank: p.rank,
+                        },
+                    )?;
+                }
                 self.row(full, CurrentSelector::Strand { strand_id: id }, strand)?;
             }
             EventKind::StrandUpdate => {

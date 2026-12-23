@@ -16,10 +16,7 @@ fn recovery_request_is_current(current_detection_key: Option<&str>, completed_ke
 
 #[derive(Clone, Copy)]
 enum RecoveryRequestCompletion {
-    Success {
-        configured: bool,
-        retry_gate_verification: bool,
-    },
+    Success { configured: bool },
     Failure,
     AuthFailure,
 }
@@ -49,19 +46,10 @@ fn apply_recovery_request_completion(
         return RecoveryCompletionAction::Stale;
     }
     match completion {
-        RecoveryRequestCompletion::Success {
-            configured,
-            retry_gate_verification,
-        } => {
+        RecoveryRequestCompletion::Success { configured } => {
             state.set_configured(Some(configured));
-            if retry_gate_verification {
-                let attempt = state.retry_attempt().saturating_add(1);
-                state.set_retry_attempt(attempt);
-                RecoveryCompletionAction::Retry { attempt }
-            } else {
-                state.set_retry_attempt(0);
-                RecoveryCompletionAction::Complete
-            }
+            state.set_retry_attempt(0);
+            RecoveryCompletionAction::Complete
         }
         RecoveryRequestCompletion::Failure => {
             state.set_configured(None);
@@ -220,18 +208,13 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
     let base_url = context.base_url;
     let session_generation = context.session_generation;
     let route = context.route;
-    let state_revision = context.state_revision;
     let session_coordinator = context.services.session.clone();
     let task_scope = scope.clone();
     scope.effect(move || {
-        let _ = state_revision.get();
-        let state_store = context.state_store.clone();
         let on_onboarding_route = matches!(route.get(), crate::routes::Route::Onboarding);
 
         if on_onboarding_route {
-            // The onboarding flow owns recovery publication and its progress
-            // UI. Probing the same backup collection here races that flow and
-            // turns its final transition into redundant network traffic.
+            // Registration installs its policy atomically with the PCR.
             { let next_value = None; account_recovery_configured.revise(|current| *current = next_value) };
             { let next_value = None; account_recovery_detection_key_seen.revise(|current| *current = next_value) };
             { let next_value = 0; account_recovery_retry_attempt.revise(|current| *current = next_value) };
@@ -264,25 +247,15 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             { let next_value = 0; account_recovery_retry_attempt.revise(|current| *current = next_value) };
             return;
         }
-        let recovery_material_evidence = state_store.read(|store| store.recovery_material_evidence());
-        let gate_authority = account.authority.clone();
-        let gate_device = device_id.get();
-        let evidence_fingerprint = recovery_material_evidence
-            .as_ref()
-            .and_then(|evidence| arkret_sdk::canonical::canonical_json_bytes(evidence).ok())
-            .map(|bytes| arkret_sdk::canonical::sha256_hex(&bytes))
-            .unwrap_or_default();
         let detection_key = format!(
-            "{ui_session_generation}|{generation}|{base}|{actor_id}|{}|{gate_device}|{evidence_fingerprint}",
-            gate_authority.station_id,
+            "{ui_session_generation}|{generation}|{base}|{actor_id}|{}|{}",
+            account.authority.station_id,device_id.get(),
         );
         if account_recovery_detection_key_seen.get().as_deref() == Some(detection_key.as_str()) {
             return;
         }
         { let next_value = Some(detection_key.clone()); account_recovery_detection_key_seen.revise(|current| *current = next_value) };
         tracing::debug!(target: "recovery_diag", key = %detection_key, "recovery_state re-fetch (authoritative recovery policy)");
-        let remember_authority = gate_authority.clone();
-        let remember_device = gate_device.clone();
         let session_coordinator = session_coordinator.clone();
         if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
             let current = || {
@@ -291,33 +264,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                     && account_recovery_detection_key_seen.get_untracked().as_deref()
                         == Some(detection_key.as_str())
             };
-            let result = recovery_read(&base, &account, current, |api| {
-                let recovery_material_evidence = recovery_material_evidence.clone();
-                let gate_authority = gate_authority.clone();
-                let gate_device = gate_device.clone();
-                async move {
-                    let policy = api.get_recovery_policy().await?;
-                    let gate_verification = match recovery_material_evidence.as_ref() {
-                        Some(evidence)
-                            if evidence.account_id == gate_authority
-                                && evidence.device_id.as_str() == gate_device =>
-                        {
-                            Some(
-                                crate::recovery_flow::verify_recovery_material_evidence(
-                                    &api, evidence,
-                                )
-                                .await,
-                            )
-                        }
-                        _ => None,
-                    };
-                    match gate_verification {
-                        Some(Err(error)) if rotation_candidate(&error) => Err(error),
-                        verification => Ok((policy, verification)),
-                    }
-                }
-            })
-            .await;
+            let result = recovery_read(&base,&account,current,|api|async move{
+                api.get_recovery_policy().await
+            }).await;
             if !current() {
                 return;
             }
@@ -327,79 +276,14 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 account_recovery_retry_attempt,
             };
             match result {
-                Ok((policy, gate_verification)) => {
-                    let mut retry_gate_verification = false;
-                    let mut remember_verified_gate = false;
-                    let mut gate_error = None;
-                    let mut gate_auth_expired = false;
-                    if let Some(gate_verification) = gate_verification {
-                        match gate_verification {
-                            Ok(()) => remember_verified_gate = true,
-                            Err(error) if crate::api_error::is_auth_expired_error(&error) => {
-                                gate_auth_expired = true;
-                            }
-                            Err(error) => {
-                                retry_gate_verification = true;
-                                gate_error = Some(format!(
-                                    "recovery_material_evidence: {}",
-                                    crate::api_error::display_with_reason_detail(&error)
-                                ));
-                            }
-                        }
-                    }
-                    // Realm creation is gated by the accepted Recovery Policy,
-                    // not by the independently retryable ciphertext-backup
-                    // collection. A failed backup list/upload must not erase an
-                    // authoritative policy result and strand the UI in
-                    // `Checking` forever.
-                    let recovery_configured =
-                        crate::recovery_flow::active_recovery_policy(&policy).is_some();
-                    let completion = if gate_auth_expired {
-                        RecoveryRequestCompletion::AuthFailure
-                    } else {
-                        RecoveryRequestCompletion::Success {
-                            configured: recovery_configured,
-                            retry_gate_verification,
-                        }
-                    };
-                    let action = apply_recovery_request_completion(
+                Ok(policy) => {
+                    apply_recovery_request_completion(
                         &mut completion_state,
                         &detection_key,
-                        completion,
+                        RecoveryRequestCompletion::Success{
+                            configured:crate::recovery_flow::active_recovery_policy(&policy).is_some()
+                        },
                     );
-                    if action == RecoveryCompletionAction::Stale {
-                        return;
-                    }
-                    if remember_verified_gate {
-                        crate::event_submit::remember_verified_recovery_gate(
-                            &remember_authority,
-                            &remember_device,
-                        );
-                    }
-                    if let Some(error) = gate_error {
-                        { let next_value = Some(error); last_error.revise(|current| *current = next_value) };
-                    }
-                    match action {
-                        RecoveryCompletionAction::Retry { attempt } => {
-                            // The accepted policy remains authoritative for the UI,
-                            // while the independent local-evidence rail retries
-                            // until Event submission can cache the verified PCR
-                            // bootstrap basis as well.
-                            crate::runtime_helpers::sleep_for(recovery_state_retry_delay(attempt))
-                                .await;
-                            clear_completed_recovery_request_for_retry(
-                                &mut completion_state,
-                                &detection_key,
-                            );
-                        }
-                        RecoveryCompletionAction::InvalidateSession => {
-                            session_coordinator.invalidate_if_generation(
-                                coordinator_generation,
-                                "session expired while verifying recovery material evidence",
-                            );
-                        }
-                        RecoveryCompletionAction::Complete | RecoveryCompletionAction::Stale => {}
-                    }
                 }
                 Err(error) if error.is_auth_expired() => {
                     if apply_recovery_request_completion(
@@ -488,10 +372,7 @@ mod tests {
     #[test]
     fn recovery_state_stale_completions_cannot_mutate_new_generation_signals() {
         for completion in [
-            RecoveryRequestCompletion::Success {
-                configured: false,
-                retry_gate_verification: false,
-            },
+            RecoveryRequestCompletion::Success { configured: false },
             RecoveryRequestCompletion::Failure,
             RecoveryRequestCompletion::AuthFailure,
         ] {
@@ -514,10 +395,7 @@ mod tests {
             apply_recovery_request_completion(
                 &mut signals,
                 "generation-2",
-                RecoveryRequestCompletion::Success {
-                    configured: true,
-                    retry_gate_verification: false,
-                },
+                RecoveryRequestCompletion::Success { configured: true },
             ),
             RecoveryCompletionAction::Complete
         );
@@ -565,9 +443,10 @@ mod tests {
 
     #[tokio::test]
     async fn resource_denial_rebuilds_once_and_rechecks_the_session_before_replay() {
-        use crate::transport::auth::ApiCallError;
         use std::cell::Cell;
         use std::future::ready;
+
+        use crate::transport::auth::ApiCallError;
 
         for (switched, denied_again) in [(false, false), (true, false), (false, true)] {
             let live = Cell::new(true);

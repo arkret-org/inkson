@@ -1,4 +1,4 @@
-//! Confirm the existing Direct Conversation once after exact-pair MLS admission.
+//! Apply the verified Direct Conversation resolution to local send authority.
 
 /// Test-feature diagnostics contain fixed stage/outcome values only.
 pub(crate) fn diagnostic_stage(stage: &'static str, outcome: &'static str) {
@@ -6,39 +6,6 @@ pub(crate) fn diagnostic_stage(stage: &'static str, outcome: &'static str) {
     tracing::warn!(stage, outcome, "Direct binding stage diagnostic");
     #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
     let _ = (stage, outcome);
-}
-
-fn diagnostic_provisional(
-    initial_present: bool,
-    admission: arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission,
-) {
-    #[cfg(feature = "wasm-localstorage-secrets-test")]
-    {
-        use arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission;
-        let peer_admission = match admission {
-            DirectConversationPeerMlsAdmission::Missing => "missing",
-            DirectConversationPeerMlsAdmission::Pending => "pending",
-            DirectConversationPeerMlsAdmission::RepairRequired => "repair_required",
-            DirectConversationPeerMlsAdmission::Durable => "durable",
-        };
-        tracing::warn!(
-            initial_present,
-            peer_admission,
-            "Direct provisional stage diagnostic"
-        );
-    }
-    #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
-    let _ = (initial_present, admission);
-}
-
-fn diagnostic_result<T, E>(
-    stage: &'static str,
-    result: Result<T, E>,
-    success: &'static str,
-    failure: &'static str,
-) -> Result<T, E> {
-    diagnostic_stage(stage, if result.is_ok() { success } else { failure });
-    result
 }
 
 /// Read the last verified exact-pair binding for display and encryption.
@@ -92,10 +59,6 @@ pub(crate) fn mls_authoring_intent(
     let (source, reference) = match outcome {
         DirectConversationResolveResponseBody::Provisional { .. } => {
             anyhow::ensure!(
-                outcome.provisional_history_send_allowed(),
-                "Direct founding completion only permits its first binding confirmation"
-            );
-            anyhow::ensure!(
                 intent.actor_id() == &genesis.actor_id,
                 "only the Direct founder may author provisional MLS"
             );
@@ -121,37 +84,6 @@ pub(crate) fn mls_authoring_intent(
     )
 }
 
-/// Only an unsealed provisional Direct message can move to the stable
-/// participant binding. Its root material is discarded before encryption.
-pub(crate) fn needs_new_message_material(
-    prepared: &arkret_sdk::EventIntent,
-    latest: &arkret_sdk::EventIntent,
-) -> anyhow::Result<bool> {
-    if prepared == latest {
-        return Ok(false);
-    }
-    use arkret_wire::AuthoritySourceId::{
-        DirectConversationBootstrapParticipantV1 as Bootstrap,
-        DirectConversationParticipantV1 as Stable,
-    };
-    anyhow::ensure!(
-        prepared.kind() == &arkret_sdk::EventKind::MessageCreate
-            && prepared.kind() == latest.kind()
-            && prepared.scope_ref() == latest.scope_ref()
-            && prepared.actor_id() == latest.actor_id()
-            && prepared.created_at() == latest.created_at()
-            && prepared.payload() == latest.payload()
-            && prepared
-                .authorization_ref()
-                .is_some_and(|source| source.as_str() == Bootstrap.as_str())
-            && latest
-                .authorization_ref()
-                .is_some_and(|source| source.as_str() == Stable.as_str()),
-        "Direct authority changed before sealing"
-    );
-    Ok(true)
-}
-
 pub(crate) fn participant_authoring_intent(
     intent: &crate::operation::EventIntent,
     source: arkret_wire::AuthoritySourceId,
@@ -162,6 +94,10 @@ pub(crate) fn participant_authoring_intent(
             "direct_conversation_binding"
         }
         arkret_wire::AuthoritySourceId::DirectConversationBootstrapParticipantV1 => {
+            anyhow::ensure!(
+                intent.kind() == &arkret_sdk::EventKind::MlsCommit,
+                "bootstrap is limited to MLS"
+            );
             "direct_conversation_founding_unit"
         }
         _ => anyhow::bail!("invalid Direct message or MLS source"),
@@ -294,7 +230,6 @@ pub(crate) fn query_is_current(
 }
 
 pub(crate) async fn install_resolved_message_context(
-    http: &arkret_sdk::http_client::Client,
     store: &crate::runtime::input::StateStoreHandle,
     account: &arkret_sdk::AccountId,
     epoch: u64,
@@ -328,22 +263,6 @@ pub(crate) async fn install_resolved_message_context(
             DirectConversationResolveResponseBody::Found { send_blockers, .. } => {
                 send_blockers.is_empty()
             }
-            DirectConversationResolveResponseBody::Provisional {
-                group_state_ref: Some(_),
-                ..
-            } if outcome.provisional_history_send_allowed()
-                && !matches!(
-                    peer,
-                    arkret_sdk::contact_operations::ContactPeer::Agent { .. }
-                ) =>
-            {
-                state
-                    .direct_message_context(&realm, &arkret_sdk::ActorId::account(account.clone()))
-                    .is_some_and(|context| {
-                        context.authority_source
-                        == arkret_wire::AuthoritySourceId::DirectConversationBootstrapParticipantV1
-                    })
-            }
             _ => false,
         };
         if !retain {
@@ -364,9 +283,7 @@ pub(crate) async fn install_resolved_message_context(
             let reference = coordinates.binding_event_ref.clone().ok_or_else(|| {
                 anyhow::anyhow!("Found Direct Conversation omits binding reference")
             })?;
-            // A `Found` resolution is the current authority's own answer that
-            // the binding Event is committed on the Realm stream, so there is
-            // no separate confirmation state to read: finality is the commit.
+            // Found pins the first accepted exact-pair MLS Commit.
             (
                 arkret_wire::AuthoritySourceId::DirectConversationParticipantV1,
                 reference,
@@ -396,36 +313,6 @@ pub(crate) async fn install_resolved_message_context(
                 true,
             )
         }
-        DirectConversationResolveResponseBody::Provisional {
-            group_state_ref: Some(group_state_ref),
-            ..
-        } if outcome.provisional_history_send_allowed()
-            && !matches!(
-                peer,
-                arkret_sdk::contact_operations::ContactPeer::Agent { .. }
-            ) =>
-        {
-            let accepted =
-                crate::transport::own_station_results::accepted_genesis(http, &realm).await?;
-            let genesis = &accepted.event;
-            let payload: arkret_sdk::RealmCreatePayload =
-                serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
-            anyhow::ensure!(
-                payload.object.purpose == arkret_sdk::RealmPurpose::DirectConversation
-                    && genesis.scope_ref == arkret_sdk::ScopeRef::RealmGenesis
-                    && arkret_sdk::RealmId::from_event_id(&genesis.event_id) == realm,
-                "provisional Direct result and verified genesis differ"
-            );
-            if genesis.actor_id != arkret_sdk::ActorId::account(account.clone()) {
-                return Ok(());
-            }
-            (
-                arkret_wire::AuthoritySourceId::DirectConversationBootstrapParticipantV1,
-                genesis.event_id.clone(),
-                group_state_ref.clone(),
-                false,
-            )
-        }
         _ => return Ok(()),
     };
     store.write(|state| -> anyhow::Result<()> {
@@ -451,402 +338,6 @@ pub(crate) async fn install_resolved_message_context(
         );
         Ok(())
     })
-}
-
-pub(crate) fn accepted_pair_commit<'a>(
-    events: &'a [arkret_sdk::Event],
-    realm_id: &str,
-    group_id: &str,
-    epoch: u64,
-) -> anyhow::Result<&'a arkret_sdk::Event> {
-    let matches = events.iter().filter(|event| {
-        event.realm_id().is_some_and(|id|id.as_str()==realm_id)
-            && event.kind == arkret_sdk::EventKind::MlsCommit
-            && serde_json::from_value::<arkret_sdk::MlsCommitPayload>(
-                serde_json::to_value(&event.payload).unwrap_or_default(),
-            ).is_ok_and(|payload| {
-                payload.next_epoch() == epoch
-                    && payload
-                        .mls_group_id()
-                        .is_ok_and(|payload_group_id| payload_group_id.as_str() == group_id)
-                    && matches!(payload.governance_binding().effective_scope(),
-                        arkret_sdk::ScopeRef::Realm { realm_id: scope_realm } if scope_realm.as_str() == realm_id)
-            })
-    }).collect::<Vec<_>>();
-    anyhow::ensure!(
-        matches.len() == 1,
-        "waiting for one accepted MLS Commit matching the local Direct Conversation group and epoch; found {}",
-        matches.len()
-    );
-    Ok(matches[0])
-}
-
-/// Only the genesis-prefix commits of this Realm stream may define the
-/// founding digest. A time sort or a filtered founder-authored subset can
-/// silently select later Events, especially when authored timestamps tie.
-#[cfg(test)]
-fn founding_genesis_prefix(
-    backfill: &crate::models::BackfillView,
-    realm_id: &str,
-    bundle: &arkret_sdk::RealmAuthorityBundle,
-    freshness: &arkret_identity::RealmAuthorityFreshness,
-    keys: &arkret_identity::RealmAuthorityKeyMap,
-) -> anyhow::Result<[arkret_sdk::Event; 4]> {
-    let verified = arkret_identity::verify_realm_authority_bundle(bundle, freshness, keys)?;
-    let expected_stream = arkret_wire::StreamRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
-    };
-    anyhow::ensure!(
-        bundle.realm_id.as_str() == realm_id
-            && bundle.genesis_commit.stream_ref == expected_stream
-            && bundle.genesis_commit.stream_position == 0
-            && bundle.genesis_commit.previous_commit_ref.is_none(),
-        "Direct founding genesis is not this Realm's stream origin"
-    );
-    let mut exact = vec![bundle.genesis_event.clone()];
-    let mut previous = bundle.genesis_commit.commit_id.clone();
-    let mut founding = backfill.0.committed_events.iter();
-    if founding
-        .clone()
-        .next()
-        .is_some_and(|item| item.commit().stream_position == 0)
-    {
-        let item = founding.next().unwrap();
-        anyhow::ensure!(
-            item.commit() == &bundle.genesis_commit
-                && item.reducer_input() == Some(&bundle.genesis_event),
-            "readable genesis differs from verified authority"
-        );
-    }
-    for position in 1..4 {
-        let committed = founding.next().ok_or_else(|| {
-            anyhow::anyhow!("accepted Direct Conversation founding unit is incomplete")
-        })?;
-        anyhow::ensure!(
-            committed.commit().stream_ref == expected_stream
-                && committed.commit().stream_position == position
-                && committed.commit().previous_commit_ref.as_ref() == Some(&previous),
-            "Direct Conversation founding unit is not the Realm stream genesis prefix"
-        );
-        let arkret_wire::CommittedEventView::Full(item) = committed else {
-            anyhow::bail!("Direct Conversation founding Event is withheld");
-        };
-        verified.verify_committed_item(item, keys)?;
-        previous = item.commit.commit_id.clone();
-        exact.push(item.event.clone());
-    }
-    exact
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("accepted Direct Conversation founding unit is incomplete"))
-}
-
-async fn founding_own_station_prefix_inner(
-    http: &arkret_sdk::http_client::Client,
-    backfill: &crate::models::BackfillView,
-    realm: &arkret_sdk::RealmId,
-) -> anyhow::Result<[arkret_sdk::Event; 4]> {
-    let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let genesis = crate::transport::own_station_results::genesis_response(&client, realm).await?;
-    let commit = genesis.value()?.commit();
-    let reference = arkret_sdk::CommittedEventRef {
-        event_id: commit.event_ref.clone(),
-        commit_id: commit.commit_id.clone(),
-        stream_ref: commit.stream_ref.clone(),
-        stream_position: commit.stream_position,
-    };
-    let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
-    let mut originals = vec![genesis.value()?.clone()];
-    replica
-        .restore_bound_anchor(&client, &reference, genesis)
-        .await?;
-    let request = arkret_sdk::StreamScanRequestBody {
-        stream_ref: reference.stream_ref.clone(),
-        direction: arkret_sdk::StreamScanDirection::After(Some(0)),
-        limit: 3,
-    };
-    let page = replica
-        .apply_bound_scan(&client, client.scan_commit_stream(&request).await?)
-        .await?;
-    anyhow::ensure!(
-        page.rows()?.len() == 3,
-        "accepted Direct founding prefix is incomplete"
-    );
-    originals.extend_from_slice(page.rows()?);
-    let mut claimed = backfill.0.committed_events.iter();
-    if claimed
-        .clone()
-        .next()
-        .is_some_and(|row| row.commit().stream_position == 0)
-    {
-        anyhow::ensure!(
-            claimed.next() == originals.first(),
-            "Direct Genesis differs from the own Station original"
-        );
-    }
-    for original in &originals[1..] {
-        anyhow::ensure!(
-            claimed.next() == Some(original),
-            "Direct founding prefix differs from the exact accepted original"
-        );
-    }
-    let events = originals
-        .into_iter()
-        .map(|row| match row {
-            arkret_sdk::CommittedEventView::Full(full) => Ok(full.event),
-            _ => Err(anyhow::anyhow!("Direct founding original is withheld")),
-        })
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    events
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("Direct founding prefix must contain exactly four originals"))
-}
-
-async fn founding_own_station_prefix(
-    http: &arkret_sdk::http_client::Client,
-    backfill: &crate::models::BackfillView,
-    realm: &arkret_sdk::RealmId,
-) -> anyhow::Result<[arkret_sdk::Event; 4]> {
-    diagnostic_stage("founding_prefix", "entered");
-    diagnostic_result(
-        "founding_prefix",
-        founding_own_station_prefix_inner(http, backfill, realm).await,
-        "verified",
-        "failed",
-    )
-}
-
-pub(crate) async fn ensure_binding(
-    api: &crate::transport::TransportClient,
-    store: &crate::state::LocalStateStore,
-    state_store: &crate::runtime::input::StateStoreHandle,
-    realm_id: &str,
-    backfill: &crate::models::BackfillView,
-) -> anyhow::Result<()> {
-    use arkret_sdk::{ActorId, EventKind};
-    let events = backfill.events();
-    if store.realm_collaboration_role(realm_id)
-        != Some(arkret_models_collaboration::sync_frames::account_sync::WindowStartRealmPurpose::DirectConversation)
-        || events
-            .iter()
-            .any(|event| event.kind == EventKind::DirectConversationBound)
-    {
-        return Ok(());
-    }
-    let account = crate::presentation::require_current_context()?
-        .active_account
-        .get_untracked()
-        .ok_or_else(|| anyhow::anyhow!("active account is unavailable"))?;
-    let http = api.sdk_http_client()?;
-    let realm = arkret_sdk::RealmId::new(realm_id.to_owned())?;
-    let exact = founding_own_station_prefix(&http, backfill, &realm).await?;
-    let create = &exact[0];
-    // The four committed genesis-prefix Events, never timestamps or an
-    // arbitrary founder-authored subset, bind the exact Realm/Strand unit.
-    let plan = arkret_sdk::direct_conversation::DirectConversationFoundingPlan::from_events(
-        exact.each_ref(),
-    )?;
-    let peer_membership: arkret_sdk::MembershipPayload =
-        serde_json::from_value(serde_json::to_value(&exact[2].payload)?)?;
-    let participants = vec![create.actor_id.clone(), peer_membership.member_id];
-    let self_actor = ActorId::account(account.authority.clone());
-    anyhow::ensure!(
-        participants.contains(&self_actor),
-        "binding confirmer is not a founding participant"
-    );
-    let peer = participants
-        .iter()
-        .find(|actor| **actor != self_actor)
-        .ok_or_else(|| anyhow::anyhow!("Direct Conversation founders contain no peer"))?;
-    diagnostic_stage("exact_pair", "entered");
-    let snapshot = diagnostic_result(
-        "exact_pair",
-        (|| -> anyhow::Result<_> {
-            let secure = crate::secure_key_store::default_secure_key_store("inkson");
-            let members = crate::mls::runtime::mls_group_member_actor_ids_for_effective_scope(
-                store,
-                secure.as_ref(),
-                realm_id,
-                &account.authority,
-                &account.device_id,
-            )
-            .ok_or_else(|| anyhow::anyhow!("waiting for the local exact-pair MLS state"))?;
-            anyhow::ensure!(
-                members
-                    .into_iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    == participants.iter().cloned().collect(),
-                "waiting for exact-pair MLS admission"
-            );
-            let snapshot = store
-                .mls_checkpoint_for(realm_id)
-                .ok_or_else(|| anyhow::anyhow!("MLS checkpoint is unavailable"))?;
-            anyhow::ensure!(snapshot.epoch > 0, "waiting for the peer MLS Add");
-            Ok(snapshot)
-        })(),
-        "ready",
-        "not_ready",
-    )?;
-    // The current accepted Commit must match our installed state. Its epoch
-    // does not select the immutable initial exact-pair binding reference.
-    diagnostic_stage("accepted_pair_commit", "entered");
-    diagnostic_result(
-        "accepted_pair_commit",
-        accepted_pair_commit(&events, realm_id, &snapshot.group_id, snapshot.epoch),
-        "verified",
-        "failed",
-    )?;
-    let peer_selector = store
-        .direct_conversation_peer(realm_id)
-        .ok_or_else(|| anyhow::anyhow!("waiting for the exact Direct Conversation peer"))?;
-    anyhow::ensure!(
-        peer_selector.contact_actor_id() == *peer,
-        "cached Direct peer differs from accepted founding membership"
-    );
-    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
-    let session_epoch = crate::identity::device_directory::session_cache_epoch();
-    let _pair_guard = coordinate_query(&account.authority, &peer_selector).await?;
-    let sequence = begin_query(&account.authority, &peer_selector)?;
-    fence.check()?;
-    let resolved = http
-        .direct_conversation_resolve(
-            &arkret_sdk::direct_conversation::DirectConversationResolveRequestBody {
-                peer: peer_selector.clone(),
-            },
-        )
-        .await?;
-    use arkret_sdk::direct_conversation::DirectConversationResolveResponseBody;
-    resolved.validate_shape()?;
-    let (coordinates, authorization_basis, initial_state_ref) = match resolved {
-        DirectConversationResolveResponseBody::Found { .. } => {
-            diagnostic_stage("resolve_response_body", "found");
-            install_resolved_message_context(
-                &http,
-                state_store,
-                &account.authority,
-                session_epoch,
-                sequence,
-                peer_selector.clone(),
-                &resolved,
-            )
-            .await?;
-            fence.check()?;
-            return Ok(());
-        }
-        DirectConversationResolveResponseBody::Provisional {
-            coordinates,
-            authorization_basis,
-            initial_exact_pair_group_state_ref: Some(initial),
-            peer_mls_admission:
-                arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission::Durable,
-            ..
-        } => {
-            diagnostic_stage("resolve_response_body", "provisional_ready");
-            diagnostic_provisional(
-                true,
-                arkret_sdk::direct_conversation::DirectConversationPeerMlsAdmission::Durable,
-            );
-            (coordinates, authorization_basis, initial)
-        }
-        DirectConversationResolveResponseBody::Provisional {
-            initial_exact_pair_group_state_ref,
-            peer_mls_admission,
-            ..
-        } => {
-            let initial_present = initial_exact_pair_group_state_ref.is_some();
-            diagnostic_stage(
-                "resolve_response_body",
-                if initial_present {
-                    "provisional_not_durable"
-                } else {
-                    "provisional_missing_initial"
-                },
-            );
-            diagnostic_provisional(initial_present, peer_mls_admission);
-            return Ok(());
-        }
-        _ => anyhow::bail!("Direct Conversation current authority is not ready for binding"),
-    };
-    anyhow::ensure!(
-        coordinates.realm_id == plan.realm_id && coordinates.main_strand_id == plan.main_strand_id,
-        "resolver and accepted founding coordinates differ"
-    );
-    authorization_basis.validate_shape()?;
-    anyhow::ensure!(
-        events
-            .iter()
-            .any(|event| event.event_id == initial_state_ref
-                && event.realm_id().as_ref() == Some(&realm)
-                && event.kind == EventKind::MlsCommit),
-        "initial exact-pair reference is absent from accepted Realm history"
-    );
-    let payload = arkret_sdk::DirectConversationBoundPayload {
-        pair_key: coordinates.pair_key,
-        unordered_participant_ids: participants,
-        main_strand_id: plan.main_strand_id,
-        founding_unit_digest: plan.founding_unit_digest,
-        authorization_basis,
-        initial_exact_pair_group_state_ref: initial_state_ref,
-    };
-    let operation = crate::operation::TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::DirectConversationBound,
-    >(realm_id, account.principal_id().as_str(), payload)
-    .build_sdk_event("inkson")?;
-    let operation = crate::operation::LocalOperation::new(
-        operation
-            .into_intent()
-            .with_authorization_ref(
-                arkret_sdk::AuthorizationRef::new(
-                    arkret_wire::AuthoritySourceId::DIRECT_CONVERSATION_BOOTSTRAP_PARTICIPANT_V1,
-                )
-                .map_err(anyhow::Error::msg)?,
-            )
-            .with_semantic_ref(arkret_sdk::SemanticRef::new(
-                create.event_id.to_string(),
-                "direct_conversation_founding_unit",
-            )),
-    );
-    diagnostic_stage("binding_submit", "entered");
-    let submitter = diagnostic_result(
-        "binding_submit",
-        api.event_submitter(),
-        "submitter_ready",
-        "failed",
-    )?;
-    fence.check()?;
-    let result = submitter.submit_sdk_event(&operation).await;
-    fence.check()?;
-    if let Err(error) = result {
-        if !crate::ephemeral::authority_rejected_for_reason(&error, "duplicate_conflict") {
-            return Err(error);
-        }
-        // Another original Event won. Resolve its immutable reference; never
-        // treat this losing Event as accepted or author another confirmation.
-        let winner = http
-            .direct_conversation_resolve(
-                &arkret_sdk::direct_conversation::DirectConversationResolveRequestBody {
-                    peer: peer_selector.clone(),
-                },
-            )
-            .await?;
-        fence.check()?;
-        anyhow::ensure!(
-            winner
-                .coordinates()
-                .is_some_and(|c| c.realm_id == realm && c.binding_event_ref.is_some()),
-            "competing Direct confirmation has no accepted binding reference"
-        );
-        install_resolved_message_context(
-            &http,
-            state_store,
-            &account.authority,
-            session_epoch,
-            sequence,
-            peer_selector,
-            &winner,
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

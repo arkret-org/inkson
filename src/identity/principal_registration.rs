@@ -364,7 +364,7 @@ pub fn prepare_genesis_draft(
 
 pub struct IdentityBindingCompletion {
     pub binding_receipt: arkret_sdk::AccountBindingReceipt,
-    pub pcr_genesis_commits: [arkret_wire::StreamCommit; 2],
+    pub pcr_genesis_commits: [arkret_wire::StreamCommit; 3],
     pub session_grant: garth::SessionGrantState,
     pub session_private_key_pem: String,
     pub dpop_device_key: crate::state::DpopDeviceKeyRecord,

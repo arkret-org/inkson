@@ -223,13 +223,21 @@ pub async fn fetch_mls_restore_payload(
     }
     let mut backups = Vec::new();
     let mut bytes = 0usize;
-    for kind in [BackupKind::SecretStorage] {
-        let Some(series_id) = garth::mls::backup_selection::active_series_id(&current) else {
-            continue;
+    for kind in [
+        BackupKind::SecretStorage,
+        BackupKind::ContentEpochRootDeposit,
+    ] {
+        let series_id = match kind {
+            BackupKind::SecretStorage => {
+                let Some(id) = garth::mls::backup_selection::active_series_id(&current) else {
+                    continue;
+                };
+                Some(id.clone())
+            }
+            BackupKind::ContentEpochRootDeposit => None,
         };
-        let series_id = series_id.clone();
         let mut query = KeyBackupsListQuery {
-            series_id: Some(series_id.clone()),
+            series_id,
             backup_kind: Some(kind),
             cursor: None,
             limit: Some(200),
@@ -316,11 +324,13 @@ async fn hydrate_mls_restore_payload_with_unlock_proof(
         } else {
             serde_json::from_value::<arkret_sdk::KeyBackupSummary>(entry.clone())?.backup_kind
         };
-        let Some(active_series) = active_secret_storage_series_id_for(&payload, class) else {
-            continue;
-        };
-        if entry.get("series_id").and_then(Value::as_str) != Some(active_series.as_str()) {
-            continue;
+        if class == arkret_sdk::BackupKind::SecretStorage {
+            let Some(series) = active_secret_storage_series_id_for(&payload, class) else {
+                continue;
+            };
+            if entry.get("series_id").and_then(Value::as_str) != Some(series.as_str()) {
+                continue;
+            }
         }
         if entry.get("ciphertext").is_some() {
             full_backups.push(entry);

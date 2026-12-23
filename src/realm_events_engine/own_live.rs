@@ -66,7 +66,7 @@ fn admitted_hint_originals(pages: &[OwnStationScanPage]) -> garth::Result<HintOr
 /// An optimization proof for exact content wakeups, not a reusable allow ticket.
 /// Its bound response keeps the original provider and authority lease alive.
 struct HintCoverage {
-    snapshot: CreatorOwnSnapshot,
+    snapshot: OwnRealmSnapshot,
     generation: u64,
     list_fence: crate::state::RealmListReadFence,
     originals: HintOriginals,
@@ -760,7 +760,7 @@ async fn replay(
     client: &OwnStationStateClient,
     realm: &arkret_sdk::RealmId,
     stream: &StreamRef,
-    snapshot: &CreatorOwnSnapshot,
+    snapshot: &OwnRealmSnapshot,
     saved: Option<&arkret_sdk::CommitStreamHead>,
 ) -> garth::Result<(OwnStationReplica, Vec<OwnStationScanPage>)> {
     replay_with_admitted_replica(
@@ -807,7 +807,7 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     client: &OwnStationStateClient,
     realm: &arkret_sdk::RealmId,
     stream: &StreamRef,
-    snapshot: &CreatorOwnSnapshot,
+    snapshot: &OwnRealmSnapshot,
     projector: &RealmIngestProjector,
     is_active: &F,
     current: &mut OwnStationReplica,
@@ -953,7 +953,7 @@ async fn install_live_current_snapshot<F: Fn() -> bool>(
 
 async fn install_live_cut<F: Fn() -> bool>(
     client: &OwnStationStateClient,
-    snapshot: &CreatorOwnSnapshot,
+    snapshot: &OwnRealmSnapshot,
     realm: &arkret_sdk::RealmId,
     streams: &[StreamRef],
     projector: &RealmIngestProjector,

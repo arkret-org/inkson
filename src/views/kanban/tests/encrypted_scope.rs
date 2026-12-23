@@ -1114,6 +1114,9 @@ fn kanban_metadata_intents_reach_the_shared_sealing_boundary() {
         TEST_REALM_ID,
         "ak:did_core:web:alice.example",
         "private card title",
+        "ak:space:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+        "ak:space:Acu6LoN-LFmj9DSd_alwrkXEKF2pIHOHM94FS3OE0CC9",
+        "U",
     )
     .expect("builds")
     .build("inkson");

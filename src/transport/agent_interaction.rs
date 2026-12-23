@@ -123,6 +123,7 @@ pub(crate) async fn require_public_targets(
 
 /// This is invoked only by the explicit per-Sidecar recipient action.
 pub(crate) async fn save_private_access(
+    api: &crate::transport::TransportClient,
     http: &arkret_sdk::http_client::Client,
     selection: &crate::sidecar::PersonalSidecarEnrollment,
     state_store: crate::runtime::input::StateStoreHandle,
@@ -152,41 +153,25 @@ pub(crate) async fn save_private_access(
     let submitter = crate::app::runtime_adapter::event_submitter(http.clone())
         .with_authority(selection.owner.clone())
         .with_state_store(state_store.clone());
+    let mut intents = Vec::new();
     if selection.needs_confirmation {
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
             arkret_sdk::event_spec::SidecarAudienceConfirm,
         >(scope.clone(), actor.clone(), selection.audience.clone())
         .build_sdk_event("inkson")?;
-        anyhow::ensure!(
-            submitter.submit_sdk_event(&operation).await?.is_committed(),
-            "Private audience was not accepted"
-        );
+        intents.push(operation.into_intent());
     }
     for (grant, prior) in selection.permissions.iter().zip(&selection.original) {
         if grant == prior {
             continue;
         }
         grant.validate()?;
-        let latest = garth::sidecar_query::get(
-            http,
-            &selection.owner,
-            &selection.sidecar,
-            Some(&selection.project),
-        )
-        .await?;
-        fence.check()?;
         anyhow::ensure!(
-            latest.sidecar.state == view.sidecar.state
-                && latest.sidecar.encryption_mode == view.sidecar.encryption_mode
-                && latest.participant_authority == view.participant_authority
-                && latest.mls_context.as_ref().map(|c| &c.genesis_event_ref)
-                    == selection.audience.genesis_event_ref.as_ref()
-                && latest
-                    .participant_authority
-                    .controller_join_event_ref
-                    .as_ref()
-                    == Some(&grant.controller_join_event_id)
-                && latest
+            view.participant_authority
+                .controller_join_event_ref
+                .as_ref()
+                == Some(&grant.controller_join_event_id)
+                && view
                     .participant_authority
                     .agents()
                     .iter()
@@ -199,20 +184,177 @@ pub(crate) async fn save_private_access(
             arkret_sdk::event_spec::SidecarPermissionSet,
         >(scope.clone(), actor.clone(), grant.clone())
         .build_sdk_event("inkson")?;
-        anyhow::ensure!(
-            submitter.submit_sdk_event(&operation).await?.is_committed(),
-            "Private permission changed"
-        );
+        intents.push(operation.into_intent());
     }
+    if intents.is_empty() {
+        return Ok(());
+    }
+    let mut signed = submitter
+        .author_independent_events(intents)
+        .await?
+        .into_iter()
+        .map(|e| e.into_event());
+    let audience_confirm_event = if selection.needs_confirmation {
+        signed.next()
+    } else {
+        None
+    };
+    let grants = signed.collect::<Vec<_>>();
+    fence.check()?;
+    let mut requests = Vec::new();
+    let mut targets = Vec::new();
+    let device = arkret_sdk::DeviceId::new(
+        fence
+            .signer
+            .device_id()
+            .ok_or_else(|| anyhow::anyhow!("Missing device"))?
+            .to_owned(),
+    )?;
+    if selection.needs_confirmation
+        && let Some(context) = &view.mls_context
+    {
+        let authorization = crate::mls::admission::current_requester_device_authorize_event_id(
+            http,
+            device.as_str(),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        for recipient in view.participant_authority.agents() {
+            let agent = &recipient.agent_account_id;
+            if view.effective_endpoints.iter().any(|row| {
+                &row.agent_account_id == agent
+                    && row.admission_generation == recipient.admission_generation
+            }) {
+                continue;
+            }
+            let endpoint = garth::agent_runtime::current_owned_agent_endpoint(
+                http,
+                &arkret_sdk::ActorId::account(agent.clone()),
+                &selection.owner,
+                &garth::SystemClock,
+            )
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Sidecar Agent is unavailable"))?;
+            fence.check()?;
+            let token = crate::mls_api_helpers::generate_mls_claim_request_token()?;
+            let request = crate::mls_api_helpers::build_mls_keypackage_claim_request(
+                agent.principal_id.as_str(),
+                &scope,
+                selection.owner.principal_id.as_str(),
+                device.as_str(),
+                &authorization,
+                selection.owner.station_id.as_str(),
+                agent.station_id.as_str(),
+                &token,
+                None,
+                context.mls_group_id.as_str(),
+                Some(&endpoint),
+                None,
+                None,
+            )?;
+            let request =
+                crate::mls::private_admission::freeze_sidecar_claim(request, &view).await?;
+            targets.push((
+                agent.clone(),
+                endpoint,
+                request.claim_request_token.to_string(),
+            ));
+            requests.push(request);
+        }
+    }
+    fence.check()?;
+    let (accepted, claims) = submit_sidecar_update(
+        http,
+        &submitter,
+        arkret_models_collaboration::sidecar_operations::SidecarEnsureHttpBody {
+            claim_confirmed_agent_keypackages: (!requests.is_empty()).then_some(true),
+            confirmed_agent_claim_requests: (!requests.is_empty()).then(|| requests.clone()),
+            realm_id: Some(selection.sidecar.clone()),
+            audience_confirm_event,
+            permission_set_events: (!grants.is_empty()).then_some(grants),
+            ..Default::default()
+        },
+    )
+    .await?;
+    fence.check()?;
+    anyhow::ensure!(
+        accepted.participant_authority == selection.audience.participant_authority,
+        "Review the changed private audience before sending"
+    );
+    let clients = crate::transport::EndpointClients::from_http(http.clone());
+    let mut inline = Vec::new();
+    for ((agent, endpoint, token), (request, outcome)) in
+        targets.into_iter().zip(requests.into_iter().zip(claims))
+    {
+        let outcome = clients.mls().verify_claim(request, outcome).await?;
+        inline.push(crate::mls::sidecar_bootstrap::ConfirmedAgentClaim {
+            agent,
+            endpoint,
+            token,
+            outcome,
+        });
+    }
+    fence.check()?;
     crate::realm_events_engine::refresh_sidecar_history(
         http,
         &selection.owner,
         request_epoch,
         &selection.sidecar,
-        state_store,
+        state_store.clone(),
         || fence.check().is_ok(),
     )
     .await?;
     fence.check()?;
+    if selection.needs_confirmation && accepted.mls_context.is_some() {
+        let guard = fence.clone();
+        let ready = crate::mls::sidecar_bootstrap::reconcile_sidecar_mls_with_guard(
+            api,
+            &state_store,
+            &selection.owner,
+            &device,
+            &accepted,
+            &inline,
+            std::rc::Rc::new(move || guard.check()),
+        )
+        .await?;
+        fence.check()?;
+        anyhow::ensure!(
+            ready.participant_authority == selection.audience.participant_authority,
+            "Review the changed private audience before sending"
+        );
+    }
     Ok(())
+}
+
+pub(crate) async fn submit_sidecar_update(
+    http: &arkret_sdk::http_client::Client,
+    submitter: &crate::event_submit::EventSubmitter,
+    body: arkret_models_collaboration::sidecar_operations::SidecarEnsureHttpBody,
+) -> anyhow::Result<(
+    Box<arkret_sdk::SidecarView>,
+    Vec<arkret_sdk::KeyPackagesClaimResponseBody>,
+)> {
+    use arkret_models_collaboration::sidecar_operations::{
+        SidecarEnsureJournalEntry, SidecarEnsureResponseBody,
+    };
+    let verified = submitter.verify_publication(SidecarEnsureJournalEntry {
+        idempotency_key: arkret_sdk::IdempotencyKey::new(crate::operation::uuid_v7())
+            .map_err(anyhow::Error::msg)?,
+        body,
+    })?;
+    match http.sidecar_ensure(&verified).await? {
+        SidecarEnsureResponseBody::Committed {
+            sidecar_view,
+            claimed_agent_keypackages,
+            ..
+        }
+        | SidecarEnsureResponseBody::Duplicate {
+            sidecar_view,
+            claimed_agent_keypackages,
+            ..
+        } => Ok((sidecar_view, claimed_agent_keypackages)),
+        SidecarEnsureResponseBody::Existing { .. } => {
+            anyhow::bail!("Private changes were not committed")
+        }
+    }
 }

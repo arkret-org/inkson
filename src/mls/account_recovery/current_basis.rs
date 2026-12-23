@@ -545,6 +545,20 @@ mod tests {
             )
             .unwrap(),
         };
+        let policy = fixture.unit.initial_policy();
+        let policy = arkret_sdk::CommittedEventFullView {
+            event: policy.clone(),
+            commit: arkret_test_kit::authority_objects::signed_commit(
+                &station_method,
+                &station_key,
+                policy,
+                2,
+                Some(authorize.commit.commit_id.clone()),
+                genesis.event_id.clone(),
+                None,
+            )
+            .unwrap(),
+        };
         assert!(authorize.commit.producer_signer_fact_digest.is_none());
         let auth = arkret_crypto::backup::KeyBackupAuthorizationBinding {
             device_id: fixture.device_id.clone(),
@@ -609,6 +623,7 @@ mod tests {
                     committed_events: vec![
                         arkret_sdk::CommittedEventView::Full(create.clone()),
                         arkret_sdk::CommittedEventView::Full(authorize.clone()),
+                        arkret_sdk::CommittedEventView::Full(policy.clone()),
                     ],
                     readable_floor: Some(arkret_sdk::ReadableFloor {
                         oldest_position: 0,

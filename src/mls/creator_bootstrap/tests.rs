@@ -85,16 +85,6 @@ fn plaintext_realm_without_staged_genesis_is_not_a_resume_intent() {
     assert!(has_staged_creator_genesis(&store, REALM));
 }
 
-#[test]
-fn background_resume_requires_staged_or_exact_queued_genesis() {
-    assert!(!creator_genesis_has_resume_evidence(false, false, false));
-    assert!(creator_genesis_has_resume_evidence(false, true, false));
-    assert!(creator_genesis_has_resume_evidence(false, false, true));
-    assert!(!creator_genesis_has_resume_evidence(true, false, true));
-    assert!(creator_genesis_has_resume_evidence(true, true, false));
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
 async fn creator_probe_keeps_unknown_pending_and_recovers_on_the_same_current_handle() {
     let principal = format!(
@@ -254,8 +244,6 @@ async fn complete_direct_current_without_original_work_does_not_open_another_cre
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
         _ => panic!("a device without creator work must not read a founding authority"),
     }
-    assert!(creator_genesis_has_resume_evidence(false, true, false));
-    assert!(creator_genesis_has_resume_evidence(false, false, true));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -480,58 +468,9 @@ async fn accepted_genesis_publication_preserves_an_installed_later_epoch() {
 }
 
 #[test]
-fn accepted_genesis_resumes_at_convergence_without_reauthoring() {
-    let accepted =
-        arkret_sdk::EventId::new("ak:event:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk").unwrap();
-    assert_eq!(
-        creator_genesis_resume_action(Some(&accepted), true).unwrap(),
-        CreatorGenesisResumeAction::ConvergeAccepted
-    );
-    assert_eq!(
-        creator_genesis_resume_action(Some(&accepted), false).unwrap(),
-        CreatorGenesisResumeAction::ConvergeAccepted
-    );
-    assert_eq!(
-        creator_genesis_resume_action(None, false).unwrap(),
-        CreatorGenesisResumeAction::Author
-    );
-    assert!(creator_genesis_resume_action(None, true).is_err());
-}
-
-#[test]
-fn station_absence_can_repair_only_unaccepted_epoch_zero_marker() {
-    let mut store = temp_store("repair-stale-marker");
-    store.save_realm_tree_projection(REALM, realm_projection(ACTOR));
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::new(REALM.to_owned()).unwrap(),
-    };
-    let group_id = scope.canonical_mls_group_id().unwrap().to_string();
-    store
-        .save_mls_checkpoint(REALM, epoch_zero_snapshot(group_id.clone()))
-        .unwrap();
-    let stale =
-        arkret_sdk::EventId::new("ak:event:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk").unwrap();
-    store
-        .mark_mls_genesis_emitted_for_effective_scope_with_event(REALM, &stale)
-        .unwrap();
-
-    store.clear_unaccepted_creator_mls_genesis(REALM).unwrap();
-
-    assert!(!store.mls_genesis_emitted_for(REALM));
-    let snapshot = store.mls_checkpoint_for(REALM).unwrap();
-    assert_eq!(snapshot.epoch, 0);
-    assert!(snapshot.group_state_event_id.is_none());
-    assert!(
-        store
-            .mls_group_state_ref_for_scope(&scope, &group_id, 0)
-            .is_err()
-    );
-}
-
-#[test]
 fn the_local_gate_is_group_material_only_and_never_classifies_the_actor() {
     // Creator identity is resolved against the accepted founding authority
-    // by `authenticated_account_is_realm_creator`, never from a local
+    // by `accepted_scope_genesis_author`, never from a local
     // projection. The synchronous gate is therefore identical for every
     // actor: it answers only "does this device still owe epoch-0 work".
     let mut store = temp_store("actor-independent");

@@ -197,10 +197,6 @@ impl EventSubmitter {
             attempt.local_operation_id.clone(),
         ));
         let event_intent = operation.intent().clone().with_created_at(plan.created_at);
-        self.ensure_recovery_material_ready(&event_intent)
-            .await
-            .map_err(|error| classify_presubmit_failure(&error))?;
-        timing.mark("recovery material");
         self.await_application_current(&event_intent)
             .await
             .map_err(|error| classify_presubmit_failure(&error))?;

@@ -14,6 +14,11 @@ struct CachedDescription {
 type Description = Arc<OnceCell<CachedDescription>>;
 static DISCOVERY: LazyLock<Mutex<HashMap<String, Description>>> = LazyLock::new(Default::default);
 
+// Keep authenticated histories and observed heads independent of the short
+// discovery TTL. A connection reset cannot make an older signing key current.
+pub(crate) static STATION_HISTORY: LazyLock<garth::StationHistoryCache> =
+    LazyLock::new(Default::default);
+
 pub(crate) fn reset_discovery() {
     DISCOVERY
         .lock()
@@ -93,6 +98,7 @@ async fn description(base_url: &str, fresh: bool) -> anyhow::Result<ServiceDescr
                 }
                 return Err(error);
             }
+            STATION_HISTORY.observe(&binding.service_id, &descriptor.service_resolution)?;
             Ok::<_, anyhow::Error>(CachedDescription {
                 checked_at: crate::clock::now_unix_ms(),
                 description: descriptor,
@@ -121,7 +127,9 @@ pub(crate) async fn bind_test_session_station(
         "test session belongs to a different Station"
     );
     let binding = StationConnectionBinding::from_description(&base, &description, true)?;
-    compare_and_store(&binding, None).await
+    compare_and_store(&binding, None).await?;
+    STATION_HISTORY.observe(&binding.service_id, &description.service_resolution)?;
+    Ok(())
 }
 
 /// Read the connection previously accepted by the host. Reading a result must
@@ -416,6 +424,7 @@ mod tests {
         let fetch = || async {
             reads.set(reads.get() + 1);
             tokio::task::yield_now().await;
+            STATION_HISTORY.observe(&binding.service_id, &descriptor.service_resolution)?;
             Ok::<_, anyhow::Error>(CachedDescription {
                 checked_at: 10,
                 description: ServiceDescribe::development(

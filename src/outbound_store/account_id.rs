@@ -177,7 +177,6 @@ impl InksonOutboundStore {
     pub(crate) fn for_test_path(path: std::path::PathBuf) -> Self {
         Self {
             lane: OutboundLane::Standard,
-            creator_decision: Default::default(),
             path,
             protection: None,
         }
@@ -192,7 +191,6 @@ impl InksonOutboundStore {
         {
             Ok(Self {
                 lane,
-                creator_decision: Default::default(),
                 protection: Some((
                     authority.clone(),
                     crate::secure_key_store::default_secure_key_store("inkson"),
@@ -206,7 +204,6 @@ impl InksonOutboundStore {
         {
             Ok(Self {
                 lane,
-                creator_decision: Default::default(),
                 authority: authority.clone(),
                 storage_key: format!("{OUTBOUND_QUEUE_KEY_PREFIX}{scope}"),
             })
@@ -287,59 +284,6 @@ impl InksonOutboundStore {
         }
     }
 
-    /// The verified gate decision is published with a terminal authority answer,
-    /// never as a refreshed pin or an unregistered active-state amendment.
-    #[cfg(test)]
-    pub(crate) fn remember_creator_absence(
-        &self,
-        decision: (arkret_sdk::EventId, MlsCreatorBootstrapVerifiedAbsence),
-    ) -> garth::Result<()> {
-        self.remember_creator_absence_guarded(decision, None)
-    }
-
-    pub(crate) fn remember_creator_absence_guarded(
-        &self,
-        decision: (arkret_sdk::EventId, MlsCreatorBootstrapVerifiedAbsence),
-        source: Option<arkret_sdk::http_client::own_station_results::OwnStationStateClient>,
-    ) -> garth::Result<()> {
-        if let Some(client) = &source {
-            client.check_session()?;
-        }
-        *self
-            .creator_decision
-            .lock()
-            .map_err(|_| garth::Error::Storage("creator decision lock poisoned".into()))? =
-            Some((decision.0, decision.1, source));
-        Ok(())
-    }
-
-    pub(crate) async fn freeze_creator_intent(
-        &self,
-        intent: MlsCreatorBootstrapIntent,
-        submission: garth::QueuedSubmission,
-    ) -> garth::Result<()> {
-        self.mutate_state(|state| state.freeze_creator_intent(intent, submission))
-            .await
-    }
-
-    /// Freeze the ordinary Realm product initializer with its original create.
-    pub(crate) async fn freeze_realm_creator_intent(
-        &self,
-        intent: MlsCreatorBootstrapIntent,
-        submission: garth::QueuedSubmission,
-    ) -> garth::Result<()> {
-        self.mutate_state(|state| {
-            if !matches!(submission.request,
-                arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_)) {
-                return Err(garth::Error::Protocol("Realm initializer requires an ordinary founding unit".into()));
-            }
-            let realm = intent.effective_scope().require_realm_id()?.clone();
-            state.freeze_creator_intent(intent, submission)?;
-            state.creator_realm_discussions.entry(realm).or_default();
-            Ok(())
-        }).await
-    }
-
     pub(crate) async fn creator_records(
         &self,
         owner: &arkret_sdk::ActorId,
@@ -404,18 +348,5 @@ impl InksonOutboundStore {
                 .cloned())
         })
         .await
-    }
-
-    /// Compare the whole previously read record while holding the vault's
-    /// native OS lock or IndexedDB CAS. The queue and record share one commit.
-    #[cfg(test)]
-    pub(crate) async fn accept_creator_realm(
-        &self,
-        expected: MlsCreatorBootstrapRecord,
-        accepted_create: arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate,
-        genesis_absence: arkret_wire::RealmStateSnapshot,
-    ) -> garth::Result<()> {
-        self.accept_creator_realm_guarded(expected, accepted_create, genesis_absence, None)
-            .await
     }
 }

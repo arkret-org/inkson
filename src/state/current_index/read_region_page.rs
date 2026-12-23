@@ -351,7 +351,7 @@ impl CurrentIndex {
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
         bound: Option<(
-            crate::realm_events_engine::CreatorOwnSnapshot,
+            crate::realm_events_engine::OwnRealmSnapshot,
             Option<crate::realm_events_engine::PinDisclosureTransition>,
         )>,
         targeted_consent: Option<
@@ -386,7 +386,7 @@ impl CurrentIndex {
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
         bound: Option<(
-            crate::realm_events_engine::CreatorOwnSnapshot,
+            crate::realm_events_engine::OwnRealmSnapshot,
             Option<crate::realm_events_engine::PinDisclosureTransition>,
         )>,
         targeted_consent: Option<

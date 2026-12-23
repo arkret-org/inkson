@@ -74,7 +74,10 @@ pub async fn create_realm(
 
     let join_rule = validate_join_rule_v1(join_rule)?;
     let station_id = submitter.authority()?.station_id.clone();
-    let notary_did = submitter.service_did().await?;
+    let notary_did = match crate::station_connection::STATION_HISTORY.known_did(&station_id) {
+        Some(did) => did.to_string(),
+        None => submitter.service_did().await?,
+    };
     let described_server_id =
         arkret_sdk::project_did_to_core_id(&arkret_sdk::Did::new(notary_did.clone())?)?;
     if described_server_id != station_id {
@@ -107,8 +110,8 @@ pub async fn create_realm(
         alias,
     )?;
     // Genesis Realm bootstrap has no prior snapshot head. All follow-up
-    // facets use the staged authority root, and creator membership is the
-    // final explicit slot in the same atomic unit.
+    // facets use the staged authority root, before the explicit creator join,
+    // default discussion and optional inline Genesis.
     let idempotency_key =
         arkret_sdk::LocalOperationId::new_v7_at(crate::clock::now_unix_ms()).into_string();
     let committed = submitter

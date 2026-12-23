@@ -1275,14 +1275,6 @@ impl Board {
             return;
         }
         let handler = {
-            // Card create submits a real
-            // ak.strand.create envelope, which
-            // carries NO placement. The first
-            // Board/List placement is a
-            // separate ak.strand.move that
-            // `submit_kanban_card_create`
-            // authors once the create receipt
-            // names the Strand.
             let base = base_url.clone();
             let col_id = column.id.clone();
             let realm = selected_realm_id.clone();
@@ -1300,28 +1292,18 @@ impl Board {
                     return;
                 };
                 // Insert the new card at the end of the column.
-                // Look up the column's current tail rank and ask
-                // `rank_between` for a strictly-greater rank. If
-                // exhausted, fall back to the alphabet midpoint —
-                // the user can trigger a rebalance from the next
-                // failed insert.
                 let last_rank = columns
                     .get()
                     .iter()
                     .find(|c| c.id == col_id)
                     .and_then(|c| c.cards.last().map(|card| card.rank.clone()));
-                let rank =
-                    rank_for_drop(last_rank.as_deref(), None).unwrap_or_else(|_| "U".to_owned());
-                // The create command appends the `ak.strand.create`
-                // op (write_state queued), which the `columns` memo
-                // folds over the current baseline. `rank` and the
-                // two Space ids ride the row's holder-local
-                // `effect` only: they are the optimistic overlay's
-                // placement and the input to the follow-up Move,
-                // never members of the create payload.
-                // No `strand_id` here: the card Strand is named by
-                // its own create Event, so the command boundary
-                // fills the subject in once the envelope exists.
+                let rank = match rank_for_drop(last_rank.as_deref(), None) {
+                    Ok(rank) => rank,
+                    Err(error) => {
+                        board_status.revise(|value| *value = error.to_string());
+                        return;
+                    }
+                };
                 let command = KanbanCardCreateCommand {
                     board_space_id: board_space_id.to_string(),
                     list_space_id: col_id.clone(),

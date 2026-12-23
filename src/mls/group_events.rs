@@ -22,45 +22,6 @@ pub(crate) fn mls_base_epoch_ref_for_scope(
         .map(|event_id| event_id.to_string())
 }
 
-/// Build the `ak.mls.genesis` Event for a creator group that has local
-/// epoch-zero material but no accepted Genesis yet.
-///
-/// Returns `None` when this scope already has an accepted Genesis whose exact
-/// Event reference is available, or when there is no local epoch-zero material
-/// to describe. An emitted marker without that reference is not a completed
-/// bootstrap: rebuilding is safe because the submit path resolves a duplicate
-/// to the already-accepted Event.
-pub(crate) fn build_creator_mls_genesis_event(
-    state_store: &mut LocalStateStore,
-    realm_id: &str,
-    actor_id: &str,
-    fresh_summary: Option<&crate::mls::runtime::InitialMlsCheckpointSummary>,
-) -> Result<Option<crate::operation::LocalOperation>, String> {
-    build_creator_mls_genesis_event_for_effective_scope(
-        state_store,
-        realm_id,
-        actor_id,
-        fresh_summary,
-    )
-}
-
-pub(crate) fn build_creator_mls_genesis_event_for_effective_scope(
-    state_store: &mut LocalStateStore,
-    realm_id: &str,
-
-    actor_id: &str,
-    fresh_summary: Option<&crate::mls::runtime::InitialMlsCheckpointSummary>,
-) -> Result<Option<crate::operation::LocalOperation>, String> {
-    build_creator_mls_genesis_event_for_scope(
-        state_store,
-        &effective_scope_for(realm_id, None)?,
-        realm_id,
-        actor_id,
-        fresh_summary,
-        None,
-    )
-}
-
 pub(crate) fn build_creator_mls_genesis_event_for_sidecar_scope(
     state_store: &mut LocalStateStore,
     realm_id: &str,

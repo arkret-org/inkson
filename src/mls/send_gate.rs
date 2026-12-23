@@ -300,14 +300,6 @@ pub(crate) async fn resolve_mls_send_gate(
         }
         if let Some(record) = terminal {
             let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-            if record.ready_receipt().is_some() {
-                crate::event_submit::original_creator_checkpoint_secret(
-                    &record,
-                    secure_store.as_ref(),
-                    authority,
-                )
-                .map_err(|error| MlsSendGateBlocked::NotReady(error.to_string()))?;
-            }
             let secret = crate::mls::runtime::load_device_checkpoint_secret(
                 secure_store.as_ref(),
                 authority,
@@ -318,17 +310,6 @@ pub(crate) async fn resolve_mls_send_gate(
                 MlsSendGateBlocked::NotReady("winning private state is not installed".into())
             })?;
             let private_check = (|| -> anyhow::Result<()> {
-                if record.ready_receipt().is_some() {
-                    let restored = crate::event_submit::restored_creator_artifacts(
-                        &record,
-                        secure_store.as_ref(),
-                        authority,
-                    )?;
-                    anyhow::ensure!(
-                        record.artifacts() == Some(&restored),
-                        "ready creator recovery unit differs from its durable artifacts"
-                    );
-                }
                 let group =
                     crate::mls::persistence::restore_envelope(snapshot, &secret, current.epoch)?;
                 if record.superseded_winner().is_some() {
@@ -340,27 +321,6 @@ pub(crate) async fn resolve_mls_send_gate(
             if let Err(error) = private_check {
                 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
                 tracing::warn!(error = %error, "creator private material verification failed");
-                // A superseded original cannot be amended. Its separately
-                // acquired winner cache remains blocked when inconsistent.
-                if record.ready_receipt().is_some() {
-                    use arkret_models_collaboration::mls_creator_bootstrap::{
-                        MlsCreatorBootstrapInvariant, MlsCreatorBootstrapKnownGenesis,
-                    };
-                    let known = record.accepted_genesis().map(|accepted| {
-                        MlsCreatorBootstrapKnownGenesis::Original {
-                            acceptance: Box::new(accepted.clone()),
-                        }
-                    });
-                    vault
-                        .quarantine_creator(
-                            record,
-                            MlsCreatorBootstrapInvariant::PrivateMaterial,
-                            error.to_string(),
-                            known,
-                        )
-                        .await
-                        .map_err(|error| MlsSendGateBlocked::NotReady(error.to_string()))?;
-                }
                 return Err(MlsSendGateBlocked::NotReady(error.to_string()));
             }
         }
@@ -375,10 +335,7 @@ pub(crate) fn validate_ready_creator_private_group(
     group: &arkret_sdk::ArkretMlsGroup,
     current: &arkret_wire::MlsGroupValue,
 ) -> anyhow::Result<()> {
-    let accepted = record
-        .accepted_genesis()
-        .ok_or_else(|| anyhow::anyhow!("creator has no accepted original"))?;
-    let (info, tree) = group.public_group_state_bytes()?;
+    let (_, tree) = group.public_group_state_bytes()?;
     let digest = arkret_models_kernel::mls_group_state_material::material_digest_from_ref(
         &current.public_tree_ref,
     )?
@@ -386,7 +343,7 @@ pub(crate) fn validate_ready_creator_private_group(
     let reference = format!("ak:blob:{}", arkret_sdk::canonical::digest(digest, &tree));
     anyhow::ensure!(
         record.ready_receipt().is_some()
-            && accepted.accepted().event.event_id == current.genesis_event_ref
+            && record.genesis_event_id() == &current.genesis_event_ref
             && group.scope() == record.intent().effective_scope()
             && group.scope() == &current.effective_scope
             && group.group_id() == *record.intent().mls_group_id()
@@ -395,15 +352,6 @@ pub(crate) fn validate_ready_creator_private_group(
             && current.public_tree_ref.as_str() == reference,
         "creator private state differs from its accepted Genesis/current tree"
     );
-    if group.epoch() == 0 {
-        let unit = record
-            .epoch_zero()
-            .ok_or_else(|| anyhow::anyhow!("creator lost its original unit"))?;
-        anyhow::ensure!(
-            info == unit.group_info_bytes() && tree == unit.ratchet_tree_bytes(),
-            "ready creator private state differs from its original recovery unit"
-        );
-    }
     Ok(())
 }
 
@@ -429,10 +377,10 @@ pub(crate) fn validate_superseded_private_group(
         )
     );
     anyhow::ensure!(
-        winner.accepted().event.event_id == current.genesis_event_ref
+        winner == &current.genesis_event_ref
             && group.scope() == record.intent().effective_scope()
             && group.scope() == &current.effective_scope
-            && group.group_id() == winner.immutable_genesis_binding().mls_group_id()?
+            && group.group_id() == *record.intent().mls_group_id()
             && group.epoch() == current.epoch
             && group.local_actor_id() == record.intent().owner_actor_id()
             && current.public_tree_ref.as_str() == reference,

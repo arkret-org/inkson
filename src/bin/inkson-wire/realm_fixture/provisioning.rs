@@ -81,7 +81,7 @@ impl Builder {
             ed25519_pubkey_to_did_key_multibase(producer_key.verifying_key().as_bytes());
         let root_method = DidUrl::new(format!("did:key:{root_multibase}#{root_multibase}"))
             .map_err(anyhow::Error::msg)?;
-        let cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+        let mut cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
             actor.as_account_id().unwrap().clone(),
             device_id.clone(),
             root_method.clone(),
@@ -89,6 +89,13 @@ impl Builder {
             seed,
             at(0),
             [17; 32],
+        )?;
+        let policy = arkret_test_kit::endpoint_auth::bind_founding_policy(
+            &mut cert,
+            &did,
+            TrustDomainId::new("ak:trust_domain:server.local")?,
+            seed,
+            root_seed,
         )?;
         let bundle = arkret_wire::EndpointAuthBundle {
             service_resolutions: Vec::new(),
@@ -217,6 +224,11 @@ impl Builder {
         arkret_event_draft::bootstrap::build_pcr_genesis_unit(
             create.event().clone(),
             authorization.event().clone(),
+            arkret_test_kit::pcr_genesis::sign_initial_policy(
+                authorization.event(),
+                policy,
+                &signer,
+            )?,
         )?;
         let resolution = PrincipalResolutionProjection {
             did: did.clone(),

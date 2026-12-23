@@ -1,4 +1,4 @@
-//! Fresh HPKE root blocks use the existing native policy and active series.
+//! Independent HPKE root deposits bind the current recovery policy.
 
 use arkret_models_crypto::{ContentRootBackupEntry, RecoveryMethod};
 use arkret_sdk::{AccountId, BackupId, EndpointId};
@@ -28,7 +28,6 @@ pub(crate) enum UnavailableHistoryItem {
 pub(crate) struct RecoveredPcr {
     pub originals: u64,
     pub cleanup: anyhow::Result<()>,
-    roots: std::collections::BTreeSet<arkret_sdk::Hash>,
 }
 
 /// A recovery authorization uses its own signed inventory and per-object
@@ -255,14 +254,11 @@ async fn drive_replacement_pcr(
         Ok(())
     }
     .await;
-    Ok(Some(RecoveredPcr {
-        originals,
-        roots: std::collections::BTreeSet::new(),
-        cleanup,
-    }))
+    Ok(Some(RecoveredPcr { originals, cleanup }))
 }
 
-/// Import history keys from this holder's complete current backup series.
+/// Recover the roots referenced by authenticated originals in the admitted
+/// local history. The deposit inventory may also contain unreferenced packets.
 /// Membership, authorized original reads and fresh MLS state remain separate.
 pub(crate) async fn restore_content_root_backups(
     api: &crate::transport::TransportClient,
@@ -272,7 +268,7 @@ pub(crate) async fn restore_content_root_backups(
     material: &serde_json::Value,
     recovery_private_key: &[u8],
     policy: &arkret_sdk::RecoveryPolicySummary,
-    replacement: Option<&RecoveredPcr>,
+    local: &crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<usize> {
     restore_history(
         api,
@@ -282,7 +278,7 @@ pub(crate) async fn restore_content_root_backups(
         material,
         recovery_private_key,
         policy,
-        replacement,
+        Some(local),
         None,
     )
     .await
@@ -356,7 +352,7 @@ async fn restore_history(
     material: &serde_json::Value,
     recovery_private_key: &[u8],
     policy: &arkret_sdk::RecoveryPolicySummary,
-    replacement: Option<&RecoveredPcr>,
+    local: Option<&crate::runtime::input::StateStoreHandle>,
     target: Option<&arkret_models_crypto::CallCaptureSegmentCoordinates>,
 ) -> anyhow::Result<usize> {
     let state = confirmed_series_material(material, account, target)?;
@@ -395,15 +391,26 @@ async fn restore_history(
         policy_id: policy.policy_id.clone(),
         policy_revision: policy.policy_revision,
     };
-    let mut required = std::collections::BTreeMap::<arkret_sdk::Hash, arkret_sdk::EventId>::new();
-    let mut restored = replacement.map(|pcr| pcr.roots.clone()).unwrap_or_default();
+    let mut restored = std::collections::BTreeSet::new();
     basis.check()?;
-    let active = crate::mls::runtime::all_secret_storage_backups(material)
+    let mut active = crate::mls::runtime::all_secret_storage_backups(material)
         .into_iter()
         .map(serde_json::from_value::<arkret_sdk::KeyBackup>)
         .collect::<Result<Vec<_>, _>>()?;
+    for entry in material
+        .get("backups")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let packet: arkret_sdk::KeyBackup = serde_json::from_value(entry.clone())?;
+        if packet.backup_kind == arkret_sdk::BackupKind::ContentEpochRootDeposit {
+            active.push(packet);
+        }
+    }
     let deposits =
         sidecar_deposits::unlock(api, &http, &state, device, &basis, &active, target).await?;
+    let mut historical = None;
     let mut recovered_target = false;
     for (backup, deposit_key) in active
         .into_iter()
@@ -422,37 +429,57 @@ async fn restore_history(
             continue;
         }
         backup.validate()?;
-        let roots = backup
-            .contents
-            .iter()
-            .filter_map(|item| {
-                let root = arkret_wire::Hash::from(item.root_ref.clone()?);
-                let event = item
-                    .root_context
-                    .as_ref()
-                    .map(|ctx| ctx.group_state_ref.clone())
-                    .unwrap_or_else(|| state.control_realm_id.event_id());
-                Some((root, event))
-            })
-            .collect::<Vec<_>>();
+        let has_root = backup.contents.iter().any(|item| item.root_ref.is_some());
         let capture = backup
             .contents
             .iter()
             .any(|item| item.capture_segment.is_some());
-        if roots.is_empty() && !capture {
+        if !has_root && !capture {
             continue;
-        }
-        for (root, event) in roots {
-            required.entry(root).or_insert(event);
         }
         if backup.encryption.recipient_method
             != arkret_sdk::KeyBackupRecipientMethod::RecoveryPublicKey
             || backup.encryption.recipient_key_ref.as_deref() != Some(recipient.as_str())
-            || backup.recovery_policy_ref.as_ref() != Some(&policy_ref)
         {
             continue;
         }
-        backup.validate_recovery_recipient(policy, backup.created_at)?;
+        let original_ref = backup
+            .recovery_policy_ref
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing root policy"))?;
+        if original_ref == &policy_ref {
+            backup.validate_recovery_recipient(policy, backup.created_at)?;
+        } else {
+            if historical.is_none() {
+                let principal = source.current_principal(account).await?;
+                let pcr = garth::own_station_results::read_own_station_human_pcr_genesis(
+                    &source, principal,
+                )
+                .await?;
+                anyhow::ensure!(
+                    pcr.realm()? == &state.control_realm_id,
+                    "root policy PCR mismatch"
+                );
+                let index = pcr.recovery_policy_index().await?;
+                historical = Some((pcr, index));
+            }
+            let (pcr, index) = historical.as_ref().unwrap();
+            let id = index
+                .get(original_ref)
+                .ok_or_else(|| anyhow::anyhow!("root policy original unavailable"))?;
+            let original = pcr.read_original(id).await?;
+            let payload: arkret_models_crypto::RecoveryPolicySetPayload =
+                serde_json::from_value(serde_json::to_value(&original.full()?.event.payload)?)?;
+            backup.validate_recovery_recipient(&payload.value, backup.created_at)?;
+            let expected = arkret_crypto::identity_root::x25519_public_multikey(&public);
+            anyhow::ensure!(
+                payload.value.methods.iter().any(|method| matches!(method,
+                RecoveryMethod::RecoveryUnlock {keys} if keys.iter().any(|key|
+                    key.backup_hpke.key_agreement_ref.as_str()==recipient.as_str()
+                    && key.backup_hpke.public_key_multibase==expected))),
+                "historical recipient key differs"
+            );
+        }
         let key = match deposit_key {
             Some(verified) => verified,
             None => {
@@ -508,14 +535,33 @@ async fn restore_history(
             }
         }
     }
-    if let Some((missing_root, missing_event)) = required
-        .into_iter()
-        .find(|(root, _)| !restored.contains(root))
-    {
-        return Err(anyhow::Error::new(UnavailableHistoryItem::Root {
-            root: missing_root,
-            event: missing_event,
-        }));
+    if let Some(local) = local {
+        let required = local.read(|store| -> anyhow::Result<_> {
+            use arkret_event_draft::EventContentEnvelopesExt as _;
+            anyhow::ensure!(store.active_authority().as_ref() == Some(account) && !store.current_reset_required(),
+                "history recovery requires the admitted account view");
+            let mut required = std::collections::BTreeMap::new();
+            for realm in store.sync_joined_realm_ids() {
+                for event in store.encrypted_originals_for(&realm) {
+                    for slot in event.event_content_envelopes()? {
+                        let arkret_models_crypto::EncryptedEnvelopeEncryptionContext::EpochContent { protection, .. } =
+                            slot.envelope.encryption_context;
+                        for root in protection.root_refs {
+                            required.entry(root).or_insert_with(|| event.event_id.clone());
+                        }
+                    }
+                }
+            }
+            Ok(required)
+        })?;
+        for (root, event) in required {
+            if !restored.contains(&root) && vault.root(&root).await?.is_none() {
+                return Err(anyhow::Error::new(UnavailableHistoryItem::Root {
+                    root,
+                    event,
+                }));
+            }
+        }
     }
     basis.check()?;
     source.check_session()?;
@@ -530,11 +576,10 @@ fn root_backup_operation(
     root: &arkret_sdk::Hash,
     policy: &arkret_models_crypto::RecoveryPolicyRef,
     recipient: &str,
-    series: Option<&arkret_sdk::BackupSeriesId>,
 ) -> anyhow::Result<String> {
     Ok(format!(
         "root:{}",
-        arkret_sdk::canonical::canonical_sha256(&(root, policy, recipient, series))?
+        arkret_sdk::canonical::canonical_sha256(&(root, policy, recipient))?
     ))
 }
 
@@ -556,10 +601,6 @@ pub(crate) async fn ensure_content_root_backup(
     };
     let vault = ContentRootVault::new(secure, &actor, &endpoint);
     vault.retain_root(root).await?;
-    if let Some(backups) = vault.published_backup_refs(root).await? {
-        fence.check()?;
-        return Ok(backups);
-    }
     let policy = crate::recovery_flow::fetch_active_recovery_policy(api)
         .await?
         .ok_or_else(|| anyhow::anyhow!("content root requires an accepted recovery policy"))?;
@@ -619,104 +660,82 @@ pub(crate) async fn ensure_content_root_backup(
         policy_id: policy.policy_id.clone(),
         policy_revision: policy.policy_revision,
     };
-    for (recipient, public) in recipients {
+    if let Some(ids) = vault
+        .confirmed_root_deposits(root, &policy_ref, recipients.keys())
+        .await?
+    {
         fence.check()?;
-        let metadata = api.list_key_backups().await?;
-        let current_basis = super::current_basis::ConfirmedBackupBasis::read(
-            api,
-            account,
-            &metadata.active_series.control_realm_id,
-            device.as_str(),
-            None,
-        )
+        return Ok(ids);
+    }
+    let http = api.sdk_http_client()?;
+    let source = crate::transport::own_station_results::client_for_http(&http).await?;
+    let principal = source.current_principal(account).await?;
+    let stream_ref = arkret_sdk::StreamRef::Realm {
+        realm_id: principal.value()?.principal_control_realm_id.clone(),
+    };
+    let trust = super::rotation_transaction::current_controller_backup_trust_anchor(
+        &http,
+        account,
+        device.as_str(),
+    )
+    .await?;
+    let tip = source
+        .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
+            stream_ref: stream_ref.clone(),
+            direction: arkret_wire::StreamScanDirection::Before(None),
+            limit: 1,
+        })
         .await?;
-        let series = current_basis.state()?.secret_storage.series_id().cloned();
-        current_basis.check()?;
-        let operation =
-            root_backup_operation(&root.root_ref, &policy_ref, &recipient, series.as_ref())?;
-        let mut existing = vault.frozen_backup(&operation).await?;
-        if existing.is_none()
-            && let Some(series) = &series
-        {
-            let initial = root_backup_operation(&root.root_ref, &policy_ref, &recipient, None)?;
-            existing = vault
-                .frozen_backup(&initial)
-                .await?
-                .filter(|backup| &backup.series_id == series);
-        }
-        let frozen = if let Some(frozen) = existing {
-            anyhow::ensure!(
-                series
-                    .as_ref()
-                    .is_none_or(|series| series == &frozen.series_id),
-                "frozen root backup belongs to another active series"
-            );
+    let [arkret_wire::CommittedEventView::Full(last)] = tip.value()?.committed_events.as_slice()
+    else {
+        anyhow::bail!("root deposit requires the full PCR head")
+    };
+    last.validate_shape()?;
+    last.commit.validate_content_address()?;
+    let signer = crate::event_signer::active_signer()
+        .ok_or_else(|| anyhow::anyhow!("root backup signer is unavailable"))?;
+    let auth = api
+        .key_backup_authorization_binding(account, &signer)
+        .await?;
+    anyhow::ensure!(
+        last.commit.stream_ref == stream_ref
+            && trust.generation_ref > 0
+            && auth.device_id == *device
+            && auth.device_authorize_event_id == trust.authorize_event_id
+            && trust
+                == super::rotation_transaction::current_controller_backup_trust_anchor(
+                    &http,
+                    account,
+                    device.as_str(),
+                )
+                .await?,
+        "root deposit authority changed across the PCR cut"
+    );
+    let cut = arkret_sdk::KeyBackupSourceCommitRef {
+        stream_commit_id: last.commit.commit_id.clone(),
+        device_generation_ref: trust.generation_ref,
+    };
+    for (recipient, public) in recipients {
+        source.check_session()?;
+        fence.check()?;
+        let operation = root_backup_operation(&root.root_ref, &policy_ref, &recipient)?;
+        let frozen = if let Some(frozen) = vault.frozen_backup(&operation).await? {
             frozen
         } else {
-            let list =
-                super::restore::fetch_mls_restore_payload(api, account.principal_id.as_str())
-                    .await?;
-            let state = super::current_basis::state_from_payload(&list)?;
-            let previous = super::upload::fetch_active_series_tail(
-                secure,
-                api,
-                &list,
-                account.principal_id.as_str(),
-                device.as_str(),
-                arkret_sdk::BackupRotationKind::SecretStorage,
-            )
-            .await?
-            .map(serde_json::from_value::<arkret_sdk::KeyBackup>)
-            .transpose()?;
-            let basis = super::current_basis::ConfirmedBackupBasis::read(
-                api,
-                account,
-                &state.control_realm_id,
-                device.as_str(),
-                Some(&state),
-            )
-            .await?;
-            let signer = crate::event_signer::active_signer()
-                .ok_or_else(|| anyhow::anyhow!("root backup signer is unavailable"))?;
-            let auth = api
-                .key_backup_authorization_binding(account, &signer)
-                .await?;
-            basis.check_auth(&auth)?;
-            anyhow::ensure!(
-                basis.state()?.secret_storage.series_id() == series.as_ref(),
-                "root backup series changed while preparing its immutable package"
-            );
-            let (series_id, sequence, supersedes) = if let Some(previous) = previous {
-                let digest = garth::mls::backup_series::series_supersedes_digest(&previous)?;
-                (
-                    previous.series_id,
-                    previous
-                        .series_sequence
-                        .checked_add(1)
-                        .ok_or_else(|| anyhow::anyhow!("backup series overflow"))?,
-                    Some((previous.backup_id, digest)),
-                )
-            } else {
-                anyhow::ensure!(
-                    basis.state()?.secret_storage.series_id().is_none(),
-                    "root backup active series has no verified predecessor"
-                );
-                (
-                    arkret_sdk::BackupSeriesId::new(arkret_wire::new_prefixed_uuid7(
-                        "ak:backup_series:",
-                    ))?,
-                    0,
-                    None,
-                )
-            };
+            let backup_id = garth::mls::backup_series::fresh_backup_id()?;
+            let series_id = arkret_sdk::BackupSeriesId::new(backup_id.as_str().replacen(
+                "ak:backup:",
+                "ak:backup_series:",
+                1,
+            ))?;
             let draft = arkret_crypto::content_history::ContentRootBackupDraft {
-                backup_id: garth::mls::backup_series::fresh_backup_id()?,
+                backup_id,
                 actor_id: actor.clone(),
                 created_at: now,
                 expires_at: None,
                 author: arkret_crypto::content_history::ContentRootBackupAuthor::Device {
-                    binding: auth,
-                    source: basis.source_commit_ref()?,
+                    binding: auth.clone(),
+                    source: cut.clone(),
                 },
                 recipient_key_ref: recipient.clone(),
                 recovery_policy_ref: arkret_models_crypto::RecoveryPolicyRef {
@@ -728,15 +747,16 @@ pub(crate) async fn ensure_content_root_backup(
                     aead_aad_extensions: Default::default(),
                 },
                 series_id,
-                series_sequence: sequence,
-                supersedes,
+                series_sequence: 0,
+                supersedes: None,
             };
             let sealed = draft.seal(vec![root.clone()], &public, |bytes| {
                 signer
                     .sign_raw(bytes)
                     .map_err(|error| arkret_crypto::Error::Crypto(error.to_string()))
             })?;
-            basis.check()?;
+            source.check_session()?;
+            fence.check()?;
             vault.freeze_backup(&operation, &sealed).await?
         };
         frozen.validate()?;
@@ -756,23 +776,9 @@ pub(crate) async fn ensure_content_root_backup(
         );
         fence.check()?;
         let accepted = api
-            .put_key_backup(frozen.backup_id.as_str(), frozen.clone())
+            .put_key_backup(frozen.backup_id.as_str(), frozen.clone(), None)
             .await?;
         fence.check()?;
-        super::upload::remember_uploaded_link(secure, account, device.as_str(), &frozen, &accepted)
-            .await?;
-        fence.check()?;
-        let list = api.list_key_backups().await?;
-        super::upload::ensure_initial_active_series(
-            api,
-            &list.active_series.control_realm_id,
-            account,
-            account.principal_id.as_str(),
-            device.as_str(),
-            arkret_sdk::BackupRotationKind::SecretStorage,
-            frozen.series_id.as_str(),
-        )
-        .await?;
         backups.push((frozen, accepted));
     }
     fence.check()?;

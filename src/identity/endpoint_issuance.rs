@@ -14,28 +14,7 @@ fn issuer(
     candidate_issued_at: Timestamp,
     not_before: Timestamp,
 ) -> Result<(Proposal, Base64UrlString)> {
-    let scope = crate::secure_key_store::active_device_seed_scope().ok_or_else(|| {
-        anyhow!(
-            "No approved issuing device is active. Use an eligible device or recover the account."
-        )
-    })?;
-    ensure!(
-        account == &scope.authority,
-        "the issuing device belongs to a different account"
-    );
-    let device = scope.device_id;
-    let auth = super::device_directory::cached_device_authorize_event_id(
-        &account.to_string(),
-        device.as_str(),
-    )
-    .ok_or_else(|| anyhow!("Refresh this device’s authorization before issuing."))?;
-    let entry = garth::endpoint_auth::retained_directory_device(
-        crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
-        account,
-        &device,
-        &auth,
-        arkret_canonical::Timestamp::now(),
-    )?;
+    let (device, entry) = current_issuer(account)?;
     let anchor = &entry
         .bundle
         .generation_entries
@@ -484,4 +463,47 @@ pub(crate) async fn gather_reconfirmation(
         crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
     };
     Ok((frozen, proof))
+}
+
+fn current_issuer(
+    account: &AccountId,
+) -> Result<(arkret_wire::DeviceId, arkret_wire::EndpointAuthBundleEntry)> {
+    let scope = crate::secure_key_store::active_device_seed_scope().ok_or_else(|| {
+        anyhow!(
+            "No approved issuing device is active. Use an eligible device or recover the account."
+        )
+    })?;
+    ensure!(
+        account == &scope.authority,
+        "the issuing device belongs to a different account"
+    );
+    let device = scope.device_id;
+    let auth = super::device_directory::cached_device_authorize_event_id(
+        &account.to_string(),
+        device.as_str(),
+    )
+    .ok_or_else(|| anyhow!("Refresh this device’s authorization before issuing."))?;
+    let entry = garth::endpoint_auth::retained_directory_device(
+        crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+        account,
+        &device,
+        &auth,
+        arkret_canonical::Timestamp::now(),
+    )?;
+    Ok((device, entry))
+}
+
+pub(crate) fn controller_generation(account: &AccountId) -> Result<u64> {
+    let (_, entry) = current_issuer(account)?;
+    ensure!(
+        entry.bundle.capability_certificates.len() < 2,
+        "Issuer delegation depth exhausted"
+    );
+    Ok(entry
+        .bundle
+        .generation_entries
+        .last()
+        .ok_or_else(|| anyhow!("No controller generation"))?
+        .certificate
+        .device_generation)
 }

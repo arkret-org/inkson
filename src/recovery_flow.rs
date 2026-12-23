@@ -31,27 +31,7 @@ static POLICY_PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_ne
 pub(crate) fn endpoint_policy_core(
     policy: &RecoveryPolicy,
 ) -> anyhow::Result<arkret_wire::EndpointRecoveryPolicyCore> {
-    use arkret_wire::EndpointCustodyMode;
-    let core = arkret_wire::EndpointRecoveryPolicyCore {
-        policy_revision: policy.policy_revision,
-        policy_digest: arkret_wire::Hash::new(arkret_sdk::canonical::canonical_sha256(policy)?)?,
-        custody_mode: if policy.methods.iter().any(|method| {
-            matches!(
-                method,
-                arkret_sdk::RecoveryMethod::TrustedRecoveryService { .. }
-            )
-        }) {
-            EndpointCustodyMode::EnterpriseCustodial
-        } else {
-            EndpointCustodyMode::SelfCustodial
-        },
-        methods: policy.methods.clone(),
-        cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
-        not_before: policy.not_before.unwrap_or(policy.issued_at),
-        expires_at: policy.expires_at,
-    };
-    core.validate_shape()?;
-    Ok(core)
+    Ok(policy.endpoint_projection()?)
 }
 
 /// Return the accepted policy from the already-validated transport DTO.
@@ -61,48 +41,6 @@ pub fn active_recovery_policy(outcome: &RecoveryPolicyStatusView) -> Option<Reco
         .as_ref()
         .filter(|policy| policy.policy_revision > 0)
         .cloned()
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FirstBackupGateStatus {
-    Satisfied,
-    Blocked(FirstBackupGateBlockReason),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FirstBackupGateBlockReason {
-    NoAcceptedPrincipalControlCommit,
-    NoActiveRecoveryPolicy,
-}
-
-pub fn first_backup_gate_status(
-    accepted_principal_control_commit: bool,
-    recovery_policy_outcome: &RecoveryPolicyStatusView,
-) -> FirstBackupGateStatus {
-    if !accepted_principal_control_commit {
-        return FirstBackupGateStatus::Blocked(
-            FirstBackupGateBlockReason::NoAcceptedPrincipalControlCommit,
-        );
-    }
-    let Some(policy) = active_recovery_policy(recovery_policy_outcome) else {
-        return FirstBackupGateStatus::Blocked(FirstBackupGateBlockReason::NoActiveRecoveryPolicy);
-    };
-    let _ = policy;
-    FirstBackupGateStatus::Satisfied
-}
-
-pub async fn verify_recovery_material_evidence(
-    api: &TransportClient,
-    evidence: &crate::state::RecoveryMaterialEvidence,
-) -> anyhow::Result<()> {
-    verify_recovery_authority_evidence(api, evidence).await?;
-    let policy = api.get_recovery_policy().await?;
-    match first_backup_gate_status(true, &policy) {
-        FirstBackupGateStatus::Satisfied => Ok(()),
-        FirstBackupGateStatus::Blocked(reason) => {
-            anyhow::bail!("durable recovery-material evidence is incomplete: {reason:?}")
-        }
-    }
 }
 
 pub async fn verify_recovery_authority_evidence(
@@ -138,12 +76,25 @@ pub async fn verify_recovery_authority_evidence(
         &authorize.event_id,
         &evidence.pcr_genesis_commits,
     )?;
-    let [create_ref, authorize_ref] = &evidence.pcr_genesis_commits;
+    let [create_ref, authorize_ref, policy_ref] = &evidence.pcr_genesis_commits;
 
     let http = api.sdk_http_client()?;
     let resolved_create = http.committed_event_get(&create_ref.event_id).await?;
     let resolved_authorize = http.committed_event_get(&authorize_ref.event_id).await?;
-    if !create_ref.matches(&resolved_create)
+    let initial = evidence.pcr_genesis_unit.initial_policy();
+    let policy_digest = arkret_sdk::Hash::new(
+        initial.event_digest_with_digest_suite(arkret_sdk::DigestSuite::Sha256)?,
+    )?;
+    let resolved_policy = http.committed_event_get(&policy_ref.event_id).await?;
+    if !policy_ref.matches(&resolved_policy)
+        || resolved_policy
+            .commit()
+            .validate_successor_of(resolved_authorize.commit())
+            .is_err()
+        || !resolved_policy.reducer_input().is_some_and(|event| {
+            accepted_event_matches_genesis_basis(event, initial, &policy_digest)
+        })
+        || !create_ref.matches(&resolved_create)
         || !authorize_ref.matches(&resolved_authorize)
         || resolved_authorize
             .commit()
@@ -165,9 +116,9 @@ fn validate_pcr_genesis_coordinates(
     principal_control_realm_id: &arkret_sdk::RealmId,
     create_event_id: &arkret_sdk::EventId,
     authorize_event_id: &arkret_sdk::EventId,
-    commits: &[arkret_wire::CommittedEventRef; 2],
+    commits: &[arkret_wire::CommittedEventRef; 3],
 ) -> anyhow::Result<()> {
-    let [create_ref, authorize_ref] = commits;
+    let [create_ref, authorize_ref, policy_ref] = commits;
     let expected_stream = arkret_sdk::StreamRef::Realm {
         realm_id: principal_control_realm_id.clone(),
     };
@@ -177,6 +128,10 @@ fn validate_pcr_genesis_coordinates(
         || authorize_ref.stream_ref != expected_stream
         || create_ref.stream_position != 0
         || authorize_ref.stream_position != 1
+        || policy_ref.stream_ref != expected_stream
+        || policy_ref.stream_position != 2
+        || policy_ref.commit_id == authorize_ref.commit_id
+        || policy_ref.commit_id == create_ref.commit_id
         || create_ref.commit_id == authorize_ref.commit_id
     {
         anyhow::bail!("durable PCR genesis coordinates do not name the exact ordered unit");
@@ -400,109 +355,29 @@ pub async fn ensure_active_recovery_policy(
     if principal_core_id != account_id.principal_id {
         anyhow::bail!("recovery policy principal projection does not match account authority");
     }
-    // Serialize the read/issue/send sequence so a second setup attempt
-    // cannot replace an in-flight approval with another Event.
-    let _publication = POLICY_PUBLICATION.lock().await;
-    let pending_key = format!(
-        "recovery-policy.{}",
-        arkret_sdk::canonical::canonical_sha256(account_id)?
-    );
-    let store = crate::secure_key_store::default_secure_key_store("inkson");
-    let pending = store.get_secret(&pending_key)?;
-    if let Some(policy) = fetch_active_recovery_policy(api).await? {
-        validate_active_policy_key_material(&policy, account_id, key_material)?;
-        if pending.is_some() {
-            store.delete_secret_durable(&pending_key).await?;
-        }
-        return Ok(policy);
-    }
-    let context = api.context();
-    let holder = context
-        .dpop
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("recovery policy requires a DPoP holder"))?;
-    let grant_binding = arkret_sdk::canonical::canonical_sha256(&(
-        api.base_url().as_str(),
-        &context.credential,
-        holder.jkt(),
-        device_id,
-    ))?;
+    accepted_pcr_genesis_unit.validate_ordered_envelopes()?;
     let original = accepted_pcr_genesis_unit.founding_authorize();
     let payload: arkret_sdk::DeviceAuthorizePayload =
         serde_json::from_value(serde_json::to_value(&original.payload)?)?;
     let cert = payload
         .account_generation_certificate
         .ok_or_else(|| anyhow::anyhow!("founding account certificate unavailable"))?;
+    let initial = accepted_pcr_genesis_unit.initial_policy();
+    let signed: arkret_sdk::RecoveryPolicySetPayload =
+        serde_json::from_value(serde_json::to_value(&initial.payload)?)?;
+    signed.validate_shape()?;
     anyhow::ensure!(
-        cert.account_id == *account_id && cert.anchor_device_id == *device_id,
-        "recovery policy publication requires the registered founding device"
+        cert.account_id == *account_id
+            && cert.anchor_device_id == *device_id
+            && signed.value.account_id == *account_id
+            && initial.require_realm_id()? == *principal_control_realm_id
+            && signed.value.policy_revision == 1
+            && signed.value.endpoint_projection()? == cert.initial_recovery_policy,
+        "founding recovery policy differs from accepted account"
     );
-    let submission = if let Some(saved) = pending {
-        let (original, submission): (String, arkret_wire::EventAdmissionSubmission) =
-            serde_json::from_str(&saved)?;
-        anyhow::ensure!(
-            original == grant_binding
-                && submission.event.require_realm_id()? == *principal_control_realm_id,
-            "pending recovery publication requires its original grant, holder and Realm"
-        );
-        let pending_payload: arkret_sdk::RecoveryPolicySetPayload =
-            serde_json::from_value(serde_json::to_value(&submission.event.payload)?)?;
-        pending_payload.validate_shape()?;
-        let policy = &pending_payload.value;
-        anyhow::ensure!(
-            &policy.account_id == account_id
-                && policy.policy_revision == 1
-                && policy.supersedes_id.is_none()
-                && pending_payload.recovery_policy_certificate.is_none()
-                && endpoint_policy_core(policy)? == cert.initial_recovery_policy,
-            "pending recovery policy differs from the registration commitment"
-        );
-        validate_recovery_key_pair(policy, key_material, arkret_canonical::Timestamp::now())?;
-        submission
-    } else {
-        let description = api.describe().await?;
-        let signer = match crate::event_signer::active_signer() {
-            Some(signer) => signer,
-            None => {
-                default_principal_scoped_recovery_policy_signer(principal_did, device_id)?.into()
-            }
-        };
-        anyhow::ensure!(
-            signer.device_id() == Some(device_id.as_str()),
-            "recovery policy publication requires the original founding device"
-        );
-        let policy = founding_recovery_policy(
-            principal_did,
-            account_id,
-            description.trust_domain.as_str(),
-            device_id,
-            key_material,
-            &signer,
-            cert.issued_at,
-        )?;
-        anyhow::ensure!(
-            endpoint_policy_core(&policy)? == cert.initial_recovery_policy,
-            "recovery policy differs from the registration commitment"
-        );
-        prepare_recovery_policy(
-            api,
-            principal_did,
-            account_id,
-            principal_control_realm_id,
-            arkret_sdk::RecoveryPolicySetPayload {
-                policy_id: policy.policy_id.clone(),
-                value: policy,
-                recovery_policy_certificate: None,
-            },
-        )
-        .await?
-    };
-    api.put_recovery_policy(submission, store.as_ref(), &pending_key, &grant_binding)
-        .await?;
-
     let policy = fetch_active_recovery_policy(api)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("server accepted recovery policy but did not expose it"))?;
+        .ok_or_else(|| anyhow::anyhow!("accepted PCR has no active recovery policy"))?;
     validate_active_policy_key_material(&policy, account_id, key_material)?;
     Ok(policy)
 }

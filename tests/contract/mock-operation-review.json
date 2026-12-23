@@ -735,6 +735,18 @@
       "mock_test": null
     },
     {
+      "operation_id": "ak.peer.mls.first_leaf.command.reconcile.v1",
+      "verification_need": "native_authority",
+      "reason": "The governor checks the authenticated endpoint, accepted pre-activation membership and durable target consent before releasing a signed first leaf.",
+      "normative_documents": [
+        "zh/crypto-media/device-lifecycle.md"
+      ],
+      "source_references": [
+        "arkret-rust-sdk/crates/wire/src/mls_join_admission.rs"
+      ],
+      "mock_test": null
+    },
+    {
       "operation_id": "ak.peer.mls.recovery_scope.command.reconcile.v1",
       "verification_need": "native_authority",
       "reason": "The peer endpoint requires authenticated origin and custodian evidence, a native eligibility cut and durable idempotent cleanup settlement.",
@@ -1465,14 +1477,14 @@
       }
     },
     {
-      "operation_id": "ak.self.mls.join_receipt.command.issue.v1",
+      "operation_id": "ak.self.mls.first_leaf.command.reconcile.v1",
       "verification_need": "native_authority",
-      "reason": "The committer's Station authenticates the local Device, checks the target's signed reservation and freezes the original membership Event and receipt. Each stage must recover its exact result from the same private journal.",
+      "reason": "The governor checks the authenticated endpoint, accepted pre-activation membership and durable target consent before releasing a signed first leaf.",
       "normative_documents": [
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/mls/post_join.rs"
+        "arkret-rust-sdk/crates/wire/src/mls_join_admission.rs"
       ],
       "mock_test": null
     },

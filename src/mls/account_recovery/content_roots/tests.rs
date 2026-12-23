@@ -134,24 +134,6 @@ fn mnemonic_opens_fresh_root_blocks_but_retained_daily_secret_cannot() {
             Ok(signing.sign(bytes).to_bytes().to_vec())
         })
         .unwrap();
-    let operation = |series| {
-        super::root_backup_operation(
-            &roots[0].root_ref,
-            &draft.recovery_policy_ref,
-            &draft.recipient_key_ref,
-            series,
-        )
-        .unwrap()
-    };
-    assert_eq!(
-        operation(Some(&draft.series_id)),
-        operation(Some(&draft.series_id))
-    );
-    assert_ne!(operation(None), operation(Some(&draft.series_id)));
-    assert_ne!(
-        operation(Some(&draft.series_id)),
-        operation(Some(&successor.series_id))
-    );
     assert_ne!(first.encryption.aead.enc, second.encryption.aead.enc);
     assert_ne!(first.ciphertext, second.ciphertext);
     for backup in [first, second] {

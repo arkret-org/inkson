@@ -692,12 +692,12 @@ pub(crate) async fn build_secure_send(
     let mut timing = crate::event_submit::SendTiming::start();
     let fence =
         crate::transport::auth::AuthoringSessionFence::capture().map_err(|e| e.to_string())?;
-    let mut frozen = submitter
+    let frozen = submitter
         .prepare_message_encryption_intent(effective_scope.clone(), &plaintext_message, created_at)
         .await
         .map_err(|e| e.to_string())?;
     timing.mark("prepare encryption intent");
-    let (material, metadata_material) = loop {
+    let (material, metadata_material) = {
         let material = crate::mls::content_roots::prepare_material(
             api,
             state_store,
@@ -724,30 +724,7 @@ pub(crate) async fn build_secure_send(
         } else {
             None
         };
-        // Backing up the first root can outlive provisional Direct authority.
-        // Nothing is encrypted yet. Discard both prepared materials only for
-        // the verified one-way transition and reserve against the new header.
-        if frozen.authorization_ref().is_some_and(|source| {
-            source.as_str()
-                == arkret_wire::AuthoritySourceId::DirectConversationBootstrapParticipantV1.as_str()
-        }) {
-            let latest = submitter
-                .prepare_message_encryption_intent(
-                    effective_scope.clone(),
-                    &plaintext_message,
-                    created_at,
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            fence.check().map_err(|e| e.to_string())?;
-            if crate::mls::direct_binding::needs_new_message_material(&frozen, &latest)
-                .map_err(|e| e.to_string())?
-            {
-                frozen = latest;
-                continue;
-            }
-        }
-        break (material, metadata_material);
+        (material, metadata_material)
     };
     fence.check().map_err(|e| e.to_string())?;
     timing.mark("prepare content roots");

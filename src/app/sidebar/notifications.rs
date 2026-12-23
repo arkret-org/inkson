@@ -169,6 +169,7 @@ fn invite_card(
         ));
     }
     let mut actions = Vec::new();
+    rows.push(paragraph("muted", context.tr("mls.join.grant_notice")));
     for (label, accept) in [("attention.join", true), ("contacts.action.reject", false)] {
         let invoke = context.clone();
         let invite = invite.clone();

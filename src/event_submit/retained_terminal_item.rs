@@ -465,14 +465,7 @@ impl EventSubmitter {
             }
             // Projection and checkpoint recovery above also apply to terminal
             // items. A fully settled lane has nothing to authenticate or send.
-            if !snapshot.items.iter().any(|item| is_unsettled(item.status))
-                && (lane != OutboundLane::Standard
-                    || crate::runtime::boxed_future_from(|| {
-                        self.resume_card_placements(&outbound, None)
-                    })
-                    .await?
-                    .is_empty())
-            {
+            if !snapshot.items.iter().any(|item| is_unsettled(item.status)) {
                 return Ok(0);
             }
             let authority_client =
@@ -493,12 +486,6 @@ impl EventSubmitter {
                     })
                     .await?,
                 );
-                if lane == OutboundLane::Standard {
-                    crate::runtime::boxed_future_from(|| {
-                        self.resume_card_placements(&outbound, None)
-                    })
-                    .await?;
-                }
                 let fence = crate::runtime::boxed_future_from(|| {
                     self.resolve_queue_generation_fence(&outbound)
                 })
@@ -510,7 +497,6 @@ impl EventSubmitter {
                     .await?,
                 );
                 let options = arkret_sdk::http_client::ClientRequestOptions::new();
-                let replay_store = outbound.store().clone();
                 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
                 trace.stage("submitting");
                 match crate::runtime::boxed_future_from(|| {
@@ -523,19 +509,6 @@ impl EventSubmitter {
                             })
                             .await
                             .map_err(|error| error.to_string())?;
-                            if let Some(decision) = crate::runtime::boxed_future_from(|| {
-                                self.ensure_creator_genesis_replay_gate(&request)
-                            })
-                            .await
-                            .map_err(|error| error.to_string())?
-                            {
-                                replay_store
-                                    .remember_creator_absence_guarded(
-                                        (decision.0, decision.1),
-                                        Some(decision.2),
-                                    )
-                                    .map_err(|error| error.to_string())?;
-                            }
                             crate::runtime::boxed_future_from(|| {
                                 self.ensure_queued_application_send_gate(&request)
                             })

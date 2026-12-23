@@ -372,7 +372,7 @@ async fn accepted_setup_reauthentication_restores_the_original_device_after_pend
             device_id: account.device_id.clone(),
             principal_control_realm_id: realm_id.clone(),
             pcr_genesis_unit: unit,
-            pcr_genesis_commits: [0, 1].map(|position| arkret_wire::CommittedEventRef {
+            pcr_genesis_commits: [0, 1, 2].map(|position| arkret_wire::CommittedEventRef {
                 event_id: arkret_sdk::EventId::new(
                     "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
                 )

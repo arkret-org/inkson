@@ -54,14 +54,15 @@ export async function hasPendingRealmCreate(
         const state = JSON.parse(new TextDecoder().decode(plaintext));
         for (const record of state.creator_bootstrap_records ?? []) {
           const intent = record.intent;
-          if (record.state !== "genesis_intent_persisted"
-            || intent?.scope_create_event_id !== eventId
+          if (record.disposition?.state !== "genesis_staged"
+            || record.outbound_queue_item_id !== eventId
             || !sameActor(intent.owner_actor_id)
             || intent.creator_device_id !== deviceId
             || intent.effective_scope?.kind !== "realm") continue;
-          const unit = intent.signed_scope_create_unit;
+          const unit = record.disposition.request;
           const event = unit?.events?.[0]?.event;
           if (unit?.unit_kind !== "ordinary_realm_bootstrap"
+            || unit.events.at(-1)?.event?.event_id !== record.genesis_event_id
             || event?.event_id !== eventId || event.kind !== "ak.realm.create"
             || event.scope_ref?.kind !== "realm_genesis" || !sameActor(event.actor_id)
             || Object.hasOwn(event, "realm_id")

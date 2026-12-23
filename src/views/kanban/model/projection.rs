@@ -340,7 +340,6 @@ pub(crate) fn kanban_space_current_selectors(
 pub(in crate::views::kanban) enum BoardFeedback {
     Message(String),
     Pending,
-    Placing,
     Complete,
     Failed(Option<String>),
 }
@@ -375,49 +374,13 @@ pub(in crate::views::kanban) fn operation_feedback(
     let id = match notice {
         BoardNotice::Message(message) => return BoardFeedback::Message(message.clone()),
         BoardNotice::Operation(id) => id,
-        BoardNotice::CardCreate(plan) => &plan.local_operation_id,
     };
     let Some(create) = rows.iter().rev().find(|row| row.operation_id == *id) else {
         // Local progress is scoped to the bounded operation log. An evicted
         // write cannot provide evidence of a new pending submission.
         return BoardFeedback::Message(String::new());
     };
-    let feedback = write_feedback(create);
-    let BoardNotice::CardCreate(plan) = notice else {
-        return feedback;
-    };
-    if feedback != BoardFeedback::Complete {
-        return feedback;
-    }
-    let Some(event_id) = create
-        .payload
-        .get("event_id")
-        .and_then(Value::as_str)
-        .and_then(|id| arkret_sdk::EventId::new(id).ok())
-    else {
-        return BoardFeedback::Placing;
-    };
-    // Match the immutable initial placement in both the local and verified Event
-    // representations. Subsequent drags carry a different expected position.
-    let expected = match serde_json::to_value(plan.payload(&event_id)) {
-        Ok(payload) => payload,
-        Err(error) => return BoardFeedback::Failed(Some(error.to_string())),
-    };
-    rows.iter()
-        .rev()
-        .filter(|row| row.realm_id == create.realm_id)
-        .find(|row| {
-            row.payload.get("kind").and_then(Value::as_str)
-                == Some(arkret_wire::event_kind_str::STRAND_MOVE)
-                && row
-                    .payload
-                    .get("body")
-                    .or_else(|| row.payload.get("payload"))
-                    == Some(&expected)
-        })
-        .map(write_feedback)
-        .filter(|state| *state != BoardFeedback::Pending)
-        .unwrap_or(BoardFeedback::Placing)
+    write_feedback(create)
 }
 
 /// Read only negative lifecycle facts from the installed verified current index.
@@ -506,10 +469,7 @@ pub(crate) fn columns_from_lifecycle_projection_for_actor(
         .collect::<Vec<_>>();
     cols.sort_by(|left, right| left.rank.cmp(&right.rank).then(left.id.cmp(&right.id)));
 
-    // Placement comes from the projection row's own columns only — see
-    // [`strand_projection_placement_string`]. A Strand with no List is not a
-    // broken row: it is a created-but-not-yet-moved card, and it belongs in no
-    // column until its first `ak.strand.move` is observed.
+    // Only a verified position on this board contributes to its columns.
     for strand in strands.iter().filter(|strand| {
         strand_projection_placement_string(strand.board_space_id.as_deref()).as_deref()
             == Some(board_id.as_str())

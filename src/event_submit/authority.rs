@@ -8,31 +8,6 @@
 
 use super::*;
 
-pub(crate) fn creator_cache_belongs_to_closed_attempt(
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    cache: &garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
-    emitted: bool,
-    public: &[u8],
-    tree: &[u8],
-) -> anyhow::Result<bool> {
-    record.validate()?;
-    if cache.epoch != 0
-        || cache.admission_epoch != 0
-        || cache.group_state_event_id.is_some()
-        || emitted
-        || cache.group_id != record.intent().mls_group_id().as_str()
-        || cache.scope_key != record.intent().effective_scope().effective_scope_key()?
-    {
-        return Ok(false);
-    }
-    for closed in record.closed_attempts() {
-        if closed.matches_epoch_zero_public_material(public, tree)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// Authority facts pinned by a Realm's committed `ak.realm.create`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum RealmCreateAuthority {
@@ -80,396 +55,266 @@ pub(super) fn realm_create_authority_from_events(
     })
 }
 
-/// Verify the original producer using its pinned authorized Device key and
-/// the SDK's generated Event preimage contract, which omits Event id/proof.
-pub(crate) fn verify_creator_genesis_producer(
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    accepted: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedGenesis,
-) -> anyhow::Result<()> {
-    let queued = record
-        .queued_genesis()
-        .ok_or_else(|| anyhow::anyhow!("accepted creator lost signed original"))?;
-    accepted.validate_binding(record.intent(), queued)?;
-    let projection = record
-        .governance_evidence()
-        .ok_or_else(|| anyhow::anyhow!("accepted creator lost its pin"))?
-        .creator_device_authority()?
-        .projection();
-    let key = crate::identity::device_directory::public_key_from_directory_value(
-        projection.device_signing_key_did.as_str(),
-    )
-    .ok_or_else(|| anyhow::anyhow!("pinned creator signing key is unavailable"))?;
-    let event = &accepted.accepted().event;
-    anyhow::ensure!(
-        &event.actor_id == record.intent().owner_actor_id(),
-        "accepted Genesis differs from the frozen owner"
-    );
-    arkret_sdk::signatures::verify_event_producer_proof(
-        event,
-        &key,
-        queued.signed_genesis().digest_suite(),
-    )?;
-    Ok(())
-}
-
-pub(crate) fn original_creator_checkpoint_secret(
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-    authority: &arkret_sdk::AccountId,
-) -> anyhow::Result<String> {
-    let material = crate::secure_key_store::load_signing_seed_for(
-        secure_store,
-        authority,
-        record.intent().creator_device_id(),
-    )?
-    .ok_or_else(|| anyhow::anyhow!("creator recovery requires its original device key"))?;
-    let evidence = record
-        .governance_evidence()
-        .ok_or_else(|| anyhow::anyhow!("creator recovery has no active pinned authority"))?;
-    let public = crate::identity::device_directory::public_key_from_directory_value(
-        evidence
-            .creator_device_authority()?
-            .projection()
-            .device_signing_key_did
-            .as_str(),
-    )
-    .ok_or_else(|| anyhow::anyhow!("creator original device key is unavailable"))?;
-    anyhow::ensure!(
-        material.device_public_key() == public.ed25519_bytes()?,
-        "creator recovery does not hold its pinned original device key"
-    );
-    crate::outbound_store::creator_protection::checkpoint_secret(
-        secure_store,
-        authority,
-        record.intent().creator_device_id(),
-    )
-}
-
-pub(crate) fn restored_creator_artifacts(
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-    authority: &arkret_sdk::AccountId,
-) -> anyhow::Result<arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapArtifacts>
-{
-    record.validate()?;
-    let secret = original_creator_checkpoint_secret(record, secure_store, authority)?;
-    restored_creator_artifacts_with_secret(record, &secret)
-}
-
-fn restored_creator_artifacts_with_secret(
-    record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    secret: &str,
-) -> anyhow::Result<arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapArtifacts>
-{
-    use arkret_models_collaboration::mls_creator_bootstrap::{
-        MlsCreatorBootstrapArtifactChecks, MlsCreatorBootstrapArtifacts,
-    };
-    let unit = record
-        .epoch_zero()
-        .ok_or_else(|| anyhow::anyhow!("creator artifact lost original private unit"))?;
-    let (_, summary) =
-        crate::mls::runtime::restore_creator_epoch_zero(unit, record.intent(), secret)
-            .map_err(|error| anyhow::anyhow!(error.user_message()))?;
-    Ok(MlsCreatorBootstrapArtifacts::new(
-        record,
-        MlsCreatorBootstrapArtifactChecks {
-            effective_scope: record.intent().effective_scope().clone(),
-            mls_group_id: arkret_sdk::MlsGroupId::new(summary.group_id)
-                .map_err(anyhow::Error::msg)?,
-            epoch: summary.epoch,
-            cipher_suite: summary.cipher_suite,
-            creator_leaf_authority: summary.creator_leaf_authority,
-            group_info_bytes: summary.group_info_bytes,
-            ratchet_tree_bytes: summary.ratchet_tree_bytes,
-        },
-    )?)
-}
+use arkret_models_collaboration::mls_creator_bootstrap::{
+    MlsCreatorBootstrapDeviceAuthority, MlsCreatorBootstrapEpochZero, MlsCreatorBootstrapIntent,
+    MlsCreatorBootstrapRecord,
+};
 
 impl EventSubmitter {
-    /// Persist the registered accepted-create arrow before any MLS material
-    /// is produced. Ordinary clients retain original own-Station Create and
-    /// current results under a live complete holder session; only the complete
-    /// exact current cut can prove exact-scope Genesis absence.
-    pub(crate) async fn persist_creator_realm_acceptance(
+    pub(super) async fn stage_creator_request(
         &self,
-        scope: &arkret_sdk::ScopeRef,
-    ) -> anyhow::Result<()> {
-        use arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord;
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let store = self.outbound(OutboundLane::Standard)?.store().clone();
-        let Some(record) = store.creator_record(&owner, scope).await? else {
-            anyhow::bail!("creator acceptance requires a durable closed intent");
-        };
-        anyhow::ensure!(
-            record.quarantine_diagnostic().is_none(),
-            "creator recovery is quarantined; preserve its original recovery material"
-        );
-        anyhow::ensure!(
-            record.superseded_winner().is_none(),
-            "creator attempt is superseded; use Welcome, device migration or recovery"
-        );
-        anyhow::ensure!(
-            record.rejection().is_none(),
-            "creator attempt is rejected; explicitly retry from a new verified absence"
-        );
-        if matches!(
-            record,
-            MlsCreatorBootstrapRecord::RealmAccepted { .. }
-                | MlsCreatorBootstrapRecord::GovernanceResultPinned { .. }
-                | MlsCreatorBootstrapRecord::Epoch0StatePersisted { .. }
-                | MlsCreatorBootstrapRecord::GenesisQueued { .. }
-                | MlsCreatorBootstrapRecord::GenesisAccepted { .. }
-                | MlsCreatorBootstrapRecord::ArtifactsConverged { .. }
-                | MlsCreatorBootstrapRecord::Ready { .. }
-        ) {
-            // This arrow is immutable and idempotent. The following governance
-            // pin must authenticate its own current creator/endpoint cut.
-            return Ok(());
-        }
-        let own_client = crate::transport::own_station_results::client_for_http(&self.http).await?;
-        let read = garth::mls::creator::read_creator_scope(&own_client, record.intent()).await?;
-        if let Some(winner) = read.genesis {
-            let winner = arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapWinner::from_accepted(
-                record.intent(), read.accepted_create, winner, read.authority)?;
-            store
-                .supersede_creator_guarded(record, winner, Some(&own_client))
-                .await?;
-            anyhow::bail!(
-                "creator was superseded before its acceptance checkpoint; use Welcome, migration or recovery"
-            );
-        }
-        store
-            .accept_creator_realm_guarded(
-                record,
-                read.accepted_create,
-                read.snapshot,
-                Some(&own_client),
-            )
-            .await?;
-        Ok(())
-    }
-
-    /// Pin the entire verified cut and original proposal before producing any
-    /// dependent randomness. Once committed, reads never replace this pin.
-    pub(crate) async fn persist_creator_governance_pin(
-        &self,
-        scope: &arkret_sdk::ScopeRef,
-    ) -> anyhow::Result<arkret_sdk::MlsGovernanceBindingPayload> {
-        use arkret_models_collaboration::mls_creator_bootstrap::{
-            MlsCreatorBootstrapDeviceAuthority, MlsCreatorBootstrapGovernanceEvidence,
-        };
-        crate::runtime::boxed_future_from(|| self.persist_creator_realm_acceptance(scope)).await?;
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let store = self.outbound(OutboundLane::Standard)?.store().clone();
-        let record = store
-            .creator_record(&owner, scope)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator governance pin requires durable acceptance"))?;
-        let intent = record.intent();
-        let signer = crate::event_signer::active_signer().ok_or_else(|| {
-            anyhow::anyhow!("creator governance pin requires its original signer")
-        })?;
-        anyhow::ensure!(
-            signer.verification_method() == intent.creator_signer_method().as_str()
-                && signer.device_id() == Some(intent.creator_device_id().as_str()),
-            "creator governance pin cannot take over another signer or device"
-        );
-        if let Some(evidence) = record.governance_evidence() {
-            anyhow::ensure!(
-                crate::identity::device_directory::local_signer_matches_device_projection(
-                    &signer,
-                    self.authority()?,
-                    intent.creator_device_id(),
-                    evidence.creator_device_authority()?.projection()
-                ),
-                "pinned creator authority does not match the local private signer"
-            );
-            return Ok(evidence.governance_binding().clone());
-        }
-        anyhow::ensure!(
-            matches!(
-                intent.creator_endpoint(),
-                arkret_sdk::EndpointId::Device { .. }
-            ),
-            "Agent creator governance pin requires independently verified Agent authorization"
-        );
-        let keys = crate::transport::keys::query_keys(
-            &self.http,
-            self.authority()?,
-            intent.creator_device_id().as_str(),
-        )
-        .await?;
-        let (accepted, snapshot, own_client) = self.read_verified_creator_cut(intent).await?;
-        let device = MlsCreatorBootstrapDeviceAuthority::from_self_keys_query(
-            intent,
-            &keys,
-            arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
+        scope: &arkret_wire::ScopeRef,
+        device_id: &arkret_wire::DeviceId,
+        founding: Option<
+            arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
+        >,
+        prior: Option<&MlsCreatorBootstrapRecord>,
+    ) -> anyhow::Result<QueuedSubmission> {
+        let signer = crate::event_signer::active_signer()
+            .ok_or_else(|| anyhow::anyhow!("creator requires an active device signer"))?;
+        let owner = self.authority()?;
+        let intent = MlsCreatorBootstrapIntent::new(
+            arkret_wire::ActorId::account(owner.clone()),
+            scope.clone(),
+            device_id.clone(),
+            arkret_wire::DidUrl::new(signer.verification_method().to_owned())
+                .map_err(anyhow::Error::msg)?,
         )?;
+        let observed_at = arkret_canonical::Timestamp::now();
+        let epoch = crate::identity::device_directory::cache_epoch();
+        let retained = self.state_store.as_ref()
+            .and_then(|state| state.read(|store| {
+                (store.active_authority().as_ref() == Some(owner)).then(|| {
+                    store.with_unoverlaid_account_fields(|cached| cached.device_authoring_authority.clone())
+                }).flatten()
+            }))
+            .filter(|row| crate::identity::device_directory::projection_observation_is_fresh(&row.device_projection, observed_at)
+                && crate::identity::device_directory::local_signer_matches_device_projection(&signer, owner, device_id, &row.device_projection)
+                && crate::identity::device_directory::restore_persisted_device_authoring_authority(epoch, owner, device_id, row));
+        let device = if let Some(row) = retained {
+            MlsCreatorBootstrapDeviceAuthority::from_verified_projection(
+                &intent,
+                row.device_projection,
+                row.authoring_generation.generation_ref.parse()?,
+                observed_at,
+            )?
+        } else {
+            let keys =
+                crate::transport::keys::query_keys(&self.http, owner, device_id.as_str()).await?;
+            MlsCreatorBootstrapDeviceAuthority::from_self_keys_query(
+                &intent,
+                &keys,
+                arkret_canonical::Timestamp::now(),
+            )?
+        };
         anyhow::ensure!(
             crate::identity::device_directory::local_signer_matches_device_projection(
                 &signer,
-                self.authority()?,
-                intent.creator_device_id(),
+                owner,
+                device_id,
                 device.projection()
             ),
-            "current creator authorization does not match the original local signer"
+            "creator key differs from device authority"
         );
-        let evidence =
-            MlsCreatorBootstrapGovernanceEvidence::new_device(intent, accepted, snapshot, device)?;
-        let binding = evidence.governance_binding().clone();
-        store
-            .pin_creator_governance_guarded(record, evidence, Some(&own_client))
+        let authorization = self
+            .mls_device_authorization(
+                owner,
+                device_id,
+                Some(&device.projection().device_authorize_event_id),
+            )
             .await?;
-        Ok(binding)
+        let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+        let secret = crate::outbound_store::creator_protection::checkpoint_secret(
+            secure_store.as_ref(),
+            owner,
+            device_id,
+        )?;
+        let (private, summary) = crate::mls::runtime::generate_creator_epoch_zero(
+            scope,
+            owner,
+            device_id,
+            &intent.binding()?,
+            &secret,
+            Some(&authorization),
+        )
+        .map_err(|e| anyhow::anyhow!(e.user_message()))?;
+        let mut signed = crate::mls::runtime::freeze_creator_genesis_core(&intent, &summary)
+            .map_err(|e| anyhow::anyhow!(e.user_message()))?;
+        let draft = EventIntent::from_authored(signed.event());
+        self.verify_actor_authority(&draft).await?;
+        let proof_context = self.event_proof_context(signed.digest_suite()).await?;
+        self.sign_authored_event(&draft, &mut signed, proof_context)?;
+        let material = summary.public_material();
+        let submission = if let Some(mut unit) = founding {
+            unit.events.push(
+                arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                    signed.event().clone(),
+                    material,
+                ),
+            );
+            QueuedSubmission::realm_bootstrap(unit)?
+        } else {
+            garth::event_authoring::genesis_submission(&signed, material)?
+        };
+        let epoch_zero = MlsCreatorBootstrapEpochZero::new(
+            &intent,
+            &device,
+            serde_json::to_vec(&private)?,
+            summary.group_info_bytes,
+            summary.ratchet_tree_bytes,
+            signed,
+        )?;
+        let record = MlsCreatorBootstrapRecord::stage(
+            intent,
+            device,
+            epoch_zero,
+            submission.request.clone(),
+            prior,
+        )?;
+        self.outbound(OutboundLane::Standard)?
+            .store()
+            .stage_creator(record, submission.clone(), prior)
+            .await?;
+        Ok(submission)
     }
 
-    /// Commit the entire MLS output and unsigned core before any observable
-    /// material. On restart only the committed recovery unit is restored.
-    pub(crate) async fn persist_creator_epoch_zero(
+    pub(super) async fn verify_creator_commits(
         &self,
-        scope: &arkret_sdk::ScopeRef,
-        secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-    ) -> anyhow::Result<(
-        arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-        crate::mls::runtime::InitialMlsCheckpointSummary,
-    )> {
-        use arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapEpochZero;
-        crate::runtime::boxed_future_from(|| self.persist_creator_governance_pin(scope)).await?;
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let mut record = vault
-            .creator_record(&owner, scope)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator epoch zero lost its durable pin"))?;
-        let intent = record.intent();
-        let secret = original_creator_checkpoint_secret(&record, secure_store, self.authority()?)?;
-        if record.epoch_zero().is_none() {
-            let evidence = record
-                .governance_evidence()
-                .ok_or_else(|| anyhow::anyhow!("creator epoch zero requires a pin"))?;
-            let projection = evidence.creator_device_authority()?.projection();
-            // The default Strand commit can invalidate the selected Realm.
-            // Wait for its exact replacement cut before acquiring fresh device
-            // authority. Still recheck the projection after that async read.
-            if let Some(realm) = scope.realm_id().as_ref() {
-                self.wait_for_founding_current(realm, None).await?;
-            }
-            let authorization = self
-                .mls_device_authorization(
-                    self.authority()?,
-                    intent.creator_device_id(),
-                    Some(&projection.device_authorize_event_id),
-                )
+        request: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
+        commits: &[arkret_wire::StreamCommit],
+    ) -> anyhow::Result<()> {
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody as Request;
+        if let Request::OrdinaryRealmBootstrap(unit) = request {
+            crate::station_connection::STATION_HISTORY
+                .verify_bootstrap(&self.http, self.authority()?, unit, commits, None)
                 .await?;
-            let state = self
-                .state_store
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("creator epoch zero requires account state"))?;
-            anyhow::ensure!(
-                !scope
-                    .realm_id()
-                    .is_some_and(|realm| state
-                        .read(|store| store.realm_projection_is_invalid(realm.as_str()))),
-                "invalid Realm projection cannot authorize MLS creation"
-            );
-            let (private, summary) = crate::mls::runtime::generate_creator_epoch_zero(
-                scope,
-                self.authority()?,
-                intent.creator_device_id(),
-                evidence.governance_binding(),
-                &secret,
-                Some(&authorization),
-            )
-            .map_err(|error| anyhow::anyhow!(error.user_message()))?;
-            let unsigned =
-                crate::mls::runtime::freeze_creator_genesis_core(intent, evidence, &summary)
-                    .map_err(|error| anyhow::anyhow!(error.user_message()))?;
-            let unit = MlsCreatorBootstrapEpochZero::new(
-                intent,
-                evidence,
-                serde_json::to_vec(&private)?,
-                summary.group_info_bytes,
-                summary.ratchet_tree_bytes,
-                unsigned,
-            )?;
-            vault
-                .persist_creator_epoch_zero(record.clone(), unit)
-                .await?;
-            record = vault
-                .creator_record(&owner, scope)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("committed creator epoch zero vanished"))?;
+            return Ok(());
         }
-        record.validate()?;
+
+        // A later explicit activation is governed by the current tenure,
+        // which need not be the creator's home Station.
+        let (Request::Event(slot), [commit]) = (request, commits) else {
+            anyhow::bail!("unexpected creator submission or receipt length")
+        };
+        let event = &slot.event;
+        let realm = event.require_realm_id()?;
+        let basis = self.state_store.as_ref()
+            .and_then(|state| state.read(|store| store.realm_authority_basis(realm.as_str())))
+            .ok_or_else(|| anyhow::anyhow!("missing verified Realm authority basis"))?;
+        anyhow::ensure!(basis.accepts(commit), "wrong Genesis governance tenure");
+        let suite = event.event_id.digest_suite_code().digest_suite();
+        event.verify_event_id_matches_content_with_digest_suite(suite)?;
+        event.validate_proof_bindings_with_digest_suite(suite)?;
+        anyhow::ensure!(commit.event_ref == event.event_id && commit.stream_ref == event.stream_ref()?,
+            "creator slot mismatch");
+        let station = &basis.current_service_id;
+        let (did, _) = commit.signature.verification_method.as_str().split_once('#')
+            .ok_or_else(|| anyhow::anyhow!("invalid authority method"))?;
+        let did = arkret_wire::Did::new(did.to_owned())?;
+        anyhow::ensure!(arkret_wire::project_did_to_core_id(&did)? == *station, "wrong authenticated authority");
+        let resolution = self.http.resolve_service_from_did(&did, arkret_wire::ServiceKind::Station).await?;
+        let history = arkret_identity::VerifiedStationHistory::verify(
+            resolution, station, arkret_canonical::Timestamp::now(),
+        )?;
+        history.verify_stream_commit(commit)?;
+        crate::station_connection::STATION_HISTORY.remember(station, history.resolution().clone())?;
+        Ok(())
+    }
+
+    pub(crate) async fn complete_creator_request(
+        &self,
+        scope: &arkret_wire::ScopeRef,
+    ) -> anyhow::Result<()> {
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody as Response;
+        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
+        let owner = self.authority()?;
+        let record = self
+            .creator_bootstrap_record(scope)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("missing staged Genesis"))?;
+        if record.ready_receipt().is_some() {
+            return Ok(());
+        }
+        let request = record
+            .request()
+            .ok_or_else(|| anyhow::anyhow!("Genesis attempt closed"))?;
+        let item = vault
+            .terminal_item(record.queue_id())
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("creator result unconfirmed"))?;
+        anyhow::ensure!(item.request() == request, "creator request mismatch");
+        let commits = match &item.submission.state {
+            garth::SubmissionState::UnitCommitted { outcome } => {
+                outcome.validate_for_request(request)?;
+                let Response::OrdinaryRealmBootstrap(value) = outcome.as_ref() else {
+                    anyhow::bail!("wrong founding receipt")
+                };
+                value.commits.clone()
+            }
+            garth::SubmissionState::Committed { commit, .. } => vec![commit.as_ref().clone()],
+            _ => anyhow::bail!("creator has no verified acceptance"),
+        };
+        self.verify_creator_commits(request, &commits).await?;
+        let mut ready = record.clone();
+        ready.publish_verified(commits)?;
+        let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+        let device = record.intent().creator_device_id();
+        let secret = crate::outbound_store::creator_protection::checkpoint_secret(
+            secure_store.as_ref(),
+            owner,
+            device,
+        )?;
         let unit = record
             .epoch_zero()
-            .ok_or_else(|| anyhow::anyhow!("creator epoch-zero commit did not install its unit"))?;
-        let (private, summary) =
+            .ok_or_else(|| anyhow::anyhow!("missing staged epoch zero"))?;
+        let (private, _) =
             match crate::mls::runtime::restore_creator_epoch_zero(unit, record.intent(), &secret) {
                 Ok(restored) => restored,
                 Err(error) => {
-                    self.quarantine_creator_private_failure(&vault, &record, error.user_message())
-                        .await?;
-                    anyhow::bail!(
-                        "creator private recovery is quarantined; original material retained"
-                    );
+                    let mut quarantined = record.clone();
+                    quarantined.quarantine(error.user_message().to_string())?;
+                    vault.finish_creator(&record, quarantined).await?;
+                    anyhow::bail!("damaged creator checkpoint");
                 }
             };
-        let account_secret = crate::mls::runtime::load_device_checkpoint_secret(
-            secure_store,
-            self.authority()?,
-            record.intent().creator_device_id(),
-        )?;
         let state = self
             .state_store
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("creator recovery requires account state"))?;
-        let cache_check = state.read(|store| -> anyhow::Result<bool> {
+            .ok_or_else(|| anyhow::anyhow!("creator has no local state"))?;
+        let account_secret = crate::mls::runtime::load_device_checkpoint_secret(
+            secure_store.as_ref(),
+            owner,
+            device,
+        )?;
+        let barrier = state.write(|store| -> anyhow::Result<_> {
+            anyhow::ensure!(
+                store.active_authority().as_ref() == Some(owner),
+                "creator account changed"
+            );
             if let Some(existing) = store.mls_checkpoint_for_scope(scope) {
                 anyhow::ensure!(
                     existing.group_id == record.intent().mls_group_id().as_str(),
-                    "creator cache belongs to another group"
+                    "creator group changed"
                 );
                 if existing.epoch > 0 {
-                    // Never overwrite later accepted private state with epoch zero.
                     anyhow::ensure!(
-                        store.mls_genesis_emitted_for_scope(scope)
-                            && record.accepted_genesis().is_some_and(|accepted| store
-                                .current_mls_group_for_scope(scope)
-                                .is_some_and(|current| current.genesis_event_ref
-                                    == accepted.accepted().event.event_id)),
-                        "advanced creator cache has no accepted Genesis"
+                        store
+                            .current_mls_group_for_scope(scope)
+                            .is_some_and(
+                                |current| &current.genesis_event_ref == record.genesis_event_id()
+                            ),
+                        "advanced group has another Genesis"
                     );
-                    return Ok(true);
+                } else {
+                    anyhow::ensure!(
+                        existing
+                            .group_state_event_id
+                            .as_ref()
+                            .is_none_or(|id| id == record.genesis_event_id()),
+                        "conflicting Genesis checkpoint"
+                    );
                 }
-                let restored =
-                    crate::mls::persistence::restore_envelope(&existing, &account_secret, 0)?;
-                let (public, tree) = restored.public_group_state_bytes()?;
-                if public == unit.group_info_bytes() && tree == unit.ratchet_tree_bytes() {
-                    return Ok(true);
-                }
-                anyhow::ensure!(restored.scope() == scope && restored.epoch() == 0
-                    && creator_cache_belongs_to_closed_attempt(&record, &existing,
-                        store.mls_genesis_emitted_for_scope(scope), &public, &tree)?,
-                    "creator cache differs from the immutable recovery unit and every closed attempt");
-                // Only the derived, unaccepted cache of an authenticated closed
-                // attempt may be replaced. The new formal unit is already durable.
-
-            }
-            Ok(false)
-        });
-        let already_installed = match cache_check {
-            Ok(installed) => installed,
-            Err(error) => {
-                self.quarantine_creator_private_failure(&vault, &record, error.to_string())
-                    .await?;
-                anyhow::bail!(
-                    "creator private recovery is quarantined; original material retained"
-                );
-            }
-        };
-        if !already_installed {
-            state.write(|store| -> anyhow::Result<()> {
+            } else {
                 let mut salt = [0u8; 16];
                 getrandom::fill(&mut salt)?;
                 let cache = garth::mls::checkpoint::encrypt_state(
@@ -482,51 +327,73 @@ impl EventSubmitter {
                 );
                 store
                     .save_mls_checkpoint_for_scope(scope, cache)
-                    .map_err(anyhow::Error::msg)
-            })?;
+                    .map_err(anyhow::Error::msg)?;
+            }
+            store
+                .mark_mls_genesis_emitted_for_scope_with_event(scope, record.genesis_event_id())
+                .map_err(anyhow::Error::msg)
+        })?;
+        barrier
+            .wait()
+            .await
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let snapshot = state
+            .read(|store| store.durable_mls_checkpoint_for_scope(scope))?
+            .ok_or_else(|| anyhow::anyhow!("missing durable checkpoint"))?;
+        if snapshot.epoch == 0 {
+            let group = crate::mls::persistence::restore_envelope(&snapshot, &account_secret, 0)?;
+            let (info, tree) = group.public_group_state_bytes()?;
+            anyhow::ensure!(
+                snapshot.group_state_event_id.as_ref() == Some(record.genesis_event_id())
+                    && info == unit.group_info_bytes()
+                    && tree == unit.ratchet_tree_bytes(),
+                "durable Genesis mismatch"
+            );
         }
-        Ok((record, summary))
+        vault.finish_creator(&record, ready).await?;
+        Ok(())
     }
 
-    /// Resume the original signed Genesis, or establish its bytes and queue
-    /// association atomically from the already committed unsigned core.
-    pub(crate) async fn submit_creator_genesis(
+    pub(crate) async fn activate_creator(
         &self,
-        mut record: arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-    ) -> anyhow::Result<EventSubmissionProgress> {
+        scope: &arkret_wire::ScopeRef,
+        device_id: &arkret_wire::DeviceId,
+        retry: bool,
+    ) -> anyhow::Result<()> {
         let mut writer = OutboundWriter::acquire().await;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        let _trace = OutboundWriterTrace::acquired("creator_genesis");
+        let prior = self.creator_bootstrap_record(scope).await?;
         let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let submission = if let Some(queued) = record.queued_genesis() {
-            super::creator_genesis_submission(&record, queued.signed_genesis())?
+        let submission = if let Some(record) = prior.as_ref().filter(|r| r.request().is_some()) {
+            if vault.terminal_item(record.queue_id()).await?.is_some() {
+                return self.settle_creator_attempt(scope).await;
+            }
+            QueuedSubmission {
+                event_id: record.queue_id().clone(),
+                request: record.request().unwrap().clone(),
+                state: garth::SubmissionState::Queued,
+            }
         } else {
-            let mut signed = record
-                .epoch_zero()
-                .ok_or_else(|| anyhow::anyhow!("creator signing requires durable epoch zero"))?
-                .unsigned_genesis()
-                .clone();
-            let intent = EventIntent::from_authored(signed.event());
-            self.verify_actor_authority(&intent).await?;
-            self.ensure_realm_detail_current(signed.require_realm_id()?.as_str())
-                .await?;
-            let signer = crate::event_signer::active_signer()
-                .ok_or_else(|| anyhow::anyhow!("creator signing requires the original signer"))?;
             anyhow::ensure!(
-                signer.verification_method() == record.intent().creator_signer_method().as_str()
-                    && signer.device_id() == Some(record.intent().creator_device_id().as_str()),
-                "creator signed original cannot change its signer"
+                prior
+                    .as_ref()
+                    .is_none_or(|r| retry && r.rejection().is_some()),
+                "creator attempt closed"
             );
-            let proof_context = self.event_proof_context(signed.digest_suite()).await?;
-            self.sign_authored_event(&intent, &mut signed, proof_context)?;
-            let submission = vault
-                .queue_creator_genesis(record.clone(), signed.clone())
-                .await?;
-            record.queue_genesis(signed)?;
-            submission
+            anyhow::ensure!(
+                self.find_mls_genesis_event_id(scope.require_realm_id()?.as_str())
+                    .await?
+                    .is_none(),
+                "already activated; use MLS recovery"
+            );
+            self.stage_creator_request(scope, device_id, None, prior.as_ref())
+                .await?
         };
-        let local_operation_id = submission.event_id.to_string();
-        let item = self
+        let founding=matches!(submission.request,arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_));
+        let local_operation_id=match &submission.request {
+            arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit)=>unit.idempotency_key.as_uuid().to_string(),
+            _=>submission.event_id.to_string(),
+        };
+        let result = self
             .enqueue_and_drive(
                 &mut writer,
                 QueuedWrite {
@@ -534,416 +401,50 @@ impl EventSubmitter {
                     submission,
                     local_operation_id,
                     post_accept: PostAccept::None,
-                    retry_scope: InteractiveRetryScope::Ordinary,
+                    retry_scope: if founding {
+                        InteractiveRetryScope::RealmBootstrap
+                    } else {
+                        InteractiveRetryScope::Ordinary
+                    },
                 },
             )
-            .await?;
-        settled_outbound_result(&item)
-    }
-
-    /// Each worker attempt must prove absence at a verified exact current cut.
-    /// An accepted winner is reconciled by the transaction owner, never by
-    /// treating a gate refusal as an authority rejection.
-    pub(super) async fn ensure_creator_genesis_replay_gate(
-        &self,
-        request: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
-    ) -> anyhow::Result<
-        Option<(
-            arkret_sdk::EventId,
-            arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapVerifiedAbsence,
-            arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-        )>,
-    > {
-        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
-            submission,
-        ) = request
-        else {
-            return Ok(None);
-        };
-        let event = &submission.event;
-        if event.kind != arkret_sdk::EventKind::MlsGenesis {
-            return Ok(None);
-        }
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let Some(record) = vault.creator_record(&owner, &event.scope_ref).await? else {
-            return Ok(None);
-        };
-        let queued = record
-            .queued_genesis()
-            .ok_or_else(|| anyhow::anyhow!("creator worker has no durable signed original"))?;
-        anyhow::ensure!(
-            queued.signed_genesis().event() == event,
-            "creator worker cannot replace frozen bytes"
-        );
-        anyhow::ensure!(
-            record.accepted_genesis().is_none(),
-            "creator Genesis already accepted; stop replay"
-        );
-        let evidence = record
-            .governance_evidence()
-            .ok_or_else(|| anyhow::anyhow!("creator worker lost its pin"))?;
-        let (bundle, snapshot, accepted, own_client) =
-            crate::realm_events_engine::verified_creator_genesis(
-                &self.http,
-                record.intent(),
-                evidence.accepted_create(),
-            )
-            .await?;
-        if let Some(accepted) = accepted {
-            if record
-                .closed_attempts()
-                .iter()
-                .any(|closed| closed.event_id() == &accepted.event.event_id)
+            .await;
+        if let Err(error) = result {
+            if !founding
+                && let Some(record) = self.creator_bootstrap_record(scope).await?
+                && record.request().is_some()
+                && vault.terminal_item(record.queue_id()).await?.is_some()
             {
-                self.quarantine_creator_accepted_conflict(
-                    &vault,
-                    record,
-                    accepted,
-                    bundle,
-                    &own_client,
-                )
-                .await?;
-                anyhow::bail!("creator accepted-result contradiction remains stopped");
+                return self.settle_creator_attempt(scope).await;
             }
-            anyhow::bail!("creator Genesis winner must be reconciled before replay");
+            return Err(error);
         }
-        let pinned = evidence.accepted_create();
-        let fresh_create = arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate::new(
-            record.intent(), pinned.accepted_event().clone(), pinned.covering_commit().clone(),
-            pinned.digest_suite(), bundle,
-        )?;
-        let absence = arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapVerifiedAbsence::new(
-            record.intent(), fresh_create, snapshot,
-        )?;
-        own_client.check_session()?;
-        Ok(Some((event.event_id.clone(), absence, own_client)))
+        self.settle_creator_attempt(scope).await
     }
 
-    async fn quarantine_creator_accepted_conflict(
-        &self,
-        vault: &crate::outbound_store::InksonOutboundStore,
-        record: arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-        accepted: arkret_wire::CommittedEventFullView,
-        bundle: arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAuthority,
-        own_client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-    ) -> anyhow::Result<()> {
-        use arkret_models_collaboration::mls_creator_bootstrap::{
-            MlsCreatorBootstrapInvariant, MlsCreatorBootstrapKnownGenesis,
-        };
-        let known =
-            MlsCreatorBootstrapKnownGenesis::authenticated_winner(&record, accepted, bundle)?;
-        vault.quarantine_creator_guarded(record, MlsCreatorBootstrapInvariant::AcceptedResult,
-            "independently verified accepted Genesis contradicts a definitely rejected or closed attempt".into(),
-            Some(known), Some(own_client)).await?;
-        anyhow::bail!(
-            "creator accepted-result contradiction is quarantined; original material retained"
-        )
-    }
-
-    pub(crate) async fn reopen_rejected_creator(
-        &self,
-        scope: &arkret_sdk::ScopeRef,
-    ) -> anyhow::Result<()> {
-        use arkret_models_collaboration::mls_creator_bootstrap::{
-            MlsCreatorBootstrapAcceptedCreate, MlsCreatorBootstrapVerifiedAbsence,
-            MlsCreatorBootstrapWinner,
+    async fn settle_creator_attempt(&self, scope: &arkret_wire::ScopeRef) -> anyhow::Result<()> {
+        let Err(error) = self.complete_creator_request(scope).await else {
+            return Ok(());
         };
         let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let record = vault
-            .creator_record(&owner, scope)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator restart lost its terminal record"))?;
-        anyhow::ensure!(
-            record.rejection().is_some(),
-            "creator restart requires an explicitly rejected attempt"
-        );
-        let create = record
-            .accepted_create()
-            .ok_or_else(|| anyhow::anyhow!("creator restart lost accepted scope create"))?;
-        let (bundle, snapshot, accepted, own_client) =
-            crate::realm_events_engine::verified_creator_genesis(
-                &self.http,
-                record.intent(),
-                create,
+        if let Some(record) = self.creator_bootstrap_record(scope).await?
+            && record.request().is_some()
+            && record.queue_id() == record.genesis_event_id()
+            && let Some(item) = vault.terminal_item(record.queue_id()).await?
+            && matches!(
+                item.submission.state,
+                garth::SubmissionState::Rejected { .. }
             )
-            .await?;
-        if let Some(accepted) = accepted {
-            if record
-                .rejection()
-                .is_some_and(|rejection| rejection.event_id() == &accepted.event.event_id)
-                || record
-                    .closed_attempts()
-                    .iter()
-                    .any(|closed| closed.event_id() == &accepted.event.event_id)
-            {
-                return self
-                    .quarantine_creator_accepted_conflict(
-                        &vault,
-                        record,
-                        accepted,
-                        bundle,
-                        &own_client,
-                    )
-                    .await;
-            }
-            let winner = MlsCreatorBootstrapWinner::new(&record, accepted, bundle)?;
-            vault
-                .supersede_creator_guarded(record, winner, Some(&own_client))
-                .await?;
-            anyhow::bail!(
-                "creator restart found another accepted Genesis; use Welcome, migration or recovery"
-            );
-        }
-        let fresh_create = MlsCreatorBootstrapAcceptedCreate::new(
-            record.intent(),
-            create.accepted_event().clone(),
-            create.covering_commit().clone(),
-            create.digest_suite(),
-            bundle,
-        )?;
-        let absence =
-            MlsCreatorBootstrapVerifiedAbsence::new(record.intent(), fresh_create, snapshot)?;
-        vault
-            .reopen_creator_guarded(record, absence, Some(&own_client))
-            .await?;
-        Ok(())
-    }
-
-    /// Reconcile the frozen original before any resend. Only a complete,
-    /// authenticated exact query can settle it or prove definite absence.
-    pub(crate) async fn reconcile_creator_genesis(
-        &self,
-        scope: &arkret_sdk::ScopeRef,
-    ) -> anyhow::Result<Option<arkret_sdk::EventId>> {
-        use arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedGenesis;
-        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let record = vault
-            .creator_record(&owner, scope)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator exact query lost its durable intent"))?;
-        anyhow::ensure!(
-            record.quarantine_diagnostic().is_none(),
-            "creator recovery is quarantined; preserve its original recovery material"
-        );
-        anyhow::ensure!(
-            record.superseded_winner().is_none(),
-            "creator attempt is superseded; use Welcome, device migration or recovery"
-        );
-        anyhow::ensure!(
-            record.rejection().is_none(),
-            "creator attempt is rejected; explicitly retry from a new verified absence"
-        );
-        if let Some(accepted) = record.accepted_genesis() {
-            record.validate()?;
-            return Ok(Some(accepted.accepted().event.event_id.clone()));
-        }
-        let evidence = record
-            .governance_evidence()
-            .ok_or_else(|| anyhow::anyhow!("creator exact query requires its original pin"))?;
-        let (bundle, _, accepted, own_client) =
-            crate::realm_events_engine::verified_creator_genesis(
-                &self.http,
-                record.intent(),
-                evidence.accepted_create(),
-            )
-            .await?;
-        let Some(accepted) = accepted else {
-            return Ok(None);
-        };
-        if record
-            .closed_attempts()
-            .iter()
-            .any(|closed| closed.event_id() == &accepted.event.event_id)
+            && let Some(winner) = self
+                .find_mls_genesis_event_id(scope.require_realm_id()?.as_str())
+                .await?
+            && &winner != record.genesis_event_id()
         {
-            self.quarantine_creator_accepted_conflict(
-                &vault,
-                record,
-                accepted,
-                bundle,
-                &own_client,
-            )
-            .await?;
-            anyhow::bail!("creator accepted-result contradiction remains stopped");
+            let mut closed = record.clone();
+            closed.supersede(winner)?;
+            vault.finish_creator(&record, closed).await?;
         }
-        if record
-            .queued_genesis()
-            .is_none_or(|queued| queued.signed_genesis().event_id() != &accepted.event.event_id)
-        {
-            let winner =
-                arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapWinner::new(
-                    &record, accepted, bundle,
-                )?;
-            vault
-                .supersede_creator_guarded(record, winner, Some(&own_client))
-                .await?;
-            anyhow::bail!(
-                "another exact accepted Genesis won; creator attempt is superseded and its loser queue stopped"
-            );
-        }
-        let queued = record.queued_genesis().ok_or_else(|| {
-            anyhow::anyhow!(
-                "another Genesis already won this scope; creator material cannot be adopted"
-            )
-        })?;
-        let carrier =
-            MlsCreatorBootstrapAcceptedGenesis::new(record.intent(), queued, accepted, bundle)?;
-        verify_creator_genesis_producer(&record, &carrier)?;
-        let id = carrier.accepted().event.event_id.clone();
-        vault
-            .accept_creator_genesis_guarded(record, carrier, Some(&own_client))
-            .await?;
-        Ok(Some(id))
-    }
-
-    async fn quarantine_creator_private_failure(
-        &self,
-        vault: &crate::outbound_store::InksonOutboundStore,
-        record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-        detail: String,
-    ) -> anyhow::Result<()> {
-        use arkret_models_collaboration::mls_creator_bootstrap::{
-            MlsCreatorBootstrapInvariant, MlsCreatorBootstrapKnownGenesis,
-        };
-        let known =
-            record
-                .accepted_genesis()
-                .map(|accepted| MlsCreatorBootstrapKnownGenesis::Original {
-                    acceptance: Box::new(accepted.clone()),
-                });
-        vault
-            .quarantine_creator(
-                record.clone(),
-                MlsCreatorBootstrapInvariant::PrivateMaterial,
-                detail,
-                known,
-            )
-            .await?;
-        Ok(())
-    }
-
-    pub(crate) async fn restore_creator_artifacts_or_quarantine(
-        &self,
-        vault: &crate::outbound_store::InksonOutboundStore,
-        record: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapRecord,
-        secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-    ) -> anyhow::Result<
-        arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapArtifacts,
-    > {
-        let secret = original_creator_checkpoint_secret(record, secure_store, self.authority()?)?;
-        match restored_creator_artifacts_with_secret(record, &secret) {
-            Ok(artifacts) => Ok(artifacts),
-            Err(error) => {
-                self.quarantine_creator_private_failure(vault, record, error.to_string())
-                    .await?;
-                anyhow::bail!("creator private recovery is quarantined; original material retained")
-            }
-        }
-    }
-
-    /// Restore the retained winning private unit before its whole artifact
-    /// install. This never generates material or changes the accepted Event.
-    pub(crate) async fn converge_creator_artifacts(
-        &self,
-        scope: &arkret_sdk::ScopeRef,
-        secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-    ) -> anyhow::Result<()> {
-        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let record = vault
-            .creator_record(&owner, scope)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator artifact lost its durable acceptance"))?;
-        let artifacts = self
-            .restore_creator_artifacts_or_quarantine(&vault, &record, secure_store)
-            .await?;
-        vault.converge_creator_artifacts(record, artifacts).await?;
-        Ok(())
-    }
-
-    /// Re-read the durable install and restore its private state again; a
-    /// previously checked in-memory record cannot stand in for this boundary.
-    pub(crate) async fn publish_creator_ready(
-        &self,
-        scope: &arkret_sdk::ScopeRef,
-        secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-    ) -> anyhow::Result<()> {
-        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
-        let owner = arkret_sdk::ActorId::account(self.authority()?.clone());
-        let record = vault
-            .creator_record(&owner, scope)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator ready publication lost artifacts"))?;
-        let artifacts = self
-            .restore_creator_artifacts_or_quarantine(&vault, &record, secure_store)
-            .await?;
-        if record.artifacts() != Some(&artifacts) {
-            self.quarantine_creator_private_failure(
-                &vault,
-                &record,
-                "creator durable artifact/private state mismatch".into(),
-            )
-            .await?;
-            anyhow::bail!("creator private recovery is quarantined; original material retained");
-        }
-        let state = self
-            .state_store
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("creator readiness requires account state"))?;
-        let account_secret = crate::mls::runtime::load_device_checkpoint_secret(
-            secure_store,
-            self.authority()?,
-            record.intent().creator_device_id(),
-        )?;
-        let snapshot = state
-            .read(|store| store.durable_mls_checkpoint_for_scope(scope))?
-            .ok_or_else(|| anyhow::anyhow!("creator private cache is not durably installed"))?;
-        let private_check = (|| -> anyhow::Result<()> {
-            let accepted = record
-                .accepted_genesis()
-                .ok_or_else(|| anyhow::anyhow!("creator readiness lost accepted Genesis"))?;
-            if snapshot.epoch == 0 {
-                anyhow::ensure!(
-                    snapshot.group_state_event_id.as_ref()
-                        == Some(&accepted.accepted().event.event_id),
-                    "creator private cache has another Genesis ref"
-                );
-                let group =
-                    crate::mls::persistence::restore_envelope(&snapshot, &account_secret, 0)?;
-                let (info, tree) = group.public_group_state_bytes()?;
-                let unit = record
-                    .epoch_zero()
-                    .ok_or_else(|| anyhow::anyhow!("creator readiness lost private unit"))?;
-                anyhow::ensure!(
-                    info == unit.group_info_bytes() && tree == unit.ratchet_tree_bytes(),
-                    "creator durable private cache differs from the winning unit"
-                );
-            }
-            Ok(())
-        })();
-        if let Err(error) = private_check {
-            self.quarantine_creator_private_failure(&vault, &record, error.to_string())
-                .await?;
-            anyhow::bail!("creator private recovery is quarantined; original material retained");
-        }
-        vault.publish_creator_ready(record).await?;
-        state.write(|_| {});
-        Ok(())
-    }
-
-    async fn read_verified_creator_cut(
-        &self,
-        intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-    ) -> anyhow::Result<(
-        arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapAcceptedCreate,
-        arkret_wire::RealmStateSnapshot,
-        arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-    )> {
-        crate::realm_events_engine::verified_creator_create(&self.http, intent)
-            .await
-            .map_err(anyhow::Error::from)
+        Err(error)
     }
 }
 

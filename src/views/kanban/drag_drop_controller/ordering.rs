@@ -248,7 +248,7 @@ pub(in super::super) fn submit_kanban_card_create(
     scope_security_encrypted: Option<bool>,
     state_store: SharedStateStore,
     board_status: BoardStatus,
-) -> Option<crate::outbound_store::card_placement::CardPlacement> {
+) -> Option<String> {
     let kind = event_kind_str::STRAND_CREATE;
     if actor_id.trim().is_empty() {
         board_status.revise(|value| {
@@ -287,8 +287,14 @@ pub(in super::super) fn submit_kanban_card_create(
         });
         return None;
     }
-    let envelope =
-        crate::operation::ak_ops::kanban_card_strand_create(&realm_id, &actor_id, &command.title);
+    let envelope = crate::operation::ak_ops::kanban_card_strand_create(
+        &realm_id,
+        &actor_id,
+        &command.title,
+        &command.board_space_id,
+        &command.list_space_id,
+        &command.rank,
+    );
     let envelope = match envelope {
         Ok(builder) => builder.build_sdk_event("inkson"),
         Err(err) => {
@@ -323,10 +329,6 @@ pub(in super::super) fn submit_kanban_card_create(
     // migrates it to the accepted event-derived id.
     let subject = event.local_object_handle().to_owned();
     let cell_id = strand_position_queue_key(&command.board_space_id, &subject);
-    // Holder-local `effect` (see [`QueuedCardCreateRecord`]): the intended
-    // placement, kept beside the queued write so the board can show the card
-    // before the follow-up `ak.strand.move` is authored. It is never serialized
-    // into the create payload.
     let effect = json!({
         "board_space_id": command.board_space_id,
         "list_space_id": command.list_space_id,
@@ -372,34 +374,6 @@ pub(in super::super) fn submit_kanban_card_create(
     };
     let api_token = token.get();
     let realm_for_record = realm_id.clone();
-    let (board_space_id, list_space_id) = match (
-        arkret_sdk::SpaceId::new(command.board_space_id),
-        arkret_sdk::SpaceId::new(command.list_space_id),
-    ) {
-        (Ok(board), Ok(list)) => (board, list),
-        (Err(error), _) | (_, Err(error)) => {
-            board_status.revise(|value| {
-                let next = error.to_string();
-                *value = next;
-            });
-            return None;
-        }
-    };
-    let placement = match crate::outbound_store::card_placement::CardPlacement::new(
-        board_space_id,
-        list_space_id,
-        command.rank,
-        op_id.clone(),
-    ) {
-        Ok(placement) => placement,
-        Err(error) => {
-            board_status.revise(|value| {
-                let next = error.to_string();
-                *value = next;
-            });
-            return None;
-        }
-    };
     // Persist the optimistic create before starting the request. The user can
     // open this card immediately, which changes the route and may unmount the
     // Kanban component before a component-scoped projector effect gets a turn.
@@ -410,10 +384,9 @@ pub(in super::super) fn submit_kanban_card_create(
         .write(|store| store.upsert_outbound_draft(op_id.clone(), Some(realm_id.clone()), record));
     board_status
         .0
-        .revise(|notice| *notice = BoardNotice::CardCreate(placement.clone()));
+        .revise(|notice| *notice = BoardNotice::Operation(op_id.clone()));
     let kind_for_record = kind.to_owned();
     let op_for_track = op_id.clone();
-    let submitted_placement = placement.clone();
     let submit_event = event;
     // Opening the optimistic card changes `/board/<id>` to
     // `/board/<id>/task/<local-id>`. A normal `spawn` is owned by the current
@@ -430,7 +403,7 @@ pub(in super::super) fn submit_kanban_card_create(
             let result = with_authed_api(&base_url, api_token.clone(), |api| async move {
                 api.event_submitter()?
                     .with_state_store(submit_state_store)
-                    .submit_card_create(&submit_event, submitted_placement)
+                    .submit_sdk_event(&submit_event)
                     .await
             })
             .await;
@@ -493,5 +466,5 @@ pub(in super::super) fn submit_kanban_card_create(
             }
         });
     };
-    Some(placement)
+    Some(op_id)
 }

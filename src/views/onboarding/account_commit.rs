@@ -401,10 +401,6 @@ pub(super) async fn commit_completed_account(
         state_store
             .read(crate::views::recovery::local_recovery_public_key_result)
             .context("verify Recovery Key metadata in the accepted account scope")?;
-        crate::event_submit::remember_verified_recovery_gate(
-            &completed.account.authority,
-            completed.account.device_id.as_str(),
-        );
 
         crate::views::login::consume_completed_login_pending_store(
             secure_store.as_ref(),

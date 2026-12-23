@@ -389,7 +389,6 @@ mod tests {
         .unwrap();
         let make = || InksonOutboundStore {
             lane: crate::outbound_store::OutboundLane::Standard,
-            creator_decision: Default::default(),
             path: path.clone(),
             protection: Some((record.authority.clone(), secrets.clone())),
         };

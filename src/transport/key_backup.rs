@@ -30,6 +30,7 @@ impl crate::transport::TransportClient {
         &self,
         backup_id: &str,
         record: arkret_sdk::KeyBackup,
+        initial_active_series_event: Option<arkret_sdk::Event>,
     ) -> anyhow::Result<arkret_sdk::KeysBackupsReplaceResponseBody> {
         let backup_id = arkret_sdk::BackupId::new(backup_id.to_owned())
             .map_err(|err| anyhow::anyhow!("invalid key backup id: {err}"))?;
@@ -40,7 +41,7 @@ impl crate::transport::TransportClient {
             .validate()
             .map_err(|err| anyhow::anyhow!("invalid signed key backup envelope: {err}"))?;
         arkret_sdk::http_client::KeyBackupClient::new(self.sdk_http_client()?)
-            .put_key_backup(&record)
+            .put_key_backup_unit(&record, initial_active_series_event)
             .await
             .map_err(anyhow::Error::from)
     }

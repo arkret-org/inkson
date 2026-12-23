@@ -310,14 +310,9 @@ fn build_mls_keypackage_claim_request_with_requester(
     ));
     let signed_at = crate::clock::now_utc_canonical();
     use crate::mls::private_admission::ClaimAuthority;
-    let (receipt, allocation) = match authority {
-        Some(ClaimAuthority::Join(value)) => (Some(value.clone()), None),
-        Some(ClaimAuthority::Leaf(value)) => (None, Some(value.clone())),
-        None => (None, None),
-    };
+    let allocation = authority.map(|ClaimAuthority::Leaf(value)| value.clone());
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
         leaf_allocation: allocation.clone(),
-        mls_join_admission_receipt: receipt.clone(),
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
@@ -399,7 +394,6 @@ fn build_mls_keypackage_claim_request_with_requester(
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
         leaf_allocation: allocation,
-        mls_join_admission_receipt: receipt,
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,

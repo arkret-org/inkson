@@ -172,71 +172,54 @@ async fn accepted_welcome_original(
 ) -> Result<Option<AcceptedWelcomeCommit>, String> {
     let stream_ref =
         arkret_wire::StreamRef::from_scope(&delivery.effective_scope, None).map_err(describe)?;
-    let mut after_position = None;
-    loop {
-        let response = client
-            .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                stream_ref: stream_ref.clone(),
-                direction: arkret_wire::StreamScanDirection::After(after_position),
-                limit: WELCOME_COMMIT_SCAN_PAGE,
-            })
-            .await
-            .map_err(describe)?;
-        let page = response.value().map_err(describe)?;
-        if let Some(item) = page.committed_events.iter().find_map(|item| match item {
-            CommittedEventView::Full(full) if full.event.event_id == delivery.commit_event_ref => {
-                Some(full)
-            }
-            _ => None,
-        }) {
-            if item.event.kind != arkret_sdk::EventKind::MlsCommit
-                || item.event.scope_ref != delivery.effective_scope
-            {
-                return Err("Welcome accepted Commit has another kind/scope".into());
-            }
-            let reference = arkret_wire::CommittedEventRef {
-                event_id: item.event.event_id.clone(),
-                commit_id: item.commit.commit_id.clone(),
-                stream_ref: item.commit.stream_ref.clone(),
-                stream_position: item.commit.stream_position,
-            };
-            let exact = client
-                .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                    stream_ref: stream_ref.clone(),
-                    direction: arkret_wire::StreamScanDirection::Before(Some(
-                        reference
-                            .stream_position
-                            .checked_add(1)
-                            .ok_or("Welcome Commit position overflow")?,
-                    )),
-                    limit: 1,
-                })
-                .await
-                .map_err(describe)?;
-            let exact =
-                garth::own_station_results::consume_bound_scan_row(&client, &reference, exact)
-                    .await
-                    .map_err(describe)?;
-            if exact.value().map_err(describe)?.committed_events.as_slice()
-                != [CommittedEventView::Full(item.clone())]
-            {
-                return Err("Welcome Commit exact read changed its original".into());
-            }
-            response.value().map_err(describe)?;
-            client.check_session().map_err(describe)?;
-            return Ok(Some(AcceptedWelcomeCommit {
-                client,
-                response: exact,
-            }));
-        }
-        match page.committed_events.last() {
-            Some(row) if page.truncated => after_position = Some(row.commit().stream_position),
-            _ => return Ok(None),
-        }
+    let response = client
+        .committed_event_get(&delivery.commit_event_ref)
+        .await
+        .map_err(describe)?;
+    let CommittedEventView::Full(item) = response.value().map_err(describe)? else {
+        return Ok(None);
+    };
+    if item.event.kind != arkret_sdk::EventKind::MlsCommit
+        || item.event.event_id != delivery.commit_event_ref
+        || item.event.scope_ref != delivery.effective_scope
+        || item.commit.stream_ref != stream_ref
+    {
+        return Err("Welcome accepted Commit has another identity, kind or scope".into());
     }
+    let reference = arkret_wire::CommittedEventRef {
+        event_id: item.event.event_id.clone(),
+        commit_id: item.commit.commit_id.clone(),
+        stream_ref: item.commit.stream_ref.clone(),
+        stream_position: item.commit.stream_position,
+    };
+    let exact = client
+        .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
+            stream_ref: stream_ref.clone(),
+            direction: arkret_wire::StreamScanDirection::Before(Some(
+                reference
+                    .stream_position
+                    .checked_add(1)
+                    .ok_or("Welcome Commit position overflow")?,
+            )),
+            limit: 1,
+        })
+        .await
+        .map_err(describe)?;
+    let exact = garth::own_station_results::consume_bound_scan_row(&client, &reference, exact)
+        .await
+        .map_err(describe)?;
+    if exact.value().map_err(describe)?.committed_events.as_slice()
+        != [CommittedEventView::Full(item.clone())]
+    {
+        return Err("Welcome Commit exact read changed its original".into());
+    }
+    response.value().map_err(describe)?;
+    client.check_session().map_err(describe)?;
+    return Ok(Some(AcceptedWelcomeCommit {
+        client,
+        response: exact,
+    }));
 }
-
-const WELCOME_COMMIT_SCAN_PAGE: u16 = 200;
 
 /// The MLS endpoint identity a Welcome addressed to this device stands for.
 fn welcome_endpoint_identity(

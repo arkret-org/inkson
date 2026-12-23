@@ -233,9 +233,30 @@ pub fn build_genesis_unit(
             created_at,
         )
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let mut initial = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::PolicySet>::new(
+        authorize.scope_ref.clone(),
+        create.actor_id.clone(),
+        arkret_sdk::PolicySetStatePayload {
+            policy_id: policy.policy_id.clone(),
+            expected_commit_id: None,
+            recovery_policy_certificate: None,
+            value: arkret_sdk::PolicySetValue::Recovery(Box::new(policy)),
+        },
+    )?
+    .author_with_digest_suite(created_at, arkret_sdk::canonical::DigestSuite::Sha256)?;
+    device_signer
+        .sign_sdk_event_with_context_at(
+            &mut initial,
+            crate::event_signer::ProducerProofContext::for_native_unit(
+                arkret_sdk::canonical::DigestSuite::Sha256,
+            ),
+            created_at,
+        )
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     arkret_event_draft::bootstrap::build_pcr_genesis_unit(
         create.into_event(),
         authorize.into_event(),
+        initial.into_event(),
     )
     .map_err(Into::into)
 }

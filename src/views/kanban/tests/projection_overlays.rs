@@ -1,5 +1,10 @@
 use super::*;
 
+const PENDING_TEST_REALM: &str = "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk";
+const PENDING_TEST_OPERATION: &str = "01a01bdd-804b-7ad0-bee8-194898437ad7";
+const PENDING_TEST_EVENT: &str = "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+const PENDING_TEST_SPACE: &str = "ak:space:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+
 fn current_space_siblings(
     id: &str,
     kind: &str,
@@ -184,47 +189,6 @@ fn board_feedback_follows_the_exact_write_through_receipt_and_failure() {
     );
 }
 
-#[test]
-fn board_feedback_tracks_card_placement_after_create_confirmation() {
-    let mut create = accepted_board_create_record();
-    create.payload["kind"] = json!("ak.strand.create");
-    let event = arkret_sdk::EventId::new(PENDING_TEST_EVENT).unwrap();
-    let plan = crate::outbound_store::card_placement::CardPlacement::new(
-        arkret_sdk::SpaceId::new(PENDING_TEST_SPACE).unwrap(),
-        arkret_sdk::SpaceId::new(PENDING_TEST_SPACE).unwrap(),
-        "U".into(),
-        create.operation_id.clone(),
-    )
-    .unwrap();
-    let mut placement = create.clone();
-    placement.operation_id = "placement".into();
-    placement.payload =
-        json!({"kind": "ak.strand.move", "body": plan.payload(&event), "write_state": "queued"});
-    let tracked = BoardNotice::CardCreate(plan);
-    assert_eq!(
-        operation_feedback(&tracked, std::slice::from_ref(&create)),
-        BoardFeedback::Placing
-    );
-    for (state, expected) in [
-        ("queued", BoardFeedback::Placing),
-        ("rejected", BoardFeedback::Failed(None)),
-        ("accepted", BoardFeedback::Complete),
-    ] {
-        placement.payload["write_state"] = json!(state);
-        assert_eq!(
-            operation_feedback(&tracked, &[create.clone(), placement.clone()]),
-            expected
-        );
-    }
-}
-
-const PENDING_TEST_REALM: &str = "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk";
-const PENDING_TEST_OPERATION: &str = "01a01bdd-804b-7ad0-bee8-194898437ad7";
-const PENDING_TEST_EVENT: &str = "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-const PENDING_TEST_SPACE: &str = "ak:space:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
-
-/// A queued Board-create op-log row exactly as `submit_kanban_operation_event`
-/// appends it: keyed by the holder-local operation id, no `event_id` yet.
 fn pending_board_create_record(write_state: &str) -> RawOperationRecord {
     RawOperationRecord {
         operation_id: PENDING_TEST_OPERATION.to_owned(),
@@ -339,16 +303,12 @@ fn pending_card_lifecycle_survives_reopen_without_claiming_acceptance() {
         assert_eq!(state, expected, "reopened {tag}");
         assert_eq!(state.is_settled(), settled, "reopened {tag}");
         let card = local_card_create_from_raw_operation(&rows[0]);
-        if matches!(state, CardState::Conflict | CardState::SoftFailed) {
-            assert!(card.is_none(), "refused write must not overlay current");
+        if settled || matches!(state, CardState::Conflict | CardState::SoftFailed) {
+            assert!(card.is_none(), "only pending creates overlay the board");
         } else {
-            let display = card.unwrap().card;
-            let expected_display = if settled { CardState::Queued } else { expected };
-            assert_eq!(display.state, expected_display);
-            assert!(
-                !display.state.is_settled(),
-                "a create receipt does not place the card"
-            );
+            let display = card.expect("pending create remains visible").card;
+            assert_eq!(display.state, expected);
+            assert_eq!(display.rank, "U");
         }
         assert_eq!(
             raw_operation_accepted_create_target_id(&rows[0].payload).is_some(),
@@ -1116,140 +1076,6 @@ fn stamped_pending_card_has_exact_holder_local_render_evidence_without_acceptanc
         list_id,
         &rows
     ));
-}
-
-#[test]
-fn card_create_stays_visible_through_commit_and_backfill_until_placement() {
-    let board_id = PENDING_TEST_SPACE;
-    let list_id = "ak:space:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL";
-    let event_id = "ak:event:AV624IkuHj3HmxAYE6uyYmBa4Est3gGGdnOsjn71z5L2";
-    let strand_id = "ak:strand:AV624IkuHj3HmxAYE6uyYmBa4Est3gGGdnOsjn71z5L2";
-    let local_id = "01904100-0000-7000-8000-000000000099";
-    let mut store = isolated_store_for_tests("card-create-display-handoff");
-    store.upsert_raw_operation(
-        local_id,
-        Some(PENDING_TEST_REALM.to_owned()),
-        json!({
-            "kind": "ak.strand.create",
-            "operation_id": local_id,
-            "local_target_ref": local_id,
-            "write_state": "queued",
-            "effect": {
-                "strand_id": local_id, "board_space_id": board_id,
-                "list_space_id": list_id, "title": "Continuous card", "rank": "U"
-            }
-        }),
-    );
-    let columns = vec![KanbanColumn {
-        id: list_id.to_owned(),
-        title: "Todo".to_owned(),
-        rank: "U".to_owned(),
-        cards: Vec::new(),
-        state: SpaceContainerLifecycleState::Active,
-    }];
-    for (write_state, expected_id, expected_state) in [
-        ("queued", local_id, CardState::Queued),
-        ("pending_commit", strand_id, CardState::Submitted),
-        ("accepted", strand_id, CardState::Queued),
-    ] {
-        store.update_raw_operation_write_state(
-            local_id,
-            write_state,
-            (write_state != "queued").then(|| event_id.to_owned()),
-            None,
-        );
-        if write_state == "pending_commit" {
-            let rows = store.load().raw_operations;
-            assert_eq!(
-                raw_operation_accepted_create_target_id(&rows[0].payload),
-                None
-            );
-            assert!(event_derived_target_aliases(&rows).is_empty());
-        }
-        let shown = overlay_local_card_create_records(
-            columns.clone(),
-            &store.load().raw_operations,
-            board_id,
-        );
-        assert_eq!(shown[0].cards.len(), 1, "card disappeared at {write_state}");
-        assert_eq!(shown[0].cards[0].id, expected_id);
-        assert_eq!(shown[0].cards[0].title, "Continuous card");
-        assert_eq!(shown[0].cards[0].state, expected_state);
-    }
-    // The create's canonical stream copy arrives before its placement Move.
-    store.upsert_raw_operation(
-        event_id,
-        Some(PENDING_TEST_REALM.to_owned()),
-        json!({
-            "kind": "ak.strand.create", "operation_id": event_id,
-            "local_target_ref": strand_id, "write_state": "synced",
-            "body": {"object": {"kind": "card"}}
-        }),
-    );
-    let rows = store.load().raw_operations;
-    assert_eq!(rows.len(), 1);
-    let shown = overlay_local_card_create_records(columns.clone(), &rows, board_id);
-    assert_eq!(
-        shown[0].cards.len(),
-        1,
-        "backfill must preserve the intended placement"
-    );
-    assert_eq!(shown[0].cards[0].id, strand_id);
-    assert_eq!(shown[0].cards[0].title, "Continuous card");
-    let confirmed = overlay_local_card_create_records(shown, &rows, board_id);
-    assert_eq!(
-        confirmed[0].cards.len(),
-        1,
-        "projection handoff must not duplicate the card"
-    );
-
-    for (write_state, expected_state) in [
-        ("queued", CardState::Queued),
-        ("rejected", CardState::SoftFailed),
-        ("failed", CardState::SoftFailed),
-        ("cancelled", CardState::SoftFailed),
-    ] {
-        let mut pending_rows = rows.clone();
-        pending_rows.push(RawOperationRecord {
-            operation_id: "initial-placement".into(),
-            realm_id: Some(PENDING_TEST_REALM.into()),
-            received_at: arkret_canonical::Timestamp::now(),
-            payload: json!({"kind":"ak.strand.move", "board_space_id":board_id,
-                "strand_id":strand_id, "write_state":write_state,
-                "body":{"board_space_id":board_id,"strand_id":strand_id}}),
-        });
-        let shown = overlay_local_card_create_records(columns.clone(), &pending_rows, board_id);
-        assert_eq!(shown[0].cards.len(), 1);
-        assert_eq!(shown[0].cards[0].state, expected_state);
-        assert!(!shown[0].cards[0].state.is_settled());
-    }
-
-    // Once placed, subsequent moves/archives must not resurrect the create's
-    // original destination, even when that column no longer contains the card.
-    store.upsert_raw_operation(
-        "placement",
-        Some(PENDING_TEST_REALM.to_owned()),
-        json!({
-            "kind": "ak.strand.move", "write_state": "effective",
-            "body": {"strand_id": strand_id}
-        }),
-    );
-    assert!(
-        overlay_local_card_create_records(columns.clone(), &store.load().raw_operations, board_id)
-            [0]
-        .cards
-        .is_empty()
-    );
-
-    for terminal in ["rejected", "quarantined", "dropped"] {
-        let mut failed = rows.clone();
-        failed[0].payload["write_state"] = json!(terminal);
-        assert!(
-            overlay_local_card_create_records(columns.clone(), &failed, board_id)[0]
-                .cards
-                .is_empty()
-        );
-    }
 }
 
 #[test]

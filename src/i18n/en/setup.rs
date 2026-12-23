@@ -125,11 +125,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
     );
 
     // Bootstrap progress breadcrumbs, joined with " · " into the
-    // "Bootstrap state" line after a successful create.
-    dict.set(
-        "setup.progress.accepted",
-        "Realm {id} accepted; finishing setup",
-    );
     dict.set("setup.progress.created", "Created {id}");
     dict.set(
         "setup.progress.canonical_policy",
@@ -149,21 +144,8 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("setup.error.create_failed", "create failed: {error}");
     dict.set(
-        "setup.error.non_genesis_commit",
-        "Realm founding returned a non-genesis StreamCommit {commit}",
-    );
-    dict.set("setup.error.created_then_failed", "created {id}; {error}");
-    dict.set(
-        "setup.error.mls_activation_failed",
-        "Realm {id} was created, but MLS activation was not confirmed on this device. Do not send until it is verified: {error}",
-    );
-    dict.set(
         "setup.error.invalid_server_url",
         "invalid server URL: {error}",
-    );
-    dict.set(
-        "setup.error.invalid_default_strand_id",
-        "The server accepted an invalid default Strand identifier: {error}",
     );
 
     // Done step.
@@ -174,20 +156,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
     );
 
     // Recovery gate for the explicit post-create MLS start.
-    dict.set(
-        "setup.recovery_gate.aria",
-        "Set up recovery before starting MLS for this Realm",
-    );
-    dict.set("setup.recovery_gate.title", "Set up recovery first");
-    dict.set("setup.recovery_gate.badge", "MLS initialization");
-    dict.set(
-        "setup.recovery_gate.body",
-        "MLS will be started only after the Realm is created. If you lose this device without a Recovery Key or backup, encrypted content may be unrecoverable. Configure recovery before requesting MLS Genesis.",
-    );
-    dict.set(
-        "setup.recovery_gate.checking",
-        "Checking your recovery setup. Please try again in a moment.",
-    );
 
     // Actions.
     dict.set("setup.action.back", "Back");
@@ -198,7 +166,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.progress.mls_quarantined", "Encrypted activation stopped because local recovery data is inconsistent. The original data is retained; automatic retry is disabled.");
     dict.set("setup.action.retry_mls", "Retry encryption setup");
     dict.set("setup.action.open_realm", "Open Realm");
-    dict.set("setup.action.setup_recovery_key", "Set up Recovery Key");
 
     setup_option_strings(dict);
     setup_policy_hint_strings(dict);

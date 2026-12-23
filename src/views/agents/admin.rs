@@ -27,7 +27,7 @@ mod key_auth;
 mod model;
 
 use controller::*;
-use garth::agent_runtime::{runtime_subject, verify_imported_agent_claim};
+use garth::agent_runtime::review_runtime_enrollment;
 use key_auth::*;
 use model::*;
 
@@ -355,24 +355,44 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
         let target = state.controller.runtime_target;
         let key = key_state.clone();
         children.push(reactive(target, move |_, target| {
-            let Some(target) = target else {
+            let Some((station, receipt)) = target else {
                 return empty();
             };
-            let Ok(connection) = target.connection(&key) else {
+            let Some(evidence) = &key.current_signer_evidence else {
                 return empty();
             };
-            let Ok(config) = serde_json::to_string(&target) else {
+            let Some((_, fragment)) = evidence
+                .authenticated_signer_evidence
+                .verification_method
+                .as_str()
+                .split_once('#')
+            else {
                 return empty();
             };
-            // A replacement runtime needs the target before it can issue its
-            // claim, even when another runtime is still authorized.
-            let mut deliveries = vec![paragraph("agent-runtime-target mono", config)];
-            if let Some(connection) = connection
-                && let Ok(config) = serde_json::to_string(&connection)
-            {
-                deliveries.push(paragraph("agent-runtime-connection mono", config));
+            let Ok(id) = arkret_wire::AgentKeyId::new(fragment) else {
+                return empty();
+            };
+            let Ok(generation) = crate::identity::endpoint_issuance::controller_generation(
+                &key.controller_account_id,
+            ) else {
+                return empty();
+            };
+            let Ok(target) = arkret_sdk::http_client::Client::agent_runtime_target(
+                &station,
+                &receipt,
+                id,
+                generation,
+                key.requested_scope.clone(),
+            ) else {
+                return empty();
+            };
+            let Ok(Some(connection)) = target.connection(&key) else {
+                return empty();
+            };
+            match serde_json::to_string(&connection) {
+                Ok(config) => paragraph("agent-runtime-connection mono", config),
+                Err(_) => empty(),
             }
-            stack("agent-runtime-deliveries", deliveries)
         }));
         children.push(runtime_key_section(scope, state, key_state, id.clone()));
     }

@@ -23,11 +23,10 @@ impl EventSubmitter {
         &self,
         sdk_events: &[arkret_sdk::AuthoredEvent],
     ) -> anyhow::Result<Vec<EventSubmissionProgress>> {
-        let first = sdk_events
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("an ordered submission must not be empty"))?;
-        self.ensure_recovery_material_ready(&EventIntent::from_authored(first))
-            .await?;
+        anyhow::ensure!(
+            !sdk_events.is_empty(),
+            "an ordered submission must not be empty"
+        );
         for event in sdk_events {
             self.ensure_application_send_gate(&EventIntent::from_authored(event))
                 .await?;
@@ -63,8 +62,7 @@ impl EventSubmitter {
         Ok(results)
     }
 
-    /// Author a Realm's complete genesis unit, then submit its members in
-    /// order through the durable queue.
+    /// Freeze and submit the complete Realm founding unit as a single queue item.
     ///
     /// The unit is authored before anything is enqueued because its members
     /// name each other by final identity: every follow-up is scoped to the
@@ -78,25 +76,62 @@ impl EventSubmitter {
         let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("bootstrap_realm");
-        let events = self.author_event_unit(steps).await?;
+        let mut events = self.author_event_unit(steps).await?;
         let realm_id = events
             .first()
             .ok_or_else(|| anyhow::anyhow!("Realm bootstrap unit is empty"))?
             .require_realm_id()?
             .clone();
+        let actor = events[0]
+            .actor_id
+            .require_signing_principal_id()?
+            .to_string();
+        let discussion = crate::operation::ak_ops::initial_default_discussion_strand_create(
+            realm_id.as_str(),
+            &actor,
+        )?
+        .build_sdk_event("inkson")?;
+        let mut strand = discussion
+            .intent()
+            .clone()
+            .author_with_digest_suite(events[0].digest_suite())?;
+        self.sign_authored_event(
+            discussion.intent(),
+            &mut strand,
+            self.event_proof_context(events[0].digest_suite()).await?,
+        )?;
+        let id = arkret_sdk::StrandId::from_event_id(strand.event_id());
+        events.push(strand);
+        let select = crate::operation::ak_ops::realm_set_default_strand(
+            realm_id.as_str(),
+            &actor,
+            id.as_str(),
+        )?
+        .build_sdk_event("inkson")?;
+        let mut default = select
+            .intent()
+            .clone()
+            .author_with_digest_suite(events[0].digest_suite())?;
+        self.sign_authored_event(
+            select.intent(),
+            &mut default,
+            self.event_proof_context(events[0].digest_suite()).await?,
+        )?;
+        events.push(default);
         let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id))?,
             events: self.prepare_initial_submissions(&events).await?,
         };
-        let submission = QueuedSubmission::realm_bootstrap(unit)?;
-        if let Some(device_id) = mls_creator_device {
-            let intent = creator_intent_for_submission(&submission, device_id.clone())?;
-            self.outbound(OutboundLane::Standard)?
-                .store()
-                .freeze_realm_creator_intent(intent, submission.clone())
-                .await?;
-        }
+        let scope = arkret_wire::ScopeRef::Realm {
+            realm_id: realm_id.clone(),
+        };
+        let submission = if let Some(device) = mls_creator_device {
+            self.stage_creator_request(&scope, device, Some(unit), None)
+                .await?
+        } else {
+            QueuedSubmission::realm_bootstrap(unit)?
+        };
         let item = self
             .enqueue_and_drive(
                 &mut writer,
@@ -117,111 +152,16 @@ impl EventSubmitter {
             anyhow::bail!("Realm bootstrap returned a different aggregate unit");
         };
         outcome.validate()?;
+        if mls_creator_device.is_some() {
+            self.complete_creator_request(&scope).await?;
+        } else {
+            self.verify_creator_commits(item.request(), &outcome.commits)
+                .await?;
+        }
         Ok(CommittedRealmBootstrap {
             realm_id,
             first_commit: outcome.commits[0].clone(),
         })
-    }
-
-    /// Resume the two independent product Events before activating MLS. The
-    /// vault CAS chooses each original signed submission across holder races.
-    pub(crate) async fn ensure_creator_realm_default_discussion(
-        &self,
-        realm: &arkret_sdk::RealmId,
-    ) -> anyhow::Result<arkret_sdk::StrandId> {
-        use crate::outbound_store::CreatorDiscussionStep;
-        let scope = arkret_sdk::ScopeRef::Realm {
-            realm_id: realm.clone(),
-        };
-        let intent = self
-            .creator_bootstrap_intent(&scope)
-            .await?
-            .ok_or_else(|| {
-                anyhow::anyhow!("default discussion requires a durable Realm creator")
-            })?;
-        let store = self.outbound(OutboundLane::Standard)?.store().clone();
-        if let Some(strand) = store.completed_creator_discussion(realm).await? {
-            return Ok(strand);
-        }
-        let mut writer = OutboundWriter::acquire().await;
-        // The foreground or another holder may have completed while waiting.
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        let _trace = OutboundWriterTrace::acquired("create_discussion");
-        if let Some(strand) = store.completed_creator_discussion(realm).await? {
-            return Ok(strand);
-        }
-        let actor = intent
-            .owner_actor_id()
-            .require_signing_principal_id()?
-            .as_str();
-        let mut strand_id: Option<String> = None;
-        for step in [CreatorDiscussionStep::Create, CreatorDiscussionStep::Select] {
-            if store
-                .creator_discussion_submission(realm, step)
-                .await?
-                .is_none()
-            {
-                self.wait_for_founding_projection(realm, &mut writer)
-                    .await?;
-                // Another holder may have won while Account sync had the lock.
-                if let Some(strand) = store.completed_creator_discussion(realm).await? {
-                    return Ok(strand);
-                }
-            }
-            let submission =
-                if let Some(original) = store.creator_discussion_submission(realm, step).await? {
-                    original
-                } else {
-                    let operation = match step {
-                        CreatorDiscussionStep::Create => {
-                            crate::operation::ak_ops::initial_default_discussion_strand_create(
-                                realm.as_str(),
-                                actor,
-                            )?
-                        }
-                        CreatorDiscussionStep::Select => {
-                            crate::operation::ak_ops::realm_set_default_strand(
-                                realm.as_str(),
-                                actor,
-                                strand_id.as_ref().ok_or_else(|| {
-                                    anyhow::anyhow!("default Strand has not committed")
-                                })?,
-                            )?
-                        }
-                    }
-                    .build_sdk_event("inkson")?;
-                    self.ensure_recovery_material_ready(operation.intent())
-                        .await?;
-                    self.ensure_application_send_gate(operation.intent())
-                        .await?;
-                    self.refresh_direct_message_authority(operation.intent(), None)
-                        .await?;
-                    let signed = self.author_intent(operation.intent()).await?;
-                    store
-                        .freeze_creator_discussion_step(realm, step, event_submission(&signed)?)
-                        .await?
-                };
-            let id = submission.event_id.clone();
-            let item = self
-                .enqueue_and_drive(
-                    &mut writer,
-                    QueuedWrite {
-                        lane: OutboundLane::Standard,
-                        submission,
-                        local_operation_id: id.to_string(),
-                        post_accept: PostAccept::None,
-                        retry_scope: InteractiveRetryScope::Ordinary,
-                    },
-                )
-                .await?;
-            settled_outbound_result(&item)?;
-            if matches!(step, CreatorDiscussionStep::Create) {
-                strand_id = Some(arkret_sdk::StrandId::from_event_id(&id).into_string());
-            }
-        }
-        Ok(arkret_sdk::StrandId::new(strand_id.ok_or_else(|| {
-            anyhow::anyhow!("default Strand missing")
-        })?)?)
     }
 
     pub(crate) async fn creator_bootstrap_record(
@@ -278,21 +218,6 @@ impl EventSubmitter {
                 .map_err(|_| anyhow::anyhow!("Direct Conversation founding requires exactly four Events"))?,
         };
         let submission = QueuedSubmission::direct_conversation_founding(unit)?;
-        let device = submission
-            .primary_event()
-            .account_device_producer()?
-            .ok_or_else(|| {
-                anyhow::anyhow!("Direct Conversation founder requires its signed device")
-            })?
-            .device_id;
-        let intent = creator_intent_for_submission(&submission, device)?;
-        // Direct scopes are encrypted from their founding. Freeze their exact
-        // creator transaction with the original four Events before forwarding;
-        // a lost receipt must resume this intent rather than legacy epoch zero.
-        self.outbound(OutboundLane::Standard)?
-            .store()
-            .freeze_creator_intent(intent, submission.clone())
-            .await?;
         let item = self
             .enqueue_and_drive(
                 &mut writer,

@@ -123,46 +123,6 @@ pub fn ensure_creator_mls_checkpoint_for_effective_scope_with_binding(
     device_id: &arkret_sdk::DeviceId,
     sidecar_id: Option<arkret_sdk::RealmId>,
 ) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
-    ensure_creator_mls_checkpoint_with_binding_inner(
-        state_store,
-        secure_store,
-        realm_id,
-        authority,
-        device_id,
-        sidecar_id,
-        None,
-    )
-}
-
-pub(crate) fn ensure_creator_mls_checkpoint_with_pinned_binding(
-    state_store: &mut crate::state::LocalStateStore,
-    secure_store: &dyn SecureKeyStore,
-    realm_id: &str,
-    authority: &arkret_sdk::AccountId,
-    device_id: &arkret_sdk::DeviceId,
-    pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
-) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
-    ensure_creator_mls_checkpoint_with_binding_inner(
-        state_store,
-        secure_store,
-        realm_id,
-        authority,
-        device_id,
-        None,
-        pinned_binding,
-    )
-}
-
-fn ensure_creator_mls_checkpoint_with_binding_inner(
-    state_store: &mut crate::state::LocalStateStore,
-    secure_store: &dyn SecureKeyStore,
-    realm_id: &str,
-
-    authority: &arkret_sdk::AccountId,
-    device_id: &arkret_sdk::DeviceId,
-    sidecar_id: Option<arkret_sdk::RealmId>,
-    pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
-) -> Result<Option<InitialMlsCheckpointSummary>, MlsRuntimeError> {
     let realm = realm_id.trim();
     if realm.is_empty() {
         return Err(MlsRuntimeError::Genesis(
@@ -186,26 +146,8 @@ fn ensure_creator_mls_checkpoint_with_binding_inner(
         .canonical_mls_group_id()
         .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?
         .to_string();
-    let governance_binding = match pinned_binding {
-        Some(binding) => {
-            binding
-                .validate()
-                .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?;
-            if binding.effective_scope() != &effective_scope
-                || binding.base_group_state_ref().is_some()
-                || binding.previous_epoch() != 0
-                || binding.next_epoch() != 0
-                || binding.key_access_revision() != 0
-            {
-                return Err(MlsRuntimeError::Genesis(
-                    "pinned creator binding differs from the exact epoch-zero scope".into(),
-                ));
-            }
-            binding.clone()
-        }
-        None => crate::mls::governance_proof::genesis_binding(&effective_scope)
-            .map_err(MlsRuntimeError::Genesis)?,
-    };
+    let governance_binding = crate::mls::governance_proof::genesis_binding(&effective_scope)
+        .map_err(MlsRuntimeError::Genesis)?;
 
     let existing = if sidecar_id.is_some() {
         state_store.mls_checkpoint_for_scope_and_group(&effective_scope, &group_id)
@@ -338,13 +280,12 @@ pub(crate) fn generate_creator_epoch_zero(
 /// intent, without converting it through a UI principal string builder.
 pub(crate) fn freeze_creator_genesis_core(
     intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
-    evidence: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapGovernanceEvidence,
     summary: &InitialMlsCheckpointSummary,
 ) -> Result<arkret_sdk::AuthoredEvent, MlsRuntimeError> {
-    evidence
-        .validate_binding(intent)
+    let binding = intent
+        .binding()
         .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?;
-    let payload = build_mls_genesis_payload(summary, evidence.governance_binding())?;
+    let payload = build_mls_genesis_payload(summary, &binding)?;
     let created_at = crate::clock::now_utc_millis();
     let suite = intent
         .effective_scope()

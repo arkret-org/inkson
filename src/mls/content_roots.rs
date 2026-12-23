@@ -87,14 +87,6 @@ async fn prepare_material_at_current(
     let retained = vault
         .root_for_group_state(intent.scope_ref(), &current.current_mls_commit_event_ref)
         .await?;
-    let published = if let Some(root) = retained
-        && let Some(refs) = vault.published_backup_refs(&root).await?
-    {
-        validate_retained_authoring_root(&group, &current, &root)?;
-        Some((root, refs))
-    } else {
-        None
-    };
     let ensure_backup = async |root: &arkret_models_crypto::ContentRootBackupEntry| {
         crate::runtime::boxed_future_from(|| {
             crate::mls::account_recovery::ensure_content_root_backup(
@@ -107,8 +99,10 @@ async fn prepare_material_at_current(
         })
         .await
     };
-    let (entry, backups) = if let Some(published) = published {
-        published
+    let (entry, backups) = if let Some(entry) = retained {
+        validate_retained_authoring_root(&group, &current, &entry)?;
+        let refs = ensure_backup(&entry).await?;
+        (entry, refs)
     } else {
         let context = resolve_root_context(
             &api.sdk_http_client()?,

@@ -47,11 +47,6 @@ fn event_id_naming(object_id: &str, kind_prefix: &str) -> String {
     )
 }
 
-/// Mirrors the real canonical `ak.strand.create` envelope. It names the
-/// card and NOTHING about where the card sits: `strand.schema.json` forbids
-/// `board_space_id` / `list_space_id` / `rank` in `metadata.fields`, so a
-/// conforming create cannot carry placement. Use
-/// [`strand_create_and_place_events`] whenever the card must land in a list.
 fn strand_create_event(id: &str, actor: &str, title: &str, created_at: &str) -> arkret_sdk::Event {
     let mut object = arkret_sdk::StrandCreateObject::new(
         sdk_realm_id(),
@@ -70,9 +65,6 @@ fn strand_create_event(id: &str, actor: &str, title: &str, created_at: &str) -> 
     )
 }
 
-/// The authored card flow: `ak.strand.create` names the Strand, then the
-/// first `ak.strand.move` places it. The Move is authored only once the
-/// create receipt has named the Strand, so it is always strictly later.
 fn strand_create_and_place_events(
     id: &str,
     actor: &str,
@@ -82,22 +74,14 @@ fn strand_create_and_place_events(
     rank: &str,
     created_at: &str,
 ) -> Vec<arkret_sdk::Event> {
-    vec![
-        strand_create_event(id, actor, title, created_at),
-        strand_move_event(id, board, list, rank, &one_second_after(created_at)),
-    ]
-}
-
-/// Timestamp for the placement Move that follows a create at `created_at`.
-/// The fold orders operations by `received_at`, so the first placement has
-/// to be observably later than the create it places.
-fn one_second_after(created_at: &str) -> String {
-    let when = created_at
-        .parse::<arkret_canonical::Timestamp>()
-        .expect("fixture timestamp is RFC3339")
-        .checked_add(jiff::SignedDuration::from_secs(1))
-        .expect("fixture timestamp does not overflow");
-    arkret_sdk::canonical::format_timestamp_canonical(when)
+    let mut event = strand_create_event(id, actor, title, created_at);
+    event.payload.insert(
+        "initial_placement".into(),
+        json!({
+            "board_space_id":board,"target_space_id":list,"rank":rank
+        }),
+    );
+    vec![event]
 }
 
 fn strand_move_event(
@@ -490,13 +474,6 @@ fn local_op(operation_id: &str, received_at: &str, payload: Value) -> RawOperati
 }
 
 /// The queued `ak.strand.create` row `submit_kanban_card_create` writes.
-///
-/// Its `body` is the real wire payload and therefore carries NO placement:
-/// the card is placed by the `ak.strand.move` authored after the create
-/// receipt. `effect` is the holder-local column that remembers where the
-/// user dropped the card, so the board can render it during the round trip.
-/// The Strand is `retype(event_id)` of the FINAL create, which does not
-/// exist yet, so the row keys the card by the write's holder-local handle.
 fn queued_card_create_op(
     operation_id: &str,
     received_at: &str,
@@ -523,6 +500,7 @@ fn queued_card_create_op(
             },
             "wire_kind": "ak.strand.create",
             "body": {
+                "initial_placement":{"board_space_id":BOARD,"target_space_id":list_space_id,"rank":rank},
                 "object": {
                     "realm_id": REALM,
                     "created_by": "ak:did_core:web:alice.example",
@@ -538,10 +516,6 @@ fn queued_card_create_op(
     )
 }
 
-/// The window this projection exists for: the create is queued, its first
-/// `ak.strand.move` cannot be authored yet (the Strand has no canonical id
-/// until the receipt lands) and the server projection knows nothing. The
-/// card MUST still appear in the column the user dropped it into.
 #[test]
 fn local_optimistic_card_create_op_projects_into_its_list() {
     let ops = [
@@ -571,7 +545,7 @@ fn local_optimistic_card_create_op_projects_into_its_list() {
     assert_eq!(
         todos.cards.len(),
         1,
-        "optimistic create lands in the dropped-on list before its Move exists"
+        "optimistic create lands in the dropped-on list while the creation is pending"
     );
     assert_eq!(todos.cards[0].title, "queued card");
     assert_eq!(todos.cards[0].id, "op-create-1");
@@ -581,49 +555,8 @@ fn local_optimistic_card_create_op_projects_into_its_list() {
     );
 }
 
-/// A create Event on its own places nothing. Without the queued write's
-/// holder-local `effect` — i.e. for any create observed from the log,
-/// local or remote — the Strand stays unplaced until an `ak.strand.move`
-/// is folded. This is the read-side half of the create-time-placement
-/// decision: no create payload member may reintroduce a position.
 #[test]
-fn strand_create_without_move_places_no_card() {
-    let strand = "ak:strand:AZ4uMkJmy1EmXWTZbtWEDsSNwt-63nCC5vNVKUCLdG9U";
-    let ops = kanban_operations_from_events(&[
-        space_create_event(BOARD, "board", "Board1", None),
-        space_create_event(LIST_A, "list", "Todos", Some(BOARD)),
-        strand_create_event(
-            strand,
-            "ak:did_core:web:alice.example",
-            "unplaced card",
-            "2026-06-28T00:01:00.000Z",
-        ),
-    ]);
-    let views = strand_views_from_ops(&ops);
-    let view = views
-        .iter()
-        .find(|view| view.strand_id == strand)
-        .expect("the create still names a Strand");
-    assert_eq!(view.title, "unplaced card");
-    assert_eq!(view.board_space_id, None);
-    assert_eq!(view.list_space_id, None);
-    assert_eq!(view.rank, None);
-
-    let (columns, ..) = project_board(&ops, BOARD, REALM, None);
-    let todos = columns
-        .iter()
-        .find(|column| column.title == "Todos")
-        .unwrap();
-    assert!(
-        todos.cards.is_empty(),
-        "an unplaced Strand belongs to no List"
-    );
-}
-
-/// The same create, now with its placement Move: the card appears, proving
-/// the Move is the only placement carrier the fold honours.
-#[test]
-fn strand_move_places_a_created_card() {
+fn strand_creation_projects_its_initial_position() {
     let strand = "ak:strand:AZ4uMkJmy1EmXWTZbtWEDsSNwt-63nCC5vNVKUCLdG9U";
     let mut events = vec![
         space_create_event(BOARD, "board", "Board1", None),
@@ -712,28 +645,21 @@ fn accepted_create_identity_migration_dedupes_list_and_card_backfill() {
     let list_operation_alias = "01904100-0000-7000-8000-000000000091";
     let card_operation_alias = "01904100-0000-7000-8000-000000000092";
     let canonical_list_create = space_create_event(canonical_list, "list", "Todo", Some(BOARD));
-    let canonical_card_create = strand_create_event(
+    let canonical_card_create = strand_create_and_place_events(
         canonical_card,
         "ak:did_core:web:alice.example",
         "same card",
-        "2026-06-28T00:02:00.000Z",
-    );
-    // The placement Move may still reference the optimistic List id when
-    // both writes were authored close together. The accepted List alias
-    // must migrate this placement as well as the List row itself.
-    let canonical_card_place = strand_move_event(
-        canonical_card,
         BOARD,
         temporary_list,
         "U",
-        "2026-06-28T00:02:01.000Z",
-    );
+        "2026-06-28T00:02:00.000Z",
+    )
+    .remove(0);
 
     let mut ops = kanban_operations_from_events(&[
         space_create_event(BOARD, "board", "Board1", None),
         canonical_list_create,
         canonical_card_create,
-        canonical_card_place,
     ]);
     ops[1].payload.as_object_mut().unwrap().insert(
         "local_operation_idempotency_alias".to_owned(),

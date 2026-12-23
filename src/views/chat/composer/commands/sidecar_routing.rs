@@ -78,6 +78,7 @@ pub(in super::super) fn route_to_owned_sidecar(
         } else {
             Ok(())
         };
+        let draft_versions = draft_fence.versions;
         let draft_unchanged = draft_fence.finish();
         trace_private_send_stage(if draft_unchanged {
             "private_route_draft_current"
@@ -145,6 +146,7 @@ pub(in super::super) fn route_to_owned_sidecar(
             match enrollment {
                 Ok(Some(mut pending)) => {
                     pending.restrictions = restrictions;
+                    pending.draft_versions = draft_versions;
                     controller
                         .sidecar_enrollment
                         .revise(|value| *value = Some(pending));
@@ -249,69 +251,78 @@ pub(in super::super) fn route_to_owned_sidecar(
                     controller.mention_picker_state,
                     controller.selected_channel,
                 );
-                let ready = wait_for_sidecar_access(
-                    || async {
-                        let api =
-                            crate::transport::auth::authed_api_ready(&base_url, api_token.clone())
-                                .await?;
-                        let view = garth::sidecar_query::get(
-                            &api.sdk_http_client()?,
-                            &authority,
-                            &sidecar_id,
-                            Some(&realm_id),
-                        )
-                        .await?;
-                        anyhow::ensure!(
-                            view.participant_authority == sidecar_view.participant_authority
-                                && view.audience_state.audience_revision
-                                    == sidecar_view.audience_state.audience_revision
-                                && view.sidecar.encryption_mode
-                                    == sidecar_view.sidecar.encryption_mode
-                                && view.mls_context.as_ref().map(|c| &c.genesis_event_ref)
-                                    == sidecar_view
-                                        .mls_context
-                                        .as_ref()
-                                        .map(|c| &c.genesis_event_ref)
-                                && addressed_agent_ids.iter().all(|id| view
-                                    .participant_authority
-                                    .agents()
-                                    .iter()
-                                    .any(|agent| agent.agent_account_id.principal_id.as_str()
-                                        == id
-                                        && agent.agent_account_id.station_id
-                                            == authority.station_id)),
-                            "Private Sidecar access or addressed Agent changed"
-                        );
-                        let ready =
-                            state_store.read(|store| crate::sidecar::host_ready(store, &view));
-                        Ok(ready.then_some(view))
-                    },
-                    || {
-                        session_fence.check()?;
-                        anyhow::ensure!(
-                            readiness_fence.is_current()
-                                && controller.draft.get_untracked().as_str() == draft_at_send
-                                && controller.selected_channel.get_untracked().as_str()
-                                    == strand_id
-                                && sidecar_session
-                                    .get_untracked()
+                let ready: anyhow::Result<_> = async {
+                    session_fence.check()?;
+                    let api =
+                        crate::transport::auth::authed_api_ready(&base_url, api_token.clone())
+                            .await?;
+                    let view = garth::sidecar_query::get(
+                        &api.sdk_http_client()?,
+                        &authority,
+                        &sidecar_id,
+                        Some(&realm_id),
+                    )
+                    .await?;
+                    anyhow::ensure!(
+                        view.participant_authority == sidecar_view.participant_authority
+                            && view.audience_state.audience_revision
+                                == sidecar_view.audience_state.audience_revision
+                            && view.sidecar.encryption_mode == sidecar_view.sidecar.encryption_mode
+                            && view.mls_context.as_ref().map(|c| &c.genesis_event_ref)
+                                == sidecar_view
+                                    .mls_context
                                     .as_ref()
-                                    .is_some_and(|open| {
-                                        open.trace_id == session.trace_id
-                                            && open.controller_account_id == authority
-                                            && open.matches_route(&realm_id, &strand_id)
-                                    }),
-                            "Private Sidecar ready. The edited draft has not been sent"
-                        );
-                        Ok(())
-                    },
-                    60,
-                )
+                                    .map(|c| &c.genesis_event_ref)
+                            && addressed_agent_ids.iter().all(|id| view
+                                .participant_authority
+                                .agents()
+                                .iter()
+                                .any(|agent| agent.agent_account_id.principal_id.as_str() == id
+                                    && agent.agent_account_id.station_id == authority.station_id)),
+                        "Private Sidecar access or addressed Agent changed"
+                    );
+                    let view = if view.mls_context.is_some()
+                        && !view.audience_state.confirmation_pending
+                        && view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
+                    {
+                        crate::mls::sidecar_bootstrap::reconcile_sidecar_mls(
+                            &api,
+                            &state_store.handle(),
+                            &authority,
+                            &device_id,
+                            &view,
+                        )
+                        .await?
+                    } else {
+                        view
+                    };
+                    let ready = state_store.read(|store| crate::sidecar::host_ready(store, &view));
+                    anyhow::ensure!(
+                        ready,
+                        "Private Sidecar is not ready. The draft has been retained."
+                    );
+                    session_fence.check()?;
+                    anyhow::ensure!(
+                        readiness_fence.is_current()
+                            && controller.draft.get_untracked().as_str() == draft_at_send
+                            && controller.selected_channel.get_untracked().as_str() == strand_id
+                            && sidecar_session
+                                .get_untracked()
+                                .as_ref()
+                                .is_some_and(|open| {
+                                    open.trace_id == session.trace_id
+                                        && open.controller_account_id == authority
+                                        && open.matches_route(&realm_id, &strand_id)
+                                }),
+                        "Private Sidecar ready. The edited draft has not been sent"
+                    );
+                    Ok(view)
+                }
                 .await;
                 trace_private_send_stage(if ready.is_ok() {
-                    "private_route_access_wait_finished"
+                    "private_route_access_check_finished"
                 } else {
-                    "private_route_access_wait_failed"
+                    "private_route_access_check_failed"
                 });
                 let mode = if let Ok(view) = &ready {
                     require_current_private_targets(
@@ -472,28 +483,4 @@ pub(super) fn matches_private_recipient(
     account.station_id == controller.station_id
         && account.principal_id.as_str() == target
         && desired.contains(&account.principal_id)
-}
-
-pub(super) async fn wait_for_sidecar_access<T, Read, ReadFuture, Check>(
-    mut read: Read,
-    mut check: Check,
-    attempts: usize,
-) -> anyhow::Result<T>
-where
-    Read: FnMut() -> ReadFuture,
-    ReadFuture: std::future::Future<Output = anyhow::Result<Option<T>>>,
-    Check: FnMut() -> anyhow::Result<()>,
-{
-    for attempt in 0..attempts {
-        check()?;
-        let ready = read().await?;
-        check()?;
-        if let Some(ready) = ready {
-            return Ok(ready);
-        }
-        if attempt + 1 < attempts {
-            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
-        }
-    }
-    anyhow::bail!("Private Sidecar access did not become ready; the draft has not been sent")
 }

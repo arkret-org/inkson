@@ -75,7 +75,6 @@ impl super::SetupDraft {
         let _realm_state = self.realm_state;
         let _realm_create_busy = self.realm_create_busy;
         let _created_realm_id = self.created_realm_id;
-        let _pending_recovery_gate = self.pending_recovery_gate;
         let new_space_realm_id = self.new_space_realm_id;
         let new_space_title = self.new_space_title;
         let new_space_summary = self.new_space_summary;
@@ -224,7 +223,6 @@ impl super::SetupDraft {
         let _realm_state = self.realm_state;
         let _realm_create_busy = self.realm_create_busy;
         let _created_realm_id = self.created_realm_id;
-        let _pending_recovery_gate = self.pending_recovery_gate;
         let new_space_realm_id = self.new_space_realm_id;
         let _new_space_title = self.new_space_title;
         let _new_space_summary = self.new_space_summary;
@@ -326,7 +324,6 @@ impl super::SetupDraft {
         let _realm_state = self.realm_state;
         let _realm_create_busy = self.realm_create_busy;
         let _created_realm_id = self.created_realm_id;
-        let _pending_recovery_gate = self.pending_recovery_gate;
         let new_space_realm_id = self.new_space_realm_id;
         let _new_space_title = self.new_space_title;
         let _new_space_summary = self.new_space_summary;
@@ -428,7 +425,6 @@ impl super::SetupDraft {
         let _realm_state = self.realm_state;
         let _realm_create_busy = self.realm_create_busy;
         let _created_realm_id = self.created_realm_id;
-        let _pending_recovery_gate = self.pending_recovery_gate;
         let new_space_realm_id = self.new_space_realm_id;
         let _new_space_title = self.new_space_title;
         let _new_space_summary = self.new_space_summary;

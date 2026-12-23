@@ -68,6 +68,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                         ],
                     ),
                     paragraph("mono muted", realm),
+                    paragraph("muted", context.translated(scope, "mls.join.grant_notice")),
                     crate::presentation::widgets::line(
                         "actions",
                         vec![paragraph("badge", join_rule), paragraph("badge", history)],

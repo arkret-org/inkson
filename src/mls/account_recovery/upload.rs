@@ -113,68 +113,6 @@ pub(super) fn active_recovery_backup_recipient(
     ))
 }
 
-// Invariant assertions: each `expect` message names the check that
-// establishes it a few lines earlier. Rewriting them as `?` would add
-// error paths no caller can reach.
-#[allow(clippy::expect_used)]
-pub(super) async fn ensure_initial_active_series(
-    api: &crate::transport::TransportClient,
-    control_realm: &arkret_sdk::RealmId,
-    authority: &arkret_sdk::AccountId,
-    actor_id: &str,
-    device_id: &str,
-    backup_kind: BackupRotationKind,
-    series_id: &str,
-) -> Result<()> {
-    let wire_kind = super::rotation_transaction::wire_backup_kind(backup_kind);
-    let basis = super::current_basis::ConfirmedBackupBasis::read(
-        api,
-        authority,
-        control_realm,
-        device_id,
-        None,
-    )
-    .await?;
-    let current = basis.state()?;
-    let active = current.secret_storage.series_id().map(|id| id.as_str());
-    if let Some(active) = active {
-        if active == series_id {
-            return Ok(());
-        }
-        return Err(anyhow!(
-            "uploaded {wire_kind} envelope does not belong to the authoritative active series"
-        ));
-    }
-
-    let submitter = api.event_submitter()?;
-    // The holder-private projection provides this observed PCR basis;
-    // a collaboration snapshot is not a PCR read surface.
-    let source_stream_commit_id = basis.state()?.authority_commit_id.clone();
-    let trust_anchor = basis.trust_anchor()?;
-    let event = super::rotation_transaction::build_active_series_event(
-        control_realm,
-        actor_id,
-        authority,
-        backup_kind,
-        series_id,
-        1,
-        &[],
-        &source_stream_commit_id,
-        trust_anchor,
-    )?;
-    basis.check()?;
-    let accepted =
-        crate::runtime_helpers::boxed_future(|| submitter.submit_sdk_event(&event)).await?;
-    basis.check()?;
-    if !accepted.is_committed() {
-        return Err(anyhow!(
-            "Station did not commit the {wire_kind} active-series Event"
-        ));
-    }
-
-    Ok(())
-}
-
 fn ordered_active_summaries(
     list: &arkret_sdk::KeysBackupsPage,
     backup_kind: arkret_sdk::BackupKind,
@@ -417,6 +355,88 @@ pub(super) async fn fetch_active_series_tail(
     Ok(Some(serde_json::to_value(tail)?))
 }
 
+/// Freeze the encrypted first link and its signed PCR pointer before network IO.
+/// Both are scoped to the same local Device. Never regenerate either on retry.
+struct InitialUpload<'a> {
+    store: &'a dyn crate::secure_key_store::SecureKeyStore,
+    key: String,
+}
+impl<'a> InitialUpload<'a> {
+    fn new(
+        store: &'a dyn crate::secure_key_store::SecureKeyStore,
+        authority: &arkret_sdk::AccountId,
+        device: &str,
+    ) -> Result<Self> {
+        let scope = crate::secure_key_store::UserLocalStore::new(
+            authority.clone(),
+            arkret_sdk::DeviceId::new(device.to_owned())?,
+        )?;
+        Ok(Self {
+            store,
+            key: scope.secret_key("key_backup.initial_upload.v1"),
+        })
+    }
+    async fn freeze(&self, body: &arkret_sdk::KeyBackup, event: &arkret_sdk::Event) -> Result<()> {
+        let raw = serde_json::to_vec(&(body, event))?;
+        anyhow::ensure!(
+            self.store
+                .compare_exchange_secret_bytes_durable(&self.key, None, &raw)
+                .await?,
+            "Another first backup is already pending"
+        );
+        Ok(())
+    }
+    async fn resume(
+        &self,
+        api: &crate::transport::TransportClient,
+        authority: &arkret_sdk::AccountId,
+        control: &arkret_sdk::RealmId,
+        device: &str,
+        method: arkret_sdk::KeyBackupRecipientMethod,
+    ) -> Result<Option<String>> {
+        let Some(raw) = self.store.read_secret_bytes_durable(&self.key).await? else {
+            return Ok(None);
+        };
+        let (body, pointer): (arkret_sdk::KeyBackup, arkret_sdk::Event) =
+            serde_json::from_slice(raw.as_slice())?;
+        anyhow::ensure!(
+            body.encryption.recipient_method == method
+                && body.actor_id.as_account_id() == Some(authority)
+                && body
+                    .signature_proof
+                    .device_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == device)
+                && pointer.scope_ref.realm_id() == Some(control)
+                && pointer.actor_id == body.actor_id,
+            "Pending backup belongs to a different device, account, PCR or recovery method"
+        );
+        let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+        anyhow::ensure!(
+            fence.belongs_to_account(authority) && fence.signer.device_id() == Some(device),
+            "Pending backup session changed"
+        );
+        let accepted = api
+            .put_key_backup(body.backup_id.as_str(), body.clone(), Some(pointer))
+            .await?;
+        fence.check()?;
+        remember_uploaded_link(self.store, authority, device, &body, &accepted).await?;
+        let basis =
+            super::current_basis::ConfirmedBackupBasis::read(api, authority, control, device, None)
+                .await?;
+        anyhow::ensure!(
+            basis.state()?.secret_storage.series_id() == Some(&body.series_id),
+            "Initial backup series is no longer active"
+        );
+        crate::mls::runtime::mark_account_mls_secret_verified(self.store, authority)
+            .await
+            .map_err(|err| anyhow!("mark retried account MLS secret verified: {err}"))?;
+        basis.check()?;
+        self.store.delete_secret_durable(&self.key).await?;
+        Ok(Some(body.backup_id.to_string()))
+    }
+}
+
 /// Wrap the local account MLS secret behind a freshly-derived recovery KEK and
 /// upload it to coland's `secret_storage` endpoint.
 ///
@@ -443,6 +463,19 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
         .map_err(|err| anyhow!("load account MLS secret: {err}"))?
         .ok_or_else(|| anyhow!("no local account MLS secret to back up"))?;
 
+    let initial_upload = InitialUpload::new(secure_store, authority, device_id)?;
+    if let Some(id) = initial_upload
+        .resume(
+            api,
+            authority,
+            control_realm,
+            device_id,
+            arkret_sdk::KeyBackupRecipientMethod::PassphraseKdf,
+        )
+        .await?
+    {
+        return Ok(id);
+    }
     let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
     let previous_account_backup = fetch_active_series_tail(
         secure_store,
@@ -505,34 +538,55 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
         &sign,
         Some(basis.source_commit_ref()?),
     )?;
-    let account_series_id = account_body.series_id.to_string();
+    let pointer = if creates_initial_series {
+        let intent = super::rotation_transaction::build_active_series_event(
+            control_realm,
+            actor_id,
+            authority,
+            BackupRotationKind::SecretStorage,
+            account_body.series_id.as_str(),
+            1,
+            &[],
+            &basis.state()?.authority_commit_id,
+            basis.trust_anchor()?,
+        )?
+        .into_intent();
+        let signed = api
+            .event_submitter()?
+            .author_independent_events(vec![intent])
+            .await?;
+        Some(
+            signed
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow!("initial active series event was not signed"))?
+                .into_event(),
+        )
+    } else {
+        None
+    };
     basis.check()?;
+    if let Some(event) = &pointer {
+        initial_upload.freeze(&account_body, event).await?;
+        basis.check()?;
+    }
     let accepted = api
-        .put_key_backup(account_backup_id.as_str(), account_body.clone())
+        .put_key_backup(account_backup_id.as_str(), account_body.clone(), pointer)
         .await
         .map_err(|err| anyhow!("upload account MLS secret backup: {err}"))?;
     basis.check()?;
     remember_uploaded_link(secure_store, authority, device_id, &account_body, &accepted).await?;
     basis.check()?;
-    if creates_initial_series {
-        crate::runtime_helpers::boxed_future(|| {
-            ensure_initial_active_series(
-                api,
-                control_realm,
-                authority,
-                actor_id,
-                device_id,
-                BackupRotationKind::SecretStorage,
-                &account_series_id,
-            )
-        })
-        .await?;
-    }
-    basis.check()?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
         .await
         .map_err(|err| anyhow!("mark uploaded account MLS secret verified: {err}"))?;
 
+    if creates_initial_series {
+        basis.check()?;
+        secure_store
+            .delete_secret_durable(&initial_upload.key)
+            .await?;
+    }
     Ok(account_backup_id.to_string())
 }
 
@@ -587,6 +641,19 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
         .map_err(|err| anyhow!("load account MLS secret: {err}"))?
         .ok_or_else(|| anyhow!("no local account MLS secret to back up"))?;
 
+    let initial_upload = InitialUpload::new(secure_store, authority, device_id)?;
+    if let Some(id) = initial_upload
+        .resume(
+            api,
+            authority,
+            control_realm,
+            device_id,
+            arkret_sdk::KeyBackupRecipientMethod::RecoveryPublicKey,
+        )
+        .await?
+    {
+        return Ok(id);
+    }
     let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
     let previous_account_backup = fetch_active_series_tail(
         secure_store,
@@ -661,34 +728,55 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
             &sign,
             source_commit_ref,
         )?;
-    let account_series_id = account_body.series_id.to_string();
+    let pointer = if creates_initial_series {
+        let intent = super::rotation_transaction::build_active_series_event(
+            control_realm,
+            actor_id,
+            authority,
+            BackupRotationKind::SecretStorage,
+            account_body.series_id.as_str(),
+            1,
+            &[],
+            &basis.state()?.authority_commit_id,
+            basis.trust_anchor()?,
+        )?
+        .into_intent();
+        let signed = api
+            .event_submitter()?
+            .author_independent_events(vec![intent])
+            .await?;
+        Some(
+            signed
+                .into_iter()
+                .next()
+                .ok_or_else(|| anyhow!("initial active series event was not signed"))?
+                .into_event(),
+        )
+    } else {
+        None
+    };
     basis.check()?;
+    if let Some(event) = &pointer {
+        initial_upload.freeze(&account_body, event).await?;
+        basis.check()?;
+    }
     let accepted = api
-        .put_key_backup(account_backup_id.as_str(), account_body.clone())
+        .put_key_backup(account_backup_id.as_str(), account_body.clone(), pointer)
         .await
         .map_err(|err| anyhow!("upload recovery-key account MLS secret backup: {err}"))?;
     basis.check()?;
     remember_uploaded_link(secure_store, authority, device_id, &account_body, &accepted).await?;
     basis.check()?;
-    if creates_initial_series {
-        crate::runtime_helpers::boxed_future(|| {
-            ensure_initial_active_series(
-                api,
-                control_realm,
-                authority,
-                actor_id,
-                device_id,
-                BackupRotationKind::SecretStorage,
-                &account_series_id,
-            )
-        })
-        .await?;
-    }
-    basis.check()?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
         .await
         .map_err(|err| anyhow!("mark uploaded account MLS secret verified: {err}"))?;
 
+    if creates_initial_series {
+        basis.check()?;
+        secure_store
+            .delete_secret_durable(&initial_upload.key)
+            .await?;
+    }
     Ok(account_backup_id.to_string())
 }
 

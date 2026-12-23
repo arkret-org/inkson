@@ -117,20 +117,6 @@ impl EventSubmitter {
         ))
     }
 
-    /// Whether the standard lane already owns an `ak.mls.genesis` attempt for
-    /// this Realm that is active or already committed. Treating the window
-    /// between commit and local projection as absence would author a second
-    /// activation.
-    pub(crate) async fn has_durable_mls_genesis_for_realm(
-        &self,
-        realm_id: &str,
-    ) -> anyhow::Result<bool> {
-        let snapshot = self.outbound(OutboundLane::Standard)?.snapshot().await?;
-        Ok(durable_mls_genesis_for_realm_from_snapshot(
-            &snapshot, realm_id,
-        ))
-    }
-
     // ----------------------------------------------------------- queue drive
 
     /// Resolve the replay fence for every unsettled item in one drain pass.
@@ -207,6 +193,9 @@ impl EventSubmitter {
         let events: Vec<&arkret_sdk::Event> = match request {
             SelfAuthoritySubmitRequestBody::Event(value) => vec![&value.event],
             SelfAuthoritySubmitRequestBody::MlsCommit(value) => vec![&value.commit_event],
+            SelfAuthoritySubmitRequestBody::CallFounder(value) => {
+                value.events.iter().map(|item| &item.event).collect()
+            }
             SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(value) => {
                 value.events.iter().map(|event| &event.event).collect()
             }
@@ -388,7 +377,6 @@ impl EventSubmitter {
             // original request for reconciliation through a fresh context.
             let authority_client = self.authority_client().await?;
             check()?;
-            let replay_store = outbound.store().clone();
             let check_send = &check;
             let delay = match outbound
                 .submit_next_checked(&authority_client, &options, |request| async move {
@@ -398,19 +386,6 @@ impl EventSubmitter {
                     })
                     .await
                     .map_err(|error| error.to_string())?;
-                    if let Some(decision) = crate::runtime::boxed_future_from(|| {
-                        self.ensure_creator_genesis_replay_gate(&request)
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?
-                    {
-                        replay_store
-                            .remember_creator_absence_guarded(
-                                (decision.0, decision.1),
-                                Some(decision.2),
-                            )
-                            .map_err(|error| error.to_string())?;
-                    }
                     crate::runtime::boxed_future_from(|| {
                         self.ensure_queued_application_send_gate(&request)
                     })

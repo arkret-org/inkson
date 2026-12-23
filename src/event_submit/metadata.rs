@@ -603,6 +603,7 @@ mod tests {
             scope(),
             creator,
             arkret_sdk::StrandCreatePayload {
+                initial_placement: None,
                 object,
                 participant_authority_digest: None,
                 audience_revision: None,
@@ -791,6 +792,7 @@ mod tests {
             scope(),
             actor(),
             arkret_sdk::StrandCreatePayload {
+                initial_placement: None,
                 object,
                 participant_authority_digest: None,
                 audience_revision: None,

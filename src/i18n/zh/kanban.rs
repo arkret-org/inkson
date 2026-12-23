@@ -221,7 +221,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("kanban.ui.strand_id", "Strand ID");
     dict.set("kanban.ui.sun", "周日");
     dict.set("kanban.sync.pending", "正在保存更改");
-    dict.set("kanban.sync.placing", "正在将卡片放入列表");
     dict.set("kanban.sync.complete", "更改已保存");
     dict.set("kanban.sync.failed", "更改保存失败");
     dict.set("kanban.ui.manage_boards", "管理看板");

@@ -642,7 +642,7 @@ pub struct PendingPrincipalRegistration {
     pub initial_session: Option<arkret_sdk::InitialSessionGrantIntent>,
     /// The two authority commits returned with the accepted PCR genesis unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pcr_genesis_commits: Option<[arkret_wire::StreamCommit; 2]>,
+    pub pcr_genesis_commits: Option<[arkret_wire::StreamCommit; 3]>,
     pub genesis_created_at: String,
     pub genesis_hlc: String,
     /// Random create-time salt committed by `ak.realm.create`. Realm identity
@@ -671,7 +671,7 @@ pub struct RecoveryMaterialEvidence {
     /// exact order the unit declares them. They sit at positions 0 and 1 of the
     /// principal control Realm's own commit stream and are the only durable
     /// proof that the unit was accepted whole.
-    pub pcr_genesis_commits: [arkret_wire::CommittedEventRef; 2],
+    pub pcr_genesis_commits: [arkret_wire::CommittedEventRef; 3],
     /// Public account authority pair used for controller-authorized operations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controller_authority: Option<arkret_sdk::AccountId>,
