@@ -704,7 +704,7 @@ fn load_session_holder(
 fn loopback_service_discovery_scope(_station_url: &Url) -> Option<(&'static str, u16)> {
     // The joint test fixture explicitly enables this feature. Production
     // sessions never infer egress permission from debug assertions or DIDs.
-    #[cfg(feature = "wasm-localstorage-secrets-test")]
+    #[cfg(feature = "joint-loopback-discovery")]
     if _station_url.scheme() == "https"
         && _station_url.username().is_empty()
         && _station_url.password().is_none()

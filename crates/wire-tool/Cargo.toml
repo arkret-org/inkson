@@ -67,7 +67,7 @@ arkret-models-kernel = { path = "../../../arkret-rust-sdk/crates/models-kernel",
 arkret-schema-conformance = { path = "../../../arkret-rust-sdk/crates/schema-conformance", optional = true, default-features = false }
 arkret-test-kit = { path = "../../../arkret-rust-sdk/crates/test-kit", optional = true }
 arkret-wire = { path = "../../../arkret-rust-sdk/crates/wire", optional = true, default-features = false }
-inkson = { path = "../..", default-features = false, features = ["spec-conformance"], optional = true }
+inkson = { path = "../..", default-features = false, features = ["spec-conformance", "joint-loopback-discovery"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 garth = { path = "../../../garth", default-features = false, features = ["native", "public-mls-history"], optional = true }

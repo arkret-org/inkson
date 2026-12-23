@@ -87,6 +87,13 @@ pub fn retained_sidecar_cut(
 #[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
 pub struct NativeAccountSession {
     client: arkret_sdk::http_client::Client,
+    _scope: NativeAccountScope,
+}
+
+// Arm restoration before the first fallible, authenticated transport build.
+// An unscoped temporary SDK client would reject the joint Station URL.
+#[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
+struct NativeAccountScope {
     previous: Option<crate::secure_key_store::ActiveDeviceSeedScope>,
     previous_pending: Option<arkret_sdk::DeviceId>,
     previous_signer: Option<std::sync::Arc<crate::event_signer::InksonEventSigner>>,
@@ -101,7 +108,7 @@ impl NativeAccountSession {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
-impl Drop for NativeAccountSession {
+impl Drop for NativeAccountScope {
     fn drop(&mut self) {
         crate::identity::session_refresh::reset_session_grant_runtime();
         crate::secure_key_store::set_active_device_seed_scope(
@@ -180,8 +187,7 @@ pub async fn restore_native_account_session(
         .await?;
     crate::state::store_session_grant_in_user_secure_store_durable(&user, secure.as_ref(), &grant)
         .await?;
-    let mut session = NativeAccountSession {
-        client: arkret_sdk::http_client::Client::new(grant.station_url.clone())?,
+    let scope = NativeAccountScope {
         previous: crate::secure_key_store::active_device_seed_scope(),
         previous_pending: crate::secure_key_store::pending_login_device_id(),
         previous_signer: crate::event_signer::replace_active_signer(Some(std::sync::Arc::new(
@@ -196,11 +202,14 @@ pub async fn restore_native_account_session(
     crate::operation::set_proof_mode(crate::operation::ProofMode::RealEd25519);
     crate::identity::session_refresh::reset_session_grant_runtime();
     user.activate();
-    session.client = crate::identity::session_refresh::provide_authenticated_sdk_client(
+    let client = crate::identity::session_refresh::provide_authenticated_sdk_client(
         grant.station_url.as_str(),
     )
     .await?;
-    Ok(session)
+    Ok(NativeAccountSession {
+        client,
+        _scope: scope,
+    })
 }
 
 /// Retain the independently registered PCR for an actual native fixture host.

@@ -555,15 +555,15 @@ fn authenticated_factory_only_enables_local_discovery_for_explicit_test_station_
     for namespace in ["localhost", "local.host"] {
         factory.station_url =
             Url::parse(&format!("https://coland-server1.{namespace}:24630/")).unwrap();
-        #[cfg(feature = "wasm-localstorage-secrets-test")]
+        #[cfg(feature = "joint-loopback-discovery")]
         assert_eq!(
             loopback_service_discovery_scope(&factory.station_url),
             Some((namespace, 24630))
         );
-        #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
+        #[cfg(not(feature = "joint-loopback-discovery"))]
         assert_eq!(loopback_service_discovery_scope(&factory.station_url), None);
         let state = test_grant_state();
-        #[cfg(feature = "wasm-localstorage-secrets-test")]
+        #[cfg(feature = "joint-loopback-discovery")]
         {
             factory.principal_sdk_base_url = factory.station_url.clone();
             factory.account_sdk_base_url =
@@ -577,7 +577,7 @@ fn authenticated_factory_only_enables_local_discovery_for_explicit_test_station_
                 &factory.account_sdk_base_url
             );
         }
-        #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
+        #[cfg(not(feature = "joint-loopback-discovery"))]
         if namespace == "localhost" {
             assert!(factory.build_principal_client(&state).is_err());
             assert!(factory.build_account_client(&state).is_err());
