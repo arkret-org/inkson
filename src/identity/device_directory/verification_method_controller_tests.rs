@@ -18,7 +18,7 @@ fn self_projection_fixture(
             expires_at: None,
         },
         attested_at: now,
-        expires_at: now + jiff::SignedDuration::from_mins(5),
+        expires_at: now + jiff::SignedDuration::from_secs(30),
     }
 }
 
@@ -67,6 +67,17 @@ fn station_observation_time_is_not_a_device_authorization_lower_bound() {
     );
     projection.authorization_window.not_before = now - jiff::SignedDuration::from_mins(1);
     assert!(super::projection_observation_is_fresh(&projection, now));
+    for (skew, accepted) in [(60_000, true), (60_001, false)] {
+        let mut shifted = projection.clone();
+        shifted.attested_at = now + jiff::SignedDuration::from_millis(skew);
+        shifted.expires_at = shifted.attested_at + jiff::SignedDuration::from_secs(30);
+        assert_eq!(
+            super::projection_observation_is_fresh(&shifted, now),
+            accepted
+        );
+        shifted.expires_at += jiff::SignedDuration::from_millis(1);
+        assert!(!super::projection_observation_is_fresh(&shifted, now));
+    }
     let generation = crate::identity::authoring_generation::AuthoringGeneration {
         authority_model:
             crate::identity::authoring_generation::AuthoringAuthorityModel::AcceptedDevice,

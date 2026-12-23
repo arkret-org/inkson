@@ -693,11 +693,9 @@ pub async fn home_ice_config(
         || response.endpoint != query.endpoint
         || response.scope_ref != query.scope_ref
         || response.call_id != query.call_id
-        || response.issued_at > arkret_canonical::Timestamp::now()
         || response
-            .expires_at()
-            .map_err(|_| RtcClientError::ParticipantBindingInvalid)?
-            <= arkret_canonical::Timestamp::now()
+            .validate_time_at(arkret_canonical::Timestamp::now())
+            .is_err()
         || (mode == MediaIceMode::Turn && response.turn_required != Some(true))
     {
         return Err(RtcClientError::ParticipantBindingInvalid);
@@ -1054,7 +1052,13 @@ pub fn voluntary_join_context(
     let context = CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
         kind: CallVoluntaryJoinKind::Voluntary,
         created_at,
-        expires_at: created_at + jiff::SignedDuration::from_secs(60),
+        expires_at: created_at
+            + jiff::SignedDuration::from_millis(
+                arkret_wire::ProtocolTimeToleranceScenario::CallVoluntary
+                    .rule()
+                    .max_lifetime_ms
+                    .expect("voluntary call lifetime"),
+            ),
         nonce,
         proof: (authority.station_id.as_str() != media_service_id)
             .then(|| -> std::result::Result<_, RtcClientError> {

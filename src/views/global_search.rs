@@ -778,13 +778,18 @@ fn observe_search_holder(
                         && authority.device_id == *device),
                 device_active = authority
                     .is_some_and(|authority| authority.device_projection.device_status.is_active()),
-                attested_effective = authority
-                    .is_some_and(|authority| authority.device_projection.attested_at <= now),
-                authorization_effective = authority.is_some_and(|authority| authority
-                    .device_projection
-                    .authorization_window
-                    .not_before
-                    <= now),
+                attested_effective = authority.is_some_and(|authority| {
+                    crate::identity::device_directory::projection_observation_is_fresh(
+                        &authority.device_projection,
+                        now,
+                    )
+                }),
+                authorization_effective = authority.is_some_and(|authority| {
+                    crate::identity::device_directory::projection_authorization_window_contains(
+                        &authority.device_projection,
+                        now,
+                    )
+                }),
                 projection_unexpired =
                     authority.is_some_and(|authority| authority.device_projection.expires_at > now),
                 window_unexpired = authority.is_some_and(|authority| authority

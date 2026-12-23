@@ -176,7 +176,9 @@ pub(crate) fn validate_self_device_row(
     if projection.device_status != arkret_models_crypto::DeviceStatus::Active {
         anyhow::bail!("device projection does not describe a usable device");
     }
-    if projection.attested_at >= projection.expires_at {
+    if !arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation
+        .accepts_lifetime(projection.attested_at, projection.expires_at)
+    {
         anyhow::bail!("device projection is not a positive observation window");
     }
     Ok(projection)
@@ -193,7 +195,11 @@ pub(crate) fn projection_observation_is_fresh(
     projection: &arkret_models_crypto::VerifiedDeviceProjection,
     now: arkret_canonical::Timestamp,
 ) -> bool {
-    projection.attested_at < projection.expires_at && now < projection.expires_at
+    arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation.accepts_window(
+        projection.attested_at,
+        projection.expires_at,
+        now,
+    )
 }
 
 /// Whether the device's own authorization window has opened and not closed.
@@ -205,7 +211,9 @@ pub(crate) fn projection_authorization_window_contains(
     now: arkret_canonical::Timestamp,
 ) -> bool {
     let window = &projection.authorization_window;
-    now >= window.not_before && window.expires_at.is_none_or(|expires_at| now < expires_at)
+    arkret_wire::ProtocolTimeToleranceScenario::ScheduledAuthorization
+        .accepts_at(window.not_before, now)
+        && window.expires_at.is_none_or(|expires_at| now < expires_at)
 }
 
 /// Version watermark of one projection, bound to the selectors it was read at.
@@ -246,7 +254,8 @@ pub(crate) fn restore_persisted_device_authoring_authority(
     }
     let projection = &persisted.device_projection;
     if projection.device_status != arkret_models_crypto::DeviceStatus::Active
-        || projection.attested_at >= projection.expires_at
+        || !arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation
+            .accepts_lifetime(projection.attested_at, projection.expires_at)
         || !projection_authorization_window_contains(projection, arkret_canonical::Timestamp::now())
         || projection.authorized_device_generation.to_string()
             != persisted.authoring_generation.generation_ref

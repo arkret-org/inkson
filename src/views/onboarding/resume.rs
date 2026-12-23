@@ -426,7 +426,14 @@ pub(super) async fn issue_recovery_completion_grant(
                 &initial_session,
             )?,
         issued_at: now,
-        expires_at: (now + jiff::SignedDuration::from_secs(300)).min(handoff.expires_at),
+        expires_at: (now
+            + jiff::SignedDuration::from_millis(
+                arkret_wire::ProtocolTimeToleranceScenario::AcceptedDevicePossession
+                    .rule()
+                    .max_lifetime_ms
+                    .expect("registered possession proof lifetime"),
+            ))
+        .min(handoff.expires_at),
         verification_method: receipt.signature_proof.verification_method.clone(),
         signature: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode([0; 64]))
             .map_err(anyhow::Error::msg)?,

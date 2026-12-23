@@ -55,8 +55,12 @@ impl super::super::LocalStateStore {
                 && authority.account_id == *account
                 && authority.device_id == *device
                 && projection.device_status.is_active()
-                && projection.attested_at <= now
-                && projection.authorization_window.not_before <= now
+                && crate::identity::device_directory::projection_observation_is_fresh(
+                    projection, now,
+                )
+                && crate::identity::device_directory::projection_authorization_window_contains(
+                    projection, now,
+                )
                 && expiry > now
                 && crate::identity::authoring_generation::cached_principal_authoring_generation(
                     account,

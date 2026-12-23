@@ -340,7 +340,11 @@ fn contact_request_commit(input: Value) -> Result<Value> {
     )
     .ok()
     .context("acceptance time")?;
-    anyhow::ensure!(proof.created_at <= accepted_at, "future Contact proof");
+    anyhow::ensure!(
+        arkret_wire::ProtocolTimeToleranceScenario::ContactOperation
+            .accepts_at(proof.created_at, accepted_at),
+        "future Contact proof"
+    );
     let receipt = RequestAcceptanceReceipt::sign_with(
         RequestAcceptanceReceiptCore {
             holder,

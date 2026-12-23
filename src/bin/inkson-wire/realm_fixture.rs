@@ -843,7 +843,7 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         last_handoff_ref: None,
         realm_stream_head: head.clone(),
         nonce,
-        expires_at: issued_at + jiff::SignedDuration::from_mins(5),
+        expires_at: issued_at + jiff::SignedDuration::from_secs(60),
         // Replaced below after freezing all assertion fields.
         signature: genesis.commit.signature.clone(),
     };

@@ -448,7 +448,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         last_handoff_ref: None,
         realm_stream_head: head.clone(),
         nonce: Base64UrlString::new(NONCE.to_owned()).unwrap(),
-        expires_at: time(400),
+        expires_at: time(110),
         signature: station.pending_signature(),
     };
     let unsigned =

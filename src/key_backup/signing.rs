@@ -168,7 +168,8 @@ pub fn build_key_backup_unlock_proof(
                     && challenge.content_history.is_none()
                     && challenge.operation
                         == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_UNLOCK_V1
-                    && challenge.issued_at <= issued_at
+                    && arkret_wire::ProtocolTimeToleranceScenario::ServerChallenge
+                        .accepts_at(challenge.issued_at, issued_at)
                     && challenge.expires_at > issued_at,
                 "server unlock challenge binding mismatch"
             );

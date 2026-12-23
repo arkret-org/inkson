@@ -574,9 +574,12 @@ async fn authorized_device_key(
         row.is_usable_in_generation(query.generation_for(account))
             && authorization.is_none_or(|id| id == &projection.device_authorize_event_id)
             && method.binds_device(&account.principal_id, device)
-            && projection.attested_at <= now
-            && now < projection.expires_at
-            && signed_at >= window.not_before
+            && crate::identity::device_directory::projection_observation_is_fresh(projection, now)
+            && crate::identity::device_directory::projection_authorization_window_contains(
+                projection, now
+            )
+            && arkret_wire::ProtocolTimeToleranceScenario::ScheduledAuthorization
+                .accepts_at(window.not_before, signed_at)
             && window
                 .expires_at
                 .is_none_or(|end| signed_at < end && now < end),

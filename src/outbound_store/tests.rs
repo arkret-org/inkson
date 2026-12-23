@@ -226,7 +226,7 @@ fn creator_acceptance(
             last_handoff_ref: None,
             realm_stream_head: head.clone(),
             nonce: Base64UrlString::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
-            expires_at: time + jiff::SignedDuration::from_mins(5),
+            expires_at: time + jiff::SignedDuration::from_secs(60),
             signature: signature(DetachedSignatureContext::RealmAuthorityCurrentAssertion),
         },
     };

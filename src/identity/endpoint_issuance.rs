@@ -90,11 +90,7 @@ pub(crate) fn propose_for_candidate_issued_at(
     candidate_issued_at: Timestamp,
 ) -> Result<Proposal> {
     let now = crate::clock::now_utc_canonical();
-    let not_before = if now >= candidate_issued_at {
-        now
-    } else {
-        candidate_issued_at
-    };
+    let not_before = now.max(candidate_issued_at);
     Ok(issuer(account, subject, candidate_issued_at, not_before)?.0)
 }
 

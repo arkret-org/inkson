@@ -396,7 +396,8 @@ pub fn operation(input: Value) -> Result<Value> {
         .context("Contact commit omitted producer proof")?;
     ensure!(
         proof.verification_method == *producer.verification_method()
-            && proof.created_at <= accepted_at,
+            && arkret_wire::ProtocolTimeToleranceScenario::ContactOperation
+                .accepts_at(proof.created_at, accepted_at),
         "Contact producer method or time mismatch"
     );
     arkret_signatures::verify_event_producer_proof(

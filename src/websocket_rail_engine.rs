@@ -311,11 +311,10 @@ where
             WebSocketServerFrame::Challenge {
                 connection_id,
                 nonce,
-                expires_at,
+                ..
             } => {
-                if *expires_at <= crate::clock::now_utc() {
-                    return (WebSocketCloseCode::PolicyViolation, reconnect);
-                }
+                // Only the server knows the elapsed lifetime of its challenge.
+                let received = web_time::Instant::now();
                 let Some(auth) =
                     authenticate_frame(connector, base_url, connection_id, nonce).await
                 else {
@@ -324,15 +323,18 @@ where
                 if !is_active() {
                     return (WebSocketCloseCode::Normal, reconnect);
                 }
-                if state.observe_client(&auth).is_err()
+                if received.elapsed().as_millis()
+                    >= u128::from(
+                        arkret_wire::websocket_binding::WEBSOCKET_AUTHENTICATION_DEADLINE_MS,
+                    )
+                    || state.observe_client(&auth).is_err()
                     || send_client_frame(socket, &auth).await.is_err()
                 {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 }
             }
-            WebSocketServerFrame::ReauthRequired {
-                nonce, expires_at, ..
-            } => {
+            WebSocketServerFrame::ReauthRequired { nonce, .. } => {
+                let received = web_time::Instant::now();
                 let Some(connection_id) = state.connection_id() else {
                     return (WebSocketCloseCode::ProtocolError, reconnect);
                 };
@@ -341,7 +343,7 @@ where
                 if !is_active() {
                     return (WebSocketCloseCode::Normal, reconnect);
                 }
-                if refreshed.is_err() || *expires_at <= crate::clock::now_utc() {
+                if refreshed.is_err() {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 }
                 let Some(fresh_connector) = connector_for(ctx).await else {
@@ -349,9 +351,6 @@ where
                 };
                 if !is_active() {
                     return (WebSocketCloseCode::Normal, reconnect);
-                }
-                if *expires_at <= crate::clock::now_utc() {
-                    return (WebSocketCloseCode::PolicyViolation, reconnect);
                 }
                 let Some(auth) =
                     authenticate_frame(&fresh_connector, base_url, connection_id, nonce).await
@@ -361,7 +360,11 @@ where
                 if !is_active() {
                     return (WebSocketCloseCode::Normal, reconnect);
                 }
-                if state.observe_client(&auth).is_err()
+                if received.elapsed().as_millis()
+                    >= u128::from(
+                        arkret_wire::websocket_binding::WEBSOCKET_AUTHENTICATION_DEADLINE_MS,
+                    )
+                    || state.observe_client(&auth).is_err()
                     || send_client_frame(socket, &auth).await.is_err()
                 {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);

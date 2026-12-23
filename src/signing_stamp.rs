@@ -31,7 +31,14 @@ async fn issue_hlc(scope: HlcScope<'_>) -> anyhow::Result<arkret_sdk::Hlc> {
     let store = store.as_ref();
 
     let secret = load_or_create_local_node_secret(store).await?;
-    let floor = advance_floor(store, crate::clock::now_unix_ms()).await?;
+    static GUARD: std::sync::OnceLock<arkret_wire::hlc_generator::HlcClockGuard> =
+        std::sync::OnceLock::new();
+    let now = crate::clock::now_unix_ms();
+    GUARD
+        .get_or_init(|| arkret_wire::hlc_generator::HlcClockGuard::new(now))
+        .check(now, now)
+        .inspect_err(|error| tracing::error!(%error,"HLC writes suspended"))?;
+    let floor = advance_floor(store, now).await?;
     garth::hlc_from_scoped_floor(scope, &secret[..], floor).map_err(Into::into)
 }
 
