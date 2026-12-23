@@ -179,17 +179,75 @@ pub async fn prepare_settings(
     successor: &str,
     state: &crate::runtime::input::StateStoreHandle,
 ) -> anyhow::Result<String> {
-    let (_, current) =
-        super::admission_reconcile::read_admission_membership(state, realm, &account.authority)
-            .await?;
-    let group = current.mls_group.context("no verified MLS group")?;
+    let session = crate::transport::auth::AuthoringSessionFence::capture()?;
+    ensure!(
+        session.belongs_to_account(&account.authority)
+            && session.signer.device_id() == Some(account.device_id.as_str()),
+        "reservation settings require the active committer device"
+    );
     let (committer, _) = participant(http, account).await?;
-    Ok(serde_json::to_string_pretty(&ReservationSettings {
-        group,
-        governance_generation: current.governance_generation,
-        successor: designated_endpoint(successor, &committer)?,
-        committer,
-    })?)
+    let successor = designated_endpoint(successor, &committer)?;
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(realm.to_owned())?,
+    };
+    let stream = arkret_wire::StreamRef::from_scope(&scope, None)?;
+    let client = crate::transport::own_station_results::client_for_http(http).await?;
+    let lock = super::admission::mls_admission_authoring_lock(realm);
+    // A previous Add can still own the writer even after its member is
+    // visible. Never export a target's immutable reservation basis from
+    // before that Add. Release the writer while waiting for publication.
+    for attempt in 0..30 {
+        if attempt > 0 {
+            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(1)).await;
+        }
+        let _guard = lock.lock().await;
+        session.check()?;
+        let (_, current) =
+            super::admission_reconcile::read_admission_membership(state, realm, &account.authority)
+                .await?;
+        let group = current.mls_group.context("no verified MLS group")?;
+        let Some(local) = super::read_durable_checkpoint(state, &scope).await? else {
+            anyhow::bail!("the committer device has no installed group")
+        };
+        if !reservation_checkpoint_matches(&group, local.epoch, local.group_state_event_id.as_ref())
+        {
+            continue;
+        }
+        let response = client.snapshot_head(&stream).await?;
+        let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
+        replica.install_bound_snapshot(&response)?;
+        let cut = response.value()?;
+        let fresh =
+            crate::current_projection::current_mls_group(&cut.current_state_entries, &scope)
+                .context("the committer Station has no current MLS group")?;
+        ensure!(
+            response.session().account_id() == &account.authority
+                && fresh.genesis_event_ref == group.genesis_event_ref
+                && fresh.cipher_suite == group.cipher_suite,
+            "the committer Station or group changed"
+        );
+        if fresh != group || cut.governance_generation != current.governance_generation {
+            continue;
+        }
+        session.check()?;
+        return Ok(serde_json::to_string_pretty(&ReservationSettings {
+            group,
+            governance_generation: current.governance_generation,
+            successor,
+            committer,
+        })?);
+    }
+    anyhow::bail!("the previous MLS transition has not settled")
+}
+
+fn reservation_checkpoint_matches(
+    group: &arkret_wire::MlsGroupValue,
+    epoch: u64,
+    state_ref: Option<&arkret_sdk::EventId>,
+) -> bool {
+    group.current_key_access_revision == group.covered_key_access_revision
+        && epoch == group.epoch
+        && state_ref == Some(&group.current_mls_commit_event_ref)
 }
 
 pub async fn sign_reservation(
@@ -203,8 +261,10 @@ pub async fn sign_reservation(
     let settings: ReservationSettings = serde_json::from_str(settings_json)?;
     ensure!(
         event.scope_ref.effective_scope_key()? == realm
-            && settings.group.effective_scope == event.scope_ref,
-        "Realm or scope differs"
+            && settings.group.effective_scope == event.scope_ref
+            && settings.group.current_key_access_revision
+                == settings.group.covered_key_access_revision,
+        "Realm, scope or reservation coverage differs"
     );
     let lock = super::admission::mls_admission_authoring_lock(realm);
     let _guard = lock.lock().await;
@@ -226,7 +286,10 @@ pub async fn sign_reservation(
                 && saved.committer == settings.committer
                 && saved.successor == settings.successor
                 && saved.governance_generation == settings.governance_generation
-                && saved.base_group_state_ref == settings.group.current_mls_commit_event_ref,
+                && saved.base_group_state_ref == settings.group.current_mls_commit_event_ref
+                && saved.previous_epoch == settings.group.epoch
+                && saved.key_access_revision == settings.group.current_key_access_revision
+                && saved.cipher_suite == settings.group.cipher_suite,
             "an existing reservation for this original has different participants or group state"
         );
         return Ok(serde_json::to_string_pretty(&saved)?);
@@ -821,6 +884,46 @@ mod tests {
     use crate::secure_key_store::{
         DefaultSecureKeyStoreTestGuard, DeviceSeedScopeTestGuard, MemorySecureKeyStore,
     };
+
+    #[test]
+    fn reservation_export_requires_the_covered_commit_at_the_installed_epoch() {
+        let event =
+            |seed| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [seed; 32]);
+        let mut group = arkret_wire::MlsGroupValue {
+            effective_scope: arkret_sdk::ScopeRef::Realm {
+                realm_id: arkret_sdk::RealmId::new(
+                    "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19".to_owned(),
+                )
+                .unwrap(),
+            },
+            genesis_event_ref: event(1),
+            cipher_suite: arkret_wire::NonEmptyString::new(
+                "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+            )
+            .unwrap(),
+            current_mls_commit_event_ref: event(1),
+            epoch: 0,
+            current_key_access_revision: 1,
+            covered_key_access_revision: 1,
+            public_tree_ref: arkret_sdk::BlobRef::new(format!(
+                "ak:blob:sha256:{}",
+                "33".repeat(32)
+            ))
+            .unwrap(),
+        };
+        assert!(reservation_checkpoint_matches(&group, 0, Some(&event(1))));
+        // Local Add won while the complete Account cut still shows Genesis.
+        assert!(!reservation_checkpoint_matches(&group, 1, Some(&event(2))));
+        group.epoch = 1;
+        group.current_mls_commit_event_ref = event(2);
+        group.current_key_access_revision = 2;
+        assert!(!reservation_checkpoint_matches(&group, 1, Some(&event(2))));
+        group.covered_key_access_revision = 2;
+        assert!(!reservation_checkpoint_matches(&group, 1, Some(&event(1))));
+        assert!(!reservation_checkpoint_matches(&group, 0, Some(&event(2))));
+        assert!(!reservation_checkpoint_matches(&group, 1, None));
+        assert!(reservation_checkpoint_matches(&group, 1, Some(&event(2))));
+    }
 
     #[test]
     fn alternate_endpoint_must_bind_its_own_device() {
