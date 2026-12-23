@@ -74,6 +74,9 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   document.addEventListener('visibilitychange', schedule);
   const onScroll = () => {
     followed = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32;
+    // A reader can scroll between updateRows and its animation frame.
+    // Only cancel the stale follow request, never an explicit focus target.
+    if (!followed && pendingOffset === 'latest') pendingOffset = null;
     savePosition(feed.scrollTop, followed);
     schedule();
   };
