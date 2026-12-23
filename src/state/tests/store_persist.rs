@@ -729,6 +729,37 @@ fn incompatible_active_account_can_be_left_without_overwriting_its_checkpoint() 
 }
 
 #[test]
+fn fresh_login_keeps_unreadable_retained_records_and_fences_the_old_callback() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let path = temp_state_path("unreadable-retained-login");
+    let mut store = LocalStateStore::with_path(&path);
+    assert!(store.switch_test_account("did:web:alice.example"));
+    store.save_sync_cursor("sx:alice");
+    let root = account_store::root_key(&store.effective_account_key());
+    let backend = store.account_record_backend().unwrap();
+    let old = crate::config::new_device_id();
+    store.begin_test_pending_login(&old, None);
+    store.bind_login_redirect(&old, "old".into()).unwrap();
+    let damaged = b"{truncated".to_vec();
+    backend
+        .apply_checked_sync(None, vec![], vec![(root.clone(), damaged)])
+        .unwrap();
+    let original = backend.get_raw_sync(&root).unwrap().unwrap();
+    assert!(store.retained_account_state().is_err());
+
+    let fresh = arkret_sdk::DeviceId::new(crate::config::new_device_id()).unwrap();
+    store.begin_account_switch_login(&fresh).unwrap();
+    store
+        .bind_login_redirect(fresh.as_str(), "new".into())
+        .unwrap();
+    let reopened = LocalStateStore::with_path(&path);
+    assert!(reopened.owns_login_redirect(fresh.as_str(), "new"));
+    assert!(!reopened.owns_login_redirect(&old, "old"));
+    assert!(reopened.retained_account_state().is_err());
+    assert_eq!(backend.get_raw_sync(&root).unwrap(), Some(original));
+}
+
+#[test]
 fn fresh_pending_login_preserves_a_quarantined_anonymous_incarnation() {
     let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let path = temp_state_path("fresh-login-quarantine");

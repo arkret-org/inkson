@@ -216,6 +216,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("message.show_anyway", "仍要查看");
     dict.set("topbar.search_placeholder", "跳转到 Realm、视图或操作...");
     dict.set("login.continue", "继续");
+    dict.set(
+        "login.resume_failed",
+        "无法恢复上次登录。你可以重试或重新登录。",
+    );
+    dict.set(
+        "login.fresh_help",
+        "重新登录会结束未完成的登录流程，保留已保存的账号。你可能需要重新验证设备。",
+    );
+    dict.set("login.fresh", "重新登录");
     dict.set("login.server_sign_in", "前往服务器登录");
     dict.set("login.working", "处理中...");
     dict.set("login.title", "登录");

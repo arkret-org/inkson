@@ -805,6 +805,56 @@ fn server_identity_creation_states_ignore_local_returning_candidates() {
     );
 }
 
+#[tokio::test]
+async fn fresh_sign_in_ignores_saved_identity_and_resumable_pending_device() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let _signer = crate::event_signer::ActiveSignerTestGuard::replace(None);
+    let secure = crate::secure_key_store::MemorySecureKeyStore::default();
+    let account = test_active_account("did:web:alice.example", &crate::config::new_device_id());
+    let user = crate::secure_key_store::UserLocalStore::new(
+        account.authority.clone(),
+        account.device_id.clone(),
+    )
+    .unwrap();
+    user.save_device_id(&secure, &account.device_id).unwrap();
+    user.save_signing_seed(&secure, &[41; 32]).unwrap();
+    let mut store = crate::state::isolated_store_for_tests("fresh-plan");
+    let prior = arkret_sdk::DeviceId::new(crate::config::new_device_id()).unwrap();
+    store.begin_pending_login(&prior, None);
+    let pending = crate::secure_key_store::PendingLocalStore::new(prior.clone());
+    pending.ensure_grant_binding_seed(&secure).unwrap();
+    pending.save_signing_seed(&secure, &[17; 32]).unwrap();
+    let shared = crate::presentation::SharedStateStore::new(store);
+    let plan = prepare_sign_in_plan(
+        SignInMode::Fresh,
+        &shared,
+        &secure,
+        Some(&account),
+        Some(&account),
+    )
+    .await
+    .unwrap();
+    assert!(plan.expected_principal.is_none());
+    assert!(plan.expected_device.is_none());
+    assert!(plan.resume_device.is_none());
+    assert!(shared.read(|store| store.dpop_device_key().is_none()));
+    let normal = prepare_sign_in_plan(
+        SignInMode::Resume,
+        &shared,
+        &secure,
+        Some(&account),
+        Some(&account),
+    )
+    .await
+    .unwrap();
+    assert_eq!(normal.resume_device.as_deref(), Some(prior.as_str()));
+    assert_eq!(normal.expected_device, Some(account.device_id));
+    assert_eq!(
+        user.load_signing_seed(&secure).unwrap().unwrap().seed,
+        [41; 32]
+    );
+}
+
 #[test]
 fn returning_sign_in_requires_the_durable_device_identity_key() {
     let secure_store = crate::secure_key_store::MemorySecureKeyStore::default();

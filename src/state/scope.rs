@@ -1,6 +1,28 @@
 use super::*;
 
 impl LocalStateStore {
+    /// A pending login can outlive the browser cache for the previous account.
+    /// Hydrate only a cold scope, never replace live writes or a quarantined record.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prepare_retained_account(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        let root = self.read_root();
+        let scope = root
+            .active_entry()
+            .filter(|_| root.pending_login.is_some())
+            .map(|entry| account_storage_scope(&entry.authority))
+            .transpose();
+        async move {
+            if let Some(scope) = scope?
+                && account_store::browser::cached_result(&scope)?.is_none()
+            {
+                account_store::browser::hydrate(&scope).await?;
+            }
+            Ok(())
+        }
+    }
+
     /// Read the last accepted account even while a new authentication owns the
     /// foreground namespace. This is candidate evidence, never session authority.
     pub(crate) fn retained_account_state(

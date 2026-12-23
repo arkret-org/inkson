@@ -330,6 +330,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Jump to a Realm, view or action...",
     );
     dict.set("login.continue", "Continue");
+    dict.set(
+        "login.resume_failed",
+        "Could not resume your previous sign-in. Retry or start a new sign-in.",
+    );
+    dict.set("login.fresh_help", "Starting over ends the unfinished sign-in and keeps your saved accounts. You may need to verify your device again.");
+    dict.set("login.fresh", "Start a new sign-in");
     dict.set("login.server_sign_in", "Sign in to this server");
     dict.set("login.working", "Working...");
     dict.set("login.title", "Sign in");

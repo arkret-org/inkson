@@ -49,7 +49,8 @@ struct LoginState {
     busy: Cage<bool>,
     callback_started: Cage<bool>,
     callback_retry_url: Cage<Option<String>>,
-    connection_change: Cage<Option<crate::station_connection::ConnectionTrustChange>>,
+    offer_fresh: Cage<bool>,
+    connection_change: Cage<Option<(crate::station_connection::ConnectionTrustChange, SignInMode)>>,
 }
 
 async fn complete_callback(context: Rc<InksonContext>, state: LoginState, native: Option<String>) {
@@ -371,7 +372,12 @@ async fn complete_callback(context: Rc<InksonContext>, state: LoginState, native
     is_busy.revise(|current| *current = false);
 }
 
-fn launch_sign_in(context: Rc<InksonContext>, state: LoginState, owner: glory::ui::WeakScope) {
+fn launch_sign_in(
+    context: Rc<InksonContext>,
+    state: LoginState,
+    owner: glory::ui::WeakScope,
+    mode: SignInMode,
+) {
     if state.busy.get_untracked() || state.connection_change.get_untracked().is_some() {
         return;
     }
@@ -389,19 +395,9 @@ fn launch_sign_in(context: Rc<InksonContext>, state: LoginState, owner: glory::u
     };
     context.base_url.revise(|value| *value = principal.clone());
     state.station.revise(|value| *value = principal.clone());
-    let config = context.config_store.with(LocalConfigStore::load);
-    let live_account = context.active_account.get_untracked();
-    let candidate = live_account.as_ref().or(config.active_account.as_ref());
-    let actor = candidate
-        .map(|account| account.did().to_string())
-        .unwrap_or_default();
-    let returning = match returning_sign_in_principal(&actor) {
-        Ok(value) => value,
-        Err(error) => {
-            state.status.revise(|value| *value = error);
-            return;
-        }
-    };
+    if mode == SignInMode::Resume {
+        state.offer_fresh.revise(|value| *value = false);
+    }
     state.busy.revise(|value| *value = true);
     context.last_error.revise(|error| *error = None);
     state
@@ -410,8 +406,7 @@ fn launch_sign_in(context: Rc<InksonContext>, state: LoginState, owner: glory::u
     LoginController { state, owner }.launch_sign_in(
         principal,
         context.locale.get_untracked().code().to_owned(),
-        returning,
-        config.active_account,
+        mode,
         context.clone(),
     );
 }
@@ -421,10 +416,11 @@ fn confirm_connection_and_sign_in(
     state: LoginState,
     owner: glory::ui::WeakScope,
     change: &crate::station_connection::ConnectionTrustChange,
+    mode: SignInMode,
 ) {
     let Some(scope) = owner.upgrade() else { return };
     if state.busy.get_untracked()
-        || state.connection_change.get_untracked().as_ref() != Some(change)
+        || state.connection_change.get_untracked().as_ref() != Some(&(change.clone(), mode))
         || !same_server_url(&state.station.get_untracked(), &change.candidate.base_url)
     {
         return;
@@ -451,7 +447,7 @@ fn confirm_connection_and_sign_in(
                     .session
                     .invalidate("Station connection changed");
                 state.callback_retry_url.revise(|value| *value = None);
-                launch_sign_in(context, state, owner);
+                launch_sign_in(context, state, owner, mode);
             }
             Err(error) => state.status.revise(|value| *value = error.to_string()),
         }
@@ -480,6 +476,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
         busy: scope.cage(callback),
         callback_started: scope.cage(false),
         callback_retry_url: scope.cage(None),
+        offer_fresh: scope.cage(false),
         connection_change: scope.cage(None),
     };
     let active_base = context.base_url;
@@ -575,7 +572,42 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
         .class("btn btn-primary auth-primary")
         .label(signin_label)
         .enabled(ready)
-        .on_press(move || launch_sign_in(button_context.clone(), state, owner.clone()));
+        .on_press(move || {
+            launch_sign_in(
+                button_context.clone(),
+                state,
+                owner.clone(),
+                SignInMode::Resume,
+            )
+        });
+    let fresh_context = context.clone();
+    let fresh_owner = scope.downgrade();
+    let fresh = reactive(state.offer_fresh, move |scope, offered| {
+        if !offered {
+            return empty();
+        }
+        let context = fresh_context.clone();
+        let owner = fresh_owner.clone();
+        stack(
+            "auth-form",
+            vec![
+                paragraph(
+                    "muted auth-server-help",
+                    context.translated(scope, "login.fresh_help"),
+                ),
+                Box::new(
+                    sapid::button()
+                        .unstyled()
+                        .class("btn btn-ghost auth-fresh")
+                        .label(context.translated(scope, "login.fresh"))
+                        .enabled(ready)
+                        .on_press(move || {
+                            launch_sign_in(context.clone(), state, owner.clone(), SignInMode::Fresh)
+                        }),
+                ),
+            ],
+        )
+    });
     let footer_context = context.clone();
     let return_previous = if callback {
         empty()
@@ -618,7 +650,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
     let trust_context = context.clone();
     let trust_owner = scope.downgrade();
     let trust = reactive(state.connection_change, move |scope, change| {
-        let Some(change) = change else {
+        let Some((change, mode)) = change else {
             return empty();
         };
         let context = trust_context.clone();
@@ -657,6 +689,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
                                         state,
                                         owner.clone(),
                                         &change,
+                                        mode,
                                     );
                                 }),
                         ),
@@ -809,6 +842,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, route: Route) -> View {
                             context.translated(scope, "login.station_help"),
                         ),
                         sign_in,
+                        fresh,
                         return_previous,
                         footer,
                     )),
