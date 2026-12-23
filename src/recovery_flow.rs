@@ -629,21 +629,15 @@ pub async fn publish_recovery_policy_successor(
             .ok_or_else(|| anyhow::anyhow!("preceding accepted policy body unavailable"))?;
         // The directory independently verifies the signed endpoint chain against
         // Garth's durable account pins before any new authority is exercised.
-        let outcome = crate::transport::keys::query_keys(
+        let (_, entry) = crate::transport::keys::query_verified_device(
             &api.sdk_http_client()?,
             &account,
             device_id.as_str(),
         )
         .await?;
+        let entry =
+            entry.ok_or_else(|| anyhow::anyhow!("authorized device missing from directory"))?;
         let now = crate::clock::now_utc_canonical();
-        let entry = garth::endpoint_auth::verified_directory_device(
-            store.as_ref(),
-            &account,
-            device_id,
-            &outcome,
-            now,
-        )
-        .await?;
         let generation = entry
             .bundle
             .generation_entries
