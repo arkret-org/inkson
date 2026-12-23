@@ -323,6 +323,57 @@ impl LocalStateStore {
         Ok(())
     }
 
+    /// Only the complete verified ordinary founding prefix may initialize a
+    /// stream without a read. Never regress a stream advanced during recovery.
+    pub(crate) fn install_founding_view(
+        &mut self,
+        view: crate::current_projection::RealmCurrentView,
+        commits: &[arkret_wire::StreamCommit],
+    ) -> anyhow::Result<()> {
+        self.ensure_cached_loaded();
+        let tail = commits
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("empty founding receipt"))?;
+        let key = serde_json::to_string(&tail.stream_ref)?;
+        if let Some(old) = self.cached.verified_commit_stream_cursors.get(&key) {
+            if old.stream_position > tail.stream_position {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                commits
+                    .get(old.stream_position as usize)
+                    .is_some_and(|c| c.commit_id == old.commit_id),
+                "conflicting founding prefix"
+            );
+        }
+        if self.realm_detail_invalidated(&view.realm_id)
+            || self
+                .realm_authority_basis(&view.realm_id)
+                .is_some_and(|basis| basis.current_generation > 0)
+            || self.current_product_view().is_some_and(|current| {
+                current.realm_id == view.realm_id
+                    && (current.complete_cut
+                        || current.realm_stream_position > view.realm_stream_position)
+            })
+        {
+            return Ok(());
+        }
+        self.install_product_view_with_read_grants(view, None)?;
+        self.cached.verified_commit_stream_cursors.insert(
+            key.clone(),
+            arkret_wire::CommitStreamHead {
+                stream_ref: tail.stream_ref.clone(),
+                stream_position: tail.stream_position,
+                commit_id: tail.commit_id.clone(),
+            },
+        );
+        self.cached
+            .verified_commit_stream_anchors
+            .insert(key, tail.clone().into());
+        self.flush()?;
+        Ok(())
+    }
+
     /// Store a genuine own-Station replay checkpoint. A snapshot head alone
     /// never establishes this state; the replica admitted a complete original
     /// prefix, re-admitted the exact durable original, or verified the exact

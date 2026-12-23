@@ -16,9 +16,8 @@ impl EventSubmitter {
     /// Submit already-signed Events one at a time, in order, to the same
     /// governance Station.
     ///
-    /// There is no batch submission in the authority protocol: a founding unit
-    /// is a sequence of ordinary Events, each answered by its own StreamCommit.
-    /// The sequence stops at the first Event the Station refuses.
+    /// Only for independent Events. Registered atomic units have their own
+    /// submitters and must never be split across requests.
     pub(crate) async fn submit_signed_sdk_events_in_order(
         &self,
         sdk_events: &[arkret_sdk::AuthoredEvent],
@@ -126,24 +125,23 @@ impl EventSubmitter {
         let scope = arkret_wire::ScopeRef::Realm {
             realm_id: realm_id.clone(),
         };
-        let submission = if let Some(device) = mls_creator_device {
-            self.stage_creator_request(&scope, device, Some(unit), None)
-                .await?
+        let (submission, creator) = if let Some(device) = mls_creator_device {
+            let (submission, record) = self
+                .prepare_creator_request(&scope, device, Some(unit), None)
+                .await?;
+            (submission, Some(record))
         } else {
-            QueuedSubmission::realm_bootstrap(unit)?
+            (QueuedSubmission::realm_bootstrap(unit)?, None)
         };
-        let item = self
-            .enqueue_and_drive(
-                &mut writer,
-                QueuedWrite {
-                    lane: OutboundLane::Standard,
-                    submission,
-                    local_operation_id,
-                    post_accept: PostAccept::None,
-                    retry_scope: InteractiveRetryScope::RealmBootstrap,
-                },
-            )
+        let outbound = self.outbound(OutboundLane::Standard)?;
+        let vault = outbound.store();
+        let staged = vault
+            .stage_founding(submission, local_operation_id, creator)
             .await?;
+        let item = self.drive_first_founding(&mut writer, &staged).await?;
+        if item.status != SendQueueStatus::Committed || mls_creator_device.is_none() {
+            vault.retain_founding_result(&staged, &item).await?;
+        }
         let garth::SubmissionState::UnitCommitted { outcome } = &item.submission.state else {
             settled_outbound_result(&item)?;
             anyhow::bail!("Realm bootstrap completed without its aggregate outcome");
@@ -153,15 +151,125 @@ impl EventSubmitter {
         };
         outcome.validate()?;
         if mls_creator_device.is_some() {
-            self.complete_creator_request(&scope).await?;
+            // On success the ready CAS consumes the staged queue entry. On
+            // failure persist the complete response before releasing the writer.
+            if let Err(error) = self.complete_creator_request(&scope, Some(&item)).await {
+                vault.retain_founding_result(&staged, &item).await?;
+                return Err(error);
+            }
         } else {
             self.verify_creator_commits(item.request(), &outcome.commits)
                 .await?;
         }
+        self.settle_outbound_item(&outbound, &item);
         Ok(CommittedRealmBootstrap {
             realm_id,
             first_commit: outcome.commits[0].clone(),
         })
+    }
+
+    /// The first attempt already has durable request and transport intent.
+    /// Keep intermediate claim bookkeeping local until its single settlement.
+    async fn drive_first_founding(
+        &self,
+        writer: &mut OutboundWriter,
+        staged: &garth::SendQueueItem,
+    ) -> anyhow::Result<garth::SendQueueItem> {
+        let engine = OutboundEngine::new(garth::MemoryOutboundQueueStore::new(), InksonHostClock);
+        engine
+            .store()
+            .mutate_outbound(|queue| {
+                queue.enqueue_with_local_operation(
+                    staged.submission.clone(),
+                    staged.enqueued_at,
+                    staged.local_operation_id.clone(),
+                )
+            })
+            .await?;
+        let client = self.authority_client().await?;
+        let options = arkret_sdk::http_client::ClientRequestOptions::new()
+            .request_id(staged.event_id().to_string());
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody as Request;
+        let outcome = engine
+            .submit_next_checked(&client, &options, |request| async move {
+                self.ensure_creator_quarantine_replay_fence(&request)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let Request::OrdinaryRealmBootstrap(unit) = &request else {
+                    return Err("expected ordinary founding request".into());
+                };
+                for slot in &unit.events {
+                    let decision =
+                        queued_event_generation_decision(&slot.event).map_err(|e| e.to_string())?;
+                    if decision != GenerationFenceDecision::Current {
+                        return Err("founder signing generation changed".into());
+                    }
+                }
+                self.verify_queued_publication(request)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+            .await?;
+        match outcome {
+            OutboundEngineOutcome::Committed { item, .. }
+            | OutboundEngineOutcome::Rejected { item, .. } => Ok(*item),
+            OutboundEngineOutcome::Retry { item, delay } => {
+                let outbound = self.outbound(OutboundLane::Standard)?;
+                outbound
+                    .store()
+                    .retain_founding_result(staged, &item)
+                    .await?;
+                let local_operation_id = staged
+                    .local_operation_id
+                    .clone()
+                    .context("missing founding operation")?;
+                if delay > arkret_retry::SPEC_RETRY_WINDOW
+                    || !(is_retryable_authority_item(&item)
+                        || crate::api_error::is_realm_bootstrap_temporarily_unavailable_detail(
+                            item.last_error.as_deref(),
+                        ))
+                {
+                    return Err(DurablyQueuedError {
+                        operation_id: local_operation_id,
+                        reason: item.last_error.clone(),
+                    }
+                    .into());
+                }
+                writer.wait_for_retry(delay).await;
+                self.enqueue_and_drive(
+                    writer,
+                    QueuedWrite {
+                        lane: OutboundLane::Standard,
+                        submission: staged.submission.clone(),
+                        local_operation_id,
+                        post_accept: PostAccept::None,
+                        retry_scope: InteractiveRetryScope::RealmBootstrap,
+                    },
+                )
+                .await
+            }
+            OutboundEngineOutcome::Failed {
+                item,
+                error,
+                problem,
+                retry_after,
+            } => {
+                self.outbound(OutboundLane::Standard)?
+                    .store()
+                    .retain_founding_result(staged, &item)
+                    .await?;
+                if let Some(error) = problem {
+                    return Err(arkret_sdk::http_client::Error::Api {
+                        status: error.status,
+                        error,
+                        retry_after,
+                    }
+                    .into());
+                }
+                anyhow::bail!("{error}")
+            }
+            OutboundEngineOutcome::Idle => anyhow::bail!("founding attempt was not due"),
+        }
     }
 
     pub(crate) async fn creator_bootstrap_record(

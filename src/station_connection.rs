@@ -424,7 +424,6 @@ mod tests {
         let fetch = || async {
             reads.set(reads.get() + 1);
             tokio::task::yield_now().await;
-            STATION_HISTORY.observe(&binding.service_id, &descriptor.service_resolution)?;
             Ok::<_, anyhow::Error>(CachedDescription {
                 checked_at: 10,
                 description: ServiceDescribe::development(

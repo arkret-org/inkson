@@ -1984,20 +1984,18 @@ async fn a_quarantined_item_is_withdrawn_instead_of_forwarded() {
     );
 }
 
-#[tokio::test]
-async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_receipts() {
-    use arkret_models_kernel::authority_commit::{
-        AggregateAcceptanceStatus, OrdinaryRealmBootstrapAcceptanceOutcome,
-        OrdinaryRealmBootstrapUnitKind, OrdinaryRealmBootstrapUnitSubmission,
-        SelfAuthoritySubmitResponseBody,
-    };
+#[cfg(not(target_arch = "wasm32"))]
+mod founding_receipt;
+
+fn signed_founding_events(did: &str) -> Vec<arkret_sdk::AuthoredEvent> {
     let signer = test_signer();
     let mut events = author_event_unit_for_test(
         crate::event_builders::build_realm_bootstrap_steps_for_station(
-            crate::test_support::core_id("ak:did_core:web:principal.example"),
+            arkret_sdk::project_did_to_core_id(&arkret_sdk::Did::new(did.to_owned()).unwrap())
+                .unwrap(),
             arkret_sdk::GenesisSalt::new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap(),
             PRINCIPAL,
-            "did:web:principal.example",
+            did,
             "https://principal.example",
             "Queued Realm",
             None,
@@ -2023,6 +2021,17 @@ async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_recei
             )
             .unwrap();
     }
+    events
+}
+
+#[tokio::test]
+async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_receipts() {
+    use arkret_models_kernel::authority_commit::{
+        AggregateAcceptanceStatus, OrdinaryRealmBootstrapAcceptanceOutcome,
+        OrdinaryRealmBootstrapUnitKind, OrdinaryRealmBootstrapUnitSubmission,
+        SelfAuthoritySubmitResponseBody,
+    };
+    let events = signed_founding_events("did:web:principal.example");
     let unit = OrdinaryRealmBootstrapUnitSubmission {
         unit_kind: OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
         idempotency_key: serde_json::from_value(json!("01904100-0000-7000-8000-000000000002"))
@@ -2047,7 +2056,13 @@ async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_recei
         commits: events
             .iter()
             .enumerate()
-            .map(|(position, event)| commit_for(event.event(), position as u64))
+            .map(|(position, event)| {
+                let mut commit = commit_for(event.event(), position as u64);
+                commit.authority_ref = arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
+                    events[0].event_id().clone(),
+                );
+                commit
+            })
             .collect(),
     };
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2095,6 +2110,50 @@ async fn realm_bootstrap_queue_restores_the_whole_unit_and_rejects_partial_recei
             .unwrap(),
         OutboundEngineOutcome::Idle
     ));
+    let view = founding_view(&unit, &outcome.commits).unwrap();
+    assert_eq!(
+        view.realm_stream_position,
+        Some((unit.events.len() - 1) as u64)
+    );
+    assert!(crate::current_projection::required_realm_values_ready(
+        &view.entries
+    ));
+    assert!(!view.complete_cut);
+    let mut wrong_authority = outcome.clone();
+    wrong_authority.commits[1].governance_generation = 1;
+    assert!(wrong_authority.validate().is_err());
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("founding.json");
+        let vault = InksonOutboundStore::for_test_path(path.clone());
+        let operation = unit.idempotency_key.as_uuid().to_string();
+        let staged = vault
+            .stage_founding(queued.clone(), operation.clone(), None)
+            .await
+            .unwrap();
+        let mut terminal = persisted.items[0].clone();
+        terminal.local_operation_id = Some(operation);
+        vault
+            .retain_founding_result(&staged, &terminal)
+            .await
+            .unwrap();
+        let reopened = InksonOutboundStore::for_test_path(path.clone());
+        assert_eq!(
+            reopened
+                .terminal_item(&queued.event_id)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&terminal)
+        );
+        assert!(reopened.unsettled_items().await.unwrap().is_empty());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["commit_position"], 2);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
     let mut partial = outcome.clone();
     partial.commits.pop();
     let mut candidate = queued.clone();

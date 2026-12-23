@@ -61,7 +61,7 @@ use arkret_models_collaboration::mls_creator_bootstrap::{
 };
 
 impl EventSubmitter {
-    pub(super) async fn stage_creator_request(
+    pub(super) async fn prepare_creator_request(
         &self,
         scope: &arkret_wire::ScopeRef,
         device_id: &arkret_wire::DeviceId,
@@ -69,7 +69,7 @@ impl EventSubmitter {
             arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
         >,
         prior: Option<&MlsCreatorBootstrapRecord>,
-    ) -> anyhow::Result<QueuedSubmission> {
+    ) -> anyhow::Result<(QueuedSubmission, MlsCreatorBootstrapRecord)> {
         let signer = crate::event_signer::active_signer()
             .ok_or_else(|| anyhow::anyhow!("creator requires an active device signer"))?;
         let owner = self.authority()?;
@@ -171,11 +171,7 @@ impl EventSubmitter {
             submission.request.clone(),
             prior,
         )?;
-        self.outbound(OutboundLane::Standard)?
-            .store()
-            .stage_creator(record, submission.clone(), prior)
-            .await?;
-        Ok(submission)
+        Ok((submission, record))
     }
 
     pub(super) async fn verify_creator_commits(
@@ -188,6 +184,17 @@ impl EventSubmitter {
             crate::station_connection::STATION_HISTORY
                 .verify_bootstrap(&self.http, self.authority()?, unit, commits, None)
                 .await?;
+            if let Some(state) = &self.state_store {
+                let owner = self.authority()?;
+                let view = founding_view(unit, commits)?;
+                state.write(|store| -> anyhow::Result<()> {
+                    anyhow::ensure!(
+                        store.active_authority().as_ref() == Some(owner),
+                        "creator account changed"
+                    );
+                    store.install_founding_view(view, commits)
+                })?;
+            }
             return Ok(());
         }
 
@@ -198,32 +205,50 @@ impl EventSubmitter {
         };
         let event = &slot.event;
         let realm = event.require_realm_id()?;
-        let basis = self.state_store.as_ref()
+        let basis = self
+            .state_store
+            .as_ref()
             .and_then(|state| state.read(|store| store.realm_authority_basis(realm.as_str())))
             .ok_or_else(|| anyhow::anyhow!("missing verified Realm authority basis"))?;
         anyhow::ensure!(basis.accepts(commit), "wrong Genesis governance tenure");
         let suite = event.event_id.digest_suite_code().digest_suite();
         event.verify_event_id_matches_content_with_digest_suite(suite)?;
         event.validate_proof_bindings_with_digest_suite(suite)?;
-        anyhow::ensure!(commit.event_ref == event.event_id && commit.stream_ref == event.stream_ref()?,
-            "creator slot mismatch");
+        anyhow::ensure!(
+            commit.event_ref == event.event_id && commit.stream_ref == event.stream_ref()?,
+            "creator slot mismatch"
+        );
         let station = &basis.current_service_id;
-        let (did, _) = commit.signature.verification_method.as_str().split_once('#')
+        let (did, _) = commit
+            .signature
+            .verification_method
+            .as_str()
+            .split_once('#')
             .ok_or_else(|| anyhow::anyhow!("invalid authority method"))?;
         let did = arkret_wire::Did::new(did.to_owned())?;
-        anyhow::ensure!(arkret_wire::project_did_to_core_id(&did)? == *station, "wrong authenticated authority");
-        let resolution = self.http.resolve_service_from_did(&did, arkret_wire::ServiceKind::Station).await?;
+        anyhow::ensure!(
+            arkret_wire::project_did_to_core_id(&did)? == *station,
+            "wrong authenticated authority"
+        );
+        let resolution = self
+            .http
+            .resolve_service_from_did(&did, arkret_wire::ServiceKind::Station)
+            .await?;
         let history = arkret_identity::VerifiedStationHistory::verify(
-            resolution, station, arkret_canonical::Timestamp::now(),
+            resolution,
+            station,
+            arkret_canonical::Timestamp::now(),
         )?;
         history.verify_stream_commit(commit)?;
-        crate::station_connection::STATION_HISTORY.remember(station, history.resolution().clone())?;
+        crate::station_connection::STATION_HISTORY
+            .remember(station, history.resolution().clone())?;
         Ok(())
     }
 
-    pub(crate) async fn complete_creator_request(
+    pub(super) async fn complete_creator_request(
         &self,
         scope: &arkret_wire::ScopeRef,
+        received: Option<&garth::SendQueueItem>,
     ) -> anyhow::Result<()> {
         use arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody as Response;
         let vault = self.outbound(OutboundLane::Standard)?.store().clone();
@@ -238,10 +263,16 @@ impl EventSubmitter {
         let request = record
             .request()
             .ok_or_else(|| anyhow::anyhow!("Genesis attempt closed"))?;
-        let item = vault
-            .terminal_item(record.queue_id())
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("creator result unconfirmed"))?;
+        let retained;
+        let item = if let Some(received) = received {
+            received
+        } else {
+            retained = vault
+                .terminal_item(record.queue_id())
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("creator result unconfirmed"))?;
+            &retained
+        };
         anyhow::ensure!(item.request() == request, "creator request mismatch");
         let commits = match &item.submission.state {
             garth::SubmissionState::UnitCommitted { outcome } => {
@@ -385,13 +416,20 @@ impl EventSubmitter {
                     .is_none(),
                 "already activated; use MLS recovery"
             );
-            self.stage_creator_request(scope, device_id, None, prior.as_ref())
-                .await?
+            let (submission, record) = self
+                .prepare_creator_request(scope, device_id, None, prior.as_ref())
+                .await?;
+            vault
+                .stage_creator(record, submission.clone(), prior.as_ref())
+                .await?;
+            submission
         };
-        let founding=matches!(submission.request,arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(_));
-        let local_operation_id=match &submission.request {
-            arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit)=>unit.idempotency_key.as_uuid().to_string(),
-            _=>submission.event_id.to_string(),
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody as Request;
+        let (founding, local_operation_id) = match &submission.request {
+            Request::OrdinaryRealmBootstrap(unit) => {
+                (true, unit.idempotency_key.as_uuid().to_string())
+            }
+            _ => (false, submission.event_id.to_string()),
         };
         let result = self
             .enqueue_and_drive(
@@ -423,7 +461,7 @@ impl EventSubmitter {
     }
 
     async fn settle_creator_attempt(&self, scope: &arkret_wire::ScopeRef) -> anyhow::Result<()> {
-        let Err(error) = self.complete_creator_request(scope).await else {
+        let Err(error) = self.complete_creator_request(scope, None).await else {
             return Ok(());
         };
         let vault = self.outbound(OutboundLane::Standard)?.store().clone();
@@ -446,6 +484,127 @@ impl EventSubmitter {
         }
         Err(error)
     }
+}
+
+/// Derive only positive current facts from the verified, contiguous prefix.
+/// A founding receipt is not a snapshot proving absence of other selectors.
+pub(super) fn founding_view(
+    unit: &arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
+    commits: &[arkret_wire::StreamCommit],
+) -> anyhow::Result<crate::current_projection::RealmCurrentView> {
+    use arkret_sdk::{EventKind as K, EventPayloadExt, event_spec};
+    use arkret_wire::{CurrentRevision, CurrentSelector as S, CurrentState};
+    use serde_json::to_value;
+    anyhow::ensure!(
+        !commits.is_empty() && commits.len() == unit.events.len(),
+        "incomplete founding prefix"
+    );
+    let mut entries = Vec::new();
+    for (slot, commit) in unit.events.iter().zip(commits) {
+        let event = &slot.event;
+        let mut row = |selector, value| {
+            entries.push(CurrentState::Value {
+                selector,
+                revision: CurrentRevision {
+                    commit_id: commit.commit_id.clone(),
+                    stream_position: commit.stream_position,
+                },
+                value,
+            })
+        };
+        match event.kind {
+            K::RealmCreate => {
+                row(S::RealmGenesis, to_value(event.as_realm_create()?.object)?);
+                row(
+                    S::RealmAuthorityRoot,
+                    to_value(arkret_wire::RealmAuthorityRootValue {
+                        controller_actor_id: event.actor_id.clone(),
+                        controller_epoch: 0,
+                        authority_generation: 0,
+                        authority_event_ref: event.event_id.clone(),
+                    })?,
+                );
+            }
+            K::RealmProfile => row(S::RealmProfile, to_value(event.as_realm_profile()?)?),
+            K::RealmPolicyBundle => row(
+                S::RealmPolicyBundle,
+                to_value(event.as_realm_policy_bundle()?)?,
+            ),
+            K::RealmJoinRule => row(
+                S::RealmJoinRule,
+                to_value(event.as_realm_join_rule()?.value)?,
+            ),
+            K::RealmHistoryAccess => row(
+                S::RealmHistoryAccess,
+                to_value(event.as_realm_history_access()?.to)?,
+            ),
+            K::RealmDiscovery => row(
+                S::RealmDiscovery,
+                to_value(event.as_realm_discovery()?.value)?,
+            ),
+            K::RealmAlias => row(S::RealmAlias, to_value(event.as_realm_alias()?)?),
+            K::RealmPlaintextVisibleServices => row(
+                S::RealmPlaintextVisibleServices,
+                to_value(event.as_realm_plaintext_visible_services()?)?,
+            ),
+            K::MemberState => {
+                let member = event.as_member_state()?;
+                anyhow::ensure!(
+                    member.member_id == event.actor_id
+                        && member.membership == arkret_sdk::MembershipPayloadState::Join,
+                    "invalid founder join"
+                );
+                row(
+                    S::MemberState {
+                        actor_id: member.member_id,
+                    },
+                    to_value(arkret_wire::MemberStateValue {
+                        membership: arkret_wire::MembershipState::Join,
+                    })?,
+                );
+            }
+            K::StrandCreate => {
+                let mut strand = event.typed_payload::<event_spec::StrandCreate>()?.object;
+                let strand_id = arkret_sdk::StrandId::from_event_id(&event.event_id);
+                strand.id = Some(strand_id.clone());
+                strand.state = Some(arkret_sdk::ObjectState::Active);
+                row(S::Strand { strand_id }, to_value(strand)?);
+            }
+            K::RealmDefaultStrandSet => {
+                let selection = event.typed_payload::<event_spec::RealmDefaultStrandSet>()?;
+                row(
+                    S::RealmSetDefaultStrand,
+                    serde_json::json!({"default_strand_id":selection.strand_id}),
+                );
+            }
+            K::MlsGenesis => {
+                let genesis = event.typed_payload::<event_spec::MlsGenesis>()?;
+                row(
+                    S::MlsGroup {
+                        scope_ref: genesis.effective_scope().clone(),
+                    },
+                    to_value(arkret_wire::MlsGroupValue {
+                        effective_scope: genesis.effective_scope().clone(),
+                        genesis_event_ref: event.event_id.clone(),
+                        cipher_suite: genesis.cipher_suite,
+                        current_mls_commit_event_ref: event.event_id.clone(),
+                        epoch: 0,
+                        current_key_access_revision: 0,
+                        covered_key_access_revision: 0,
+                        public_tree_ref: genesis.ratchet_tree_ref,
+                    })?,
+                );
+            }
+            _ => anyhow::bail!("unexpected founding slot"),
+        }
+    }
+    Ok(crate::current_projection::RealmCurrentView {
+        realm_id: unit.events[0].event.require_realm_id()?.to_string(),
+        entries,
+        complete_cut: false,
+        realm_stream_position: commits.last().map(|c| c.stream_position),
+        since_join_floor: None,
+    })
 }
 
 #[cfg(test)]

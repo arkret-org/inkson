@@ -222,12 +222,18 @@ impl EventSubmitter {
 
     /// Current server metadata.
     pub async fn service_describe(&self) -> anyhow::Result<arkret_sdk::ServiceDescribe> {
-        let description = self.http
+        let description = self
+            .http
             .describe_for_role(arkret_sdk::ServiceKind::Station)
             .await
             .map_err(|error| anyhow::anyhow!("server describe: {error}"))?;
-        if self.authority.as_ref().is_some_and(|account| account.station_id == description.service_id) {
-            crate::station_connection::STATION_HISTORY.observe(&description.service_id, &description.service_resolution)?;
+        if self
+            .authority
+            .as_ref()
+            .is_some_and(|account| account.station_id == description.service_id)
+        {
+            crate::station_connection::STATION_HISTORY
+                .observe(&description.service_id, &description.service_resolution)?;
         }
         Ok(description)
     }

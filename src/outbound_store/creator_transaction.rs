@@ -11,6 +11,83 @@ impl InksonOutboundStore {
             .await
     }
 
+    /// Freeze the first transport attempt in the same transaction as the
+    /// creator checkpoint. The ordinary queue owns subsequent retries.
+    pub(crate) async fn stage_founding(
+        &self,
+        submission: garth::QueuedSubmission,
+        operation: String,
+        creator: Option<MlsCreatorBootstrapRecord>,
+    ) -> garth::Result<garth::SendQueueItem> {
+        self.mutate_state(|state| {
+            let id = submission.event_id.clone();
+            if state.items.iter().any(|item| item.event_id() == &id) {
+                return Err(garth::Error::Storage(
+                    "founding attempt already staged".into(),
+                ));
+            }
+            if let Some(record) = creator {
+                state.stage_creator(record, submission, None)?;
+            } else {
+                let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
+                    items: std::mem::take(&mut state.items),
+                });
+                queue.enqueue_with_local_operation(
+                    submission,
+                    crate::clock::now_utc(),
+                    Some(operation),
+                )?;
+                state.items = queue.into_snapshot().items;
+            }
+            let item = state
+                .items
+                .iter_mut()
+                .find(|item| item.event_id() == &id)
+                .ok_or_else(|| garth::Error::Storage("missing staged founding unit".into()))?;
+            item.attempts = 1;
+            item.transport_started = true;
+            Ok(item.clone())
+        })
+        .await
+    }
+
+    pub(crate) async fn retain_founding_result(
+        &self,
+        staged: &garth::SendQueueItem,
+        result: &garth::SendQueueItem,
+    ) -> garth::Result<()> {
+        self.mutate_state(|state| {
+            let Some(item) = state
+                .items
+                .iter_mut()
+                .find(|item| item.event_id() == staged.event_id())
+            else {
+                if state
+                    .creator_bootstrap_records
+                    .iter()
+                    .any(|r| r.queue_id() == staged.event_id() && r.ready_receipt().is_some())
+                {
+                    return Ok(());
+                }
+                return Err(garth::Error::Storage(
+                    "missing frozen founding request".into(),
+                ));
+            };
+            if item.request() != result.request()
+                || item.request() != staged.request()
+                || (item.status.is_terminal() && item.submission != result.submission)
+            {
+                return Err(garth::Error::Storage("conflicting founding outcome".into()));
+            }
+            if item == staged || result.status == garth::SendQueueStatus::Committed {
+                *item = result.clone();
+                state.settle_creator_rejections()?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) async fn finish_creator(
         &self,
         expected: &MlsCreatorBootstrapRecord,
