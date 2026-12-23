@@ -325,26 +325,22 @@ pub(crate) fn fold_local_state_into_chat_messages_with_sidecar(
     // local row. The authenticated holder record joins them without changing
     // signed Event bytes or claiming a covering Commit.
     for record in &state.raw_operations {
-        let Some(event) = record
-            .payload
-            .get("event")
-            .and_then(|value| serde_json::from_value::<arkret_sdk::Event>(value.clone()).ok())
-            .filter(|event| event.kind == arkret_sdk::EventKind::MessageCreate)
+        let Some(message) = seed
+            .iter_mut()
+            .find(|message| message.id == record.operation_id)
         else {
             continue;
         };
-        if record.payload.get("event_id").and_then(Value::as_str) != Some(event.event_id.as_str()) {
+        let Some(event) = crate::event_submit::bound_chat_message_event(record) else {
             continue;
-        }
-        if let Some(message) = seed.iter_mut().find(|message| {
-            message.id == record.operation_id
-                && event
-                    .realm_id()
-                    .is_some_and(|id| message.realm_id == id.as_str())
-                && message.local_scope.as_ref() == Some(&event.scope_ref)
-                && event.payload.get("strand_id").and_then(Value::as_str)
-                    == Some(message.strand_id.as_str())
-        }) {
+        };
+        if event
+            .realm_id()
+            .is_some_and(|id| message.realm_id == id.as_str())
+            && message.local_scope.as_ref() == Some(&event.scope_ref)
+            && event.payload.get("strand_id").and_then(Value::as_str)
+                == Some(message.strand_id.as_str())
+        {
             message.id = event.event_id.to_string();
             message.protocol_message_id =
                 Some(arkret_sdk::MessageId::from_event_id(&event.event_id).to_string());

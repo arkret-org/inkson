@@ -1255,7 +1255,10 @@ fn queued_message_without_a_holder_record_keeps_identity_and_pending_projection(
     seed[0].protocol_message_id = None;
     seed[0].local_scope = Some(event.event().scope_ref.clone());
     let folded = crate::views::chat::model::fold_local_state_into_chat_messages_with_sidecar(
-        seed, &state, None, None,
+        seed.clone(),
+        &state,
+        None,
+        None,
     );
     assert_eq!(
         folded.len(),
@@ -1279,6 +1282,27 @@ fn queued_message_without_a_holder_record_keeps_identity_and_pending_projection(
     );
     assert_eq!(accepted.len(), 1);
     assert!(!accepted[0].pending);
+
+    // A reconnect can install the verified stream original while the composer
+    // still holds its pre-signing memory-only bubble.
+    let original = serde_json::to_value(event.event()).unwrap();
+    assert!(store.upsert_raw_operation(
+        event.event_id().to_string(),
+        Some(REALM.to_owned()),
+        original.clone()
+    ));
+    let mut synced = store.load();
+    assert_eq!(synced.raw_operations.len(), 1);
+    assert_eq!(synced.raw_operations[0].operation_id, local_id);
+    assert_eq!(synced.raw_operations[0].payload, original);
+    let replayed = crate::views::chat::model::fold_local_state_into_chat_messages_with_sidecar(
+        seed, &synced, None, None,
+    );
+    assert_eq!(replayed.len(), 1);
+    assert_eq!(replayed[0].id, event.event_id().as_str());
+    assert!(!replayed[0].pending && !replayed[0].failed);
+    synced.raw_operations[0].payload["payload"]["content"]["body"] = json!("tampered");
+    assert!(bound_chat_message_event(&synced.raw_operations[0]).is_none());
 }
 
 #[test]

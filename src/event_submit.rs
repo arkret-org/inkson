@@ -815,6 +815,28 @@ fn local_operation_for_event(
         .map(|record| record.operation_id.clone())
 }
 
+/// Stream backfill replaces the queue envelope with the complete original,
+/// retaining the holder operation key outside the signed bytes. This join
+/// establishes identity only. The timeline still determines acceptance.
+pub(crate) fn bound_chat_message_event(
+    record: &crate::state::RawOperationRecord,
+) -> Option<arkret_sdk::Event> {
+    let original = record.payload.get("event").unwrap_or(&record.payload);
+    let event: arkret_sdk::Event = serde_json::from_value(original.clone()).ok()?;
+    if event.kind != arkret_sdk::EventKind::MessageCreate
+        || record.payload.get("event_id")?.as_str()? != event.event_id.as_str()
+        || record.realm_id.as_deref()? != event.scope_ref.effective_scope_key().ok()?
+    {
+        return None;
+    }
+    event
+        .verify_event_id_matches_content_with_digest_suite(
+            event.event_id.digest_suite_code().digest_suite(),
+        )
+        .ok()?;
+    Some(event)
+}
+
 /// Join the durable queue's holder IDs to the frozen Event identities used
 /// by the timeline fold. The queue count still counts holder operations once.
 pub(crate) fn pending_chat_message_identities(
@@ -826,25 +848,9 @@ pub(crate) fn pending_chat_message_identities(
         if !local_ids.contains(&record.operation_id) {
             continue;
         }
-        let Some(event) = record
-            .payload
-            .get("event")
-            .and_then(|value| serde_json::from_value::<arkret_sdk::Event>(value.clone()).ok())
-        else {
+        let Some(event) = bound_chat_message_event(record) else {
             continue;
         };
-        if event.kind != arkret_sdk::EventKind::MessageCreate
-            || record.payload.get("event_id").and_then(Value::as_str)
-                != Some(event.event_id.as_str())
-            || record.realm_id.as_deref() != event.scope_ref.effective_scope_key().ok()
-            || event
-                .verify_event_id_matches_content_with_digest_suite(
-                    event.event_id.digest_suite_code().digest_suite(),
-                )
-                .is_err()
-        {
-            continue;
-        }
         identities.insert(event.event_id.to_string());
         identities.insert(arkret_sdk::MessageId::from_event_id(&event.event_id).to_string());
     }
