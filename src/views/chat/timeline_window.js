@@ -62,7 +62,10 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   let heights = new Map(), layout = new TimelineLayout(), generation = 0, indices = new Map();
   let frame = 0, last = '', disposed = false, awaiting = false;
   let followed = config.follows_latest !== false, pendingOffset = null, lastFocus = null;
-  if (!followed) feed.scrollTop = config.restore_top || 0;
+  // The same Account/Device/Realm/Strand can briefly lose all disclosed
+  // rows during refresh. Retain only its numeric scroll position, never rows.
+  let readerTop = config.restore_top || 0;
+  if (!followed) feed.scrollTop = readerTop;
   const observed = new Set();
   let previousOrigin = null, previousTotal = null;
   const origin = () => list.getBoundingClientRect().top - feed.getBoundingClientRect().top + feed.scrollTop;
@@ -73,11 +76,13 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   mutations.observe(feed, { childList: true, subtree: true, characterData: true });
   document.addEventListener('visibilitychange', schedule);
   const onScroll = () => {
+    if (!layout.keys.length || !feed.isConnected) return;
     followed = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32;
     // A reader can scroll between updateRows and its animation frame.
     // Only cancel the stale follow request, never an explicit focus target.
     if (!followed && pendingOffset === 'latest') pendingOffset = null;
-    savePosition(feed.scrollTop, followed);
+    readerTop = feed.scrollTop;
+    savePosition(readerTop, followed);
     schedule();
   };
   feed.addEventListener('scroll', onScroll, { passive: true });
@@ -116,7 +121,10 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
       feed.scrollTop = pendingOffset === 'latest' ? feed.scrollHeight : pendingOffset;
       pendingOffset = null;
     }
-    followed = feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32;
+    if (layout.keys.length) {
+      readerTop = feed.scrollTop;
+      followed = feed.scrollHeight - feed.clientHeight - readerTop <= 32;
+    }
     const window = layout.window(Math.max(0, feed.scrollTop - origin()), feed.clientHeight);
     const bounds = feed.getBoundingClientRect();
     let visibleStart = null, visibleEnd = null;
@@ -145,6 +153,7 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
       const anchorKey = layout.keys[index];
       const anchorOffset = feed.scrollTop - offset - layout.prefix(index);
       const wasFollowing = followed;
+      const wasEmpty = !layout.keys.length;
       const allowed = new Set(next.keys);
       for (const key of heights.keys()) if (!allowed.has(key)) heights.delete(key);
       layout = new TimelineLayout(next.keys, heights);
@@ -157,12 +166,13 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
       const restored = layout.keys.indexOf(anchorKey);
       pendingOffset = focusIndex >= 0 ? offset + layout.prefix(focusIndex)
         : wasFollowing ? 'latest'
+        : wasEmpty ? readerTop
         : restored >= 0 ? offset + layout.prefix(restored) + anchorOffset : feed.scrollTop;
       schedule();
   }
   function dispose() {
     if (disposed) return;
-    savePosition(feed.scrollTop, feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 32);
+    savePosition(readerTop, followed);
     disposed = true;
     if (frame) cancelAnimationFrame(frame);
     resize.disconnect();
