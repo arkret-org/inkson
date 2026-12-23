@@ -34,7 +34,19 @@ pub async fn publish(
             && event.actor_id.as_account_id() == Some(&scope.authority),
         "different membership author"
     );
-    let issuer = http.open_service_resolution(&r.issuer_station_id).await?;
+    let issuer = if r.issuer_station_id == scope.authority.station_id {
+        http.open_service_resolution(&r.issuer_station_id).await?
+    } else {
+        // The home Station only serves its own resolution. The receipt's kid
+        // locates the issuer but cannot supply its verification key.
+        let did = arkret_sdk::verification_method_did(receipt.receipt.signature.kid.as_str())?;
+        ensure!(
+            arkret_sdk::project_did_to_core_id(&did)? == r.issuer_station_id,
+            "receipt key locator differs from the issuing Station"
+        );
+        http.resolve_service_from_did(&did, arkret_sdk::ServiceKind::Station)
+            .await?
+    };
     arkret_sdk::verify_mls_join_receipt_signature(&receipt, &issuer)?;
     let producer = event
         .account_device_producer()?
