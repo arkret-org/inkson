@@ -248,6 +248,14 @@ pub(crate) fn realm_id(value: &str) -> arkret_sdk::RealmId {
 #[cfg(test)]
 pub(crate) mod committed_event;
 
+/// Keep signed fixtures within the registered lifetime from their actual issue cut.
+pub(crate) fn fixture_expiry(
+    issued: arkret_canonical::Timestamp,
+    scenario: arkret_wire::ProtocolTimeToleranceScenario,
+) -> arkret_canonical::Timestamp {
+    issued + jiff::SignedDuration::from_millis(scenario.rule().max_lifetime_ms.unwrap())
+}
+
 pub(crate) async fn retain_anchor(
     observed: arkret_canonical::Timestamp,
 ) -> (

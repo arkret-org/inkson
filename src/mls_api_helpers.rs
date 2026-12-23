@@ -478,7 +478,10 @@ mod tests {
                 panic!("test fixture requires a human-device record")
             }
         };
-        let expires_at = crate::clock::now_utc() + jiff::SignedDuration::from_mins(5);
+        let expires_at = crate::test_support::fixture_expiry(
+            record.created_at,
+            arkret_wire::ProtocolTimeToleranceScenario::MlsClaim,
+        );
         arkret_sdk::KeyPackageClaimRecord {
             claim_attestation: crate::test_support::device_claim_attestation(
                 record,

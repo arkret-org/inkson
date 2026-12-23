@@ -854,6 +854,7 @@ pub(crate) async fn authorized_store() -> (
         stored_at: now,
         pending_refresh: None,
     }));
+    let attested_at = now - jiff::SignedDuration::from_secs(1);
     store.set_device_authoring_authority(Some(crate::state::PersistedDeviceAuthoringAuthority {
         account_id: account.authority.clone(),
         device_id: account.device_id.clone(),
@@ -870,8 +871,11 @@ pub(crate) async fn authorized_store() -> (
                 not_before: now - jiff::SignedDuration::from_hours(1),
                 expires_at: None,
             },
-            attested_at: now - jiff::SignedDuration::from_secs(1),
-            expires_at: now + jiff::SignedDuration::from_mins(10),
+            attested_at,
+            expires_at: crate::test_support::fixture_expiry(
+                attested_at,
+                arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation,
+            ),
         },
         authoring_generation: crate::identity::authoring_generation::AuthoringGeneration {
             authority_model:

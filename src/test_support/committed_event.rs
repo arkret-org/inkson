@@ -13,7 +13,6 @@ use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
 use ed25519_dalek::SigningKey;
-use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 const STATION: &str = "did:web:station.example";
@@ -112,7 +111,10 @@ impl FixtureStation {
         issued_at: arkret_canonical::Timestamp,
     ) {
         bundle.current_assertion.nonce = nonce;
-        bundle.current_assertion.expires_at = issued_at + SignedDuration::from_secs(300);
+        bundle.current_assertion.expires_at = super::fixture_expiry(
+            issued_at,
+            arkret_wire::ProtocolTimeToleranceScenario::RealmCurrentAssertion,
+        );
         let unsigned = arkret_sdk::canonical::canonical::unsigned_value(
             &bundle.current_assertion,
             &["signature"],
@@ -543,7 +545,9 @@ pub(crate) fn anchor_directory(
                 "authorized_device_generation":cert.device_generation,
                 "device_status":"active",
                 "attested_at":arkret_sdk::canonical::format_timestamp_canonical(observed),
-                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(observed+jiff::SignedDuration::from_mins(5)),
+                "expires_at":arkret_sdk::canonical::format_timestamp_canonical(super::fixture_expiry(
+                    observed, arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation,
+                )),
                 "authorization_window":{"not_before":arkret_sdk::canonical::format_timestamp_canonical(cert.issued_at),"expires_at": null}
             }
         }}}],

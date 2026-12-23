@@ -286,6 +286,11 @@ mod tests {
         // The self row carries the Station-verified projection; no origin
         // proof shell reaches the client, and the projection repeats neither
         // account nor device.
+        let observed = crate::clock::now_utc_canonical();
+        let expires = crate::test_support::fixture_expiry(
+            observed,
+            arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation,
+        );
         let record: arkret_models_crypto::DeviceKeyView = serde_json::from_value(
             serde_json::json!({
                 "endpoint_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_id, "signer_evidence_id":
@@ -298,11 +303,11 @@ mod tests {
                     "authorized_device_generation": 7,
                     "device_status": "active",
                     "authorization_window": {
-                        "not_before": "2026-08-15T00:00:00.000Z",
+                        "not_before": arkret_sdk::canonical::format_timestamp_canonical(observed),
                         "expires_at": null
                     },
-                    "attested_at": "2026-08-15T00:00:00.000Z",
-                    "expires_at": "2026-08-15T00:10:00.000Z"
+                    "attested_at": arkret_sdk::canonical::format_timestamp_canonical(observed),
+                    "expires_at": arkret_sdk::canonical::format_timestamp_canonical(expires)
                 }
             }),
         )
