@@ -178,6 +178,23 @@ pub fn verify_sidecar_runtime_key_for_usage(
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
+// The Station keeps confirmation_pending asserted until the confirmed
+// recipients also have key access. Only EpochUpdateRequired permits the
+// controller to complete that transition from a verified owner confirmation.
+// host_ready and live_sidecar_audience independently forbid application sends
+// during this interval.
+fn needs_project_confirmation(
+    owner_confirmed: bool,
+    pending: bool,
+    readiness: arkret_sdk::SidecarAccessReadiness,
+    encrypted_group: bool,
+) -> bool {
+    !owner_confirmed
+        || (pending
+            && !(encrypted_group
+                && readiness == arkret_sdk::SidecarAccessReadiness::EpochUpdateRequired))
+}
+
 impl PersonalSidecarEnrollment {
     pub fn from_view(
         view: &arkret_sdk::SidecarView,
@@ -295,7 +312,13 @@ impl PersonalSidecarEnrollment {
             permissions.push(grant);
         }
         Ok(Self {
-            needs_confirmation: !confirmed || view.audience_state.confirmation_pending,
+            needs_confirmation: needs_project_confirmation(
+                confirmed,
+                view.audience_state.confirmation_pending,
+                view.access_readiness,
+                view.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::MlsRequired
+                    && view.mls_context.is_some(),
+            ),
             restrictions: Vec::new(),
             effective_endpoints: view.effective_endpoints.clone(),
             original: permissions.clone(),
