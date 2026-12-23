@@ -42,6 +42,7 @@ struct SendReadinessKey {
     detail_invalidated: bool,
     persistence_healthy: bool,
     private_root_available: bool,
+    live_audience_revision: Option<u64>,
     creator_revision: u64,
     ui_generation: u64,
     scope_current: Option<crate::current_projection::ScopeMlsCurrent>,
@@ -212,7 +213,15 @@ pub(crate) fn scope_send_probe(
                 }
                 scope_current_evidence(view.as_ref(), scope)
             });
+            // An authenticated audience can arrive after its MLS current or be
+            // revoked on reconnect without changing the checkpoint/generation.
+            let live_audience_revision = scope
+                .as_ref()
+                .and_then(arkret_sdk::ScopeRef::realm_id)
+                .and_then(|realm| state.live_sidecar_audience(realm.as_str()))
+                .map(|audience| audience.audience_revision);
             let captured = SendReadinessKey {
+                live_audience_revision,
                 scope,
                 device,
                 authority,
