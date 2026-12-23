@@ -92,7 +92,7 @@ impl PresetLabel for AgentServiceScopePreset {
     fn help(self) -> String {
         match self {
             Self::SubscribeEvents => {
-                "Discover the Realms this Agent has joined and subscribe to authorized events."
+                "Verify this Agent’s runtime key, discover its joined Realms and subscribe to authorized events."
             }
             Self::ScanCatchUp => "Query missed events after the runtime reconnects.",
             Self::SubmitEvents => {
