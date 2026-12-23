@@ -23,6 +23,9 @@
  * bottom padding pushed it 20px past the inner card as a visible ledge. The app
  * shell hosts the same flow in a plain `.realm-body`, where the onboarding card
  * keeps its own frame. */
+.auth-card:has(.onboarding-progress) {
+  width: min(720px, 100%);
+}
 .auth-card .onboarding-flow {
   padding: 0;
 }
@@ -34,16 +37,19 @@
 }
 
 .onboarding-progress {
+  container-type: inline-size;
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
   gap: 10px;
   margin: 0;
   padding: 0 0 12px;
+  padding-inline-end: 24px;
   border-bottom: 1px solid var(--border-faint);
 }
 
-.onboarding-progress li {
+.onboarding-progress > * {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -54,6 +60,7 @@
 }
 
 .onboarding-progress-index {
+  margin: 0;
   display: grid;
   place-items: center;
   width: 22px;
@@ -168,8 +175,10 @@
   .onboarding-card { padding: 16px; border-radius: 10px; }
   .identity-choice-grid { grid-template-columns: 1fr; }
   .identity-choice-card p { min-height: 0; }
-  .onboarding-progress li > span:last-child { display: none; }
-  .onboarding-progress { justify-items: center; }
+}
+
+@container (max-width: 480px) {
+  .onboarding-progress > * > :last-child { display: none; }
 }
 
 .auth-card:has(.onboarding-refresh-error) {
