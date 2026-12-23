@@ -2714,6 +2714,17 @@ pub(crate) fn queue_message_operation_for_test(operation: &LocalOperation) -> Qu
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
 async fn founding_default_strand_waits_for_verified_governance_on_the_exact_realm() {
+    check_founding_projection_wait(true).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn founding_epoch_zero_waits_for_verified_governance_on_the_exact_realm() {
+    check_founding_projection_wait(false).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn check_founding_projection_wait(holding_writer: bool) {
     let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let mut local = local_state_store("founding-current");
     local.promote_accepted_context_for_test(&arkret_sdk::Did::new(PRINCIPAL).unwrap());
@@ -2740,9 +2751,17 @@ async fn founding_default_strand_waits_for_verified_governance_on_the_exact_real
         .with_authority(authority)
         .with_state_store(handle)
         .for_founding_realm(realm_id(REALM));
-    let mut writer = OutboundWriter::acquire().await;
     let realm = realm_id(REALM);
-    let waiting = submitter.wait_for_founding_projection(&realm, &mut writer);
+    let waiting = async {
+        if holding_writer {
+            let mut writer = OutboundWriter::acquire().await;
+            submitter
+                .wait_for_founding_projection(&realm, &mut writer)
+                .await
+        } else {
+            submitter.wait_for_founding_current(&realm, None).await
+        }
+    };
     tokio::pin!(waiting);
     let publish = |realm| {
         let mut entries = Vec::new();
@@ -2753,12 +2772,12 @@ async fn founding_default_strand_waits_for_verified_governance_on_the_exact_real
         crate::test_support::install_current_entries(&mut state.lock().unwrap(), realm, entries);
     };
     tokio::select! {
-        result = &mut waiting => panic!("empty current authorized a default: {result:?}"),
+        result = &mut waiting => panic!("empty current authorized founding: {result:?}"),
         _ = tokio::time::sleep(Duration::from_millis(50)) => {}
     }
     publish(OTHER_REALM);
     tokio::select! {
-        result = &mut waiting => panic!("another Realm authorized a default: {result:?}"),
+        result = &mut waiting => panic!("another Realm authorized founding: {result:?}"),
         _ = tokio::time::sleep(Duration::from_millis(300)) => {}
     }
     publish(REALM);

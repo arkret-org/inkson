@@ -348,6 +348,12 @@ impl EventSubmitter {
                 .governance_evidence()
                 .ok_or_else(|| anyhow::anyhow!("creator epoch zero requires a pin"))?;
             let projection = evidence.creator_device_authority()?.projection();
+            // The default Strand commit can invalidate the selected Realm.
+            // Wait for its exact replacement cut before acquiring fresh device
+            // authority. Still recheck the projection after that async read.
+            if let Some(realm) = scope.realm_id().as_ref() {
+                self.wait_for_founding_current(realm, None).await?;
+            }
             let authorization = self
                 .mls_device_authorization(
                     self.authority()?,

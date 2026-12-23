@@ -239,6 +239,14 @@ impl EventSubmitter {
         realm: &arkret_sdk::RealmId,
         writer: &mut OutboundWriter,
     ) -> anyhow::Result<()> {
+        self.wait_for_founding_current(realm, Some(writer)).await
+    }
+
+    pub(super) async fn wait_for_founding_current(
+        &self,
+        realm: &arkret_sdk::RealmId,
+        mut writer: Option<&mut OutboundWriter>,
+    ) -> anyhow::Result<()> {
         if self.founding_realm.as_ref() != Some(realm) {
             return Ok(());
         }
@@ -253,7 +261,12 @@ impl EventSubmitter {
         for _ in 0..60 {
             // Account synchronization drains this same lane between frames.
             // Release it while waiting, then recheck under the reacquired lock.
-            writer.wait_for_retry(Duration::from_millis(250)).await;
+            let delay = Duration::from_millis(250);
+            if let Some(writer) = writer.as_deref_mut() {
+                writer.wait_for_retry(delay).await;
+            } else {
+                crate::runtime_helpers::sleep_for(delay).await;
+            }
             anyhow::ensure!(
                 crate::identity::device_directory::session_cache_epoch() == epoch
                     && store.read(|state| state.active_authority().as_ref() == Some(authority)),
