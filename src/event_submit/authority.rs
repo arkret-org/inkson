@@ -60,14 +60,20 @@ use arkret_models_collaboration::mls_creator_bootstrap::{
     MlsCreatorBootstrapRecord,
 };
 
+pub(super) enum FoundingPrefix {
+    Ordinary(arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission),
+    Direct(
+        arkret_wire::UuidV7,
+        [arkret_wire::EventAdmissionSubmission; 4],
+    ),
+}
+
 impl EventSubmitter {
     pub(super) async fn prepare_creator_request(
         &self,
         scope: &arkret_wire::ScopeRef,
         device_id: &arkret_wire::DeviceId,
-        founding: Option<
-            arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
-        >,
+        founding: Option<FoundingPrefix>,
         prior: Option<&MlsCreatorBootstrapRecord>,
     ) -> anyhow::Result<(QueuedSubmission, MlsCreatorBootstrapRecord)> {
         let signer = crate::event_signer::active_signer()
@@ -138,23 +144,50 @@ impl EventSubmitter {
             Some(&authorization),
         )
         .map_err(|e| anyhow::anyhow!(e.user_message()))?;
-        let mut signed = crate::mls::runtime::freeze_creator_genesis_core(&intent, &summary)
-            .map_err(|e| anyhow::anyhow!(e.user_message()))?;
+        let mut signed = match &founding {
+            Some(FoundingPrefix::Direct(_, prefix)) => {
+                crate::mls::runtime::freeze_genesis_with_authority(
+                    &intent,
+                    &summary,
+                    Some(&prefix[0].event.event_id),
+                )
+            }
+            _ => crate::mls::runtime::freeze_creator_genesis_core(&intent, &summary),
+        }
+        .map_err(|e| anyhow::anyhow!(e.user_message()))?;
         let draft = EventIntent::from_authored(signed.event());
         self.verify_actor_authority(&draft).await?;
         let proof_context = self.event_proof_context(signed.digest_suite()).await?;
         self.sign_authored_event(&draft, &mut signed, proof_context)?;
         let material = summary.public_material();
-        let submission = if let Some(mut unit) = founding {
-            unit.events.push(
-                arkret_wire::EventAdmissionSubmission::with_genesis_material(
+        let submission = match founding {
+            Some(FoundingPrefix::Direct(idempotency_key, prefix)) => {
+                use arkret_models_kernel::authority_commit::{
+                    DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
+                };
+                let [create, founder, peer, main] = prefix;
+                let genesis = arkret_wire::EventAdmissionSubmission::with_genesis_material(
                     signed.event().clone(),
                     material,
-                ),
-            );
-            QueuedSubmission::realm_bootstrap(unit)?
-        } else {
-            garth::event_authoring::genesis_submission(&signed, material)?
+                );
+                QueuedSubmission::direct_conversation_founding(
+                    DirectConversationFoundingUnitSubmission {
+                        unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
+                        idempotency_key,
+                        events: [create, founder, peer, main, genesis],
+                    },
+                )?
+            }
+            Some(FoundingPrefix::Ordinary(mut unit)) => {
+                unit.events.push(
+                    arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                        signed.event().clone(),
+                        material,
+                    ),
+                );
+                QueuedSubmission::realm_bootstrap(unit)?
+            }
+            None => garth::event_authoring::genesis_submission(&signed, material)?,
         };
         let epoch_zero = MlsCreatorBootstrapEpochZero::new(
             &intent,
@@ -180,6 +213,12 @@ impl EventSubmitter {
         commits: &[arkret_wire::StreamCommit],
     ) -> anyhow::Result<()> {
         use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody as Request;
+        if let Request::DirectConversationFounding(unit) = request {
+            crate::station_connection::STATION_HISTORY
+                .verify_direct_founding(&self.http, self.authority()?, unit, commits)
+                .await?;
+            return Ok(());
+        }
         if let Request::OrdinaryRealmBootstrap(unit) = request {
             crate::station_connection::STATION_HISTORY
                 .verify_bootstrap(&self.http, self.authority()?, unit, commits, None)
@@ -277,10 +316,11 @@ impl EventSubmitter {
         let commits = match &item.submission.state {
             garth::SubmissionState::UnitCommitted { outcome } => {
                 outcome.validate_for_request(request)?;
-                let Response::OrdinaryRealmBootstrap(value) = outcome.as_ref() else {
-                    anyhow::bail!("wrong founding receipt")
-                };
-                value.commits.clone()
+                match outcome.as_ref() {
+                    Response::OrdinaryRealmBootstrap(value) => value.commits.clone(),
+                    Response::DirectConversationFounding(value) => value.commits.to_vec(),
+                    _ => anyhow::bail!("wrong founding receipt"),
+                }
             }
             garth::SubmissionState::Committed { commit, .. } => vec![commit.as_ref().clone()],
             _ => anyhow::bail!("creator has no verified acceptance"),
@@ -429,6 +469,9 @@ impl EventSubmitter {
             Request::OrdinaryRealmBootstrap(unit) => {
                 (true, unit.idempotency_key.as_uuid().to_string())
             }
+            Request::DirectConversationFounding(unit) => {
+                (true, unit.idempotency_key.as_uuid().to_string())
+            }
             _ => (false, submission.event_id.to_string()),
         };
         let result = self
@@ -526,7 +569,10 @@ pub(super) fn founding_view(
                 );
             }
             K::RealmProfile => row(S::RealmProfile, to_value(event.as_realm_profile()?)?),
-            K::RealmSettingsUpdate=>row(S::RealmSettings,to_value(event.as_realm_settings_update()?.settings)?),
+            K::RealmSettingsUpdate => row(
+                S::RealmSettings,
+                to_value(event.as_realm_settings_update()?.settings)?,
+            ),
             K::RealmAlias => row(S::RealmAlias, to_value(event.as_realm_alias()?)?),
             K::MemberState => {
                 let member = event.as_member_state()?;

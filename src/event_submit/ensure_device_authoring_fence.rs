@@ -265,6 +265,7 @@ impl EventSubmitter {
                 device_revoke_approval: None,
                 mls_group_state_material: None,
                 mls_join_keypackage_grant: None,
+                authority_locator_hints: None,
                 event: event.event().clone(),
                 approval_signatures: None,
                 agent_runtime_key_claim: None,
@@ -298,6 +299,7 @@ impl EventSubmitter {
             device_revoke_approval: None,
             mls_group_state_material: None,
             mls_join_keypackage_grant: None,
+            authority_locator_hints: None,
             event: event.event().clone(),
             approval_signatures: None,
             agent_runtime_key_claim: None,
@@ -399,9 +401,10 @@ impl EventSubmitter {
     ) -> anyhow::Result<EventSubmissionProgress> {
         // The UI task and first-use key-backup publication both enter here.
         // Keep the full writer state out of their browser call frames.
-        let result =
-            crate::runtime::boxed_future_from(|| self.submit_sdk_event_inner(operation, None))
-                .await;
+        let result = crate::runtime::boxed_future_from(|| {
+            self.submit_sdk_event_inner(operation, None, None)
+        })
+        .await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         if let Err(error) = &result {
             tracing::warn!(kind = %operation.intent().kind().as_str(), error = %error,
@@ -467,13 +470,46 @@ impl EventSubmitter {
                 && self.authority()? == &claim.controller_account_id,
             "Agent runtime claim requires its original controller"
         );
-        self.submit_sdk_event_inner(operation, Some(claim)).await
+        self.submit_sdk_event_inner(operation, Some(claim), None)
+            .await
+    }
+
+    pub(super) async fn ensure_encrypted_entry_recovery(&self) -> anyhow::Result<()> {
+        let policy = crate::transport::key_backup::fetch_recovery_policy(&self.http).await?;
+        anyhow::ensure!(
+            crate::recovery_flow::active_recovery_policy(&policy).is_some(),
+            "Configure account recovery before creating or joining an encrypted Realm"
+        );
+        let secure = crate::secure_key_store::default_secure_key_store("inkson");
+        crate::mls::runtime::ensure_existing_account_mls_secret_durable(
+            secure.as_ref(),
+            self.authority()?,
+        )
+        .await
+        .context(
+            "Restore the account recovery secret before creating or joining an encrypted Realm",
+        )?;
+        Ok(())
+    }
+
+    pub(crate) async fn submit_join_event(
+        &self,
+        operation: &LocalOperation,
+        mls_activated: bool,
+        hints: Vec<arkret_wire::RealmJoinCandidate>,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        if mls_activated {
+            self.ensure_encrypted_entry_recovery().await?;
+        }
+        self.submit_sdk_event_inner(operation, None, Some((mls_activated, hints)))
+            .await
     }
 
     pub(super) async fn submit_sdk_event_inner(
         &self,
         operation: &LocalOperation,
         runtime_claim: Option<arkret_wire::agent_runtime_key_claim::AgentRuntimeKeyClaim>,
+        join: Option<(bool, Vec<arkret_wire::RealmJoinCandidate>)>,
     ) -> anyhow::Result<EventSubmissionProgress> {
         let intent = operation.intent().clone();
         self.await_application_current(&intent).await?;
@@ -518,12 +554,20 @@ impl EventSubmitter {
                 ),
             ))?,
             None => {
-                if let Some(grant) =
-                    crate::mls::private_admission::membership_grant(&self.http, event.event())
-                        .await?
-                {
+                if let Some((encrypted, hints)) = join {
                     let mut sub = arkret_wire::EventAdmissionSubmission::new(event.event().clone());
-                    sub.mls_join_keypackage_grant = Some(Box::new(grant));
+                    if !hints.is_empty() {
+                        sub.authority_locator_hints = Some(hints);
+                    }
+                    if encrypted {
+                        let grant = crate::mls::private_admission::membership_grant(
+                            &self.http,
+                            event.event(),
+                        )
+                        .await?
+                        .context("Only a signed self-join may authorize a KeyPackage")?;
+                        sub.mls_join_keypackage_grant = Some(Box::new(grant));
+                    }
                     QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(sub))?
                 } else {
                     event_submission(&event)?

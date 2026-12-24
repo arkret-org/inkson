@@ -24,7 +24,7 @@ mod backup;
 mod commit;
 mod genesis;
 pub(crate) use genesis::{
-    freeze_creator_genesis_core, generate_creator_epoch_zero,
+    freeze_creator_genesis_core, freeze_genesis_with_authority, generate_creator_epoch_zero,
     initial_mls_checkpoint_summary_with_pinned_binding, restore_creator_epoch_zero,
 };
 mod message;

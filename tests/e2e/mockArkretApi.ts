@@ -2566,6 +2566,7 @@ export async function mockArkretApi(
         preview: {
           realm_id: invitedRealmId,
           join_rule: "invite",
+          mls_activated: false,
           history_access: "all_history_for_current_members",
           governance_generation: "0",
           display_name: "Preview-only Realm",
@@ -2585,6 +2586,7 @@ export async function mockArkretApi(
       return json(route, {
         request_id: body.request_id,
         authority_bundle: authorityBundle,
+        mls_activated: false,
       });
     }
 
@@ -3193,17 +3195,13 @@ export async function mockArkretApi(
       const keyPackages = Array.isArray(body.keypackages)
         ? (body.keypackages as Array<Record<string, unknown>>)
         : [];
+      expect(keyPackages.length).toBeGreaterThan(0);
+      for (const entry of keyPackages) {
+        expect(typeof entry.keypackage_ref).toBe("string");
+      }
       return json(route, {
         accepted_count: keyPackages.length,
-        rejections: [],
-        // `keypackage_ref_array` is non-empty by definition, so the member is
-        // absent rather than `[]` when nothing was accepted.
-        ...(() => {
-          const refs = keyPackages
-            .map((entry) => entry.keypackage_ref)
-            .filter((value): value is string => typeof value === "string");
-          return refs.length > 0 ? { keypackage_refs: refs } : {};
-        })(),
+        keypackage_refs: keyPackages.map((entry) => entry.keypackage_ref),
       });
     }
 

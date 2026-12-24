@@ -455,6 +455,7 @@ fn directory_preview_and_join_locator_keep_separate_authority_boundaries() {
         history_access: arkret_sdk::HistoryAccess::SinceJoin,
         governance_generation: 0,
         display_name: Some(resolved.public_metadata.display_name.clone()),
+        mls_activated: false,
     };
     assert_eq!(preview.join_rule, arkret_sdk::JoinRule::Public);
     assert_eq!(preview.realm_id, resolved.realm_id);

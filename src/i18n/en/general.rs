@@ -426,6 +426,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("directory.query_label", "Realm ID, link, or keyword");
     dict.set("directory.open_realm", "Open Realm");
     dict.set("directory.preview_badge", "Pre-join preview");
+    dict.set("directory.knock_sent", "Request sent. Confirm the invitation to finish joining.");
     dict.set("directory.join_from_preview", "Join Realm");
     dict.set(
         "directory.more_hint",

@@ -308,6 +308,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("directory.query_label", "空间 ID、链接或关键词");
     dict.set("directory.open_realm", "打开空间");
     dict.set("directory.preview_badge", "加入前预览");
+    dict.set("directory.knock_sent", "已提交申请，请确认邀请以完成加入。");
     dict.set("directory.join_from_preview", "确认加入");
     dict.set(
         "directory.more_hint",

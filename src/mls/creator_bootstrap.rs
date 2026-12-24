@@ -303,12 +303,16 @@ async fn bootstrap_creator_realm_mls_genesis(
         if record.ready_receipt().is_some() {
             return Ok(());
         }
-    } else {
-        let (creator, direct) = submitter
-            .accepted_scope_genesis_author(realm_id, authority)
+    }
+    if previous
+        .as_ref()
+        .is_none_or(|record| record.request().is_none())
+    {
+        let creator = submitter
+            .may_activate_realm_mls(realm_id, authority)
             .await
             .map_err(|e| e.to_string())?;
-        if !creator || !(explicit_start || explicit_retry || direct) {
+        if !creator || !(explicit_start || explicit_retry) {
             return Err("activation requires explicit creator intent".into());
         }
     }

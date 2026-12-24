@@ -342,9 +342,6 @@ async fn prepare_verified_pcr_policy_recovery(
         recovery_session_id: Some(verified_session.recovery_session_id.clone()),
         pairing_challenge_transcript_digest: None,
         pairing_proof_context: None,
-        applet_id: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
     };
     authorize_payload
         .validate_wire_constraints()

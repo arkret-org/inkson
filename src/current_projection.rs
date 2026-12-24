@@ -139,7 +139,7 @@ pub(crate) fn required_realm_values_ready(entries: &[CurrentState]) -> bool {
         .and_then(|value| serde_json::from_value::<arkret_sdk::RealmGenesis>(value.clone()).ok())
         && genesis.purpose == arkret_sdk::RealmPurpose::DirectConversation
     {
-        // Direct founding has four Events and no editable profile/policy
+        // Direct founding has five Events and no editable profile/policy
         // baseline. Its closed genesis supplies the fixed policy instead.
         return genesis.validate().is_ok()
             && genesis.initial_join_rule == arkret_sdk::JoinRule::Closed

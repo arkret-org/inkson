@@ -226,12 +226,8 @@ pub(super) async fn own_recovery_tail(
     let anchor = client
         .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
             stream_ref: stream.clone(),
-            direction: arkret_wire::StreamScanDirection::Before(Some(
-                reference
-                    .stream_position
-                    .checked_add(1)
-                    .ok_or("MLS recovery base position overflow")?,
-            )),
+            direction: garth::own_station_results::exact_row_direction(reference.stream_position)
+                .map_err(describe)?,
             limit: 1,
         })
         .await

@@ -524,7 +524,7 @@ impl ContactRowState {
                                                                 api_token.clone(),
                                                                 |api| async move {
                                                                     let accepted = crate::transport::account::create_direct_conversation_from_resolve(
-                                                                        &api.event_submitter()?,
+                                                                        &api.event_submitter()?.with_state_store(resolve_store.clone()),
                                                                         &resolve_for_create,
                                                                         &actor,
                                                                         &peer_did,
@@ -540,7 +540,6 @@ impl ContactRowState {
                                                                         false,
                                                                     ).await?;
                                                                     fence.check()?;
-                                                                    crate::app::direct_open::start_founder_genesis(&api, &resolve_store, &actor, &resolved, initiating_account.as_ref()).await;
                                                                     Ok(resolved)
                                                                 },
                                                             )

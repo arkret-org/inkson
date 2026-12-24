@@ -1,6 +1,6 @@
 // ── Production-path wire guards ─────────────────────────────────
 //
-// `publish_key_packages` produces a real event-signer
+// `prepare_key_packages` produces a real event-signer
 // `endpoint_signature` and fails-closed when no signer is installed
 // (asserted just below).
 
@@ -38,7 +38,7 @@ async fn publish_mls_key_packages_fails_closed_without_active_signer() {
     let clients = crate::transport::EndpointClients::new(transport);
     let err = clients
         .mls()
-        .publish_key_packages(
+        .prepare_key_packages(
             "ak:device:01904100-0000-7000-8000-000000000001",
             std::slice::from_ref(&record),
         )

@@ -210,12 +210,12 @@ impl MlsEndpoints<'_> {
         Ok(response)
     }
 
-    pub(crate) async fn publish_key_packages(
+    pub(crate) async fn prepare_key_packages(
         &self,
         device_id: &str,
         records: &[arkret_sdk::MlsKeyPackageRecord],
     ) -> anyhow::Result<(
-        arkret_sdk::KeyPackagesUploadResponseBody,
+        arkret_models_crypto::KeyPackagesUploadRequestBody,
         arkret_wire::MlsJoinSigner,
     )> {
         let signer = crate::event_signer::active_signer().ok_or_else(|| {
@@ -309,23 +309,44 @@ impl MlsEndpoints<'_> {
             agent_verification_method: None,
             agent_key_authorize_event_id: None,
             keypackages,
-            expires_at: None,
-            strand_id: None,
-            mls_group_id: None,
         };
         body.validate_shape().map_err(anyhow::Error::msg)?;
-        self.transport
-            .http()
-            .keypackages_upload(&body)
-            .await
-            .map(|outcome| (outcome, owner))
-            .map_err(anyhow::Error::from)
+        Ok((body, owner))
+    }
+
+    pub(crate) async fn publish_key_packages(
+        &self,
+        body: &arkret_models_crypto::KeyPackagesUploadRequestBody,
+        owner: &arkret_wire::MlsJoinSigner,
+    ) -> anyhow::Result<arkret_sdk::KeyPackagesUploadResponseBody> {
+        let device = body
+            .device_id
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing upload device"))?;
+        let signer = crate::event_signer::active_signer()
+            .ok_or_else(|| anyhow::anyhow!("no active device signer"))?;
+        let current = crate::mls::admission::current_requester_device_authorize_event_id(
+            self.transport.http(),
+            device.as_str(),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            owner.actor_id == body.actor_id
+                && owner.endpoint
+                    == (arkret_wire::EndpointId::Device {
+                        device_id: device.clone()
+                    })
+                && current == owner.authorization_event_ref
+                && signer.device_id() == Some(device.as_str())
+                && signer.verification_method() == owner.verification_method.as_str(),
+            "The original upload device authorization is no longer valid"
+        );
+        Ok(self.transport.http().keypackages_upload(body).await?)
     }
 
     pub(crate) async fn verified_keypackage_disposal(
         &self,
-        _owner: &arkret_wire::MlsJoinSigner,
-        _home: &arkret_sdk::DidCoreId,
         reference: &arkret_sdk::Hash,
     ) -> anyhow::Result<bool> {
         let request = arkret_wire::KeyPackageDisposalRequestBody {

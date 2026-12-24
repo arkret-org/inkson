@@ -60,27 +60,6 @@ pub async fn direct_conversation_resolve(
     Ok(outcome)
 }
 
-/// Submit the caller-authored founding Events for a pair the resolver granted
-/// creation authority over.
-///
-/// Persist the four signed Events with one idempotency key before sending.
-/// Retries reuse this journal and must return the same chain of four commits.
-pub async fn direct_conversation_found(
-    submitter: &crate::event_submit::EventSubmitter,
-    resolve: &arkret_sdk::direct_conversation::DirectConversationResolveResponseBody,
-    authored: Vec<arkret_sdk::AuthoredEvent>,
-) -> anyhow::Result<Vec<crate::models::EventSubmissionProgress>> {
-    if !matches!(
-        garth::direct_conversation_action(resolve),
-        garth::DirectConversationAction::SubmitCreation { .. }
-    ) {
-        anyhow::bail!("Direct Conversation resolve state does not permit founding submission");
-    }
-    submitter
-        .submit_direct_conversation_founding_durable(authored)
-        .await
-}
-
 /// Author, sign and submit the resolver-authorized founding Events.
 ///
 /// The resolver's `CreationRequired.next_founding_input` carries the exact
@@ -117,31 +96,9 @@ pub async fn create_direct_conversation_from_resolve(
         trust_domain,
         founding_authority,
     )?;
-    let signed = submitter.author_event_unit(steps).await?;
-    anyhow::ensure!(
-        signed.len() == 4,
-        "Direct Conversation founding requires four Events"
-    );
-    let plan = arkret_sdk::direct_conversation::DirectConversationFoundingPlan::from_events([
-        signed[0].event(),
-        signed[1].event(),
-        signed[2].event(),
-        signed[3].event(),
-    ])?;
-    let ids = signed
-        .iter()
-        .map(|event| event.event_id().to_string())
-        .collect::<Vec<_>>();
-    let results = direct_conversation_found(submitter, resolve, signed).await?;
-    anyhow::ensure!(
-        results.len() == 4
-            && results
-                .iter()
-                .zip(&ids)
-                .all(|(result, id)| &result.event_id == id),
-        "accepted founding results differ from the exact authored unit"
-    );
-    Ok(plan)
+    submitter
+        .submit_direct_conversation_founding_durable(steps, peer_account)
+        .await
 }
 
 pub(super) fn direct_conversation_peer_descriptor(

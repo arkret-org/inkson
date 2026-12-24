@@ -140,6 +140,7 @@ fn fixture_submission(nth: usize) -> garth::QueuedSubmission {
             device_revoke_approval: None,
             mls_group_state_material: None,
             mls_join_keypackage_grant: None,
+            authority_locator_hints: None,
             request_attestation: None,
             request_descriptor: None,
             event,

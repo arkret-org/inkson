@@ -61,9 +61,6 @@ pub fn build_founding_authorize_payload(
         recovery_session_id: None,
         pairing_challenge_transcript_digest: None,
         pairing_proof_context: None,
-        applet_id: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
     };
     payload
         .validate_wire_constraints()

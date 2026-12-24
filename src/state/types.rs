@@ -1131,8 +1131,6 @@ pub struct ClientLocalState {
     #[serde(skip)]
     pub(crate) direct_message_contexts: imbl::OrdMap<String, super::DirectMessageContext>,
     #[serde(default)]
-    pub mls_welcome_discovery: imbl::OrdMap<String, super::MlsWelcomeDiscoveryProgress>,
-    #[serde(default)]
     pub current_generation: u64,
     #[serde(default)]
     pub current_reset_required: bool,
@@ -1550,7 +1548,6 @@ impl Default for ClientLocalState {
             mls_coverage_stale: imbl::OrdMap::new(),
             direct_conversation_peers: imbl::OrdMap::new(),
             direct_message_contexts: imbl::OrdMap::new(),
-            mls_welcome_discovery: imbl::OrdMap::new(),
             current_generation: 0,
             current_reset_required: false,
             local_device_refresh_pending: false,

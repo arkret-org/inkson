@@ -457,8 +457,7 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                 realm_id: sidecar.clone(),
             };
             let binding =
-                arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar, None, 0, 0, 0)
-                    .unwrap();
+                arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar, None, 0, 0, 0).unwrap();
             let (checkpoint, summary) = crate::mls::runtime::generate_creator_epoch_zero(
                 &scope,
                 &account,
@@ -2232,8 +2231,7 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
         .unwrap(),
     )
     .unwrap();
-    // Only the genesis carries the branch-selecting founding ref; no unit
-    // Event names another (contact-and-direct-conversation.md 6.1).
+    // Only the first slot selects the founding branch. Genesis binds that slot.
     assert_eq!(
         events[0]
             .event()
@@ -2248,6 +2246,34 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
             .iter()
             .all(|event| event.event().semantic_refs.is_empty())
     );
+    let scope = events[1].event().scope_ref.clone();
+    let device = arkret_sdk::DeviceId::new(DEVICE.to_owned()).unwrap();
+    let intent =
+        arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent::new(
+            events[0].event().actor_id.clone(),
+            scope.clone(),
+            device.clone(),
+            arkret_wire::DidUrl::new(signer.verification_method().to_owned()).unwrap(),
+        )
+        .unwrap();
+    let authorization = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [23; 32]);
+    let (_, summary) = crate::mls::runtime::generate_creator_epoch_zero(
+        &scope,
+        &test_authority(),
+        &device,
+        &intent.binding().unwrap(),
+        "direct-test",
+        Some(&authorization),
+    )
+    .unwrap();
+    events.push(
+        crate::mls::runtime::freeze_genesis_with_authority(
+            &intent,
+            &summary,
+            Some(events[0].event_id()),
+        )
+        .unwrap(),
+    );
     for event in &mut events {
         signer
             .sign_sdk_event_with_context(
@@ -2257,7 +2283,7 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
             )
             .unwrap();
     }
-    let unit = DirectConversationFoundingUnitSubmission {
+    let mut unit = DirectConversationFoundingUnitSubmission {
         unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
         idempotency_key: serde_json::from_value(json!("01904100-0000-7000-8000-000000000002"))
             .unwrap(),
@@ -2268,6 +2294,7 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
             .try_into()
             .unwrap(),
     };
+    unit.events[4].mls_group_state_material = Some(summary.public_material());
     let queued = QueuedSubmission::direct_conversation_founding(unit).unwrap();
     let mut queue = garth::SendQueue::default();
     queue
@@ -2372,14 +2399,14 @@ async fn direct_founding_queue_restores_all_events_and_binds_every_receipt() {
     let frozen_key = queued.request.http_idempotency_key().unwrap();
     let body = serde_json::to_value(queued.request.http_body()).unwrap();
     assert!(body.get("idempotency_key").is_none());
-    assert_eq!(body["events"].as_array().unwrap().len(), 4);
+    assert_eq!(body["events"].as_array().unwrap().len(), 5);
     assert_eq!(
         accepted.items[0].request().http_idempotency_key(),
         Some(frozen_key)
     );
     let mut changed = outcome.clone();
     changed.status = AggregateAcceptanceStatus::Duplicate;
-    changed.commits[3].committed_at += jiff::SignedDuration::from_secs(1);
+    changed.commits[4].committed_at += jiff::SignedDuration::from_secs(1);
     candidate
         .apply_self_outcome(SelfAuthoritySubmitResponseBody::DirectConversationFounding(
             outcome.clone(),

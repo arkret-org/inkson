@@ -440,13 +440,13 @@ pub fn build_agent_pcr_bootstrap_steps(
     Ok(vec![Box::new(move |_authored| Ok(vec![create]))])
 }
 
-/// Build the four-Event Direct Conversation founding chain. Authority evidence
+/// Build the prefix for Direct founding before staging the private Genesis. Authority evidence
 /// belongs to the submission carrier; these Events contain only their own
 /// creation and membership data. Identifiers derive from finalized Event bytes.
 ///
 /// Only the genesis carries the branch-selecting critical founding ref
-/// (contact-and-direct-conversation.md 6.1). No unit Event names another: the
-/// relative order is the wire order alone. Every follow-up is scoped to the
+/// (contact-and-direct-conversation.md 6.1). The fifth slot binds this create after signing this
+/// prefix. The relative order is the wire order alone. Every follow-up is scoped to the
 /// Realm the create Event derives, so the unit can only be built forward from
 /// real identities. Returning steps rather than Events is what enforces that:
 /// there is no point at which a member exists carrying an id that the next

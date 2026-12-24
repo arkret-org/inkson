@@ -461,7 +461,8 @@ fn staged_sidecar_commit_installs_from_immutable_base_after_restart() {
         Some(base.clone()),
         0,
         1,
-        0)
+        0,
+    )
     .unwrap();
     let before = group.export_state_record().unwrap();
     let envelope = group
@@ -1023,7 +1024,7 @@ async fn ordinary_recovery_actual_http_fork_withheld_and_floor_loss_fail_closed(
     }
 }
 #[tokio::test]
-async fn ordinary_welcome_actual_exact_scan_late_session_publishes_no_checkpoint_or_consume() {
+async fn ordinary_welcome_signed_get_late_session_publishes_no_checkpoint_or_consume() {
     use arkret_sdk::http_client::own_station_results::OwnStationSessionSource;
     use serde_json::json;
     let item = recovery_signed_rows(vec![(
@@ -1034,16 +1035,7 @@ async fn ordinary_welcome_actual_exact_scan_late_session_publishes_no_checkpoint
         ),
     )])
     .remove(0);
-    let floor = arkret_wire::ReadableFloor {
-        oldest_position: item.commit.stream_position,
-        floor_commit_id: item.commit.commit_id.clone(),
-        floor_reason: arkret_wire::ReadableFloorReason::MembershipJoin,
-    };
-    let bodies = vec![
-        json!(item),
-        json!({"committed_events":[item],"readable_floor":floor,"truncated":false}),
-        json!({"__key":true}),
-    ];
+    let bodies = vec![json!(item), json!({"__key":true})];
     let (client, source, server) = recovery_http(bodies, &item);
     let mut delivery = welcome_delivery(arkret_wire::EndpointId::Device {
         device_id: device_id(),
@@ -1057,7 +1049,7 @@ async fn ordinary_welcome_actual_exact_scan_late_session_publishes_no_checkpoint
     assert_eq!(
         accepted.full().unwrap(),
         &item,
-        "actual target scan was historically re-admitted"
+        "signed GET was historically re-admitted"
     );
     let old = source.snapshot().unwrap();
     *source.0.lock().unwrap() =

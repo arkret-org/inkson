@@ -127,24 +127,20 @@ impl OwnRecoveryTail {
 
 /// Resolve the exact accepted Commit a Welcome names on the scope's own stream.
 ///
-/// The delivery carries only an `EventId`, and there is no Realm-global order
-/// to look it up in, so the scan walks the one independent stream the Welcome's
-/// `effective_scope` belongs to.
+/// The authenticated GET retains the full original for the final session fence.
+/// It does not advance local history or require a second position lookup.
 pub(crate) struct AcceptedWelcomeCommit {
     client: arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-    response: RecoveryAnchor,
+    response: arkret_sdk::http_client::own_station_results::BoundOwnStationResponse<
+        arkret_wire::EventId,
+        CommittedEventView,
+    >,
 }
 
 impl AcceptedWelcomeCommit {
     fn full(&self) -> Result<&CommittedEventFullView, String> {
         self.client.check_session().map_err(describe)?;
-        let [CommittedEventView::Full(full)] = self
-            .response
-            .value()
-            .map_err(describe)?
-            .committed_events
-            .as_slice()
-        else {
+        let CommittedEventView::Full(full) = self.response.value().map_err(describe)? else {
             return Err("Welcome accepted original is withheld or ambiguous".into());
         };
         Ok(full)
@@ -170,55 +166,21 @@ async fn accepted_welcome_original(
     client: arkret_sdk::http_client::own_station_results::OwnStationStateClient,
     delivery: &arkret_wire::MlsWelcomeDelivery,
 ) -> Result<Option<AcceptedWelcomeCommit>, String> {
-    let stream_ref =
-        arkret_wire::StreamRef::from_scope(&delivery.effective_scope, None).map_err(describe)?;
     let response = client
         .committed_event_get(&delivery.commit_event_ref)
         .await
         .map_err(describe)?;
-    let CommittedEventView::Full(item) = response.value().map_err(describe)? else {
+    if !matches!(
+        response.value().map_err(describe)?,
+        CommittedEventView::Full(_)
+    ) {
         return Ok(None);
-    };
-    if item.event.kind != arkret_sdk::EventKind::MlsCommit
-        || item.event.event_id != delivery.commit_event_ref
-        || item.event.scope_ref != delivery.effective_scope
-        || item.commit.stream_ref != stream_ref
-    {
-        return Err("Welcome accepted Commit has another identity, kind or scope".into());
     }
-    let reference = arkret_wire::CommittedEventRef {
-        event_id: item.event.event_id.clone(),
-        commit_id: item.commit.commit_id.clone(),
-        stream_ref: item.commit.stream_ref.clone(),
-        stream_position: item.commit.stream_position,
-    };
-    let exact = client
-        .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-            stream_ref: stream_ref.clone(),
-            direction: arkret_wire::StreamScanDirection::Before(Some(
-                reference
-                    .stream_position
-                    .checked_add(1)
-                    .ok_or("Welcome Commit position overflow")?,
-            )),
-            limit: 1,
-        })
-        .await
-        .map_err(describe)?;
-    let exact = garth::own_station_results::consume_bound_scan_row(&client, &reference, exact)
-        .await
-        .map_err(describe)?;
-    if exact.value().map_err(describe)?.committed_events.as_slice()
-        != [CommittedEventView::Full(item.clone())]
-    {
-        return Err("Welcome Commit exact read changed its original".into());
-    }
-    response.value().map_err(describe)?;
-    client.check_session().map_err(describe)?;
-    return Ok(Some(AcceptedWelcomeCommit {
-        client,
-        response: exact,
-    }));
+    let response =
+        garth::own_station_results::consume_welcome_original(&client, delivery, response)
+            .await
+            .map_err(describe)?;
+    Ok(Some(AcceptedWelcomeCommit { client, response }))
 }
 
 /// The MLS endpoint identity a Welcome addressed to this device stands for.

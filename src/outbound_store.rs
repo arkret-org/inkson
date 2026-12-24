@@ -241,14 +241,16 @@ impl DurableOutboundState {
                 reason_code,
             } = &item.submission.state
                 && item.status == garth::SendQueueStatus::Rejected
-                && matches!(
+                && (matches!(item.request(), arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::DirectConversationFounding(_))
+                    && matches!(reason_code.as_str(), "direct_conversation_slot_already_committed" | "direct_conversation_founding_unit_invalid")
+                    || matches!(
                     reason_code.as_str(),
                     "failed_precondition"
                         | "schema_violation"
                         | "digest_mismatch"
                         | "signature_invalid"
                         | "payload_too_large"
-                )
+                ))
             {
                 record.reject_zero_write(reason_code.clone())?;
             }
@@ -399,6 +401,9 @@ impl DurableOutboundState {
         } else {
             use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
             let owner = match &submission.request {
+                SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit) => {
+                    Some(&unit.idempotency_key)
+                }
                 SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => {
                     Some(&unit.idempotency_key)
                 }

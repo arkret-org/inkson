@@ -129,7 +129,7 @@ pub(crate) fn open_direct_conversation(
                             outcome,
                             arkret_sdk::DirectConversationResolveResponseBody::CreationRequired { .. }
                         ) {
-                            let submitter = api.event_submitter()?;
+                            let submitter = api.event_submitter()?.with_state_store(state_store.clone());
                             let founder = submitter.authority()?.clone();
                             let peer = agent_actor.as_account_id().ok_or_else(|| {
                                 anyhow::anyhow!("owned Agent requires an account-shaped actor id")
@@ -159,14 +159,6 @@ pub(crate) fn open_direct_conversation(
                             )
                             .await?;
                             session_fence.check()?;
-                            start_founder_genesis(
-                                &api,
-                                &state_store,
-                                &founder,
-                                &founded,
-                                initiating_account.as_ref(),
-                            )
-                            .await;
                             return Ok(founded);
                         }
                         Ok(outcome)
@@ -197,7 +189,7 @@ pub(crate) fn open_direct_conversation(
                             outcome,
                             arkret_sdk::DirectConversationResolveResponseBody::CreationRequired { .. }
                         ) {
-                            let submitter = api.event_submitter()?;
+                            let submitter = api.event_submitter()?.with_state_store(state_store.clone());
                             let founder = submitter.authority()?.clone();
                             let peer: arkret_sdk::ActorId = serde_json::from_str(&peer_id)?;
                             let peer = peer.as_account_id().ok_or_else(|| {
@@ -228,14 +220,6 @@ pub(crate) fn open_direct_conversation(
                             )
                             .await?;
                             session_fence.check()?;
-                            start_founder_genesis(
-                                &api,
-                                &state_store,
-                                &founder,
-                                &founded,
-                                initiating_account.as_ref(),
-                            )
-                            .await;
                             return Ok(founded);
                         }
                         Ok(outcome)
@@ -305,54 +289,6 @@ pub(crate) fn open_direct_conversation(
             context.navigate(route);
         }
     });
-}
-
-/// The founder authors the Direct Conversation's one scope-derived MLS Genesis
-/// after its founding unit is accepted. The first peer Add requires that Genesis
-/// (`identity/contact-and-direct-conversation.md` 7.2 / 7.3). A failure here
-/// does not block opening the conversation; the background creator bootstrap
-/// resumes the founder's outstanding Genesis.
-pub(crate) async fn start_founder_genesis(
-    api: &crate::transport::TransportClient,
-    state_store: &crate::runtime::input::StateStoreHandle,
-    founder: &arkret_sdk::AccountId,
-    founded: &arkret_sdk::DirectConversationResolveResponseBody,
-    initiating_account: Option<&crate::config::ActiveAccountContext>,
-) {
-    let Some(coordinates) = crate::transport::account::direct_conversation_coordinates(founded)
-    else {
-        return;
-    };
-    let Some(account) = initiating_account else {
-        return;
-    };
-    if &account.authority != founder {
-        return;
-    }
-    crate::mls::direct_binding::diagnostic_stage("founder_genesis", "entered");
-    let result = crate::mls::creator_bootstrap::start_creator_realm_mls_genesis(
-        api,
-        state_store,
-        coordinates.realm_id.as_str(),
-        founder,
-        &account.device_id,
-    )
-    .await;
-    crate::mls::direct_binding::diagnostic_stage(
-        "founder_genesis",
-        if result.is_ok() {
-            "completed"
-        } else {
-            "failed"
-        },
-    );
-    if let Err(error) = result {
-        tracing::warn!(
-            realm = %coordinates.realm_id,
-            %error,
-            "Direct Conversation founder Genesis is pending"
-        );
-    }
 }
 
 #[cfg(test)]

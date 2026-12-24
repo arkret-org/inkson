@@ -347,7 +347,6 @@ impl super::ClientLocalState {
             mls_coverage_stale: _,
             direct_conversation_peers: _,
             direct_message_contexts: _,
-            mls_welcome_discovery: _,
             current_generation: _,
             current_reset_required: _,
             local_device_refresh_pending: _,
@@ -921,15 +920,6 @@ impl super::ClientLocalState {
             vec!["direct_conversation_peers".into()],
             Some(&old.direct_conversation_peers),
             Some(&self.direct_conversation_peers),
-            |changes, p, a, b| {
-                changes.scalar(p, a, b)?;
-                Ok(())
-            },
-        )?;
-        changes.map(
-            vec!["mls_welcome_discovery".into()],
-            Some(&old.mls_welcome_discovery),
-            Some(&self.mls_welcome_discovery),
             |changes, p, a, b| {
                 changes.scalar(p, a, b)?;
                 Ok(())

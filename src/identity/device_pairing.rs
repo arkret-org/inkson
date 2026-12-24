@@ -533,9 +533,6 @@ pub async fn author_pairing_request_body(
         recovery_session_id: None,
         pairing_challenge_transcript_digest: Some(digest.clone()),
         pairing_proof_context: Some(attestation.context()),
-        applet_id: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
     };
     authorize_payload
         .validate_wire_constraints()

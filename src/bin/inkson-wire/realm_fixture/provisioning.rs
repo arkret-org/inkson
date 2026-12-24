@@ -118,8 +118,6 @@ impl Builder {
         let mut authorize = DeviceAuthorizePayload {
             account_generation_certificate: Some(cert),
             endpoint_capability_certificate: None,
-            expected_control_commit_id: None,
-            expected_device_commit_id: None,
             device_id: device_id.clone(),
             device_public_key_did: arkret_wire::DidKey::new(format!("did:key:{multibase}"))
                 .map_err(anyhow::Error::msg)?,
@@ -144,7 +142,6 @@ impl Builder {
             recovery_session_id: None,
             pairing_challenge_transcript_digest: None,
             pairing_proof_context: None,
-            applet_id: None,
         };
         let possession = device_signer
             .sign_raw(&authorize.device_possession_signature_input(actor.as_account_id().unwrap())?)

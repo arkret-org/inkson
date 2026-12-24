@@ -540,7 +540,7 @@ async fn run_local_mls_key_package_maintenance_cycle(
     // Both background and explicit maintenance publish only the observed
     // local deficit. Unobserved remote claims do not authorize overfill.
     let deficit = inventory.maintenance_deficit(now, KEYPACKAGE_MIN_AVAILABLE);
-    let published = if deficit > 0 {
+    let (published, frozen) = {
         publish_fresh_local_mls_key_package_batch(
             base_url,
             session_credential,
@@ -550,12 +550,16 @@ async fn run_local_mls_key_package_maintenance_cycle(
             deficit,
         )
         .await?
-    } else {
-        Vec::new()
     };
-    let count = published.len();
+    let count = published
+        .iter()
+        .filter(|entry| entry.state == arkret_sdk::MlsKeyPackageState::Published)
+        .count();
     for entry in published {
-        inventory.entries.insert(entry.keypackage_id.clone(), entry);
+        inventory
+            .entries
+            .entry(entry.keypackage_id.clone())
+            .or_insert(entry);
     }
     crate::mls::runtime::store_mls_key_package_inventory(
         secure_store.as_ref(),
@@ -564,26 +568,47 @@ async fn run_local_mls_key_package_maintenance_cycle(
         &inventory,
     )
     .map_err(|error| format!("store MLS KeyPackage inventory: {error}"))?;
+    if let Some((key, original)) = frozen {
+        let inventory_key =
+            crate::mls::runtime::mls_key_package_inventory_key(authority, device_id)
+                .map_err(|e| e.to_string())?;
+        secure_store
+            .store_secret_durable(
+                &inventory_key,
+                &serde_json::to_string(&inventory).map_err(|e| e.to_string())?,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        if !secure_store
+            .compare_exchange_secret_bytes_durable(&key, Some(&original), b"null")
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Err("KeyPackage upload changed before settlement".into());
+        }
+    }
     for entry in inventory
         .entries
         .values()
         .filter(|entry| entry.has_private_state && entry.expires_at <= now)
     {
-        let Some(owner) = entry.publication_owner.clone() else {
+        let Some(owner) = &entry.publication_owner else {
             continue;
         };
+        if owner.actor_id != arkret_sdk::ActorId::account(authority.clone())
+            || owner.endpoint
+                != (arkret_wire::EndpointId::Device {
+                    device_id: device_id.clone(),
+                })
+        {
+            continue;
+        }
         let reference = entry.keypackage_ref.clone();
-        let home = authority.station_id.clone();
         let verified = crate::transport::auth::with_endpoint_clients(
             base_url,
             session_credential.to_owned(),
             None,
-            |clients| async move {
-                clients
-                    .mls()
-                    .verified_keypackage_disposal(&owner, &home, &reference)
-                    .await
-            },
+            |clients| async move { clients.mls().verified_keypackage_disposal(&reference).await },
         )
         .await;
         match verified {
@@ -611,6 +636,17 @@ async fn run_local_mls_key_package_maintenance_cycle(
     })
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingUpload {
+    started_at: arkret_canonical::Timestamp,
+    owner: arkret_wire::MlsJoinSigner,
+    body: arkret_models_crypto::KeyPackagesUploadRequestBody,
+    records: Vec<arkret_sdk::MlsKeyPackageRecord>,
+}
+
+type UploadJournal = Option<(String, Vec<u8>)>;
+
 async fn publish_fresh_local_mls_key_package_batch(
     base_url: &str,
     session_credential: &str,
@@ -618,85 +654,148 @@ async fn publish_fresh_local_mls_key_package_batch(
     device_id: &arkret_sdk::DeviceId,
     secure_store: &dyn crate::secure_key_store::SecureKeyStore,
     count: usize,
-) -> Result<Vec<arkret_sdk::LocalMlsKeyPackageInventoryEntry>, String> {
-    let mut records = Vec::with_capacity(count);
-    let mut local_entries = Vec::with_capacity(count);
-    for _ in 0..count {
-        let identity =
-            crate::mls_api_helpers::ordinary_mls_identity(authority.clone(), device_id.clone())
-                .map_err(|error| format!("create MLS identity: {error}"))?;
-        let record = identity
-            .key_package_record()
-            .map_err(|error| format!("create MLS KeyPackage: {error}"))?;
-        let key_package_id = record.keypackage_id.clone();
-        let keypackage_ref = record.keypackage_ref.as_str().to_owned();
-        let private_state = identity
-            .export_private_state()
-            .map_err(|error| format!("export MLS KeyPackage identity state: {error}"))?;
-        // Durably persist the init private key BEFORE the KeyPackage is advertised
-        // to the server (below). The init key lives IndexedDB-only with no
-        // localStorage mirror, and the plain sync store is fire-and-forget — an
-        // unload/reload race would drop it and leave every Welcome addressed to this
-        // KeyPackage permanently undecryptable ("no local KeyPackage identity
-        // state"). Awaiting the durable write closes that gap: once the server holds
-        // the KeyPackage, the local init key is guaranteed on disk.
-        crate::mls::runtime::store_mls_key_package_identity_state_durable(
-            secure_store,
-            authority,
-            device_id,
-            &keypackage_ref,
-            &private_state,
+) -> Result<
+    (
+        Vec<arkret_sdk::LocalMlsKeyPackageInventoryEntry>,
+        UploadJournal,
+    ),
+    String,
+> {
+    let key = crate::secure_key_store::UserLocalStore::new(authority.clone(), device_id.clone())
+        .map_err(|e| e.to_string())?
+        .secret_key("mls.keypackage.upload.v1");
+    let old = secure_store
+        .read_secret_bytes_durable(&key)
+        .await
+        .map_err(|e| e.to_string())?;
+    let pending = old
+        .as_ref()
+        .map(|bytes| serde_json::from_slice::<Option<PendingUpload>>(bytes.as_slice()))
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    let (pending, original) = if let Some(pending) = pending {
+        let bytes = old
+            .as_ref()
+            .expect("decoded pending batch")
+            .as_slice()
+            .to_vec();
+        (pending, bytes)
+    } else {
+        if count == 0 {
+            return Ok((vec![], None));
+        }
+        let mut records = Vec::with_capacity(count);
+        for _ in 0..count {
+            let identity =
+                crate::mls_api_helpers::ordinary_mls_identity(authority.clone(), device_id.clone())
+                    .map_err(|error| format!("create MLS identity: {error}"))?;
+            let record = identity
+                .key_package_record()
+                .map_err(|error| format!("create MLS KeyPackage: {error}"))?;
+            let keypackage_ref = record.keypackage_ref.as_str().to_owned();
+            let private_state = identity
+                .export_private_state()
+                .map_err(|error| format!("export MLS KeyPackage identity state: {error}"))?;
+            // Durably persist the init private key BEFORE the KeyPackage is advertised
+            // to the server (below). The init key lives IndexedDB-only with no
+            // localStorage mirror, and the plain sync store is fire-and-forget — an
+            // unload/reload race would drop it and leave every Welcome addressed to this
+            // KeyPackage permanently undecryptable ("no local KeyPackage identity
+            // state"). Awaiting the durable write closes that gap: once the server holds
+            // the KeyPackage, the local init key is guaranteed on disk.
+            crate::mls::runtime::store_mls_key_package_identity_state_durable(
+                secure_store,
+                authority,
+                device_id,
+                &keypackage_ref,
+                &private_state,
+            )
+            .await
+            .map_err(|error| format!("store MLS KeyPackage private state: {error}"))?;
+            records.push(record);
+        }
+        let publish_device_id = device_id.to_string();
+        let publish_records = records.clone();
+        let (body, owner) = crate::transport::auth::with_endpoint_clients(
+            base_url,
+            session_credential.to_owned(),
+            None,
+            |clients| async move {
+                clients
+                    .mls()
+                    .prepare_key_packages(&publish_device_id, &publish_records)
+                    .await
+            },
         )
         .await
-        .map_err(|error| format!("store MLS KeyPackage private state: {error}"))?;
+        .map_err(|error| error.display())?;
+        let batch = PendingUpload {
+            started_at: crate::clock::now_utc(),
+            owner,
+            body,
+            records,
+        };
+        let bytes = serde_json::to_vec(&batch).map_err(|e| e.to_string())?;
+        // The CAS publishes one complete batch only after every private key is durable.
+        if !secure_store
+            .compare_exchange_secret_bytes_durable(&key, old.as_ref().map(|b| b.as_slice()), &bytes)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            return Err("Another runtime froze a KeyPackage batch".into());
+        }
+        (batch, bytes)
+    };
+    let PendingUpload {
+        started_at,
+        owner,
+        body,
+        records,
+    } = pending;
+    if owner.actor_id.as_account_id() != Some(authority)
+        || body.device_id.as_ref() != Some(device_id)
+        || records.is_empty()
+    {
+        return Err("Wrong account or device in pending upload".into());
+    }
+    let now = crate::clock::now_utc();
+    let expired = now >= started_at + jiff::SignedDuration::from_hours(24);
+    if !expired {
+        let target = owner.clone();
+        let outcome = crate::transport::auth::with_endpoint_clients(
+            base_url,
+            session_credential.to_owned(),
+            None,
+            |clients| async move { clients.mls().publish_key_packages(&body, &target).await },
+        )
+        .await
+        .map_err(|error| error.display())?;
+        garth::mls::key_package::accepted_key_package_refs(&records, &outcome)
+            .map_err(|e| e.to_string())?;
+    }
+    // Window expiry does not prove non-use. Keep the init key for verified disposal.
+    let mut entries = Vec::with_capacity(records.len());
+    for record in records {
         let expires_at = record
             .expires_at
-            .ok_or_else(|| "fresh KeyPackage is missing its finite expiry".to_owned())?;
-        local_entries.push(arkret_sdk::LocalMlsKeyPackageInventoryEntry {
-            publication_owner: None,
-            keypackage_id: key_package_id,
-            keypackage_ref: record.keypackage_ref.clone(),
-            state: arkret_sdk::MlsKeyPackageState::Published,
+            .ok_or_else(|| "KeyPackage has no expiry".to_owned())?;
+        entries.push(arkret_sdk::LocalMlsKeyPackageInventoryEntry {
+            publication_owner: Some(owner.clone()),
+            keypackage_id: record.keypackage_id,
+            keypackage_ref: record.keypackage_ref,
+            state: if expired || expires_at <= now {
+                arkret_sdk::MlsKeyPackageState::Retired
+            } else {
+                arkret_sdk::MlsKeyPackageState::Published
+            },
             has_private_state: true,
             created_at: record.created_at,
             expires_at,
             last_resort: false,
         });
-        records.push(record);
     }
-
-    let publish_device_id = device_id.to_string();
-    let publish_records = records.clone();
-    let outcome = crate::transport::auth::with_endpoint_clients(
-        base_url,
-        session_credential.to_owned(),
-        None,
-        |clients| async move {
-            clients
-                .mls()
-                .publish_key_packages(&publish_device_id, &publish_records)
-                .await
-        },
-    )
-    .await;
-    // A failed response does not prove that the Station rejected every package:
-    // a batch can have a durable prefix or lose its successful response. Keep
-    // every advertised init key so an exact claimed Welcome remains joinable.
-    // Only observed publication contributes to the local usable inventory.
-    let (outcome, owner) = outcome.map_err(|error| error.display())?;
-    let accepted = garth::mls::key_package::accepted_key_package_refs(&records, &outcome)
-        .map_err(|error| error.to_string())?;
-    if accepted.is_empty() {
-        return Err(format!(
-            "MLS KeyPackage upload rejected: {:?}",
-            outcome.rejections
-        ));
-    }
-    local_entries.retain(|entry| accepted.contains(entry.keypackage_ref.as_str()));
-    for entry in &mut local_entries {
-        entry.publication_owner = Some(owner.clone());
-    }
-    Ok(local_entries)
+    Ok((entries, Some((key, original))))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

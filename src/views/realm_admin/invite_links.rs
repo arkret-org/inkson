@@ -539,7 +539,7 @@ pub(crate) fn page(
                                             joined_link_message(&api.sdk_http_client()?, &authority, &realm, submission_store).await
                                         }
                                         LinkJoinAttempt::Accept(credential) if accept => {
-                                            let progress = api.accept_realm_invite_link(&credential, &authority, gate_proofs).await?;
+                                            let progress = api.accept_realm_invite_link(&credential, &authority, gate_proofs, None).await?;
                                             anyhow::ensure!(acceptance_context.session_matches(generation, &acceptance_account), "join account session changed");
                                             if progress.is_committed() {
                                                 accepted_join.revise(|value| *value = Some(credential.realm_id.clone()));

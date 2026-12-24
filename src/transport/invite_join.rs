@@ -21,6 +21,84 @@ fn invite_join_target(
 }
 
 impl crate::transport::TransportClient {
+    /// Preflight the exact knock source. MLS activation does not authorize a
+    /// grant until an independent acceptance advances the membership to join.
+    pub(crate) async fn knock_realm(
+        &self,
+        account: &arkret_sdk::AccountId,
+        target: arkret_sdk::RealmJoinTarget,
+        credential: Option<
+            &arkret_models_kernel::governance::realm_invite_link::RealmInviteLinkToken,
+        >,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        let submitter = self.event_submitter()?;
+        anyhow::ensure!(
+            submitter.authority()? == account,
+            "Knock belongs to another account"
+        );
+        let request_id = arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms());
+        let link_proof = if let Some(link) = credential {
+            link.validate()?;
+            anyhow::ensure!(
+                target.realm_id == link.realm_id
+                    && target.realm_invite_link_id.as_ref() == Some(&link.realm_invite_link_id),
+                "Knock target differs from the invitation link"
+            );
+            Some(
+                arkret_signatures::realm_invite_link::sign_realm_invite_link_proof(
+                    &link.secret_seed,
+                    &link.realm_id,
+                    &link.realm_invite_link_id,
+                    account,
+                    &request_id,
+                    false,
+                )?,
+            )
+        } else {
+            None
+        };
+        let request = arkret_sdk::SelfRealmJoinPrepareRequestBody {
+            request_id,
+            target,
+            intent: arkret_sdk::RealmJoinIntent::Knock,
+            link_proof,
+        };
+        let prepared = self
+            .sdk_http_client()?
+            .self_realm_join_prepare(&request)
+            .await?;
+        anyhow::ensure!(
+            prepared.authority_bundle.current_assertion.expires_at > crate::clock::now_utc(),
+            "Knock authority assertion expired"
+        );
+        let event = crate::event_builders::build_member_state_transition_event(
+            request.target.realm_id.as_str(),
+            account.principal_id.as_str(),
+            &arkret_sdk::ActorId::account(account.clone()),
+            Some("leave"),
+            "knock",
+            "",
+        )?;
+        submitter
+            .submit_join_event(&event, false, request.target.authority_locator_hints)
+            .await
+    }
+
+    pub(crate) async fn knock_directed_invitation(
+        &self,
+        account: &arkret_sdk::AccountId,
+        realm: &str,
+        invite: &str,
+        credential: Option<&crate::state::StoredInviteCredential>,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        let target = invite_join_target(
+            realm,
+            invite,
+            credential.ok_or_else(|| anyhow::anyhow!("missing invite credential"))?,
+        )?;
+        self.knock_realm(account, target, None).await
+    }
+
     /// Accept an invite via `ak.invite.accept` event (spec-canonical).
     ///
     /// Returns the submit result. The optional title remains empty because
@@ -28,7 +106,7 @@ impl crate::transport::TransportClient {
     ///
     /// The join preparation (`ak.self.realm_join.command.prepare.v1`) no longer
     /// hands back a Station-authored unsigned Event: it returns the nonce-bound
-    /// [`arkret_wire::RealmAuthorityBundle`] plus the Realm stream head. The
+    /// [`arkret_wire::RealmAuthorityBundle`] plus the activation flag. The
     /// bundle is the only admissible source of the current governance Station,
     /// so it is validated here and the acceptance fails closed when the chain
     /// or its freshness window does not hold. The Event itself is then authored
@@ -82,9 +160,10 @@ impl crate::transport::TransportClient {
             request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
             target,
             intent: arkret_sdk::RealmJoinIntent::InviteAccept { invite_id: invite },
+            link_proof: None,
         };
         // The SDK checks the request and binds the outcome to it: echoed
-        // request id, requested Realm and its Realm stream head.
+        // request id and requested Realm.
         let prepared = self
             .sdk_http_client()?
             .self_realm_join_prepare(&request)
@@ -103,7 +182,14 @@ impl crate::transport::TransportClient {
             gate_proofs,
         )?
         .build_sdk_event("inkson")?;
-        let submit = self.event_submitter()?.submit_sdk_event(&operation).await?;
+        let submit = self
+            .event_submitter()?
+            .submit_join_event(
+                &operation,
+                prepared.mls_activated,
+                request.target.authority_locator_hints,
+            )
+            .await?;
         Ok((submit, None))
     }
 }

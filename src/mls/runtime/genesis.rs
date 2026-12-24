@@ -43,7 +43,11 @@ fn creator_leaf_authority_from_group(
         ));
     }
     let (endpoint, authorization_event_ref) = match &creator.endpoint {
-        arkret_sdk::MlsEndpointIdentity::RealmDevice {..} => return Err(MlsRuntimeError::Genesis("Bot endpoint cannot act as the local account creator".into())),
+        arkret_sdk::MlsEndpointIdentity::RealmDevice { .. } => {
+            return Err(MlsRuntimeError::Genesis(
+                "Bot endpoint cannot act as the local account creator".into(),
+            ));
+        }
         arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => (
             arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),
@@ -216,7 +220,11 @@ pub(crate) fn generate_creator_epoch_zero(
         .create_group_with_governance_binding(effective_scope, governance_binding)
         .map_err(|err| MlsRuntimeError::Genesis(format!("create group: {err}")))?;
     let device_authorize_event_id = match &group.identity().endpoint {
-        arkret_sdk::MlsEndpointIdentity::RealmDevice {..} => return Err(MlsRuntimeError::Genesis("Bot endpoint cannot act as the local account creator".into())),
+        arkret_sdk::MlsEndpointIdentity::RealmDevice { .. } => {
+            return Err(MlsRuntimeError::Genesis(
+                "Bot endpoint cannot act as the local account creator".into(),
+            ));
+        }
         arkret_sdk::MlsEndpointIdentity::HumanDevice {
             principal_id: _,
             device_id,
@@ -284,6 +292,14 @@ pub(crate) fn freeze_creator_genesis_core(
     intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
     summary: &InitialMlsCheckpointSummary,
 ) -> Result<arkret_sdk::AuthoredEvent, MlsRuntimeError> {
+    freeze_genesis_with_authority(intent, summary, None)
+}
+
+pub(crate) fn freeze_genesis_with_authority(
+    intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
+    summary: &InitialMlsCheckpointSummary,
+    direct_create: Option<&arkret_sdk::EventId>,
+) -> Result<arkret_sdk::AuthoredEvent, MlsRuntimeError> {
     let binding = intent
         .binding()
         .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?;
@@ -295,14 +311,31 @@ pub(crate) fn freeze_creator_genesis_core(
         .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?
         .digest_suite_code()
         .digest_suite();
-    arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::MlsGenesis>::new(
+    let draft = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::MlsGenesis>::new(
         intent.effective_scope().clone(),
         intent.owner_actor_id().clone(),
         payload,
     )
-    .and_then(|draft| draft.into_intent(created_at))
-    .and_then(|draft| draft.author_with_digest_suite(suite))
-    .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))
+    .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?;
+    let draft = if let Some(create) = direct_create {
+        draft
+            .with_authorization_ref(
+                arkret_sdk::AuthorizationRef::new(
+                    arkret_wire::AuthoritySourceId::DIRECT_CONVERSATION_BOOTSTRAP_PARTICIPANT_V1,
+                )
+                .map_err(|e| MlsRuntimeError::Genesis(e.to_string()))?,
+            )
+            .with_semantic_ref(arkret_sdk::SemanticRef::new(
+                create.to_string(),
+                "direct_conversation_founding_unit",
+            ))
+    } else {
+        draft
+    };
+    draft
+        .into_intent(created_at)
+        .and_then(|draft| draft.author_with_digest_suite(suite))
+        .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))
 }
 
 /// Decrypt and authenticate the persisted unit with the original device
@@ -522,8 +555,7 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
         ));
     }
     let creator_leaf_authority = creator_leaf_authority_from_group(&group, authority)?;
-    if (sidecar_id.is_some()
-        || state_store.verified_sidecar_inputs(realm).is_ok())
+    if (sidecar_id.is_some() || state_store.verified_sidecar_inputs(realm).is_ok())
         && creator_leaf_authority.endpoint
             != (arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),

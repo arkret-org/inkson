@@ -180,6 +180,15 @@ impl super::TransportClient {
             .await?)
     }
 
+    pub(crate) async fn knock_realm_invite_link(
+        &self,
+        credential: &RealmInviteLinkToken,
+        account: &AccountId,
+    ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
+        self.knock_realm(account, link_target(credential), Some(credential))
+            .await
+    }
+
     pub(crate) async fn accept_realm_invite_link(
         &self,
         credential: &RealmInviteLinkToken,
@@ -187,23 +196,68 @@ impl super::TransportClient {
         gate_proofs: Option<
             Vec<arkret_models_kernel::governance::membership_invite::JoinGateProof>,
         >,
+        confirmed: Option<(&AccountId, &arkret_sdk::SelfRealmJoinPreviewResponseBody)>,
     ) -> anyhow::Result<crate::models::EventSubmissionProgress> {
         credential.validate()?;
         let request_id = arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms());
-        let prepared = self
-            .sdk_http_client()?
-            .self_realm_join_prepare(&arkret_sdk::SelfRealmJoinPrepareRequestBody {
-                request_id: request_id.clone(),
-                target: link_target(credential),
-                intent: arkret_sdk::RealmJoinIntent::InviteLinkAccept {
-                    realm_invite_link_id: credential.realm_invite_link_id.clone(),
-                },
-            })
-            .await?;
-        anyhow::ensure!(
-            prepared.authority_bundle.current_assertion.expires_at > crate::clock::now_utc(),
-            "Join authority assertion expired"
-        );
+        let activation = if let Some((viewer, body)) = confirmed {
+            anyhow::ensure!(
+                viewer == account
+                    && body.preview.realm_id == credential.realm_id
+                    && body.authority_bundle.realm_id == credential.realm_id
+                    && body.preview.governance_generation
+                        == body.authority_bundle.current_assertion.current_generation
+                    && body.authority_bundle.current_assertion.expires_at > crate::clock::now_utc(),
+                "Refresh this invitation preview before confirming"
+            );
+            if body.preview.join_rule != arkret_wire::JoinRule::KnockRestricted {
+                Some(body.preview.mls_activated)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mls_activated = if let Some(active) = activation {
+            active
+        } else {
+            let prepared = self
+                .sdk_http_client()?
+                .self_realm_join_prepare(&arkret_sdk::SelfRealmJoinPrepareRequestBody {
+                    request_id: request_id.clone(),
+                    target: link_target(credential),
+                    link_proof: Some(
+                        arkret_signatures::realm_invite_link::sign_realm_invite_link_proof(
+                            &credential.secret_seed,
+                            &credential.realm_id,
+                            &credential.realm_invite_link_id,
+                            account,
+                            &request_id,
+                            false,
+                        )?,
+                    ),
+                    intent: arkret_sdk::RealmJoinIntent::InviteLinkAccept {
+                        realm_invite_link_id: credential.realm_invite_link_id.clone(),
+                    },
+                })
+                .await?;
+            anyhow::ensure!(
+                prepared.authority_bundle.current_assertion.expires_at > crate::clock::now_utc(),
+                "Join authority assertion expired"
+            );
+            if let Some((_, body)) = confirmed {
+                anyhow::ensure!(
+                    body.preview.mls_activated == prepared.mls_activated
+                        && body.preview.governance_generation
+                            == prepared
+                                .authority_bundle
+                                .current_assertion
+                                .current_generation,
+                    "Invitation changed. Refresh the preview and confirm again"
+                );
+            }
+            prepared.mls_activated
+        };
         let proof = arkret_signatures::realm_invite_link::sign_realm_invite_link_proof(
             &credential.secret_seed,
             &credential.realm_id,
@@ -228,7 +282,13 @@ impl super::TransportClient {
             payload,
         )
         .build_sdk_event("inkson")?;
-        self.event_submitter()?.submit_sdk_event(&operation).await
+        self.event_submitter()?
+            .submit_join_event(
+                &operation,
+                mls_activated,
+                link_target(credential).authority_locator_hints,
+            )
+            .await
     }
 
     pub(crate) async fn revoke_realm_invite_link(

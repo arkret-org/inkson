@@ -8,9 +8,18 @@ pub(crate) enum InvitationStatus {
     AwaitingSync,
     Failed(String),
     RefreshJoin(String),
+    Knocked,
 }
 
-fn respond(context: Rc<InksonContext>, invite: StoredInviteNotification, accept: bool) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InviteAction {
+    Accept,
+    Knock,
+    Reject,
+}
+
+fn respond(context: Rc<InksonContext>, invite: StoredInviteNotification, action: InviteAction) {
+    let accept = action == InviteAction::Accept;
     let Some(account) = context.active_account.get_untracked() else {
         return;
     };
@@ -48,7 +57,15 @@ fn respond(context: Rc<InksonContext>, invite: StoredInviteNotification, accept:
             );
             let actor = authority.principal_id.as_str();
             if !refresh_only {
-                let progress = if accept {
+                let progress = if action == InviteAction::Knock {
+                    api.knock_directed_invitation(
+                        &authority,
+                        realm.as_str(),
+                        request.as_str(),
+                        credential.as_ref(),
+                    )
+                    .await?
+                } else if accept {
                     api.accept_realm_invite(
                         realm.as_str(),
                         actor,
@@ -76,6 +93,9 @@ fn respond(context: Rc<InksonContext>, invite: StoredInviteNotification, accept:
                 if !progress.is_committed() {
                     return Ok(Some(InvitationStatus::AwaitingSync));
                 }
+            }
+            if action == InviteAction::Knock {
+                return Ok(Some(InvitationStatus::Knocked));
             }
             if accept {
                 let refresh = crate::realm_events_engine::refresh_joined_realm(
@@ -170,7 +190,12 @@ fn invite_card(
     }
     let mut actions = Vec::new();
     rows.push(paragraph("muted", context.tr("mls.join.grant_notice")));
-    for (label, accept) in [("attention.join", true), ("contacts.action.reject", false)] {
+    for (label, action) in [
+        ("attention.join", InviteAction::Accept),
+        ("setup.opt.join_rule.knock", InviteAction::Knock),
+        ("contacts.action.reject", InviteAction::Reject),
+    ] {
+        let accept = action == InviteAction::Accept;
         let invoke = context.clone();
         let invite = invite.clone();
         actions.push(Box::new(
@@ -184,10 +209,11 @@ fn invite_card(
                 .label(context.translated(scope, label))
                 .enabled(scope.bond(move || match status.get() {
                     None | Some(InvitationStatus::Failed(_)) => true,
+                    Some(InvitationStatus::Knocked) => action != InviteAction::Knock,
                     Some(InvitationStatus::RefreshJoin(_)) => accept,
                     _ => false,
                 }))
-                .on_press(move || respond(invoke.clone(), invite.clone(), accept)),
+                .on_press(move || respond(invoke.clone(), invite.clone(), action)),
         ) as View);
     }
     rows.push(line("actions", actions));
@@ -195,6 +221,9 @@ fn invite_card(
     rows.push(reactive_distinct(status, move |_, status| match status {
         Some(InvitationStatus::Submitting | InvitationStatus::AwaitingSync) => {
             paragraph("muted", text_context.tr("attention.processing"))
+        }
+        Some(InvitationStatus::Knocked) => {
+            paragraph("muted", text_context.tr("directory.knock_sent"))
         }
         Some(InvitationStatus::Failed(error) | InvitationStatus::RefreshJoin(error)) => {
             paragraph("error", error)

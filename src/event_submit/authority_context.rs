@@ -405,16 +405,12 @@ impl EventSubmitter {
         Ok(resolved)
     }
 
-    /// Whether this account authors the Realm's first `ak.mls.genesis`, and
-    /// whether the Realm is a Direct Conversation. An ordinary Realm's genesis
-    /// belongs to its root controller; a Direct Conversation's to its founder,
-    /// whose one scope-derived Genesis both bootstrap phases require
-    /// (`identity/contact-and-direct-conversation.md` 7.2 / 7.3).
-    pub(crate) async fn accepted_scope_genesis_author(
+    /// Only an ordinary Realm can activate MLS independently after creation.
+    pub(crate) async fn may_activate_realm_mls(
         &self,
         realm_id: &str,
         authority: &arkret_sdk::AccountId,
-    ) -> anyhow::Result<(bool, bool)> {
+    ) -> anyhow::Result<bool> {
         let actor = arkret_sdk::ActorId::account(authority.clone());
         let founding = self
             .realm_create_authority(realm_id)
@@ -423,8 +419,8 @@ impl EventSubmitter {
                 anyhow::anyhow!("committed Realm founding authority is not available")
             })?;
         Ok(match founding {
-            RealmCreateAuthority::Root { controller } => (controller == actor, false),
-            RealmCreateAuthority::DirectConversation { founder } => (founder == actor, true),
+            RealmCreateAuthority::Root { controller } => controller == actor,
+            RealmCreateAuthority::DirectConversation { .. } => false,
         })
     }
 

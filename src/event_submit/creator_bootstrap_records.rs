@@ -102,10 +102,11 @@ impl EventSubmitter {
         let id = arkret_sdk::StrandId::from_event_id(strand.event_id());
         events.push(strand);
         use arkret_sdk::EventPayloadExt as _;
-        let mut settings=events[2].as_realm_settings_update()?;
-        settings.settings.default_strand_id=Some(id);
-        let select = crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmSettingsUpdate>(
-            realm_id.as_str(), &actor, settings)
+        let mut settings = events[2].as_realm_settings_update()?;
+        settings.settings.default_strand_id = Some(id);
+        let select = crate::operation::TypedOperationBuilder::new::<
+            arkret_sdk::event_spec::RealmSettingsUpdate,
+        >(realm_id.as_str(), &actor, settings)
         .build_sdk_event("inkson")?;
         let mut default = select
             .intent()
@@ -116,7 +117,7 @@ impl EventSubmitter {
             &mut default,
             self.event_proof_context(events[0].digest_suite()).await?,
         )?;
-        events[2]=default;
+        events[2] = default;
         let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id))?,
@@ -127,7 +128,7 @@ impl EventSubmitter {
         };
         let (submission, creator) = if let Some(device) = mls_creator_device {
             let (submission, record) = self
-                .prepare_creator_request(&scope, device, Some(unit), None)
+                .prepare_creator_request(&scope, device, Some(FoundingPrefix::Ordinary(unit)), None)
                 .await?;
             (submission, Some(record))
         } else {
@@ -195,10 +196,12 @@ impl EventSubmitter {
                 self.ensure_creator_quarantine_replay_fence(&request)
                     .await
                     .map_err(|e| e.to_string())?;
-                let Request::OrdinaryRealmBootstrap(unit) = &request else {
-                    return Err("expected ordinary founding request".into());
+                let slots = match &request {
+                    Request::OrdinaryRealmBootstrap(unit) => unit.events.as_slice(),
+                    Request::DirectConversationFounding(unit) => unit.events.as_slice(),
+                    _ => return Err("expected founding request".into()),
                 };
-                for slot in &unit.events {
+                for slot in slots {
                     let decision =
                         queued_event_generation_decision(&slot.event).map_err(|e| e.to_string())?;
                     if decision != GenerationFenceDecision::Current {
@@ -304,54 +307,85 @@ impl EventSubmitter {
             .await?)
     }
 
-    /// Submit the founding unit of a Direct Conversation.
-    ///
-    /// Freeze all four signed Events in one durable atomic submission. Its
-    /// accepted result contains every original Commit in the submitted order.
+    /// Stage all five originals with the single-leaf private checkpoint before transport.
     pub(crate) async fn submit_direct_conversation_founding_durable(
         &self,
-        events: Vec<arkret_sdk::AuthoredEvent>,
-    ) -> anyhow::Result<Vec<EventSubmissionProgress>> {
+        steps: Vec<EventUnitStep>,
+        peer: &arkret_sdk::AccountId,
+    ) -> anyhow::Result<arkret_sdk::direct_conversation::DirectConversationFoundingPlan> {
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody as Request;
+        use arkret_sdk::direct_conversation::DirectConversationFoundingPlan;
         let mut writer = OutboundWriter::acquire().await;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
-        let _trace = OutboundWriterTrace::acquired("found_direct");
-        let idempotency_key = arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
+        let endpoint = crate::secure_key_store::active_device_seed_scope()
+            .context("Direct founding requires an active device")?;
+        anyhow::ensure!(
+            self.authority()? == &endpoint.authority && self.state_store.is_some(),
+            "Direct founding requires the active account store"
+        );
+        let peer_actor = serde_json::to_value(arkret_sdk::ActorId::account(peer.clone()))?;
+        // Resolve can still report creation_required after a lost response.
+        // A second click may only drive the original frozen unit for this pair.
+        for record in self.creator_bootstrap_records().await? {
+            let Some(Request::DirectConversationFounding(unit)) = record.request() else {
+                continue;
+            };
+            if unit.events[2].event.payload.get("member_actor_id") != Some(&peer_actor) {
+                continue;
+            }
+            let plan = DirectConversationFoundingPlan::from_events(
+                unit.events.each_ref().map(|slot| &slot.event),
+            )?;
+            let scope = record.intent().effective_scope().clone();
+            anyhow::ensure!(
+                record.intent().creator_device_id() == &endpoint.device_id,
+                "Direct founding belongs to another device"
+            );
+            drop(writer);
+            self.activate_creator(&scope, &endpoint.device_id, false)
+                .await?;
+            return Ok(plan);
+        }
+        self.ensure_encrypted_entry_recovery().await?;
+        let events = self.author_event_unit(steps).await?;
+        let prefix: [_; 4] = self
+            .prepare_initial_submissions(&events)
+            .await?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("missing Direct founding prefix"))?;
+        let scope = prefix[1].event.scope_ref.clone();
+        let key = arkret_wire::UuidV7::new(arkret_sdk::identifiers::uuid_v7_at(
             crate::clock::now_unix_ms(),
         ))?;
-        let local_operation_id = idempotency_key.as_uuid().to_string();
-        let unit = arkret_models_kernel::authority_commit::DirectConversationFoundingUnitSubmission {
-            unit_kind: arkret_models_kernel::authority_commit::DirectConversationFoundingUnitKind::DirectConversationFounding,
-            idempotency_key,
-            events: self.prepare_initial_submissions(&events).await?.try_into()
-                .map_err(|_| anyhow::anyhow!("Direct Conversation founding requires exactly four Events"))?,
-        };
-        let submission = QueuedSubmission::direct_conversation_founding(unit)?;
-        let item = self
-            .enqueue_and_drive(
-                &mut writer,
-                QueuedWrite {
-                    lane: OutboundLane::Standard,
-                    submission,
-                    local_operation_id,
-                    post_accept: PostAccept::None,
-                    retry_scope: InteractiveRetryScope::RealmBootstrap,
-                },
+        let operation = key.as_uuid().to_string();
+        let (submission, record) = self
+            .prepare_creator_request(
+                &scope,
+                &endpoint.device_id,
+                Some(FoundingPrefix::Direct(key, prefix)),
+                None,
             )
             .await?;
-        let garth::SubmissionState::UnitCommitted { outcome } = &item.submission.state else {
+        let Request::DirectConversationFounding(unit) = &submission.request else {
+            anyhow::bail!("missing Direct founding unit")
+        };
+        let plan = DirectConversationFoundingPlan::from_events(
+            unit.events.each_ref().map(|slot| &slot.event),
+        )?;
+        let vault = self.outbound(OutboundLane::Standard)?.store().clone();
+        let staged = vault
+            .stage_founding(submission, operation, Some(record))
+            .await?;
+        let item = self.drive_first_founding(&mut writer, &staged).await?;
+        if item.status != SendQueueStatus::Committed {
+            vault.retain_founding_result(&staged, &item).await?;
             settled_outbound_result(&item)?;
-            anyhow::bail!("Direct Conversation founding completed without its aggregate outcome");
-        };
-        let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::DirectConversationFounding(outcome) = outcome.as_ref() else {
-            anyhow::bail!("Direct Conversation founding returned a different aggregate unit");
-        };
-        Ok(events
-            .iter()
-            .zip(&outcome.commits)
-            .map(|(event, commit)| {
-                EventSubmissionProgress::committed(event.event_id().to_string(), commit.clone())
-            })
-            .collect())
+            anyhow::bail!("Direct founding has no final acceptance");
+        }
+        if let Err(error) = self.complete_creator_request(&scope, Some(&item)).await {
+            vault.retain_founding_result(&staged, &item).await?;
+            return Err(error);
+        }
+        Ok(plan)
     }
 
     /// Freeze and durably persist a fully signed scheduled message before any
