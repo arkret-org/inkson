@@ -37,6 +37,25 @@ fn service_resolution(did: &str) -> serde_json::Value {
     })
 }
 
+fn station_identity(host: &str) -> (arkret_sdk::DidCoreId, serde_json::Value) {
+    let station = arkret_test_kit::service_identity::ServiceIdentityFixture::webvh(
+        &format!("https://{host}/").parse().unwrap(),
+        73,
+        [73; 32],
+        "station-key",
+        "2020-01-01T00:00:00Z".parse().unwrap(),
+        "2020-01-01T00:01:00Z".parse().unwrap(),
+    )
+    .unwrap();
+    let projection = station.resolution.projection().unwrap();
+    let resolution = json!({
+        "did": station.resolution.normalized_did_document.to_w3c().unwrap().id,
+        "method_history_head": projection.method_history_head,
+        "version_id": projection.version_id
+    });
+    (station.service_id, resolution)
+}
+
 fn station_authentication(origin: &str) -> serde_json::Value {
     json!({
         "account_authority": {
@@ -83,9 +102,10 @@ fn problem_bytes(status: StatusCode, code: &str, detail: &str) -> Vec<u8> {
 
 #[test]
 fn inkson_accepts_server_contract_payloads() {
+    let (station_id, station_resolution) = station_identity("server.local");
     let describe = parse_server_description(json!({
-        "service_id": "ak:did_core:web:server.local",
-        "service_resolution": service_resolution("did:web:server.local"),
+        "service_id": station_id,
+        "service_resolution": station_resolution,
         "trust_domain": "ak:trust_domain:server.local",
         "service_kind": "station",
         "protocol_version": "1.0",
@@ -142,8 +162,8 @@ fn inkson_accepts_server_contract_payloads() {
     );
 
     let sync_describe: arkret_sdk::ServiceDescribe = serde_json::from_value(json!({
-        "service_id": "ak:did_core:web:server.local",
-        "service_resolution": service_resolution("did:web:server.local"),
+        "service_id": station_id,
+        "service_resolution": station_resolution,
         "trust_domain": "ak:trust_domain:server.local",
         "service_kind": "station",
         "protocol_version": "1.0",
@@ -179,7 +199,7 @@ fn inkson_accepts_server_contract_payloads() {
         serde_json::from_value(json!({
             "kind": "delta",
             "cursor": "ak:cursor:Y29udHJhY3Qtc3luYw",
-            "realms": {
+            "realms_page": {
                 "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk": {
                     "committed_events": []
                 }
@@ -279,7 +299,8 @@ fn inkson_accepts_server_contract_payloads() {
             }
         }],
         "state_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-        "evaluated_at": "2026-04-28T12:00:00.000Z"
+        "evaluated_at": "2026-04-28T12:00:00.000Z",
+        "has_more": false
     }))
     .unwrap();
     assert_eq!(grants.grants.len(), 1);
@@ -463,9 +484,10 @@ fn directory_preview_and_join_locator_keep_separate_authority_boundaries() {
 
 #[test]
 fn server_description_gates_event_envelope_write_plane() {
+    let (station_id, station_resolution) = station_identity("coland.local");
     let events_ready = parse_server_description(json!({
-        "service_id": "ak:did_core:web:coland.local",
-        "service_resolution": service_resolution("did:web:coland.local"),
+        "service_id": station_id,
+        "service_resolution": station_resolution,
         "trust_domain": "ak:trust_domain:coland.local",
         "service_kind": "station",
         "protocol_version": "1.0",
@@ -505,9 +527,10 @@ fn server_description_gates_event_envelope_write_plane() {
             .with_notes("external interop surfaces must not redefine station routes"),
     )
     .unwrap();
+    let (station_id, station_resolution) = station_identity("local.host");
     let described_with_external_interop_surface = parse_server_description(json!({
-        "service_id": "ak:did_core:web:local.host",
-        "service_resolution": service_resolution("did:web:local.host"),
+        "service_id": station_id,
+        "service_resolution": station_resolution,
         "trust_domain": "ak:trust_domain:local.host",
         "service_kind": "station",
         "protocol_version": "1.0",
@@ -568,9 +591,10 @@ fn server_description_gates_event_envelope_write_plane() {
 
     // A complete payload that still omits the event write requirements is
     // accepted by the SDK parser but flagged by the inkson helpers.
+    let (station_id, station_resolution) = station_identity("minimal.local");
     let events_missing = parse_server_description(json!({
-        "service_id": "ak:did_core:web:minimal.local",
-        "service_resolution": service_resolution("did:web:minimal.local"),
+        "service_id": station_id,
+        "service_resolution": station_resolution,
         "trust_domain": "ak:trust_domain:minimal.local",
         "service_kind": "station",
         "protocol_version": "1.0",
@@ -622,7 +646,7 @@ fn inkson_accepts_v1_sync_buckets_and_subscribe_ndjson_contract() {
         serde_json::from_value(json!({
             "kind": "delta",
             "cursor": "ak:cursor:djEtYnVja2V0",
-            "realms": {
+            "realms_page": {
                 "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-": {
                     "committed_events": []
                 }
@@ -857,7 +881,7 @@ fn decoder_handles_problem_and_non_problem() {
     );
 
     let fallback = decode_arkret_error(StatusCode::SERVICE_UNAVAILABLE, b"<html>busy</html>");
-    assert_eq!(fallback.code(), "http_status");
+    assert_eq!(fallback.code(), "internal_error");
     assert!(fallback.detail.contains("503"));
 }
 

@@ -41,10 +41,8 @@ struct RepairFixture {
     genesis: EventId,
     expected: EndpointCut,
 }
-fn participant(name:&str,_join:u8)->AccountId{account(name)}
 fn binding(
     scope: &ScopeRef,
-    _authority:&AccountId,_desired:&[AccountId],
     base: Option<EventId>,
     previous: u64,
     next: u64,
@@ -55,13 +53,8 @@ fn binding(
     else {
         unreachable!()
     };
-    arkret_sdk::MlsGovernanceBindingPayload::realm(
-        sidecar_id.clone(),
-        base,
-        previous,
-        next,
-        0)
-    .unwrap()
+    arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar_id.clone(), base, previous, next, 0)
+        .unwrap()
 }
 fn checkpoint(
     group: &ArkretMlsGroup,
@@ -84,8 +77,9 @@ fn fixture() -> RepairFixture {
 fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
     let authority = account("controller");
     let device = DeviceId::new("ak:device:01904100-0000-7000-8000-0000000000a1").unwrap();
+    let mut state = crate::state::isolated_store_for_tests("sidecar-roster-repair");
     let scope = ScopeRef::Realm {
-        realm_id: arkret_sdk::RealmId::from_event_id(&event(60)),
+        realm_id: arkret_sdk::RealmId::new(crate::state::install_private_cut(&mut state)).unwrap(),
     };
     let owner_identity = ArkretMlsIdentity::new_test_human_device(
         ActorId::account(authority.clone()),
@@ -99,18 +93,14 @@ fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
         paused_identity.endpoint_identity(),
         remaining_identity.endpoint_identity(),
     ];
-    let desired = vec![participant("paused", 62), participant("remaining", 63)];
     let genesis = event(61);
     let mut owner = owner_identity
-        .create_group_with_governance_binding(
-            &scope,
-            &binding(&scope, &authority, &desired, None, 0, 0),
-        )
+        .create_group_with_governance_binding(&scope, &binding(&scope, None, 0, 0))
         .unwrap();
     owner
         .install_test_leaf_bindings(vec![endpoints[0].clone()])
         .unwrap();
-    let first_binding = binding(&scope, &authority, &desired, Some(genesis.clone()), 0, 1);
+    let first_binding = binding(&scope, Some(genesis.clone()), 0, 1);
     let first = owner
         .add_member_with_governance_binding(
             &fixture::claimed_mls_key_package(
@@ -150,14 +140,7 @@ fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
     paused
         .install_test_leaf_bindings(endpoints[..2].to_vec())
         .unwrap();
-    let second_binding = binding(
-        &scope,
-        &authority,
-        &desired,
-        Some(first_accepted.event.event_id.clone()),
-        1,
-        2,
-    );
+    let second_binding = binding(&scope, Some(first_accepted.event.event_id.clone()), 1, 2);
     let second = owner
         .add_member_with_governance_binding(
             &fixture::claimed_mls_key_package(
@@ -213,7 +196,7 @@ fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
         )
         .unwrap();
         endpoints.push(identity.endpoint_identity());
-        let next = binding(&scope, &authority, &desired, Some(base.clone()), 2, 3);
+        let next = binding(&scope, Some(base.clone()), 2, 3);
         let add = owner
             .add_member_with_governance_binding(
                 &fixture::claimed_mls_key_package(
@@ -260,7 +243,6 @@ fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
     let secure = MemorySecureKeyStore::new();
     let secret =
         crate::mls::runtime::load_or_create_account_mls_secret(&secure, &authority).unwrap();
-    let mut state = crate::state::isolated_store_for_tests("sidecar-roster-repair");
     state
         .install_accepted_mls_transition(&scope, checkpoint(&owner, &scope, &secret), &base)
         .unwrap();
@@ -314,15 +296,11 @@ fn current(
 #[test]
 fn solo_rotation_removes_every_agent_and_revoked_device_without_adding_missing_devices() {
     let f = fixture_with_revoked_device(true);
-    let mode=true;
+    let mode = true;
     let realm_id = f.scope.realm_id().unwrap().clone();
-    let next = arkret_sdk::MlsGovernanceBindingPayload::realm(
-        realm_id,
-        Some(f.base.clone()),
-        3,
-        4,
-        0)
-    .unwrap();
+    let next =
+        arkret_sdk::MlsGovernanceBindingPayload::realm(realm_id, Some(f.base.clone()), 3, 4, 1)
+            .unwrap();
     let mut expected = f.expected.clone();
     let owner = ActorId::account(f.authority.clone());
     expected.retain(|(actor, ..)| actor == &owner);
@@ -401,14 +379,7 @@ fn solo_rotation_removes_every_agent_and_revoked_device_without_adding_missing_d
 #[test]
 pub(crate) fn sidecar_repair_actual_remove_rotates_and_excludes_paused_endpoint_after_restart() {
     let mut f = fixture();
-    let next = binding(
-        &f.scope,
-        &f.authority,
-        &[participant("remaining", 63)],
-        Some(f.base.clone()),
-        2,
-        3,
-    );
+    let next = binding(&f.scope, Some(f.base.clone()), 2, 3);
     let staged = stage_sidecar_repair(
         false,
         false,
@@ -525,14 +496,7 @@ pub(crate) fn sidecar_repair_actual_remove_rotates_and_excludes_paused_endpoint_
 fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_or_author() {
     let mut f = fixture_with_revoked_device(true);
     let leaves = f.owner.verified_leaf_bindings().unwrap();
-    let next = binding(
-        &f.scope,
-        &f.authority,
-        &[participant("remaining", 63)],
-        Some(f.base.clone()),
-        3,
-        4,
-    );
+    let next = binding(&f.scope, Some(f.base.clone()), 3, 4);
     assert_eq!(
         sidecar_repair_plan(
             false,
@@ -651,14 +615,7 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
     let mut revoked = f.revoked_device.take().unwrap();
     revoked.install_accepted_commit(&accepted, &base).unwrap();
     assert!(revoked.decrypt_payload(&encrypted).is_err());
-    let wrong = binding(
-        &f.scope,
-        &f.authority,
-        &[participant("remaining", 63)],
-        Some(event(90)),
-        3,
-        4,
-    );
+    let wrong = binding(&f.scope, Some(event(90)), 3, 4);
     assert!(
         stage_sidecar_repair(
             false,
@@ -677,14 +634,7 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
     let scope = ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::from_event_id(&event(99)),
     };
-    let wrong_scope = binding(
-        &scope,
-        &f.authority,
-        &[participant("remaining", 63)],
-        Some(f.base.clone()),
-        3,
-        4,
-    );
+    let wrong_scope = binding(&scope, Some(f.base.clone()), 3, 4);
     assert!(
         stage_sidecar_repair(
             false,
@@ -730,14 +680,14 @@ fn sidecar_repair_same_roster_changed_cut_authors_real_self_update() {
         .unwrap();
     let mut old_peer =
         ArkretMlsGroup::restore_test_codec_group(&f.paused.export_state_record().unwrap()).unwrap();
-    let next = binding(
-        &f.scope,
-        &f.authority,
-        &[participant("paused", 65), participant("remaining", 63)],
+    let next = arkret_sdk::MlsGovernanceBindingPayload::realm(
+        f.scope.realm_id().unwrap().clone(),
         Some(f.base.clone()),
         2,
         3,
-    );
+        1,
+    )
+    .unwrap();
     let staged = stage_sidecar_repair(
         false,
         false,
@@ -786,7 +736,8 @@ fn sidecar_repair_same_roster_changed_cut_authors_real_self_update() {
     repaired
         .install_recovered_own_commit(&accepted, &f.base)
         .unwrap();
-    let base = current(&f.scope, &f.genesis, &f.base, 2);
+    let mut base = current(&f.scope, &f.genesis, &f.base, 2);
+    base.current_key_access_revision = next.key_access_revision();
     let endpoints = expected
         .iter()
         .map(|(_, endpoint, _)| endpoint.clone())
@@ -876,18 +827,7 @@ fn sidecar_repair_matching_cut_is_noop_and_missing_endpoint_does_not_self_update
         agent("new-agent", 35).endpoint_identity(),
         None,
     ));
-    let next = binding(
-        &f.scope,
-        &f.authority,
-        &[
-            participant("paused", 62),
-            participant("remaining", 63),
-            participant("new-agent", 66),
-        ],
-        Some(f.base.clone()),
-        2,
-        3,
-    );
+    let next = binding(&f.scope, Some(f.base.clone()), 2, 3);
     assert!(
         stage_sidecar_repair(
             false,
@@ -926,18 +866,7 @@ async fn sidecar_prepare_typed_snapshot_retry_executes_real_add_against_fresh_cu
         new_agent.key_package_record().unwrap(),
         1_760_000_000_007,
     );
-    let next = binding(
-        &f.scope,
-        &f.authority,
-        &[
-            participant("paused", 62),
-            participant("remaining", 63),
-            participant("new-desired", 74),
-        ],
-        Some(f.base.clone()),
-        2,
-        3,
-    );
+    let next = binding(&f.scope, Some(f.base.clone()), 2, 3);
     let mut attempts = 0;
     let mut claims = 0;
     let mut waits = 0;
@@ -1052,14 +981,7 @@ async fn sidecar_prepare_retry_is_bounded_and_never_retries_unknown_write_outcom
     let mut f = fixture();
     let pending = f
         .owner
-        .self_update_commit_with_governance_binding(&binding(
-            &f.scope,
-            &f.authority,
-            &[participant("paused", 75), participant("remaining", 63)],
-            Some(f.base),
-            2,
-            3,
-        ))
+        .self_update_commit_with_governance_binding(&binding(&f.scope, Some(f.base), 2, 3))
         .unwrap();
     let before = f.owner.export_state_record().unwrap();
     let mut attempts = 0;

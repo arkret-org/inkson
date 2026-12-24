@@ -841,8 +841,8 @@ fn signed_floor_genesis_admits_both_collaboration_purposes_only() {
             admitted,
             "{purpose:?}"
         );
-        // Only a Direct Conversation genesis writes history access in
-        // its own covering Commit.
+        // Direct history is fixed by the genesis object. A separate settings
+        // row cannot borrow the creation revision, even with the same value.
         let mut with_history = rows.clone();
         let CurrentState::Value { revision, .. } = rows[0].clone();
         with_history.push(CurrentState::Value {
@@ -850,7 +850,7 @@ fn signed_floor_genesis_admits_both_collaboration_purposes_only() {
             revision,
             value: crate::test_support::realm_settings(),
         });
-        assert_eq!(
+        assert!(
             validate_signed_floor_rows(
                 &realm_id,
                 &bundle,
@@ -858,10 +858,22 @@ fn signed_floor_genesis_admits_both_collaboration_purposes_only() {
                 arkret_sdk::HistoryAccess::SinceJoin,
                 &with_history,
             )
-            .is_ok(),
-            purpose == arkret_sdk::RealmPurpose::DirectConversation,
-            "{purpose:?} genesis history access"
+            .is_err(),
+            "{purpose:?} genesis cannot cover settings"
         );
+        if purpose == arkret_sdk::RealmPurpose::DirectConversation {
+            assert!(
+                validate_signed_floor_rows(
+                    &realm_id,
+                    &bundle,
+                    &head,
+                    arkret_sdk::HistoryAccess::AllHistoryForCurrentMembers,
+                    &rows,
+                )
+                .is_err(),
+                "Direct history must not widen"
+            );
+        }
     }
 }
 
@@ -991,12 +1003,13 @@ fn signed_floor_rows_admit_bootstrap_facets_and_messages_of_earlier_strands() {
         json!({"service_id": "ak:did_core:web:station.example", "foci": [], "unknown": true}),
     ] {
         let mut invalid_media = rows.clone();
-        set_row_value(&mut invalid_media[media_index], invalid);
+        let CurrentState::Value { value, .. } = &mut invalid_media[media_index];
+        value["media_service"] = invalid;
         forged.push(invalid_media);
     }
     let mut insecure_media = rows.clone();
     let CurrentState::Value { value, .. } = &mut insecure_media[media_index];
-    value["foci"][0]["token_endpoint"] = json!("http://station.example/token");
+    value["media_service"]["foci"][0]["token_endpoint"] = json!("http://station.example/token");
     forged.push(insecure_media);
     let mut unknown_strand = rows.clone();
     let CurrentState::Value { value, .. } = &mut unknown_strand[message_index];
@@ -1017,11 +1030,8 @@ fn signed_floor_rows_admit_bootstrap_facets_and_messages_of_earlier_strands() {
     set_row_value(&mut open_alias[last], json!({"tombstone": false}));
     forged.push(open_alias);
     let mut open_services = rows.clone();
-    let services = open_services.len() - 2;
-    set_row_value(
-        &mut open_services[services],
-        json!({"services": [], "extra": true}),
-    );
+    let CurrentState::Value { value, .. } = &mut open_services[media_index];
+    value["plaintext_visible_services"][0]["extra"] = json!(true);
     forged.push(open_services);
     for rows in forged {
         assert!(validate_signed_floor_rows(&realm_id, &bundle, &head, since_join, &rows).is_err());
@@ -1422,6 +1432,7 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
         strand,
         default_strand_entry(&strand_id, &probe[1].commit.commit_id),
         message_create_entry(&strand_id, "discussion"),
+        message_create_entry(&strand_id, "discussion"),
     ]);
     let head_commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
@@ -1457,7 +1468,8 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
             "content": {"kind": "ak.content.text", "body": "edited", "format": "plain"}
         }),
     );
-    let retracted = arkret_sdk::MessageId::from_event_id(&items[5].event.event_id);
+    let retracted = arkret_sdk::MessageId::from_event_id(&items.last().unwrap().event.event_id);
+    assert_ne!(message_id, retracted);
     let redaction_tag = format!("{}:0", items.last().unwrap().event.event_id);
     let redaction = |target: &str, value: serde_json::Value| CurrentState::Value {
         selector: arkret_wire::CurrentSelector::ObjectRedaction {
@@ -1514,7 +1526,7 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
     );
     forged.push(empty_redaction);
     let mut event_subject = rows.clone();
-    let event_target = items[5].event.event_id.to_string();
+    let event_target = items.last().unwrap().event.event_id.to_string();
     event_subject[redaction_index] = redaction(
         &event_target,
         json!({"assertions": [{
@@ -1540,7 +1552,8 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
     );
     forged.push(event_with_message_payload);
     let mut unsupported_subject = event_subject;
-    let target = arkret_wire::SpaceId::from_event_id(&items[5].event.event_id).to_string();
+    let target =
+        arkret_wire::SpaceId::from_event_id(&items.last().unwrap().event.event_id).to_string();
     unsupported_subject[redaction_index] = redaction(
         &target,
         json!({"assertions":[{
@@ -2701,11 +2714,14 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
         }))
         .unwrap(),
     ]);
+    let unresolved = VerifiedAccountFrame {
+        degraded_streams: BTreeMap::from([(head.stream_ref.clone(), head.clone())]),
+        ..Default::default()
+    };
     let proofs = BTreeMap::from([(
         realm_id.as_str().to_owned(),
         VerifiedCurrentSnapshot { snapshot },
     )]);
-    let unresolved = VerifiedAccountFrame::default();
     assert!(
         unresolved
             .product_frame(&frame)

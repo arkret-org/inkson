@@ -421,7 +421,15 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         push(vec![full.clone()], true);
         push(vec![withheld], false);
 
-        // A legitimate Full backfill cannot reopen a tightened history floor.
+        // Advance the signed head past all message rows before tightening the floor.
+        let policy = serde_json::from_value(json!({
+            "id":"ak:policy:0198ff00-0000-7000-8000-000000000002",
+            "schema":"ak.schema.policy.v1", "realm_id":&fixture.snapshot.realm_id,
+            "policy_kind":"retention", "default_effect":"allow",
+            "created_by":fixture.actor, "created_at":canonical::format_timestamp_canonical(at(6)),
+            "rules":[{"rule_id":"read","kind":"action","effect":"allow","actions":["ak.strand.read"]}]
+        })).unwrap();
+        fixture.install_policy(&policy);
         fixture
             .snapshot
             .retention_and_history_floor
@@ -429,7 +437,7 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
             .iter_mut()
             .find(|floor| floor.stream_ref == target.commit.stream_ref)
             .unwrap()
-            .oldest_position = fixture.originals.last().unwrap().commit.stream_position + 1;
+            .oldest_position = fixture.originals.last().unwrap().commit.stream_position;
         seal(&mut fixture.snapshot);
         let mut frame: Value = serde_json::from_str(&fixture.frame(true)).unwrap();
         steps.push(DisclosureStep {

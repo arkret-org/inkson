@@ -1030,8 +1030,8 @@ async fn submit_private_sidecar_message(
     let (local_operation_id, message_id, event_id, status) = if let Some(accepted) = resumed {
         accepted
     } else {
-        let (request_context, exchange_id, binding, metadata_bytes) = if solo {
-            (None, None, None, None)
+        let (request_context, exchange_id, metadata_bytes) = if solo {
+            (None, None, None)
         } else {
             let request_context = match prior
                 .as_ref()
@@ -1058,35 +1058,27 @@ async fn submit_private_sidecar_message(
             (
                 Some(request_context),
                 Some(exchange_id),
-                Some(binding),
                 Some(serde_json::to_vec(&metadata)?),
             )
         };
         let message_id = new_chat_local_id();
-        let build={
-            Some(
-                crate::views::secure_send::build_secure_send(
-                    &api,
-                    &state_store.handle(),
-                    view.sidecar.id.as_str(),
-                    authority,
-                    controller_principal_id,
-                    device_id,
-                    private_strand,
-                    &message_id,
-                    None,
-                    &content_bytes,
-                    metadata_bytes.as_deref(),
-                    Some(sidecar_mls_scope(view)),
-                )
-                .await
-                .map_err(anyhow::Error::msg)?,
-            )
-        };
-        let local_operation_id = build
-            .as_ref()
-            .map(|build| build.message_local_operation_id.to_string())
-            .unwrap_or_else(|| message_id.clone());
+        let build = crate::views::secure_send::build_secure_send(
+            &api,
+            &state_store.handle(),
+            view.sidecar.id.as_str(),
+            authority,
+            controller_principal_id,
+            device_id,
+            private_strand,
+            &message_id,
+            None,
+            &content_bytes,
+            metadata_bytes.as_deref(),
+            Some(sidecar_mls_scope(view)),
+        )
+        .await
+        .map_err(anyhow::Error::msg)?;
+        let local_operation_id = build.message_local_operation_id.to_string();
         let pending = crate::sidecar::PendingSidecarSubmission {
             access: Some(crate::sidecar::PrivateSendAccess::capture(view)),
             controller_account_id: authority.clone(),
@@ -1128,16 +1120,14 @@ async fn submit_private_sidecar_message(
                 && state_store.read(|s| crate::sidecar::host_ready(s, &latest)),
             "The private recipients or protection changed. Review the draft before resending."
         );
-        let outcome = if let Some(build) = build {
-            crate::views::secure_send::submit_secure_send(
-                context,
-                &api,
-                &state_store.handle(),
-                build,
-                view.sidecar.id.as_str(),
-            )
-            .await
-        }else{anyhow::bail!("Missing private MLS plan")};
+        let outcome = crate::views::secure_send::submit_secure_send(
+            context,
+            &api,
+            &state_store.handle(),
+            build,
+            view.sidecar.id.as_str(),
+        )
+        .await;
         let (event_id, status) = match outcome {
             crate::views::secure_send::SecureSendOutcome::Sent { event_id, status } => {
                 (event_id, status)

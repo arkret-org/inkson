@@ -75,6 +75,9 @@ impl EventSubmitter {
         let mut writer = OutboundWriter::acquire().await;
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         let _trace = OutboundWriterTrace::acquired("bootstrap_realm");
+        if mls_creator_device.is_some() {
+            self.ensure_encrypted_entry_recovery().await?;
+        }
         let mut events = self.author_event_unit(steps).await?;
         let realm_id = events
             .first()

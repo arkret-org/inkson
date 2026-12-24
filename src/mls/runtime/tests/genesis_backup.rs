@@ -324,7 +324,7 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
     let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
     let event =
         |seed| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [seed; 32]);
-    let sidecar = arkret_sdk::RealmId::from_event_id(&event(71));
+    let sidecar = arkret_sdk::RealmId::new(crate::state::install_private_cut(&mut state)).unwrap();
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar.clone(),
     };

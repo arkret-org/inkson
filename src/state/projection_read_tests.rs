@@ -84,7 +84,8 @@ fn signed_link() -> LocallyAuthenticatedIdentityLink {
     }
 }
 
-fn install_private_cut(store: &mut LocalStateStore) -> String {
+pub(crate) fn install_private_cut(store: &mut LocalStateStore) -> String {
+    store.ensure_cached_loaded();
     let (cut, rows) = crate::realm_events_engine::private_cut(2);
     let stream = &cut.visible_stream_heads[0].stream_ref;
     let arkret_sdk::StreamRef::Realm {

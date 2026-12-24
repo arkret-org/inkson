@@ -39,11 +39,7 @@ fn feedback_values(checks: &[DashboardHealthCheck]) -> Vec<String> {
 }
 #[test]
 fn cached_dashboard_health_and_contact_status_rerender_without_replacing_results() {
-    let problem: arkret_sdk::Problem = serde_json::from_value(serde_json::json!({
-        "type": "https://arkret.org/problems/internal_error", "title": "Internal error",
-        "status": 500, "detail": "private server detail / 原文", "code": "internal_error"
-    }))
-    .unwrap();
+    let problem = arkret_sdk::Problem::new("internal_error", 500, "private server detail / 原文");
     let checks = vec![
         DashboardHealthCheck::new(
             "dashboard.health.describe",

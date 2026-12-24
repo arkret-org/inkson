@@ -221,7 +221,19 @@ mod tests {
         .build_sdk_event("inkson")
         .expect("search sdk event");
         assert_eq!(search.kind(), "ak.realm.settings.update");
-        assert!(realm_search_policy_set(REALM, ACTOR, current(), vec![], vec![]).is_err());
+        let disabled = realm_search_policy_set(REALM, ACTOR, current(), vec![], vec![])
+            .unwrap()
+            .build_sdk_event("inkson")
+            .unwrap();
+        assert_eq!(
+            disabled.intent().payload()["settings"]["search_policy"],
+            serde_json::json!({
+                "enabled_profile_refs": [],
+                "allowed_service_ids": [],
+                "data_classes": [],
+                "revocation_behavior": "fail_closed"
+            })
+        );
 
         let service_id = arkret_sdk::DidCoreId::new("ak:did_core:web:media.example").unwrap();
         let media = realm_media_service_set(

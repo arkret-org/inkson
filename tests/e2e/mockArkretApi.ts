@@ -2958,6 +2958,7 @@ export async function mockArkretApi(
         // This install has no accepted capability-grant current row. A legacy
         // display grant cannot stand in for the required {grant, revision}.
         grants: [],
+        has_more: false,
         state_digest: `sha256:${createHash("sha256").update("[]").digest("hex")}`,
         evaluated_at: "2026-04-28T12:00:00.000Z",
       });

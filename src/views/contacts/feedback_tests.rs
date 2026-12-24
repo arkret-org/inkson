@@ -208,11 +208,7 @@ fn contact_petname_hydrates_late_and_preserves_unsaved_edits() {
 
 #[test]
 fn retained_contact_feedback_rerenders_with_locale_and_keeps_opaque_values() {
-    let problem: arkret_sdk::Problem = serde_json::from_value(serde_json::json!({
-        "type": "https://arkret.org/problems/internal_error", "title": "Internal error",
-        "status": 500, "detail": "private server detail / 原文", "code": "internal_error"
-    }))
-    .unwrap();
+    let problem = arkret_sdk::Problem::new("internal_error", 500, "private server detail / 原文");
     let feedback = [
         ContactFeedback::new("contacts.action.accepting"),
         ContactFeedback::new("contacts.petname.saved"),

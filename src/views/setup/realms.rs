@@ -395,7 +395,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, draft: super::Setu
                     &draft.realm_policy_history_access.get(),
                 )
                 .is_none(),
-                ctx.secure_store_bootstrap_ready.get(),
+                ctx.secure_store_bootstrap_ready.get()
+                    && (!mls_activation_requested(&draft.realm_mls_activation.get())
+                        || ctx.account_recovery_configured.get().is_some()),
                 draft.realm_create_busy.get(),
                 !draft.created_realm_id.get().is_empty(),
             )

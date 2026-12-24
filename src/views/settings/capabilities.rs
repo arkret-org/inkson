@@ -627,12 +627,8 @@ mod tests {
                 "grant_relinquish_not_subject: raw {hint} / 原文".to_owned(),
             )],
         );
-        let problem: arkret_sdk::Problem = serde_json::from_value(json!({
-            "type": "https://arkret.org/problems/internal_error",
-            "title": "Internal error", "status": 500,
-            "detail": "private server detail / 原文", "code": "internal_error"
-        }))
-        .unwrap();
+        let problem =
+            arkret_sdk::Problem::new("internal_error", 500, "private server detail / 原文");
         let server_error = crate::transport::auth::ApiCallError::Failed(
             crate::api_error::TransportClientError {
                 status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,

@@ -63,7 +63,7 @@ fn decodes_canonical_problem_details() {
 #[test]
 fn non_problem_response_falls_back_to_http_status() {
     let fallback = decode_arkret_error(StatusCode::SERVICE_UNAVAILABLE, b"busy");
-    assert_eq!(fallback.code(), "http_status");
+    assert_eq!(fallback.code(), "internal_error");
     assert!(fallback.detail.contains("503 Service Unavailable"));
 }
 

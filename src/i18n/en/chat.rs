@@ -310,18 +310,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "The reason {agent} has no access is unverified.",
     );
     dict.set("chat.sidecar.access", "Review private access");
-    dict.set(
-        "chat.sidecar.upgrade",
-        "Permanently enable end-to-end encryption",
-    );
-    dict.set(
-        "chat.sidecar.choose_plaintext",
-        "Allow my Station to read this private conversation",
-    );
-    dict.set(
-        "chat.sidecar.undo_plaintext",
-        "Station-readable selected · Switch to end-to-end encryption",
-    );
     dict.set("chat.sidecar.reply", "Reply");
     dict.set("chat.sidecar.call", "Start calls");
     dict.set("chat.sidecar.audio", "Audio");
@@ -331,12 +319,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.sidecar.transcript", "Transcription");
     dict.set("chat.sidecar.cancel", "Cancel");
     dict.set("chat.sidecar.approve_and_send", "Approve encrypted recipients {audience} and send to {agents}");
-    dict.set("chat.sidecar.approve_and_send_plaintext", "My Station can read this conversation. Approve recipients {audience} and send to {agents}");
     dict.set(
         "chat.sidecar.enable_private_reply",
         "Confirm encrypted recipients {audience} and save permissions for {agents}",
     );
-    dict.set("chat.sidecar.enable_private_reply_plaintext","My Station can read this conversation. Confirm recipients {audience} and save permissions for {agents}");
     dict.set(
         "chat.direct_structure.allow_agent_reply",
         "Allow Agent replies in this Chat",

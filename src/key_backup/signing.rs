@@ -1254,9 +1254,7 @@ mod tests {
             arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000003").unwrap();
         let dev_b =
             arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000004").unwrap();
-        let req_id: arkret_sdk::RequestId = "ak:request:01964137-0000-7000-8000-000000000009"
-            .parse()
-            .unwrap();
+        let req_id = challenge.request_id.clone();
 
         let verify_sig = |leaf: &arkret_wire::PayloadProof,
                           transcript: &serde_json::Value,

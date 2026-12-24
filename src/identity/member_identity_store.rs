@@ -431,6 +431,7 @@ mod tests {
         identity.proof.signature = arkret_sdk::base64url_encode(signature.to_bytes());
         json!({
             "member_actor_id": actor_id,
+            "expected_commit_id": null,
             "segment": "member_identity",
             "identity_payload": { "member_identity": identity },
         })
@@ -623,6 +624,7 @@ mod tests {
             "kind": "ak.member.identity.update",
             "payload": {
                 "member_actor_id": actor_id,
+                "expected_commit_id": null,
                 "segment": "member_identity",
                 "identity_payload": {
                     "encrypted_payload": encrypted

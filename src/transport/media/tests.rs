@@ -272,7 +272,7 @@ fn start_requires_active_focus_and_real_current_media_source() {
 fn transcript_has_its_own_action_and_does_not_borrow_recording_support() {
     let mut rows = current();
     let CurrentState::Value { value, .. } = &mut rows[2];
-    value["recording_supported"] = json!(false);
+    value["media_service"]["recording_supported"] = json!(false);
     assert!(
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Recording).is_err()
     );
@@ -283,7 +283,7 @@ fn transcript_has_its_own_action_and_does_not_borrow_recording_support() {
     let source =
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Transcript).unwrap();
     let CurrentState::Value { value, .. } = &mut rows[2];
-    value["transcription_supported"] = json!(false);
+    value["media_service"]["transcription_supported"] = json!(false);
     assert!(
         call_capture_source(&realm(), &call(), &rows, RecordingCaptureKind::Transcript).is_err()
     );

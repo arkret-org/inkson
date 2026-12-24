@@ -122,7 +122,7 @@ fn rotation_candidate(error: &anyhow::Error) -> bool {
         status == reqwest::StatusCode::UNAUTHORIZED
             && problem.status == status.as_u16()
             && matches!(
-                problem.code(),
+                problem.diagnostic_code(),
                 ErrorCode::UNAUTHENTICATED | ErrorCode::AUTH_EXPIRED
             )
     })
@@ -500,7 +500,7 @@ mod tests {
         assert!(denied(401, "unauthenticated"));
         assert!(denied(401, "auth_expired"));
         assert!(!denied(401, "soft_logged_out"));
-        assert!(!denied(401, "device_revoked"));
+        assert!(!denied(409, "device_revoked"));
         assert!(!denied(400, "session_logged_out"));
         assert!(!denied(403, "unauthenticated"));
         assert!(!rotation_candidate(&anyhow::anyhow!("401 unauthenticated")));

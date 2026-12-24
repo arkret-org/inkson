@@ -280,15 +280,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "{agent} 的访问受限原因尚未核实。",
     );
     dict.set("chat.sidecar.access", "查看私聊权限");
-    dict.set("chat.sidecar.upgrade", "永久启用端到端加密");
-    dict.set(
-        "chat.sidecar.choose_plaintext",
-        "允许我的站点读取此私聊内容",
-    );
-    dict.set(
-        "chat.sidecar.undo_plaintext",
-        "已选站点可读，改用端到端加密",
-    );
     dict.set("chat.sidecar.reply", "回复");
     dict.set("chat.sidecar.call", "发起通话");
     dict.set("chat.sidecar.audio", "音频");
@@ -298,14 +289,9 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.sidecar.transcript", "转写");
     dict.set("chat.sidecar.cancel", "取消");
     dict.set("chat.sidecar.approve_and_send", "批准加密私聊名单 {audience} 并发送给 {agents}");
-    dict.set("chat.sidecar.approve_and_send_plaintext", "我的站点可读取此私聊。批准名单 {audience} 并发送给 {agents}");
     dict.set(
         "chat.sidecar.enable_private_reply",
         "确认加密私聊名单 {audience}，保存 {agents} 的权限",
-    );
-    dict.set(
-        "chat.sidecar.enable_private_reply_plaintext",
-        "我的站点可以读取此私聊。确认名单 {audience}，保存 {agents} 的权限",
     );
     dict.set(
         "chat.direct_structure.allow_agent_reply",

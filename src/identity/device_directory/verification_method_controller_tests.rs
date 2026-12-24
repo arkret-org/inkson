@@ -67,7 +67,7 @@ fn station_observation_time_is_not_a_device_authorization_lower_bound() {
     );
     projection.authorization_window.not_before = now - jiff::SignedDuration::from_mins(1);
     assert!(super::projection_observation_is_fresh(&projection, now));
-    for (skew, accepted) in [(60_000, true), (60_001, false)] {
+    for (skew, accepted) in [(30_000, true), (30_001, false)] {
         let mut shifted = projection.clone();
         shifted.attested_at = now + jiff::SignedDuration::from_millis(skew);
         shifted.expires_at = shifted.attested_at + jiff::SignedDuration::from_secs(30);
@@ -441,7 +441,7 @@ fn persisted_self_projection_does_not_embed_portable_origin_proof() {
 }
 
 #[test]
-fn self_device_authoring_rejects_missing_evidence_and_revoked_projection() {
+fn self_device_authoring_rejects_missing_endpoint_bundle_and_revoked_projection() {
     let (account, device) = projection_fixture_account();
     let now =
         arkret_sdk::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
@@ -454,7 +454,7 @@ fn self_device_authoring_rejects_missing_evidence_and_revoked_projection() {
     missing_evidence["device_keys"][0]["device_keys"][device.as_str()]
         .as_object_mut()
         .unwrap()
-        .remove("signer_evidence_id");
+        .remove("endpoint_bundle_id");
     assert!(
         serde_json::from_value::<arkret_models_crypto::KeysQueryResponseBody>(missing_evidence)
             .is_err()

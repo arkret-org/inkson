@@ -133,7 +133,7 @@ fn sidecar_readiness_and_mls_scope_require_the_current_device() {
 }
 
 #[test]
-fn private_plaintext_request_authors_a_signed_scoped_message() {
+fn private_plaintext_request_cannot_expose_exchange_metadata() {
     use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
     let binding = request_binding();
     let track = binding
@@ -176,25 +176,19 @@ fn private_plaintext_request_authors_a_signed_scoped_message() {
     .target_ref(track.strand_id.as_str())
     .build_sdk_event("inkson")
     .unwrap();
-    let event = SignedEventFixtureBuilder::new(
+    let error = SignedEventFixtureBuilder::new(
         "ak.message.create",
-        scope.clone(),
+        scope,
         actor,
         serde_json::json!(op.intent().payload()),
     )
     .sign_verifiable(&signer)
-    .unwrap()
-    .expect_verifiable();
-    assert_eq!(event.scope_ref, scope);
-    let payload: arkret_sdk::MessageCreatePayload =
-        serde_json::from_value(serde_json::json!(event.payload)).unwrap();
-    assert_eq!(
-        (payload.strand_id, payload.track_name),
-        (track.strand_id.clone(), "discussion".to_owned())
-    );
-    assert_eq!(
-        payload.metadata.unwrap().sidecar_exchange_binding,
-        Some(binding)
+    .err()
+    .expect("a private exchange binding requires authenticated encryption");
+    assert!(
+        error
+            .to_string()
+            .contains("authenticated encrypted metadata")
     );
 }
 

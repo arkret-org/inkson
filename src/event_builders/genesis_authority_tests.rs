@@ -320,7 +320,7 @@ fn realm_owner_transfer_and_relinquish_builders_keep_distinct_payload_commitment
     assert!(relinquish.authorization_ref().is_none());
     // Relinquish is subject-only: it names the grant it gives up and
     // nothing about the authority root.
-    assert!(!relinquish.payload().contains_key("expected_commit_id"));
+    assert!(!relinquish.payload().contains_key("successor_acceptance"));
     assert!(relinquish.payload().contains_key("grant_id"));
     assert_eq!(
         relinquish.payload()["expected_commit_id"],

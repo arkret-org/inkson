@@ -347,8 +347,9 @@ pub fn decode_arkret_error(status: StatusCode, bytes: &[u8]) -> Problem {
     let envelope = if let Ok(plain) = serde_json::from_slice::<Problem>(bytes) {
         plain
     } else {
+        // A non-protocol response supplies no domain reason or retry authority.
         Problem::from_code(
-            "http_status",
+            "internal_error",
             format!("HTTP request failed with status {status}"),
         )
     };

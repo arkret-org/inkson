@@ -764,7 +764,7 @@ mod tests {
         for actor in [
             json!({"kind":"account","account_id":{"principal_id":"ak:did_core:web:peer.example","station_id":"ak:did_core:web:peer-station.example"}}),
             json!({"kind":"service","service_id":"ak:did_core:web:service.example"}),
-            json!({"kind":"realm","realm_actor_id":{"realm_id":"ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI","principal_id":"ak:did_core:webvh:zBot"}}),
+            json!({"kind":"realm","realm_actor_id":{"realm_id":"ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI","bot_id":"ak:bot:AVauOonCi85thnMecy5MopqVPIzhJK8a1GcxI5nkGNJT"}}),
         ] {
             let wrapped = json!({"kind":"actor","actor_id":actor});
             for candidate in [&actor, &wrapped] {
@@ -776,7 +776,7 @@ mod tests {
         }
         for invalid in [
             json!({"kind":"account","account_id":{"principal_id":"ak:did_core:web:peer.example"}}),
-            json!({"kind":"realm","realm_actor_id":{"principal_id":"ak:did_core:webvh:zBot"}}),
+            json!({"kind":"realm","realm_actor_id":{"bot_id":"ak:bot:AVauOonCi85thnMecy5MopqVPIzhJK8a1GcxI5nkGNJT"}}),
             json!({"kind":"service","service_id":"ak:did_core:web:service.example","extra":true}),
         ] {
             assert!(parse_peer(&invalid.to_string(), "ak:did_core:web:local.example").is_err());

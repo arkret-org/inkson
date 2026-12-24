@@ -90,6 +90,8 @@ pub(crate) use current_index::CurrentIndexLocation;
 mod e2ee_secure_cache;
 #[cfg(test)]
 mod projection_read_tests;
+#[cfg(test)]
+pub(crate) use projection_read_tests::install_private_cut;
 
 #[cfg(test)]
 thread_local! {
