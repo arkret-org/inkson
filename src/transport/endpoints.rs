@@ -72,16 +72,13 @@ impl KeysEndpoints<'_> {
 
     pub async fn ack_device_messages(
         &self,
-        acknowledgement_token: &str,
+        body: &crate::models::DeviceMessagesAcknowledgementRequestBody,
     ) -> anyhow::Result<crate::models::DeviceMessagesAcknowledgementResponseBody> {
-        let body = crate::models::DeviceMessagesAcknowledgementRequestBody {
-            acknowledgement_token: acknowledgement_token.to_owned(),
-        };
         self.transport
             .http()
-            .ack_device_messages(&body)
+            .ack_device_messages(body)
             .await
-            .map_err(|error| anyhow::anyhow!("ack device messages: {error}"))
+            .map_err(|error| anyhow::Error::new(error).context("ack device messages"))
     }
 
     /// Resolve a scanned/pasted pairing token into the staged bootstrap or
@@ -101,7 +98,7 @@ impl KeysEndpoints<'_> {
     /// accepted-device session supplies the account, so this is the typed
     /// sibling of the short-link resolve rather than a weaker code-only
     /// authorization branch: it returns the same bootstrap plus the target
-    /// proof and candidate PoP, together with the durable `claim_request_token`
+    /// proof and candidate PoP, together with the durable `claim_request_id`
     /// bound to the current device authorization (`0810` §2.1).
     pub async fn device_pairing_claim_code(
         &self,
@@ -144,7 +141,7 @@ impl KeysEndpoints<'_> {
             .read_secret_bytes_durable(&slot)
             .await?
             .ok_or_else(|| anyhow::anyhow!("pending pairing intent disappeared"))?;
-        let claim_request_token = match std::str::from_utf8(&saved)
+        let claim_request_id = match std::str::from_utf8(&saved)
             .ok()
             .and_then(|raw| arkret_wire::RequestId::new(raw).ok())
         {
@@ -167,8 +164,6 @@ impl KeysEndpoints<'_> {
                 candidate
             }
         };
-        let key = arkret_sdk::IdempotencyKey::new(claim_request_token.as_str().to_owned())
-            .map_err(anyhow::Error::msg)?;
         anyhow::ensure!(
             crate::secure_key_store::active_device_seed_scope()
                 .is_some_and(|active| active.authority == scope.authority
@@ -178,14 +173,14 @@ impl KeysEndpoints<'_> {
         );
         let claim = http
             .with_account_gate(&gate)?
-            .device_pairing_claim_code(body, &key)
+            .device_pairing_claim_code(body, &claim_request_id)
             .await?;
         crate::identity::device_pairing::check_bootstrap_station(http, &claim.bootstrap)?;
         anyhow::ensure!(
             claim.bootstrap.pairing_code == body.pairing_code,
             "claim changed the pairing code"
         );
-        Ok((claim, claim_request_token))
+        Ok((claim, claim_request_id))
     }
 }
 
@@ -237,6 +232,9 @@ impl MlsEndpoints<'_> {
                 principal_id,
                 device_id,
             } if device_id == &requested_device_id => (principal_id.clone(), device_id.clone()),
+            arkret_sdk::MlsEndpointIdentity::RealmDevice { .. } => {
+                anyhow::bail!("Bot endpoints require Applet authorization")
+            }
             arkret_sdk::MlsEndpointIdentity::HumanDevice { .. } => {
                 anyhow::bail!("KeyPackage endpoint device differs from upload signer device")
             }
@@ -515,18 +513,20 @@ impl MlsEndpoints<'_> {
             let verified = arkret_sdk::VerifiedSubmission::verify(request, |_| {
                 unreachable!("claim-only request carries no Events")
             })?;
+            let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
             let SidecarEnsureResponseBody::Existing {
                 sidecar_view,
                 mut claimed_agent_keypackages,
-            } = self.transport.http().sidecar_ensure(&verified).await?
+            } = garth::sidecar_founding::update(self.transport.http(), &verified, || {
+                fence.check().is_ok()
+            })
+            .await?
             else {
                 anyhow::bail!("unexpected Sidecar claim result")
             };
             anyhow::ensure!(
-                sidecar_view.participant_authority == view.participant_authority
-                    && !sidecar_view.audience_state.confirmation_pending
-                    && sidecar_view.audience_state.audience_revision
-                        == view.audience_state.audience_revision,
+                sidecar_view.current_permissions == view.current_permissions
+                    && sidecar_view.mls_context == view.mls_context,
                 "Sidecar audience changed during claim"
             );
             claimed_agent_keypackages

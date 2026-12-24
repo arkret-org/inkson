@@ -3,7 +3,7 @@
     {
       "operation_id": "ak.edge.applet.actor.read.resolve.v1",
       "verification_need": "native_fixture_replay",
-      "reason": "The native Bridge retains an actually admitted Ghost creation and verifies the current Realm governor and manager through signed material before returning the exact complete ActorId. Browser tests replay only the exact archived request/response at its recorded verification cut; this is not live authorization or a new admission. StandardGrant introspection uses the trusted native test channel.",
+      "reason": "The governing Station resolves the complete Realm Bot identity at the installed Bridge under a signed Service request. Browser tests replay only the exact archived response and original Bot creation at the recorded verification cut. This grants no new admission.",
       "normative_documents": [
         "zh/extensions/realm-actors.md",
         "zh/extensions/applet-integration.md"
@@ -20,14 +20,15 @@
     {
       "operation_id": "ak.edge.applet.transaction.command.submit.v1",
       "verification_need": "native_authority",
-      "reason": "Ordinary business transactions still require the real accepted installation, selected grant, exact current cut and independent administrator/runtime/governor identities. The disjoint native realm_actor_backup maintenance branch is limited to the current manager Service and original active-series source, registration, recipients, signatures, pending/status/lifecycle and scoped CAS gates; paused business or disabled identity recovery does not become Device PUT or business authority. HTTP success never proves native admission.",
+      "reason": "Ordinary business transactions still require the real accepted installation, selected grant, exact current cut and independent administrator/runtime/governor identities. Bot creation binds the Applet Service endorsement and each endpoint possession proof to the same creation payload. A later update must match the accepted Bot state commit. HTTP success never proves native admission.",
       "normative_documents": [
         "zh/extensions/applet-management-source.md",
         "zh/extensions/realm-actors.md"
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/transaction.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_managed_configuration.rs"
       ],
       "mock_test": null
     },
@@ -41,23 +42,28 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/configuration.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_managed_configuration.rs"
       ],
       "mock_test": null
     },
     {
       "operation_id": "ak.edge.applet.ghost.read.resolve.v1",
-      "verification_need": "native_authority",
-      "reason": "The Applet Edge resolves an existing or deterministically derived Ghost mapping for one remote third_party_user_key under an active installation and signed Service request. Browser mock transport cannot certify real Applet Service signature verification, installation-scoped Ghost admission, or Realm governor/manager authority.",
+      "verification_need": "native_fixture_replay",
+      "reason": "The installed Bridge performed a signed lookup at its current governing Station for the exact protocol, instance and external user in the accepted Ghost creation. Archival replay preserves the verified mapping and active status at the recorded cut and grants no live access.",
       "normative_documents": [
         "zh/extensions/applet-integration.md",
         "zh/extensions/realm-actors.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/server/src/applet.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/applet.rs"
+        "coland/crates/storage-postgres/src/realm_ghost.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/applet.rs",
+        "cotest/joint/realm-bot-consumer/tests/realm_bot_consumer/applet_authoring/native_applet_read_fixture.rs"
       ],
-      "mock_test": null
+      "mock_test": {
+        "file": "tests/contract/native-read-evidence.spec.ts",
+        "name": "native accepted read replay preserves original contract: ak.edge.applet.ghost.read.resolve.v1"
+      }
     },
     {
       "operation_id": "ak.edge.applet.read.describe.v1",
@@ -137,7 +143,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/http-client/src/endpoints/data.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/data.rs",
+        "cotest/src/scenarios/native_operation_contracts/push_gateway.rs"
       ],
       "mock_test": null
     },
@@ -149,7 +156,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/http-client/src/endpoints/data.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/data.rs",
+        "cotest/src/scenarios/native_operation_contracts/push_gateway.rs"
       ],
       "mock_test": null
     },
@@ -164,7 +172,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/identity_reservations.rs"
       ],
       "mock_test": null
     },
@@ -179,7 +188,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
@@ -191,7 +201,8 @@
         "zh/identity/key-management.md"
       ],
       "source_references": [
-        "coauth/crates/backend/src/handlers/arkret/recovery_policy_approval.rs"
+        "coauth/crates/backend/src/handlers/arkret/recovery_policy_approval.rs",
+        "cotest/src/scenarios/native_operation_contracts/private_storage.rs"
       ],
       "mock_test": null
     },
@@ -206,7 +217,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/session_grants.rs"
       ],
       "mock_test": null
     },
@@ -221,7 +233,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/session_grants.rs"
       ],
       "mock_test": null
     },
@@ -236,7 +249,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/session_grants.rs"
       ],
       "mock_test": null
     },
@@ -251,7 +265,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -266,7 +281,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -280,7 +296,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/http-client/src/endpoints/account.rs",
-        "inkson/src/transport/account_security.rs"
+        "inkson/src/transport/account_security.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -294,7 +311,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/http-client/src/endpoints/account.rs",
-        "inkson/src/transport/account_security.rs"
+        "inkson/src/transport/account_security.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -309,7 +327,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -324,7 +343,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
         "inkson/src/identity/device_pairing.rs",
-        "arkret-rust-sdk/crates/models-kernel/src/device_pairing.rs"
+        "arkret-rust-sdk/crates/models-kernel/src/device_pairing.rs",
+        "cotest/src/scenarios/native_operation_contracts/device_pairing.rs"
       ],
       "mock_test": null
     },
@@ -339,7 +359,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts/device_pairing.rs"
       ],
       "mock_test": null
     },
@@ -354,7 +375,8 @@
       "source_references": [
         "coauth/crates/backend/src/handlers/arkret/account_handoff.rs",
         "coauth/crates/backend/src/handlers/arkret/device_pairing.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs"
+        "coauth/crates/backend/src/handlers/arkret/session_grant/session_logout.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -383,7 +405,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -396,7 +419,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mimi_proxy_download.rs"
       ],
       "mock_test": null
     },
@@ -409,7 +433,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -424,7 +449,8 @@
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
         "coland/crates/http/src/state/authority_mimi_unit.rs",
-        "cotest/src/scenarios/native_operation_contracts/mimi_message.rs"
+        "cotest/src/scenarios/native_operation_contracts/mimi_message.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -437,7 +463,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -450,7 +477,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -463,7 +491,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -476,7 +505,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/interop/mimi.rs",
-        "coland/crates/http/src/state/authority_mimi_unit.rs"
+        "coland/crates/http/src/state/authority_mimi_unit.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -502,7 +532,8 @@
         "zh/identity/account-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -514,7 +545,8 @@
         "zh/identity/account-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -528,7 +560,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/configuration.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_managed_configuration.rs"
       ],
       "mock_test": null
     },
@@ -540,7 +573,8 @@
         "zh/crypto-media/webrtc-signaling.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/call_admission.rs"
+        "coland/crates/http/src/routing/call_admission.rs",
+        "cotest/src/scenarios/native_operation_contracts/call_invitation.rs"
       ],
       "mock_test": null
     },
@@ -552,7 +586,8 @@
         "zh/crypto-media/webrtc-signaling.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/call_admission.rs"
+        "coland/crates/http/src/routing/call_admission.rs",
+        "cotest/src/scenarios/native_operation_contracts/call_invitation.rs"
       ],
       "mock_test": null
     },
@@ -564,7 +599,8 @@
         "zh/crypto-media/media-service-binding.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/interop/webrtc.rs"
+        "coland/crates/http/src/routing/interop/webrtc.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -593,7 +629,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
+        "coland/crates/http/src/routing/consent_private.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_consent.rs"
       ],
       "mock_test": null
     },
@@ -606,7 +643,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
+        "coland/crates/http/src/routing/consent_private.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_consent.rs"
       ],
       "mock_test": null
     },
@@ -618,7 +656,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/consent_private.rs"
+        "coland/crates/http/src/routing/consent_private.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_consent.rs"
       ],
       "mock_test": null
     },
@@ -631,7 +670,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
+        "coland/crates/http/src/routing/consent_private.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_consent.rs"
       ],
       "mock_test": null
     },
@@ -643,7 +683,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_contacts.rs"
       ],
       "mock_test": null
     },
@@ -655,7 +696,8 @@
         "zh/identity/account-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/federation/erasure_receipts.rs"
+        "coland/crates/http/src/routing/federation/erasure_receipts.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -667,7 +709,8 @@
         "zh/identity/account-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/federation/erasure_receipts.rs"
+        "coland/crates/http/src/routing/federation/erasure_receipts.rs",
+        "cotest/src/scenarios/native_operation_contracts/account_erasure_status.rs"
       ],
       "mock_test": null
     },
@@ -679,7 +722,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_keypackage_claims.rs"
       ],
       "mock_test": null
     },
@@ -692,33 +736,36 @@
         "zh/models/governance-objects.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/invites.rs"
+        "coland/crates/http/src/routing/invites.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
     {
       "operation_id": "ak.peer.keys.keypackages.command.claim.v1",
       "verification_need": "native_authority",
-      "reason": "The recipient Station binds the original signed batch to the exact source and request. After collection it must preserve the signed terminal distinction between consumption, loss of endpoint eligibility and final non-acceptance. Changing request IDs and membership compensation each require separate authority.",
+      "reason": "The recipient Station binds the original signed batch to the exact source and request. After collection it must preserve the signed terminal distinction between consumption, loss of endpoint eligibility and final non-acceptance. A replacement permit requires the previous permit to be unclaimed or a signed final non-acceptance for the entire batch.",
       "normative_documents": [
         "zh/identity/key-management.md"
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls.rs",
-        "coland/crates/storage-postgres/src/mls_claim_closure.rs"
+        "coland/crates/storage-postgres/src/mls_claim_closure.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_keypackage_claims.rs"
       ],
       "mock_test": null
     },
     {
       "operation_id": "ak.peer.keys.keypackage_claim.read.resolve.v1",
       "verification_need": "native_authority",
-      "reason": "The recipient Station binds the original signed batch to the exact source and request. After collection it must preserve the signed terminal distinction between consumption, loss of endpoint eligibility and final non-acceptance. Changing request IDs and membership compensation each require separate authority.",
+      "reason": "The recipient Station binds the original signed batch to the exact source and request. After collection it must preserve the signed terminal distinction between consumption, loss of endpoint eligibility and final non-acceptance. A replacement permit requires the previous permit to be unclaimed or a signed final non-acceptance for the entire batch.",
       "normative_documents": [
         "zh/identity/key-management.md"
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls.rs",
-        "coland/crates/storage-postgres/src/mls_claim_closure.rs"
+        "coland/crates/storage-postgres/src/mls_claim_closure.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_keypackage_claims.rs"
       ],
       "mock_test": null
     },
@@ -730,7 +777,8 @@
         "zh/identity/key-management.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/mls/mls_keypackage_native.rs"
+        "coland/crates/http/src/routing/mls/mls_keypackage_native.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -742,7 +790,8 @@
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/wire/src/mls_join_admission.rs"
+        "arkret-rust-sdk/crates/wire/src/mls_join_admission.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -754,7 +803,8 @@
         "zh/crypto-media/content-history.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/models-crypto/src/content_history/scope_cleanup.rs"
+        "arkret-rust-sdk/crates/models-crypto/src/content_history/scope_cleanup.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -766,7 +816,8 @@
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/mls.rs"
+        "coland/crates/http/src/routing/mls.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -827,7 +878,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -839,7 +891,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -851,7 +904,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -863,7 +917,8 @@
         "zh/sync/authority-commit-log.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/sync/signal.rs"
+        "coland/crates/http/src/routing/events/sync/signal.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -877,7 +932,8 @@
       "source_references": [
         "inkson/tests/e2e/mockRemainingOperations.ts",
         "inkson/src/bin/inkson-wire/realm_fixture.rs",
-        "coland/crates/http/src/routing/self_current_reads.rs"
+        "coland/crates/http/src/routing/self_current_reads.rs",
+        "cotest/src/scenarios/native_operation_contracts/peer_keypackage_claims.rs"
       ],
       "mock_test": null
     },
@@ -890,7 +946,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/self_current_reads.rs",
-        "inkson/src/watch_observation.rs"
+        "inkson/src/watch_observation.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -904,7 +961,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/identity_reservations.rs"
       ],
       "mock_test": null
     },
@@ -946,7 +1004,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/organization_registrations.rs"
       ],
       "mock_test": null
     },
@@ -960,7 +1019,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/organization_registrations.rs"
       ],
       "mock_test": null
     },
@@ -974,7 +1034,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/organization_registrations.rs"
       ],
       "mock_test": null
     },
@@ -988,7 +1049,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/organization_registrations.rs"
       ],
       "mock_test": null
     },
@@ -1016,7 +1078,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/service_registrations.rs"
       ],
       "mock_test": null
     },
@@ -1030,7 +1093,8 @@
       "source_references": [
         "coland/crates/http/src/routing/identity/did/endpoints.rs",
         "coland/crates/http/src/routing/identity/service_registration.rs",
-        "coland/crates/http/src/routing/identity/organization_registration.rs"
+        "coland/crates/http/src/routing/identity/organization_registration.rs",
+        "cotest/src/scenarios/native_operation_contracts/service_registrations.rs"
       ],
       "mock_test": null
     },
@@ -1058,7 +1122,8 @@
         "zh/models/actor-private-effects.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/events/peer.rs"
+        "coland/crates/http/src/routing/events/peer.rs",
+        "cotest/src/scenarios/native_operation_contracts/private_storage.rs"
       ],
       "mock_test": null
     },
@@ -1086,7 +1151,8 @@
         "zh/extensions/realm-actors.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/models-collaboration/src/events_payloads/generated/agent_contracts.rs"
+        "arkret-rust-sdk/crates/models-collaboration/src/events_payloads/generated/agent_contracts.rs",
+        "cotest/src/scenarios/native_operation_contracts/agent_action_requests.rs"
       ],
       "mock_test": null
     },
@@ -1098,7 +1164,8 @@
         "zh/extensions/realm-actors.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/models-collaboration/src/events_payloads/generated/agent_contracts.rs"
+        "arkret-rust-sdk/crates/models-collaboration/src/events_payloads/generated/agent_contracts.rs",
+        "cotest/src/scenarios/native_operation_contracts/agent_action_requests.rs"
       ],
       "mock_test": null
     },
@@ -1110,7 +1177,8 @@
         "zh/extensions/realm-actors.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/models-collaboration/src/events_payloads/generated/agent_contracts.rs"
+        "arkret-rust-sdk/crates/models-collaboration/src/events_payloads/generated/agent_contracts.rs",
+        "cotest/src/scenarios/native_operation_contracts/agent_action_requests.rs"
       ],
       "mock_test": null
     },
@@ -1138,7 +1206,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/authority_material.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_installations.rs"
       ],
       "mock_test": null
     },
@@ -1152,7 +1221,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/install.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_installations.rs"
       ],
       "mock_test": null
     },
@@ -1166,7 +1236,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/install.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_installations.rs"
       ],
       "mock_test": null
     },
@@ -1180,7 +1251,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/configuration.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_managed_configuration.rs"
       ],
       "mock_test": null
     },
@@ -1194,7 +1266,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/install.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_installations.rs"
       ],
       "mock_test": null
     },
@@ -1208,7 +1281,8 @@
       ],
       "source_references": [
         "arkret-rust-sdk/crates/server/src/applet.rs",
-        "coland/crates/http/src/routing/identity/realm_actor_control.rs"
+        "coland/crates/http/src/routing/extensions/applet_bridge/install.rs",
+        "cotest/src/scenarios/native_operation_contracts/applet_installations.rs"
       ],
       "mock_test": null
     },
@@ -1221,7 +1295,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mod.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/data.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/data.rs",
+        "cotest/src/scenarios/native_operation_contracts/blob_presign.rs"
       ],
       "mock_test": null
     },
@@ -1247,7 +1322,8 @@
         "zh/crypto-media/webrtc-signaling.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/call_admission.rs"
+        "coland/crates/http/src/routing/call_admission.rs",
+        "cotest/src/scenarios/native_operation_contracts/call_invitation.rs"
       ],
       "mock_test": null
     },
@@ -1259,7 +1335,8 @@
         "zh/crypto-media/media-service-binding.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/mod.rs"
+        "coland/crates/http/src/routing/mod.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1272,7 +1349,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
+        "coland/crates/http/src/routing/consent_private.rs",
+        "cotest/src/scenarios/native_operation_contracts/consent.rs"
       ],
       "mock_test": null
     },
@@ -1285,7 +1363,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/consent.rs",
-        "coland/crates/http/src/routing/consent_private.rs"
+        "coland/crates/http/src/routing/consent_private.rs",
+        "cotest/src/scenarios/native_operation_contracts/consent.rs"
       ],
       "mock_test": null
     },
@@ -1315,7 +1394,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/state/authority_pcr.rs",
-        "coland/crates/http/src/routing/identity/recovery/policy_endpoints.rs"
+        "coland/crates/http/src/routing/identity/recovery/policy_endpoints.rs",
+        "cotest/src/scenarios/native_operation_contracts/consent.rs"
       ],
       "mock_test": null
     },
@@ -1352,12 +1432,13 @@
     {
       "operation_id": "ak.self.keys.backup.command.erase.v1",
       "verification_need": "native_authority",
-      "reason": "Existing UI fixtures contain backup summaries, not the durable current-device/high-risk challenge and unlock ledger. A positive case needs the real signed challenge/proof, opaque encrypted backup and one-use/replay transaction; a guessed nonce or empty acknowledgement would skip that contract.",
+      "reason": "Package erasure consumes a signed one-use challenge. Series erasure requires a committed pointer replacement and durable replacement material. Native tests check the stored receipts and idempotent replay.",
       "normative_documents": [
         "zh/identity/key-management.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/identity/key_backup.rs"
+        "coland/crates/http/src/routing/identity/key_backup.rs",
+        "cotest/src/scenarios/native_operation_contracts/private_storage.rs"
       ],
       "mock_test": null
     },
@@ -1369,7 +1450,8 @@
         "zh/identity/key-management.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/identity/key_backup.rs"
+        "coland/crates/http/src/routing/identity/key_backup.rs",
+        "cotest/src/scenarios/native_operation_contracts/private_storage.rs"
       ],
       "mock_test": null
     },
@@ -1381,7 +1463,8 @@
         "zh/identity/key-management.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/identity/key_backup.rs"
+        "coland/crates/http/src/routing/identity/key_backup.rs",
+        "cotest/src/scenarios/native_operation_contracts/private_storage.rs"
       ],
       "mock_test": null
     },
@@ -1393,7 +1476,8 @@
         "zh/identity/key-management.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/identity/key_backup.rs"
+        "coland/crates/http/src/routing/identity/key_backup.rs",
+        "cotest/src/scenarios/native_operation_contracts/private_storage.rs"
       ],
       "mock_test": null
     },
@@ -1406,7 +1490,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_keypackage_native.rs",
-        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs"
+        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1419,7 +1504,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_keypackage_native.rs",
-        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs"
+        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1432,7 +1518,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_keypackage_native.rs",
-        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs"
+        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1445,7 +1532,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_keypackage_native.rs",
-        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs"
+        "coland/crates/http/src/routing/mls/mls_keypackage_upload.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1457,7 +1545,8 @@
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
-        "coland/crates/storage-postgres/src/mls_keypackage_disposal.rs"
+        "coland/crates/storage-postgres/src/mls_keypackage_disposal.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1484,7 +1573,8 @@
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/wire/src/mls_join_admission.rs"
+        "arkret-rust-sdk/crates/wire/src/mls_join_admission.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1496,7 +1586,8 @@
         "zh/crypto-media/content-history.md"
       ],
       "source_references": [
-        "arkret-rust-sdk/crates/models-crypto/src/content_history/scope_cleanup.rs"
+        "arkret-rust-sdk/crates/models-crypto/src/content_history/scope_cleanup.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -1508,7 +1599,8 @@
         "zh/crypto-media/content-history.md"
       ],
       "source_references": [
-        "coland/crates/http/src/routing/mls.rs"
+        "coland/crates/http/src/routing/mls.rs",
+        "cotest/src/scenarios/native_operation_contracts.rs"
       ],
       "mock_test": null
     },
@@ -1612,7 +1704,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
-        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
+        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
@@ -1626,7 +1719,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
-        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
+        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
@@ -1640,49 +1734,38 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
-        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
-      ],
-      "mock_test": null
-    },
-    {
-      "operation_id": "ak.self.security_transaction.command.continue.v1",
-      "verification_need": "native_authority",
-      "reason": "Recovery and Rotation are distinct typed resources. Recovery first creation submits the complete signed R and fixed two-Event unit atomically; its completed original and C remain immutable. Only Rotation uses its independent registered continue steps and local-commit artifacts. Exact accepted replay, account/holder/source binding, current qualification and zero-effect failures require real native storage and service paths.",
-      "normative_documents": [
-        "zh/identity/key-management.md",
-        "zh/crypto-media/device-lifecycle.md"
-      ],
-      "source_references": [
-        "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
-        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
+        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
     {
       "operation_id": "ak.self.security_transaction.command.create.v1",
       "verification_need": "native_authority",
-      "reason": "Recovery and Rotation are distinct typed resources. Recovery first creation submits the complete signed R and fixed two-Event unit atomically; its completed original and C remain immutable. Only Rotation uses its independent registered continue steps and local-commit artifacts. Exact accepted replay, account/holder/source binding, current qualification and zero-effect failures require real native storage and service paths.",
+      "reason": "Recovery submits the complete signed receipt and both Events in one atomic transaction. A real Station must return the same durable completion on exact retry and reject conflicting submissions without changing the account.",
       "normative_documents": [
         "zh/identity/key-management.md",
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
-        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
+        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
     {
       "operation_id": "ak.self.security_transaction.resource.get.v1",
       "verification_need": "native_authority",
-      "reason": "Recovery and Rotation are distinct typed resources. Recovery first creation submits the complete signed R and fixed two-Event unit atomically; its completed original and C remain immutable. Only Rotation uses its independent registered continue steps and local-commit artifacts. Exact accepted replay, account/holder/source binding, current qualification and zero-effect failures require real native storage and service paths.",
+      "reason": "Recovery submits the complete signed receipt and both Events in one atomic transaction. A real Station must return the same durable completion on exact retry and reject conflicting submissions without changing the account.",
       "normative_documents": [
         "zh/identity/key-management.md",
         "zh/crypto-media/device-lifecycle.md"
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/recovery/security_transaction_endpoints.rs",
-        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs"
+        "coauth/crates/backend/src/handlers/arkret/recovery_authority.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
@@ -1695,20 +1778,22 @@
       ],
       "source_references": [
         "cadra/src/delivery/ready.rs",
-        "coland/crates/http/src/routing/interop/capture_upload.rs"
+        "coland/crates/http/src/routing/interop/capture_upload.rs",
+        "cotest/src/scenarios/native_operation_contracts/capture_blob.rs"
       ],
       "mock_test": null
     },
     {
-      "operation_id": "ak.gate.account.security_rotation_approval.command.issue.v1",
+      "operation_id": "ak.gate.account.device_revoke_approval.command.issue.v1",
       "verification_need": "native_authority",
-      "reason": "Security rotation approval requires an authenticated issuer with the exact frozen transaction, approval role, time window, signature and once-only durable issuance. Exercise the independent Coauth service using native account and Station evidence.",
+      "reason": "The Account Authority verifies the authenticated device and generation before signing approval for a specific revoke Event. The native Station checks the approval and fences the target atomically.",
       "normative_documents": [
-        "zh/crypto-media/device-lifecycle.md"
+        "zh/identity/security-transactions.md"
       ],
       "source_references": [
-        "coauth/crates/backend/src/handlers/arkret/security_rotation_approval.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/security.rs"
+        "coauth/crates/backend/src/handlers/arkret/device_revoke_approval.rs",
+        "arkret-rust-sdk/crates/http-client/src/endpoints/security.rs",
+        "cotest/src/scenarios/native_operation_contracts/device_revoke.rs"
       ],
       "mock_test": null
     },
@@ -1721,7 +1806,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_removal_targets_read.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     },
@@ -1734,7 +1820,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/reconfirmation.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/reconfirmation.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/reconfirmation.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
@@ -1747,7 +1834,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/identity/reconfirmation.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/reconfirmation.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/reconfirmation.rs",
+        "cotest/src/scenarios/native_operation_contracts/policy_recovery.rs"
       ],
       "mock_test": null
     },
@@ -1760,7 +1848,8 @@
       ],
       "source_references": [
         "coland/crates/http/src/routing/mls/mls_removal_targets_read.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs"
+        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs",
+        "cotest/src/scenarios/native_operation_contracts/mls_interop.rs"
       ],
       "mock_test": null
     }

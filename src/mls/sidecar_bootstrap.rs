@@ -3,10 +3,7 @@
 //! private RFC 9420 state and the producer-signed Genesis.
 
 use anyhow::Context as _;
-use arkret_models_collaboration::sidecar_operations::{
-    SidecarEnsureHttpBody, SidecarEnsureJournalEntry, SidecarEnsureResponseBody,
-    SidecarMlsGenesisSubmission,
-};
+use arkret_models_collaboration::sidecar_operations::SidecarMlsGenesisSubmission;
 
 use crate::runtime::input::StateStoreHandle;
 
@@ -27,8 +24,7 @@ fn genesis_binding(
             && view.sidecar.state == arkret_sdk::SidecarState::Active,
         "Sidecar MLS requires its active exact controller Account"
     );
-    let digest = view.participant_authority.digest()?;
-    arkret_sdk::MlsGovernanceBindingPayload::sidecar(view.sidecar.id.clone(), None, 0, 0, 0, digest)
+    arkret_sdk::MlsGovernanceBindingPayload::realm(view.sidecar.id.clone(), None, 0, 0, 0)
         .map_err(Into::into)
 }
 
@@ -86,255 +82,43 @@ async fn ensure_sidecar_mls_genesis(
     let _guard = lock.lock().await;
     trace_preparation_stage("genesis_lock_acquired");
     guard()?;
-    let submitter = api
-        .event_submitter()?
-        .with_authority(authority.clone())
-        .with_state_store(state.clone());
-    let http = api.sdk_http_client()?;
-    let key = format!("sidecar-genesis/{authority}/{device}/{group_id}");
-    let frozen = state
-        .read(|store| store.load_plain_local_data(&key))
-        .map(|raw| serde_json::from_str::<SidecarEnsureJournalEntry>(&raw))
-        .transpose()?;
-    let forget = || {
-        state.write(|store| {
-            store.remove_plain_local_data(&key);
-            store.begin_durable_flush()
-        })
-    };
-    let submit = |request: SidecarEnsureJournalEntry| {
-        let verified = submitter.verify_publication(request);
-        let http = http.clone();
-        async move {
-            let verified = verified?;
-            let event = &verified
-                .body
-                .mls_genesis_submission
-                .as_ref()
-                .context("Missing Sidecar MLS genesis")?
-                .event;
-            anyhow::ensure!(
-                event.actor_id.as_account_id() == Some(authority)
-                    && event.scope_ref.realm_id() == Some(&expected.sidecar.id),
-                "Sidecar genesis target changed"
-            );
-            let current = match http.sidecar_ensure(&verified).await? {
-                SidecarEnsureResponseBody::Committed { sidecar_view, .. }
-                | SidecarEnsureResponseBody::Duplicate { sidecar_view, .. } => *sidecar_view,
-                SidecarEnsureResponseBody::Existing { .. } => {
-                    anyhow::bail!("Sidecar Genesis was not committed")
-                }
-            };
-            anyhow::ensure!(
-                current
-                    .mls_context
-                    .as_ref()
-                    .is_some_and(|c| c.genesis_event_ref == event.event_id),
-                "Sidecar Genesis acknowledgment differs from the signed original"
-            );
-            Ok::<_, anyhow::Error>(current)
-        }
-    };
-    let view = if let Some(request) = &frozen {
-        submit(request.clone()).await?
-    } else {
-        garth::sidecar_query::get(
-            &http,
-            authority,
-            &expected.sidecar.id,
-            Some(expected.sidecar.source_realm_id.as_str()),
-        )
-        .await?
-    };
+    // Only the journaled three-event founding unit can publish epoch zero.
+    let view = garth::sidecar_query::get(
+        &api.sdk_http_client()?,
+        authority,
+        &expected.sidecar.id,
+        Some(expected.sidecar.source_realm_id.as_str()),
+    )
+    .await?;
     guard()?;
     anyhow::ensure!(
-        view.participant_authority == expected.participant_authority,
+        view.sidecar == expected.sidecar
+            && view.mls_context.genesis_event_ref == expected.mls_context.genesis_event_ref,
         "Sidecar current changed the exact handshake scope"
     );
-    let binding = genesis_binding(&view, authority)?;
-    let secure = crate::secure_key_store::default_secure_key_store("inkson");
-    trace_preparation_stage("genesis_secret_started");
-    let secret =
-        crate::mls::runtime::ensure_existing_account_mls_secret_durable(secure.as_ref(), authority)
-            .await?;
-    trace_preparation_stage("genesis_secret_finished");
-    guard()?;
-
-    if let Some(context) = &view.mls_context {
-        anyhow::ensure!(
-            context.mls_group_id == group_id,
-            "accepted Sidecar Genesis names another scope-derived MLS group"
-        );
-        let accepted = context.genesis_event_ref.clone();
-        let checkpoint = state
-            .read(|store| store.mls_checkpoint_for_scope_and_group(&scope, group_id.as_str()))
-            .ok_or_else(|| {
-                anyhow::anyhow!("Sidecar requires this device's verified Welcome or recovery")
-            })?;
-        if checkpoint.group_state_event_id.is_some() {
-            anyhow::ensure!(
-                checkpoint.epoch != 0
-                    || checkpoint.group_state_event_id.as_ref() == Some(&accepted),
-                "local Sidecar Genesis differs from the accepted winner"
-            );
-            if frozen.is_some() {
-                forget()?.wait().await?;
-            }
-            trace_preparation_stage("genesis_existing_checkpoint_ready");
-            return Ok(view);
-        }
-        let event = &frozen
-            .as_ref()
-            .and_then(|r| r.body.mls_genesis_submission.as_ref())
-            .context("No local signed Sidecar genesis")?
-            .event;
-        let payload: arkret_sdk::MlsGenesisPayload =
-            serde_json::from_value(serde_json::to_value(&event.payload)?)?;
-        let restored = state
-            .read(|store| {
-                crate::mls::runtime::initial_mls_checkpoint_summary_with_pinned_binding(
-                    store,
-                    secure.as_ref(),
-                    view.sidecar.id.as_str(),
-                    authority,
-                    device,
-                    Some(view.sidecar.id.clone()),
-                    Some(&payload.governance_binding),
-                )
-            })
-            .map_err(|error| anyhow::anyhow!(error.user_message()))?
-            .ok_or_else(|| {
-                anyhow::anyhow!("original Sidecar epoch-zero material is unavailable")
-            })?;
-        anyhow::ensure!(
-            payload.group_info_ref.as_str()
-                == format!(
-                    "ak:blob:{}",
-                    crate::canonical::sha256_digest(&restored.group_info_bytes)
-                )
-                && payload.ratchet_tree_ref.as_str()
-                    == format!(
-                        "ak:blob:{}",
-                        crate::canonical::sha256_digest(&restored.ratchet_tree_bytes)
-                    )
-                && payload.creator_leaf_authority == restored.creator_leaf_authority,
-            "accepted Sidecar Genesis does not bind the original private checkpoint"
-        );
-        trace_preparation_stage("genesis_recovery_publish_started");
-        publish_genesis(state, &scope, &accepted).await?;
-        forget()?.wait().await?;
-        trace_preparation_stage("genesis_recovery_publish_finished");
-        guard()?;
-        return Ok(view);
-    }
-
-    let summary = match state
-        .read(|store| {
-            crate::mls::runtime::initial_mls_checkpoint_summary_with_pinned_binding(
-                store,
-                secure.as_ref(),
-                view.sidecar.id.as_str(),
-                authority,
-                device,
-                Some(view.sidecar.id.clone()),
-                Some(&binding),
-            )
-        })
-        .map_err(|error| anyhow::anyhow!(error.user_message()))?
-    {
-        Some(summary) => summary,
-        None => {
-            anyhow::ensure!(
-                state
-                    .read(|store| store.mls_checkpoint_for_scope(&scope))
-                    .is_none(),
-                "Sidecar without accepted Genesis holds incompatible later private state"
-            );
-            // Directory notifications may fence the cached device root during
-            // the earlier current/secret awaits. Resolve it before the pure
-            // generation step and pin its exact accepted authorization.
-            let device_authorization = submitter
-                .mls_device_authorization(authority, device, None)
-                .await?;
-            guard()?;
-            let (checkpoint, summary) = crate::mls::runtime::generate_creator_epoch_zero(
-                &scope,
-                authority,
-                device,
-                &binding,
-                &secret,
-                Some(&device_authorization),
-            )
-            .map_err(|error| anyhow::anyhow!(error.user_message()))?;
-            let barrier = state.write(|store| {
-                store
-                    .save_mls_checkpoint_for_scope(&scope, checkpoint)
-                    .map_err(anyhow::Error::msg)?;
-                store.begin_durable_flush()
-            })?;
-            barrier.wait().await?;
-            guard()?;
-            summary
-        }
-    };
-    guard()?;
-    let operation = state
-        .write(|store| {
-            crate::mls::group_events::build_creator_mls_genesis_event_for_sidecar_scope(
-                store,
-                view.sidecar.id.as_str(),
-                &view.sidecar.id,
-                authority.principal_id.as_str(),
-                Some(&summary),
-                &binding,
-            )
-        })
-        .map_err(anyhow::Error::msg)?
-        .ok_or_else(|| anyhow::anyhow!("Sidecar Genesis authoring returned no original unit"))?;
-    guard()?;
-    trace_preparation_stage("genesis_submit_started");
-    let event = submitter
-        .author_independent_events(vec![operation.into_intent()])
-        .await?
-        .pop()
-        .context("Missing signed Sidecar genesis")?
-        .into_event();
-    let accepted = event.event_id.clone();
-    let request = SidecarEnsureJournalEntry {
-        idempotency_key: arkret_sdk::IdempotencyKey::new(crate::operation::uuid_v7())
-            .map_err(anyhow::Error::msg)?,
-        body: SidecarEnsureHttpBody {
-            realm_id: Some(view.sidecar.id.clone()),
-            mls_genesis_submission: Some(SidecarMlsGenesisSubmission {
-                event,
-                mls_group_state_material: summary.public_material(),
-            }),
-            ..Default::default()
-        },
-    };
-    guard()?;
-    let raw = serde_json::to_string(&request)?;
-    let barrier = state.write(|store| {
-        store.save_plain_local_data(key.clone(), raw);
-        store.begin_durable_flush()
-    })?;
-    barrier.wait().await?;
-    guard()?;
-    let current = submit(request).await?;
-    trace_preparation_stage("genesis_submit_finished");
-    guard()?;
-    genesis_binding(&current, authority)?;
-    publish_genesis(state, &scope, &accepted).await?;
-    forget()?.wait().await?;
-    guard()?;
-    Ok(current)
+    let context = &view.mls_context;
+    anyhow::ensure!(
+        context.mls_group_id == group_id,
+        "private group has a different scope"
+    );
+    let checkpoint = state
+        .read(|store| store.mls_checkpoint_for_scope_and_group(&scope, group_id.as_str()))
+        .context("Sidecar requires this device's verified Welcome or recovery")?;
+    anyhow::ensure!(
+        checkpoint.group_state_event_id.is_some()
+            && (checkpoint.epoch != 0
+                || checkpoint.group_state_event_id.as_ref() == Some(&context.genesis_event_ref)),
+        "private checkpoint does not match the accepted Genesis"
+    );
+    Ok(view)
 }
 
 type ReconciliationGuard = std::rc::Rc<dyn Fn() -> anyhow::Result<()>>;
 use garth::sidecar_roster::{EndpointCut, SidecarRepairPlan, sidecar_repair_plan};
 
 fn stage_sidecar_repair(
-    mode: arkret_sdk::SidecarAudienceMode,
+    owner_only: bool,
+    force_rotation: bool,
     store: &crate::state::LocalStateStore,
     secure: &dyn crate::secure_key_store::SecureKeyStore,
     scope: &arkret_sdk::ScopeRef,
@@ -350,7 +134,7 @@ fn stage_sidecar_repair(
     let secret = crate::mls::runtime::load_device_checkpoint_secret(secure, authority, device)?;
     let group = crate::mls::persistence::restore_envelope(&checkpoint, &secret, checkpoint.epoch)?;
     let plan = sidecar_repair_plan(
-        mode,
+        owner_only,
         authority,
         device,
         &group.verified_leaf_bindings()?,
@@ -359,6 +143,7 @@ fn stage_sidecar_repair(
         binding,
     )?;
     let removed = match plan {
+        SidecarRepairPlan::Noop if force_rotation => Vec::new(),
         SidecarRepairPlan::Noop => return Ok(None),
         SidecarRepairPlan::Remove(indices) => indices,
         SidecarRepairPlan::Refresh => Vec::new(),
@@ -377,7 +162,7 @@ async fn reconcile_existing_sidecar_leaves(
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
     target: &arkret_sdk::SidecarView,
-    verify_only: bool,
+    force_owner_only: bool,
     guard: &ReconciliationGuard,
 ) -> anyhow::Result<Option<arkret_sdk::MlsGovernanceBindingPayload>> {
     let sidecar_id = &target.sidecar.id;
@@ -388,8 +173,9 @@ async fn reconcile_existing_sidecar_leaves(
     guard()?;
     genesis_binding(&view, authority)?;
     anyhow::ensure!(
-        view.participant_authority == target.participant_authority
-            && view.audience_state.audience_revision == target.audience_state.audience_revision,
+        view.sidecar == target.sidecar
+            && view.current_permissions == target.current_permissions
+            && view.mls_context.epoch == target.mls_context.epoch,
         "Sidecar transition changed before roster verification"
     );
     let scope = arkret_sdk::ScopeRef::Realm {
@@ -418,7 +204,12 @@ async fn reconcile_existing_sidecar_leaves(
             )
         })
         .collect();
-    for recipient in view.participant_authority.agents() {
+    for recipient in view
+        .current_permissions
+        .iter()
+        .flatten()
+        .filter(|p| !force_owner_only && p.permission_commit_id.is_some())
+    {
         anyhow::ensure!(
             recipient.agent_account_id.station_id == authority.station_id,
             "Sidecar Agent has another home Station"
@@ -487,22 +278,16 @@ async fn reconcile_existing_sidecar_leaves(
     guard()?;
     genesis_binding(&after, authority)?;
     anyhow::ensure!(
-        after.participant_authority == view.participant_authority
-            && after
-                .mls_context
-                .as_ref()
-                .is_some_and(|c| c.epoch == current.epoch
-                    && c.genesis_event_ref == current.genesis_event_ref
-                    && view
-                        .mls_context
-                        .as_ref()
-                        .is_some_and(|before| before.genesis_event_ref == c.genesis_event_ref)),
+        after.current_permissions == view.current_permissions
+            && after.mls_context.epoch == current.epoch
+            && after.mls_context.genesis_event_ref == current.genesis_event_ref
+            && view.mls_context.genesis_event_ref == after.mls_context.genesis_event_ref,
         "Sidecar authority cut changed during roster repair"
     );
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let secret =
         crate::mls::runtime::load_device_checkpoint_secret(secure.as_ref(), authority, device)?;
-    let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar_id.clone(),
         Some(current.current_mls_commit_event_ref.clone()),
         current.epoch,
@@ -511,7 +296,6 @@ async fn reconcile_existing_sidecar_leaves(
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("MLS epoch overflow"))?,
         current.current_key_access_revision,
-        view.participant_authority.digest()?,
     )?;
     trace_preparation_stage("roster_history_check_started");
     let (staged, accepted) = state.read(|store| -> anyhow::Result<_> {
@@ -554,7 +338,13 @@ async fn reconcile_existing_sidecar_leaves(
             _ => anyhow::bail!("Sidecar current MLS Event has another kind"),
         };
         let staged = stage_sidecar_repair(
-            view.participant_authority.mode,
+            force_owner_only
+                || view
+                    .current_permissions
+                    .iter()
+                    .flatten()
+                    .all(|p| p.permission_commit_id.is_none()),
+            force_owner_only,
             store,
             secure.as_ref(),
             &scope,
@@ -570,10 +360,6 @@ async fn reconcile_existing_sidecar_leaves(
     let Some(staged) = staged else {
         return Ok(Some(accepted));
     };
-    anyhow::ensure!(
-        !verify_only,
-        "Solo rotation is not yet reflected in verified history"
-    );
     guard()?;
     let operation = state
         .read(|store| {
@@ -601,6 +387,80 @@ async fn reconcile_existing_sidecar_leaves(
         .await?;
     guard()?;
     Ok(None)
+}
+
+pub(crate) async fn switch_to_owner_only(
+    api: &crate::transport::TransportClient,
+    state: &StateStoreHandle,
+    authority: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+    expected: &arkret_sdk::SidecarView,
+) -> anyhow::Result<arkret_sdk::SidecarView> {
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    let guard: ReconciliationGuard = std::rc::Rc::new(move || fence.check());
+    let id = &expected.sidecar.id;
+    let group_id = expected.mls_context.mls_group_id.as_str();
+    let lock = crate::mls::admission::mls_admission_authoring_lock(&format!(
+        "{authority}|{device}|{group_id}"
+    ));
+    let _lock = lock.lock().await;
+    guard()?;
+    let submitter = api
+        .event_submitter()?
+        .with_authority(authority.clone())
+        .with_state_store(state.clone());
+    anyhow::ensure!(
+        !submitter
+            .has_pending_mls_admission_for_realm(id.as_str())
+            .await?,
+        "pending private MLS transition"
+    );
+    reconcile_existing_sidecar_leaves(api, state, authority, device, expected, true, &guard)
+        .await?;
+    guard()?;
+    let http = api.sdk_http_client()?;
+    crate::realm_events_engine::refresh_sidecar_history(
+        &http,
+        authority,
+        crate::identity::device_directory::session_cache_epoch(),
+        id,
+        state.clone(),
+        || guard().is_ok(),
+    )
+    .await?;
+    let view = garth::sidecar_query::get(
+        &http,
+        authority,
+        id,
+        Some(expected.sidecar.source_realm_id.as_str()),
+    )
+    .await?;
+    guard()?;
+    anyhow::ensure!(
+        view.mls_context.epoch > expected.mls_context.epoch && view.effective_endpoints.is_empty(),
+        "private MLS membership has not converged"
+    );
+    Ok(view)
+}
+
+pub(crate) fn require_owner_roster(
+    store: &crate::state::LocalStateStore,
+    scope: &arkret_sdk::ScopeRef,
+    authority: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+) -> anyhow::Result<()> {
+    let checkpoint = store
+        .mls_checkpoint_for_scope(scope)
+        .context("private MLS checkpoint")?;
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let secret =
+        crate::mls::runtime::load_device_checkpoint_secret(secure.as_ref(), authority, device)?;
+    let group = crate::mls::persistence::restore_envelope(&checkpoint, &secret, checkpoint.epoch)?;
+    let leaves = group.verified_leaf_bindings()?;
+    anyhow::ensure!(!leaves.is_empty() && leaves.iter().all(|leaf|leaf.actor_id.as_account_id()==Some(authority)
+        && matches!(&leaf.endpoint,arkret_sdk::MlsEndpointIdentity::HumanDevice{principal_id,..} if principal_id==&authority.principal_id)),
+        "A private note requires a verified owner-only group");
+    Ok(())
 }
 
 /// Withdraw obsolete endpoints, rotate the access cut, and add missing endpoints through the
@@ -669,9 +529,9 @@ struct SidecarSnapshotReadUnavailable(anyhow::Error);
 pub(crate) fn sidecar_snapshot_read<T>(result: anyhow::Result<T>) -> anyhow::Result<T> {
     result.map_err(|error| {
         let temporary = crate::api_error::api_error_status_and_envelope(&error).is_some_and(|(status, problem)|
-            status.as_u16() == 503 && problem.code() == arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
+            status.as_u16() == 503 && problem.diagnostic_code() == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
             || error.chain().any(|cause| matches!(cause.downcast_ref::<garth::Error>(),
-                Some(garth::Error::Api { status: 503, error, .. }) if error.code() == arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE));
+                Some(garth::Error::Api { status: 503, error, .. }) if error.diagnostic_code() == arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE));
         if temporary { anyhow::Error::new(SidecarSnapshotReadUnavailable(error)) } else { error }
     })
 }
@@ -754,71 +614,7 @@ async fn reconcile_sidecar_mls_attempt(
     );
     guard()?;
     trace_preparation_stage("roster_repair_started");
-    let accepted =
-        reconcile_existing_sidecar_leaves(api, state, authority, device, &view, false, &guard)
-            .await?;
-    if view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo {
-        // Never enter the Add lane during a solo rotation. Re-read the signed
-        // current and private checkpoint after a write, including after restart.
-        let accepted = match accepted {
-            Some(binding) => binding,
-            None => reconcile_existing_sidecar_leaves(
-                api, state, authority, device, &view, true, &guard,
-            )
-            .await?
-            .context("Solo rotation lacks a verified current binding")?,
-        };
-        guard()?;
-        let read = || {
-            garth::sidecar_query::get(
-                &http,
-                authority,
-                &view.sidecar.id,
-                Some(view.sidecar.source_realm_id.as_str()),
-            )
-        };
-        let latest = read().await?;
-        guard()?;
-        anyhow::ensure!(
-            latest.participant_authority == view.participant_authority
-                && latest.audience_state.audience_revision == view.audience_state.audience_revision
-                && latest.mls_context.as_ref().map(|m| &m.genesis_event_ref)
-                    == view.mls_context.as_ref().map(|m| &m.genesis_event_ref),
-            "Solo intent changed during rotation"
-        );
-        let Some(intent) = garth::sidecar_solo::confirmation(&latest, &accepted)? else {
-            return Ok(latest);
-        };
-        let operation = crate::operation::LocalOperation::new(intent);
-        let progress = submitter.submit_sdk_event(&operation).await?;
-        guard()?;
-        anyhow::ensure!(
-            progress.is_committed(),
-            "Solo confirmation awaiting durable acceptance"
-        );
-        crate::realm_events_engine::refresh_sidecar_history(
-            &http,
-            authority,
-            crate::identity::device_directory::session_cache_epoch(),
-            &view.sidecar.id,
-            state.clone(),
-            || guard().is_ok(),
-        )
-        .await?;
-        guard()?;
-        let confirmed = read().await?;
-        guard()?;
-        anyhow::ensure!(
-            confirmed.participant_authority == latest.participant_authority
-                && !confirmed.audience_state.confirmation_pending
-                && confirmed
-                    .mls_context
-                    .as_ref()
-                    .is_some_and(|m| m.epoch == accepted.next_epoch()),
-            "Solo confirmation is not yet effective"
-        );
-        return Ok(confirmed);
-    }
+    reconcile_existing_sidecar_leaves(api, state, authority, device, &view, false, &guard).await?;
     trace_preparation_stage("roster_repair_finished");
     guard()?;
     view = garth::sidecar_query::get(
@@ -832,7 +628,7 @@ async fn reconcile_sidecar_mls_attempt(
     genesis_binding(&view, authority)?;
     anyhow::ensure!(
         scope.realm_id() == Some(&view.sidecar.id)
-            && view.participant_authority == expected.participant_authority,
+            && view.current_permissions == expected.current_permissions,
         "Sidecar target cut changed its native scope"
     );
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
@@ -841,21 +637,6 @@ async fn reconcile_sidecar_mls_attempt(
             .context("Sidecar checkpoint key is unavailable")?;
     let devices = crate::transport::keys::list_devices(&http).await?;
     guard()?;
-    state.read(|store| -> anyhow::Result<()> {
-        if !view.participant_authority.agents().is_empty() {
-            anyhow::ensure!(
-                crate::sidecar::PersonalSidecarEnrollment::from_view(
-                    &view,
-                    Vec::new(),
-                    String::new(),
-                    store
-                )?
-                .is_none(),
-                "Confirm the current private audience before granting key access"
-            );
-        }
-        Ok(())
-    })?;
     let mut targets = devices
         .devices
         .iter()
@@ -874,9 +655,10 @@ async fn reconcile_sidecar_mls_attempt(
         })
         .collect::<Vec<_>>();
     targets.extend(
-        view.participant_authority
-            .agents()
+        view.current_permissions
             .iter()
+            .flatten()
+            .filter(|p| p.permission_commit_id.is_some())
             .map(|agent| (agent.agent_account_id.principal_id.clone(), None)),
     );
     for (agent, target_device) in targets {
@@ -893,7 +675,7 @@ async fn reconcile_sidecar_mls_attempt(
         genesis_binding(&view, authority)?;
         anyhow::ensure!(
             scope.realm_id() == Some(&view.sidecar.id)
-                && view.participant_authority == expected.participant_authority,
+                && view.current_permissions == expected.current_permissions,
             "Private audience or scope changed"
         );
         let endpoint = if let Some(target_device) = &target_device {
@@ -916,10 +698,16 @@ async fn reconcile_sidecar_mls_attempt(
                 target_device.clone(),
             )
         } else {
-            if !view.participant_authority.agents().iter().any(|recipient| {
-                recipient.agent_account_id.principal_id == agent
-                    && recipient.agent_account_id.station_id == authority.station_id
-            }) {
+            if !view
+                .current_permissions
+                .iter()
+                .flatten()
+                .filter(|p| p.permission_commit_id.is_some())
+                .any(|recipient| {
+                    recipient.agent_account_id.principal_id == agent
+                        && recipient.agent_account_id.station_id == authority.station_id
+                })
+            {
                 continue;
             }
             let actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
@@ -982,17 +770,9 @@ async fn reconcile_sidecar_mls_attempt(
         genesis_binding(&after, authority)?;
         anyhow::ensure!(
             scope.realm_id() == Some(&after.sidecar.id)
-                && after.participant_authority == view.participant_authority
-                && after
-                    .mls_context
-                    .as_ref()
-                    .is_some_and(|c| c.epoch == current.epoch)
-                && current.genesis_event_ref.as_str()
-                    == after
-                        .mls_context
-                        .as_ref()
-                        .map(|c| c.genesis_event_ref.as_str())
-                        .unwrap_or("")
+                && after.current_permissions == view.current_permissions
+                && after.mls_context.epoch == current.epoch
+                && current.genesis_event_ref == after.mls_context.genesis_event_ref
                 && checkpoint.epoch == current.epoch
                 && checkpoint.group_state_event_id.as_ref()
                     == Some(&current.current_mls_commit_event_ref),
@@ -1002,13 +782,12 @@ async fn reconcile_sidecar_mls_attempt(
             .epoch
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Sidecar MLS epoch overflow"))?;
-        let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+        let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
             view.sidecar.id.clone(),
             Some(current.current_mls_commit_event_ref),
             current.epoch,
             next_epoch,
             current.current_key_access_revision,
-            view.participant_authority.digest()?,
         )?;
         let (claim_id, outcome) = if let Some(claim) = inline.iter().find(|item| {
             target_device.is_none()
@@ -1042,7 +821,7 @@ async fn reconcile_sidecar_mls_attempt(
                 )
                 .await?;
             trace_preparation_stage("endpoint_claim_finished");
-            (outcome.claim_request_token.to_string(), outcome)
+            (outcome.claim_receipt.claim_request_token.to_string(), outcome)
         };
         guard()?;
         anyhow::ensure!(
@@ -1107,3 +886,98 @@ async fn reconcile_sidecar_mls_attempt(
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// Prepare and durably pin the creator epoch before sending the founding unit.
+pub(crate) async fn prepare_founding_genesis(
+    submitter: &crate::event_submit::EventSubmitter,
+    state: &StateStoreHandle,
+    authority: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+    id: &arkret_sdk::RealmId,
+    fence: &crate::transport::auth::AuthoringSessionFence,
+) -> anyhow::Result<SidecarMlsGenesisSubmission> {
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: id.clone(),
+    };
+    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(id.clone(), None, 0, 0, 0)?;
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let secret =
+        crate::mls::runtime::ensure_existing_account_mls_secret_durable(secure.as_ref(), authority)
+            .await?;
+    let summary = match state
+        .read(|store| {
+            crate::mls::runtime::initial_mls_checkpoint_summary_with_pinned_binding(
+                store,
+                secure.as_ref(),
+                id.as_str(),
+                authority,
+                device,
+                Some(id.clone()),
+                Some(&binding),
+            )
+        })
+        .map_err(|error| anyhow::anyhow!(error.user_message()))?
+    {
+        Some(summary) => summary,
+        None => {
+            anyhow::ensure!(
+                state
+                    .read(|store| store.mls_checkpoint_for_scope(&scope))
+                    .is_none(),
+                "Sidecar without accepted Genesis holds incompatible later private state"
+            );
+            // Directory notifications may fence the cached device root during
+            // the earlier current/secret awaits. Resolve it before the pure
+            // generation step and pin its exact accepted authorization.
+            let device_authorization = submitter
+                .mls_device_authorization(authority, device, None)
+                .await?;
+            fence.check()?;
+            let (checkpoint, summary) = crate::mls::runtime::generate_creator_epoch_zero(
+                &scope,
+                authority,
+                device,
+                &binding,
+                &secret,
+                Some(&device_authorization),
+            )
+            .map_err(|error| anyhow::anyhow!(error.user_message()))?;
+            let barrier = state.write(|store| {
+                store
+                    .save_mls_checkpoint_for_scope(&scope, checkpoint)
+                    .map_err(anyhow::Error::msg)?;
+                store.begin_durable_flush()
+            })?;
+            barrier.wait().await?;
+            fence.check()?;
+            summary
+        }
+    };
+    fence.check()?;
+    let operation = state
+        .write(|store| {
+            crate::mls::group_events::build_creator_mls_genesis_event_for_sidecar_scope(
+                store,
+                id.as_str(),
+                &id,
+                authority.principal_id.as_str(),
+                Some(&summary),
+                &binding,
+            )
+        })
+        .map_err(anyhow::Error::msg)?
+        .ok_or_else(|| anyhow::anyhow!("Sidecar Genesis authoring returned no original unit"))?;
+    fence.check()?;
+    trace_preparation_stage("genesis_submit_started");
+    let event = submitter
+        .author_independent_events(vec![operation.into_intent()])
+        .await?
+        .pop()
+        .context("Missing signed Sidecar genesis")?
+        .into_event();
+
+    Ok(SidecarMlsGenesisSubmission {
+        event,
+        mls_group_state_material: summary.public_material(),
+    })
+}

@@ -12,7 +12,7 @@ use serde_json::Value;
 /// identity and policy. Everything else is optional and rendered as it arrives.
 pub(crate) const REQUIRED_REALM_SELECTORS: [CurrentSelector; 2] = [
     CurrentSelector::RealmProfile,
-    CurrentSelector::RealmPolicyBundle,
+    CurrentSelector::RealmSettings,
 ];
 
 fn selector_of(entry: &CurrentState) -> &CurrentSelector {
@@ -187,7 +187,7 @@ pub(crate) fn read_receipt_policy_from_current(
         matches!(scope, arkret_sdk::ScopeRef::Realm { .. }),
         "unsupported receipt scope"
     );
-    let selector = CurrentSelector::ScopeReadReceiptPolicy;
+    let selector = CurrentSelector::RealmSettings;
     let mut matching = entries
         .iter()
         .filter(|entry| selector_of(entry) == &selector);
@@ -199,13 +199,10 @@ pub(crate) fn read_receipt_policy_from_current(
             matching.next().is_none(),
             "duplicate receipt-policy current"
         );
-        let current = arkret_sdk::CurrentScopeReadReceiptPolicy {
-            selector,
-            revision: revision.clone(),
-            value: serde_json::from_value(value.clone())?,
-        };
+        let current: arkret_sdk::ReadReceiptPolicyPayload =
+            serde_json::from_value(value["read_receipt_policy"].clone())?;
         current.validate()?;
-        current.value.resolved()
+        current.resolved()
     } else {
         arkret_sdk::ReadReceiptPolicy::default()
     };
@@ -328,7 +325,7 @@ impl RealmCurrentView {
         let mut rows = self
             .entries
             .iter()
-            .filter(|row| selector_of(row) == &CurrentSelector::RealmSchema);
+            .filter(|row| selector_of(row) == &CurrentSelector::RealmSettings);
         let Some(row) = rows.next() else {
             return Some(vec![arkret_sdk::SchemaId::RealmV1]);
         };
@@ -336,9 +333,11 @@ impl RealmCurrentView {
             return None;
         }
         Some(
-            serde_json::from_value::<arkret_sdk::RealmSchemaPayload>(value_of(row).clone())
-                .ok()?
-                .schema_refs,
+            serde_json::from_value::<arkret_models_collaboration::events_payloads::RealmSettings>(
+                value_of(row).clone(),
+            )
+            .ok()?
+            .schema_refs,
         )
     }
 
@@ -354,8 +353,10 @@ impl RealmCurrentView {
     ) -> anyhow::Result<Self> {
         let realm = RealmId::new(realm_id.to_owned())?;
         for entry in &entries {
-            if selector_of(entry) == &CurrentSelector::RealmSchema {
-                serde_json::from_value::<arkret_sdk::RealmSchemaPayload>(value_of(entry).clone())?;
+            if selector_of(entry) == &CurrentSelector::RealmSettings {
+                serde_json::from_value::<
+                    arkret_models_collaboration::events_payloads::RealmSettings,
+                >(value_of(entry).clone())?;
             }
             // Only the scope-carrying selectors can name another Realm at all;
             // the rest are Realm-singletons of the index region they came from.
@@ -585,7 +586,7 @@ impl CallCurrentView {
     ) -> anyhow::Result<Option<arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue>>
     {
         let Some(CurrentState::Value { value, .. }) =
-            entry_for(&self.entries, &CurrentSelector::RealmMediaService)
+            entry_for(&self.entries, &CurrentSelector::RealmSettings)
         else {
             return Ok(None);
         };
@@ -593,37 +594,24 @@ impl CallCurrentView {
             matches!(self.scope, arkret_sdk::ScopeRef::Realm { .. }),
             "Media service current belongs to another stream"
         );
-        Ok(Some(serde_json::from_value(value.clone())?))
+        Ok(serde_json::from_value(value["media_service"].clone())?)
     }
 }
 
 impl crate::state::LocalStateStore {
-    pub(crate) fn confirmed_call_audience(
-        &self,
-        id: &str,
-    ) -> Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage> {
-        let audience = self.live_sidecar_audience(id)?;
-        let sidecar = self.call_product_view(id)?.sidecar().ok()?;
-        let (_, histories) = self.verified_sidecar_inputs(id).ok()?;
-        let full = histories
-            .get(id)?
-            .iter()
-            .rev()
-            .find(|full| full.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)?;
-        let confirmed:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&full.event.payload).ok()?).ok()?;
-        confirmed.validate().ok()?;
-        if confirmed.participant_authority.digest().ok()? != audience.participant_authority_digest
-            || confirmed.encryption_mode != audience.encryption_mode
-        {
-            return None;
+    // Local picker candidates only. Authoring rechecks the effective endpoint
+    // and admission generation against a current encrypted SidecarView.
+    pub(crate) fn confirmed_call_audience(&self,id:&str)->Option<PrivateCallRoster>{
+        self.live_sidecar_position(id)?;
+        let sidecar=self.call_product_view(id)?.sidecar().ok()?;
+        let (_,histories)=self.verified_sidecar_inputs(id).ok()?;
+        let mut agents=std::collections::BTreeMap::new();
+        for full in histories.get(id)?.iter().filter(|full|full.event.kind==arkret_sdk::EventKind::SidecarPermissionSet && full.event.actor_id.as_account_id()==Some(&sidecar.controller_account_id) && full.event.executed_by.is_none()){
+            let permission:arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload=serde_json::from_value(serde_json::json!(full.event.payload)).ok()?;
+            permission.validate().ok()?;
+            agents.insert(permission.agent_account_id.clone(),permission);
         }
-        let target = confirmed.participant_authority;
-        (target.realm_id == arkret_sdk::RealmId::from_event_id(&sidecar.id.event_id())
-            && target.controller_account_id == sidecar.controller_account_id
-            && target.source_realm_id == sidecar.source_realm_id
-            && full.event.actor_id.as_account_id() == Some(&target.controller_account_id)
-            && full.event.executed_by.is_none())
-        .then_some(target)
+        Some(PrivateCallRoster{controller_account_id:sidecar.controller_account_id.clone(),desired_agents:Some(agents.into_values().collect())})
     }
 
     pub(crate) fn call_product_view(&self, id: &str) -> Option<CallCurrentView> {
@@ -714,12 +702,20 @@ pub(crate) fn current_mls_group(
         .filter(|group: &arkret_wire::MlsGroupValue| group.effective_scope == *scope_ref)
 }
 
-/// The Station-selected current `ak.realm.policy_bundle` value.
+/// The Station-selected current `realm_settings.policy_components` value.
 pub(crate) fn current_realm_policy_bundle_value(entries: &[CurrentState]) -> Option<Value> {
-    entry_for(entries, &CurrentSelector::RealmPolicyBundle)
-        .map(value_of)
+    entry_for(entries, &CurrentSelector::RealmSettings)
+        .and_then(|entry| value_of(entry).get("policy_components"))
         .cloned()
 }
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) struct PrivateCallRoster{
+    pub controller_account_id:arkret_sdk::AccountId,
+    pub desired_agents:Option<Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>>,
+}
+impl PrivateCallRoster{
+    pub(crate) fn agents(&self)->&[arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload]{self.desired_agents.as_deref().unwrap_or_default()}
+}

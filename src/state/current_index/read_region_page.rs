@@ -68,20 +68,18 @@ impl CurrentIndex {
         .await
     }
 
-    /// Stage one frame whose `preview_only` windows in
-    /// `resolved_preview_streams` were replayed from genesis by a verified
-    /// scan; every other preview window still withholds its current.
+    /// Stage only independent current rows from an admitted frame.
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) async fn stage_verified_frame(
         &self,
         expected_generation: u64,
         frame: &AccountSubscribeFrame,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
+        isolated_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
     ) -> anyhow::Result<CurrentStage> {
         self.stage_verified_frame_with_snapshots(
             expected_generation,
             frame,
-            resolved_preview_streams,
+            isolated_streams,
             &BTreeMap::new(),
         )
         .await
@@ -92,13 +90,13 @@ impl CurrentIndex {
         &self,
         expected_generation: u64,
         frame: &AccountSubscribeFrame,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
+        isolated_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, crate::realm_events_engine::VerifiedCurrentSnapshot>,
     ) -> anyhow::Result<CurrentStage> {
         self.stage_committed_frame_with_snapshots(
             || Ok(expected_generation),
             frame,
-            resolved_preview_streams,
+            isolated_streams,
             snapshots,
             None,
             None,
@@ -112,7 +110,7 @@ impl CurrentIndex {
         &self,
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         frame: &AccountSubscribeFrame,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
+        isolated_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, crate::realm_events_engine::VerifiedCurrentSnapshot>,
         account_scope_changes: Option<&dyn Fn() -> anyhow::Result<BTreeSet<String>>>,
         verified_history: Option<&crate::realm_events_engine::VerifiedAccountFrame>,
@@ -125,7 +123,7 @@ impl CurrentIndex {
             committed_generation,
             Some(frame),
             None,
-            resolved_preview_streams,
+            isolated_streams,
             &snapshots,
             &|| {
                 if let Some(history) = verified_history {
@@ -347,7 +345,7 @@ impl CurrentIndex {
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         frame: Option<&AccountSubscribeFrame>,
         standalone: Option<(String, arkret_sdk::sync::RealmSyncEntry)>,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
+        isolated_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
         bound: Option<(
@@ -366,7 +364,7 @@ impl CurrentIndex {
             committed_generation,
             frame,
             standalone,
-            resolved_preview_streams,
+            isolated_streams,
             snapshots,
             guard,
             bound,
@@ -382,7 +380,7 @@ impl CurrentIndex {
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
         frame: Option<&AccountSubscribeFrame>,
         standalone: Option<(String, arkret_sdk::sync::RealmSyncEntry)>,
-        resolved_preview_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
+        isolated_streams: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
         snapshots: &BTreeMap<String, &arkret_sdk::RealmStateSnapshot>,
         guard: &dyn Fn() -> anyhow::Result<()>,
         bound: Option<(
@@ -655,9 +653,9 @@ impl CurrentIndex {
                     }
                 }
                 if snapshot.is_none()
-                    && current_reads_preview_stream(incoming, resolved_preview_streams)
+                    && current_reads_isolated_stream(incoming, isolated_streams)
                 {
-                    // Without a verified Snapshot, a preview-only window
+                    // Without a verified Snapshot, an unverified window
                     // cannot supply exact current or baseline coverage.
                     incoming.current = None;
                     incoming.baseline = None;

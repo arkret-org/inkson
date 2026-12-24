@@ -505,8 +505,6 @@ pub(crate) fn chat_message_authoring_intent(
         arkret_sdk::MessageAuthoringContent::Mls { .. } => Vec::new(),
     };
     let intent = arkret_sdk::MessageAuthoringIntent {
-        participant_authority_digest: None,
-        audience_revision: None,
         sidecar_exchange_ref: None,
         sidecar_exchange_binding: None,
         strand_id: strand_id_value(strand_id)?,
@@ -617,56 +615,6 @@ pub(crate) async fn send_ordinary_chat_message(
         Vec::new(),
         None,
         crate::clock::now_utc_millis(),
-    )
-    .await
-}
-
-pub(crate) async fn send_sidecar_plaintext_message(
-    api: &TransportClient,
-    state_store: crate::runtime::input::StateStoreHandle,
-    view: &arkret_sdk::SidecarView,
-    content: arkret_sdk::ContentBlock,
-    binding: arkret_sdk::SidecarEventExchangeBinding,
-    local_operation_id: String,
-) -> std::result::Result<EventSubmissionProgress, garth::MessageAuthoringFailure> {
-    let refused = |error: anyhow::Error| garth::MessageAuthoringFailure::Refused {
-        code: "failed_precondition".to_owned(),
-        detail: format!("{error:#}"),
-    };
-    if !crate::sidecar::is_plaintext(view)
-        || !state_store.read(|store| crate::sidecar::host_ready(store, view))
-    {
-        return Err(refused(anyhow::anyhow!(
-            "Private audience changed before signing"
-        )));
-    }
-    let intent = garth::sidecar_send::plaintext_intent(
-        &view.main_strand_id,
-        content,
-        binding,
-        &view.audience_state,
-    )
-    .map_err(|error| refused(error.into()))?;
-    let submitter = api
-        .event_submitter()
-        .map_err(refused)?
-        .with_state_store(state_store);
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: view.sidecar.id.clone(),
-    };
-    let session = submitter.message_authoring_session(
-        view.sidecar.id.as_str(),
-        scope,
-        intent,
-        None,
-        crate::clock::now_utc_millis(),
-    )?;
-    crate::event_submit::drive_message_send(
-        &submitter,
-        crate::event_submit::MessageSendAttempt {
-            session,
-            local_operation_id,
-        },
     )
     .await
 }

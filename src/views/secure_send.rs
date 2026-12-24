@@ -42,7 +42,7 @@ struct SendReadinessKey {
     detail_invalidated: bool,
     persistence_healthy: bool,
     private_root_available: bool,
-    live_audience_revision: Option<u64>,
+    live_private_position: Option<u64>,
     creator_revision: u64,
     ui_generation: u64,
     scope_current: Option<crate::current_projection::ScopeMlsCurrent>,
@@ -215,13 +215,12 @@ pub(crate) fn scope_send_probe(
             });
             // An authenticated audience can arrive after its MLS current or be
             // revoked on reconnect without changing the checkpoint/generation.
-            let live_audience_revision = scope
+            let live_private_position = scope
                 .as_ref()
                 .and_then(arkret_sdk::ScopeRef::realm_id)
-                .and_then(|realm| state.live_sidecar_audience(realm.as_str()))
-                .map(|audience| audience.audience_revision);
+                .and_then(|realm| state.live_sidecar_position(realm.as_str()));
             let captured = SendReadinessKey {
-                live_audience_revision,
+                live_private_position,
                 scope,
                 device,
                 authority,
@@ -878,51 +877,8 @@ pub(crate) async fn build_sidecar_exchange_control_send(
                 .map(|id| arkret_sdk::SemanticRef::new(id.to_string(), "after"))
                 .collect(),
         );
-    let audience = state_store
-        .read(|s| s.live_sidecar_audience(sidecar_id.as_str()).cloned())
-        .ok_or_else(|| "Private audience is not current".to_owned())?;
-    let input = crate::mls::send_gate::MlsSendGateInput::capture(state_store, &effective_scope);
-    if matches!(
-        crate::mls::send_gate::resolve_mls_send_gate(&input, &effective_scope)
-            .await
-            .map_err(|e| e.to_string())?,
-        crate::mls::send_gate::MlsSendGate::Plaintext
-    ) {
-        let http = api.sdk_http_client().map_err(|e| e.to_string())?;
-        let view = garth::sidecar_query::get(&http, authority, &sidecar_id, Some(realm_id))
-            .await
-            .map_err(|e| e.to_string())?;
-        if !crate::sidecar::is_plaintext(&view)
-            || !crate::sidecar::same_audience(&audience, &view.audience_state)
-            || !state_store.read(|store| crate::sidecar::host_ready(store, &view))
-        {
-            return Err("Sidecar audience is no longer current".into());
-        }
-        let payload = arkret_sdk::SidecarExchangeControlPayload {
-            strand_id: arkret_sdk::StrandId::new(source_strand_id.to_owned())
-                .map_err(|e| e.to_string())?,
-            participant_authority_digest: Some(view.audience_state.participant_authority_digest),
-            audience_revision: Some(view.audience_state.audience_revision),
-            encrypted_payload: None,
-            plaintext_control: Some(control.clone()),
-        };
-        payload.validate().map_err(|e| e.to_string())?;
-        let id = crate::operation::LocalOperationId::new();
-        let local = id.clone();
-        let plan: SecureControlPlan = Box::new(move |_| {
-            draft
-                .install_payload(payload)
-                .map(|intent| {
-                    crate::operation::LocalOperation::new(intent).with_local_operation_id(local)
-                })
-                .map_err(|e| e.to_string())
-        });
-        return Ok(SecureSendBuild {
-            effective_scope,
-            message_local_operation_id: id,
-            message_plan: SecureWritePlan::Control(plan),
-        });
-    }
+    let input=crate::mls::send_gate::MlsSendGateInput::capture(state_store,&effective_scope);
+    if matches!(crate::mls::send_gate::resolve_mls_send_gate(&input,&effective_scope).await.map_err(|e|e.to_string())?,crate::mls::send_gate::MlsSendGate::Plaintext){return Err("Private content requires MLS".into());}
     let prepared = api
         .event_submitter()
         .map_err(|e| e.to_string())?
@@ -992,10 +948,7 @@ pub(crate) async fn build_sidecar_exchange_control_send(
         .map_err(|error| format!("Sidecar close encrypted envelope build failed: {error}"))?;
         let payload = arkret_sdk::SidecarExchangeControlPayload {
             strand_id: source_strand_id,
-            participant_authority_digest: None,
-            audience_revision: None,
-            encrypted_payload: Some(encrypted_payload),
-            plaintext_control: None,
+            encrypted_payload,
         };
         draft
             .install_payload(payload)

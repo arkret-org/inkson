@@ -177,20 +177,13 @@ fn ordinary_realm_create_candidate_matches_closed_schema() {
             .iter()
             .any(|event| event.kind.as_str() == "ak.realm.alias")
     );
-    // The plaintext-visible service surface stays a dedicated facet
-    // Control Move in the same genesis batch — never a Realm object member.
-    assert!(
-        events
-            .iter()
-            .any(|event| event.kind.as_str() == "ak.realm.plaintext_visible_services")
-    );
-
     let bundle = events
         .iter()
-        .find(|event| event.kind == arkret_sdk::EventKind::RealmPolicyBundle)
-        .expect("encrypted Realm bootstrap carries policy_bundle");
+        .find(|event| event.kind == arkret_sdk::EventKind::RealmSettingsUpdate)
+        .expect("encrypted Realm bootstrap carries settings");
+        assert!(bundle.payload["settings"]["plaintext_visible_services"].is_array());
     let typed: arkret_sdk::RealmPolicyBundlePayload =
-        serde_json::from_value(serde_json::to_value(&bundle.payload).unwrap()).unwrap();
+        serde_json::from_value(bundle.payload["settings"]["policy_components"].clone()).unwrap();
     assert_eq!(typed.policy_revision, 1);
     arkret_event_draft::validate_event_payload(
         &bundle.kind,
@@ -258,11 +251,7 @@ fn realm_owner_transfer_and_relinquish_builders_keep_distinct_payload_commitment
             actor_id,
             payload_without_successor_acceptance:
                 arkret_models_crypto::realm_owner_transfer::RealmOwnerTransferUnsignedPayload {
-                    expected_state_digest: arkret_sdk::Hash::new(format!(
-                        "sha256:{}",
-                        "1".repeat(64)
-                    ))
-                    .unwrap(),
+                    expected_commit_id: Some(arkret_sdk::StreamCommitId::from_digest([1; 32])),
                     patch: arkret_sdk::RealmOwnerTransferPatch {
                         controller_actor_id: crate::test_support::account_actor(
                             "did:web:bob.example",
@@ -293,9 +282,9 @@ fn realm_owner_transfer_and_relinquish_builders_keep_distinct_payload_commitment
     )
     .unwrap();
     let transfer = arkret_sdk::RealmOwnerTransferPayload {
-        expected_state_digest: acceptance_intent
+        expected_commit_id: acceptance_intent
             .payload_without_successor_acceptance
-            .expected_state_digest,
+            .expected_commit_id,
         patch: acceptance_intent.payload_without_successor_acceptance.patch,
         successor_acceptance,
     };
@@ -311,7 +300,7 @@ fn realm_owner_transfer_and_relinquish_builders_keep_distinct_payload_commitment
     // What still separates the two is what each payload commits to. The
     // owner transfer names the exact authority-root state it replaces and
     // carries the successor's independent acceptance.
-    assert!(intent.payload().contains_key("expected_state_digest"));
+    assert!(intent.payload().contains_key("expected_commit_id"));
     assert!(intent.payload().contains_key("successor_acceptance"));
 
     let relinquish = build_capability_relinquish_control_intent(
@@ -331,7 +320,7 @@ fn realm_owner_transfer_and_relinquish_builders_keep_distinct_payload_commitment
     assert!(relinquish.authorization_ref().is_none());
     // Relinquish is subject-only: it names the grant it gives up and
     // nothing about the authority root.
-    assert!(!relinquish.payload().contains_key("expected_state_digest"));
+    assert!(!relinquish.payload().contains_key("expected_commit_id"));
     assert!(relinquish.payload().contains_key("grant_id"));
     assert_eq!(
         relinquish.payload()["expected_commit_id"],
@@ -342,7 +331,7 @@ fn realm_owner_transfer_and_relinquish_builders_keep_distinct_payload_commitment
 #[test]
 fn realm_authority_reset_authors_only_the_formal_current_digest() {
     let payload: arkret_sdk::RealmAuthorityResetPayload = serde_json::from_value(json!({
-        "expected_state_digest": format!("sha256:{}", "1".repeat(64)),
+        "expected_commit_id":arkret_sdk::StreamCommitId::from_digest([1;32]),
     }))
     .unwrap();
     let intent = build_realm_authority_reset_control_intent(
@@ -353,22 +342,16 @@ fn realm_authority_reset_authors_only_the_formal_current_digest() {
     .unwrap();
     assert_eq!(intent.kind().as_str(), "ak.realm.authority.reset");
     assert_eq!(intent.payload().len(), 1);
-    assert!(intent.payload().contains_key("expected_state_digest"));
+    assert!(intent.payload().contains_key("expected_commit_id"));
     assert!(intent.authorization_ref().is_none());
 }
 
 #[test]
 fn plaintext_service_builder_accepts_canonical_core_service_id() {
-    let event = build_plaintext_visible_services_event(
-        "ak:realm:ASxFeEp6tO9V7cjI3A4hL2nyI_lMtmbnR6TzaYTi-EgH",
-        "did:web:alice.example",
-        &["ak:did_core:web:server.local".to_owned()],
-    )
-    .unwrap()
-    .expect("a non-empty service list emits the policy event");
+    let event = plaintext_services(&["ak:did_core:web:server.local".to_owned()]).unwrap();
 
     assert_eq!(
-        event.payload()["services"][0]["service_id"],
+        serde_json::to_value(&event).unwrap()[0]["service_id"],
         "ak:did_core:web:server.local"
     );
 }

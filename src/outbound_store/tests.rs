@@ -137,9 +137,11 @@ fn fixture_submission(nth: usize) -> garth::QueuedSubmission {
         arkret_wire::EventAdmissionSubmission {
             agent_runtime_key_claim: None,
             recovery_policy_approval: None,
+            device_revoke_approval: None,
             mls_group_state_material: None,
             mls_join_keypackage_grant: None,
             request_attestation: None,
+            request_descriptor: None,
             event,
             approval_signatures: None,
         },

@@ -26,7 +26,7 @@ fn key(view: Option<&RealmCurrentView>) -> SendReadinessKey {
         detail_invalidated: false,
         persistence_healthy: true,
         private_root_available: false,
-        live_audience_revision: None,
+        live_private_position: None,
         creator_revision: 0,
         ui_generation: 0,
         checkpoint: None,
@@ -86,14 +86,14 @@ fn verified_scope_current_wakes_unknown_probe_and_fences_same_generation_results
 }
 
 #[test]
-fn live_private_audience_wakes_the_same_generation_probe_and_fences_revocation() {
+fn verified_private_head_wakes_the_same_generation_probe_and_fences_revocation() {
     let blocked = key(None);
     let mut ready = blocked.clone();
-    ready.live_audience_revision = Some(0);
+    ready.live_private_position = Some(0);
     assert!(ready != blocked);
     let mut changed = ready.clone();
-    changed.live_audience_revision = Some(1);
+    changed.live_private_position = Some(1);
     assert!(ready != changed);
-    changed.live_audience_revision = None;
+    changed.live_private_position = None;
     assert!(changed == blocked);
 }

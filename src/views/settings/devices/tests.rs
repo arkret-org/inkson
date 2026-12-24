@@ -62,7 +62,7 @@ fn only_fenced_previous_authorizations_offer_reconfirmation() {
             .reconfirmation_ref
             .is_some()
     );
-    for status in ["active", "revoked", "revocation_pending", "expired"] {
+    for status in ["active", "revoked", "expired"] {
         source["status"] = json!(status);
         assert!(
             parse_devices(&json!({"devices":[source]}))[0]

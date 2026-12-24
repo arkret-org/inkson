@@ -371,20 +371,13 @@ fn exact_current_generation_accepts_signed_snapshot_and_preserves_invalidation_g
     assert!(changed.exact_current_governance_generation(&realm).is_err());
 }
 #[test]
-fn device_current_families_share_device_page_without_merging_selectors() {
+fn device_authorization_is_local_to_device_and_generation_is_global() {
     let device_id =
         arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000002").unwrap();
     let authorization = CurrentSelector::DeviceAuthorization {
         device_id: device_id.clone(),
     };
-    let proposals = CurrentSelector::DeviceRevocationProposals {
-        device_id: device_id.clone(),
-    };
-    assert_eq!(target_of(&authorization), target_of(&proposals));
-    assert_ne!(
-        selector_key(&authorization).unwrap(),
-        selector_key(&proposals).unwrap()
-    );
+    assert_eq!(target_of(&authorization), CurrentTarget::Device { device_id });
     assert_eq!(
         target_of(&CurrentSelector::DeviceGeneration),
         CurrentTarget::Realm
@@ -657,7 +650,7 @@ async fn closed_selector_without_product_region_has_exact_durable_target() {
 }
 
 #[tokio::test]
-async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
+async fn isolated_stream_never_installs_its_current_or_coverage() {
     let path = path();
     let index = index(&path, 0).await;
     let preview_window = json!({
@@ -666,8 +659,7 @@ async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
         "next_position":2,
         "limited":true,
         "max_window_event_count":1,
-        "complete":true,
-        "preview_only":true
+        "complete":true
     });
     let mut preview = frame(vec![row(1, false)], Some(baseline(CURSORS[0], 1, true)));
     preview
@@ -680,7 +672,10 @@ async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
         .streams = Some(vec![
         serde_json::from_value(preview_window.clone()).unwrap(),
     ]);
-    let stage = index.stage_frame(0, &preview).await.unwrap();
+    let isolated = std::collections::BTreeSet::from([arkret_sdk::StreamRef::Realm {
+        realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
+    }]);
+    let stage = index.stage_verified_frame(0, &preview, &isolated).await.unwrap();
     let filtered = stage
         .filtered_frame()
         .unwrap()
@@ -697,8 +692,6 @@ async fn preview_only_stream_window_never_installs_its_current_or_coverage() {
     // The same current over a verified (non-preview) window installs.
     let mut verified = frame(vec![row(1, false)], Some(baseline(CURSORS[1], 1, true)));
     let mut window = preview_window;
-    window.as_object_mut().unwrap().remove("preview_only");
-    window["limited"] = json!(false);
     verified
         .realms_page
         .as_mut()
@@ -727,9 +720,6 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
             "max_window_event_count":1,
             "complete":true
         });
-        if preview {
-            window["preview_only"] = json!(true);
-        }
         window
     };
     let member = member_row(OTHER_REALM, "ak:did_core:web:bob.example", 1);
@@ -771,7 +761,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
 
     // Unresolved: the sibling installs, the preview Realm's current and
     // coverage stay out of the index.
-    let unresolved = std::collections::BTreeSet::new();
+    let unresolved = std::collections::BTreeSet::from([preview_stream]);
     let stage = index
         .stage_verified_frame(0, &batch(1, 1), &unresolved)
         .await
@@ -800,7 +790,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
 
     // Once a verified replay from genesis settles the same preview
     // window, its Realm current installs as exact.
-    let resolved = std::collections::BTreeSet::from([preview_stream]);
+    let resolved = std::collections::BTreeSet::new();
     index
         .stage_verified_frame(1, &batch(1, 1), &resolved)
         .await
@@ -1197,7 +1187,7 @@ async fn durable_cut_evidence_reads_the_installed_current_heads_without_mutation
         2
     );
     // An Account checkpoint can advance current without history once
-    // since_join makes the Account window preview-only.
+    // since_join can leave a gap in the Account window.
     assert!(
         !index
             .realm_history_matches_cut(&realm, Some(&checkpoint))

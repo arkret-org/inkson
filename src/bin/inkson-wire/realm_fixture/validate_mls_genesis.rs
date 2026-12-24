@@ -180,31 +180,9 @@ impl Builder {
                 CurrentSelector::RealmProfile,
                 full.event.typed_payload::<event_spec::RealmProfile>()?,
             )?,
-            EventKind::RealmPolicyBundle => self.row(
-                full,
-                CurrentSelector::RealmPolicyBundle,
-                full.event
-                    .typed_payload::<event_spec::RealmPolicyBundle>()?,
-            )?,
-            EventKind::RealmPlaintextVisibleServices => self.row(
-                full,
-                CurrentSelector::RealmPlaintextVisibleServices,
-                full.event
-                    .typed_payload::<event_spec::RealmPlaintextVisibleServices>()?,
-            )?,
-            EventKind::RealmJoinRule => {
-                let payload = full.event.typed_payload::<event_spec::RealmJoinRule>()?;
-                self.row(full, CurrentSelector::RealmJoinRule, payload.value)?;
-            }
-            EventKind::RealmHistoryAccess => {
-                let payload = full
-                    .event
-                    .typed_payload::<event_spec::RealmHistoryAccess>()?;
-                self.row(full, CurrentSelector::RealmHistoryAccess, payload.to)?;
-            }
-            EventKind::RealmDiscovery => {
-                let payload = full.event.typed_payload::<event_spec::RealmDiscovery>()?;
-                self.row(full, CurrentSelector::RealmDiscovery, payload.value)?;
+            EventKind::RealmSettingsUpdate=>{
+                let payload=full.event.typed_payload::<event_spec::RealmSettingsUpdate>()?;
+                self.row(full,CurrentSelector::RealmSettings,payload.settings)?;
             }
             EventKind::MemberState => {
                 let payload = full.event.typed_payload::<event_spec::MemberState>()?;
@@ -350,21 +328,20 @@ impl Builder {
                 let selector = CurrentSelector::Strand {
                     strand_id: update.strand_id.clone(),
                 };
-                let prior = self
+                let (prior,revision) = self
                     .rows
                     .iter()
                     .find_map(|row| match row {
                         CurrentState::Value {
                             selector: key,
-                            value,
-                            ..
-                        } if key == &selector => Some(value),
+                            value, revision, ..
+                        } if key == &selector => Some((value,revision)),
                         _ => None,
                     })
                     .ok_or_else(|| {
                         anyhow::anyhow!("fixture Strand update requires its current value")
                     })?;
-                update.validate_chat_rank_update(prior)?;
+                update.validate_chat_rank_update(prior,&revision.commit_id)?;
                 let mut post = patch.apply_for_typed_target(prior, update.strand_id.as_str())?;
                 post["updated_by"] = serde_json::to_value(&full.event.actor_id)?;
                 post["updated_at"] = json!(arkret_sdk::canonical::format_timestamp_canonical(
@@ -410,14 +387,12 @@ impl Builder {
                     .find_map(|row| match row {
                         CurrentState::Value {
                             selector: existing,
-                            value,
+                            revision,
                             ..
-                        } if existing == &selector => Some(value.clone()),
+                        } if existing == &selector => Some(revision.commit_id.clone()),
                         _ => None,
-                    })
-                    .map(serde_json::from_value::<StrandWatchValue>)
-                    .transpose()?;
-                if current != watch.expected_value {
+                    });
+                if current != watch.expected_commit_id {
                     return Err(FixtureWatchConflict.into());
                 }
                 let value = match watch.level {
@@ -546,16 +521,6 @@ impl Builder {
                         (None, None) => None,
                         _ => anyhow::bail!("invalid Strand move destination"),
                     },
-                )?;
-            }
-            EventKind::RealmDefaultStrandSet => {
-                let payload = full
-                    .event
-                    .typed_payload::<event_spec::RealmDefaultStrandSet>()?;
-                self.row(
-                    full,
-                    CurrentSelector::RealmSetDefaultStrand,
-                    json!({"default_strand_id": payload.strand_id}),
                 )?;
             }
             EventKind::InviteCreate => {
@@ -720,21 +685,9 @@ impl Builder {
                     Option::<InviteLiveTargetOccupant>::None,
                 )?;
             }
-            EventKind::RealmArchive | EventKind::RealmRestore => {
-                let archived = if full.event.kind == EventKind::RealmArchive {
-                    full.event.as_realm_archive()?;
-                    true
-                } else {
-                    full.event.as_realm_restore()?;
-                    false
-                };
-                // The registered lifecycle current value is the closed archived
-                // boolean object; this bounded projection has no raw-row input.
-                self.row(
-                    full,
-                    CurrentSelector::RealmArchive,
-                    json!({ "archived": archived }),
-                )?;
+            EventKind::RealmLifecycleSet => {
+                let lifecycle=full.event.typed_payload::<event_spec::RealmLifecycleSet>()?;
+                self.row(full, CurrentSelector::RealmLifecycle,json!({"archived":lifecycle.archived,"frozen":lifecycle.frozen}))?;
             }
             _ => bail!(
                 "fixture cannot project unregistered fixture kind {}",

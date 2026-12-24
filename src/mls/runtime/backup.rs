@@ -273,6 +273,7 @@ mod tests {
             Some(series) => json!({
                 "state": "active",
                 "active_series_id": series,
+                "current_commit_id": arkret_wire::StreamCommitId::from_digest([0x42; 32]),
                 "series_pointer_revision": "4",
                 "series_tail_mutation_revision": "0"
             }),

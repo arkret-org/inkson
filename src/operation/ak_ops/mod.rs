@@ -78,8 +78,6 @@ pub(crate) fn strand_create_payload(
 ) -> anyhow::Result<arkret_sdk::StrandCreatePayload> {
     Ok(arkret_sdk::StrandCreatePayload {
         initial_placement: None,
-        participant_authority_digest: None,
-        audience_revision: None,
         object: arkret_sdk::Strand {
             id: None,
             schema: object.schema,
@@ -146,10 +144,8 @@ pub(super) fn strand_tracks_update_payload(
     let payload = arkret_sdk::StrandPatchPayload {
         strand_id: strand_id_value(strand_id)?,
         patch,
-        expected_state_digest: None,
+        expected_commit_id: None,
         expected_synthesis_commit_id: None,
-        participant_authority_digest: None,
-        audience_revision: None,
     };
     payload.validate_tracks_update()?;
     Ok(payload)

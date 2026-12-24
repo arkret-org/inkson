@@ -104,8 +104,7 @@ pub(crate) fn build_sidecar_access_commit(
         .validate()
         .map_err(|error| MlsRuntimeError::Commit(error.to_string()))?;
     let scope = binding.effective_scope();
-    if !matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
-        || binding.participant_authority_digest().is_none()
+    if !matches!(scope, arkret_sdk::ScopeRef::Realm { realm_id } if state_store.verified_sidecar_inputs(realm_id.as_str()).is_ok())
     {
         return Err(MlsRuntimeError::Commit(
             "Sidecar access rotation requires its native scope".into(),
@@ -536,9 +535,8 @@ pub(crate) fn build_endpoint_reconciliation_commit_with_binding(
     removed_leaves: &[u32],
     binding: &arkret_sdk::MlsGovernanceBindingPayload,
 ) -> Result<StagedMlsCommit, MlsRuntimeError> {
-    let is_sidecar = matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
-        && binding.participant_authority_digest().is_some();
-    if !is_sidecar
+    let is_sidecar = matches!(scope, arkret_sdk::ScopeRef::Realm { realm_id } if state_store.verified_sidecar_inputs(realm_id.as_str()).is_ok());
+    if binding.effective_scope() != scope || !is_sidecar
         && !(matches!(scope, arkret_sdk::ScopeRef::Call { .. }) && !removed_leaves.is_empty())
     {
         return Err(MlsRuntimeError::Commit(

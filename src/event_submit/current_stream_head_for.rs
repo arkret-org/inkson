@@ -497,29 +497,12 @@ impl EventSubmitter {
             && state_store.read(|store| store.is_known_sidecar(sidecar_id.as_str()))
         {
             let view = garth::sidecar_query::get(&self.http, authority, sidecar_id, None).await?;
-            let target = &view.participant_authority;
-            anyhow::ensure!(
-                state_store.read(|store| store
-                    .live_sidecar_audience(sidecar_id.as_str())
-                    .is_some_and(|audience| crate::sidecar::same_audience(
-                        audience,
-                        &view.audience_state
-                    )))
-                    && state_store
-                        .read(|store| store.confirmed_call_audience(sidecar_id.as_str()))
-                        .as_ref()
-                        == Some(target),
-                "Sidecar Call audience changed"
-            );
+            anyhow::ensure!(state_store.read(|store|crate::sidecar::host_ready(store,&view)), "Private call membership changed");
             let endpoint = view
                 .effective_endpoints
                 .iter()
                 .find(|entry| {
                     entry.agent_account_id == holder
-                        && target.agents().iter().any(|agent| {
-                            agent.agent_account_id == holder
-                                && agent.admission_generation == entry.admission_generation
-                        })
                         && matches!(entry.endpoint, arkret_wire::EndpointId::AgentRuntime { .. })
                 })
                 .ok_or_else(|| anyhow::anyhow!("No admitted Agent runtime for this Call"))?;

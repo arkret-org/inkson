@@ -119,7 +119,7 @@ fn accepted_mls_group_cannot_replace_missing_realm_authority() {
     for missing in [
         CurrentSelector::RealmGenesis,
         CurrentSelector::RealmProfile,
-        CurrentSelector::RealmPolicyBundle,
+        CurrentSelector::RealmSettings,
     ] {
         let mut rows = complete.clone();
         rows.retain(|CurrentState::Value { selector, .. }| selector != &missing);
@@ -1421,21 +1421,12 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
         unreachable!();
     };
     // This local RFC restoration fixture does not certify Station admission.
-    let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar_id.clone(),
         Some(genesis.clone()),
         0,
         1,
-        0,
-        arkret_sdk::sidecar_participant_authority_digest(
-            sidecar_id,
-            &realm,
-            &authority,
-            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-            &[],
-        )
-        .unwrap(),
-    )
+        0)
     .unwrap();
     let update = group
         .self_update_commit_with_governance_binding(&binding)

@@ -24,8 +24,6 @@ impl Builder {
             .last()
             .ok_or_else(|| anyhow::anyhow!("fixture cannot be empty"))?;
         let mut snapshot = RealmStateSnapshot {
-            purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-            history_basis: None,
             snapshot_id: RealmSnapshotId::from_digest([0; 32]),
             realm_id: last.event.require_realm_id().unwrap().clone(),
             governance_generation: 0,
@@ -52,14 +50,11 @@ impl Builder {
                     .events
                     .iter()
                     .rev()
-                    .find(|full| full.event.kind == EventKind::RealmHistoryAccess)
-                    .map(|full| {
-                        serde_json::to_value(&full.event.payload)
-                            .and_then(serde_json::from_value::<HistoryAccessPayload>)
-                            .map(|payload| payload.to)
+                    .find(|full| full.event.kind == EventKind::RealmSettingsUpdate)
+                    .map(|full| {serde_json::from_value(full.event.payload["settings"]["history_access"].clone())
                     })
                     .transpose()?
-                    .unwrap_or(HistoryAccess::AllHistoryForCurrentMembers),
+                    .unwrap_or(HistoryAccess::SinceJoin),
                 stream_floors: vec![arkret_wire::StreamHistoryFloor {
                     stream_ref: last.commit.stream_ref.clone(),
                     oldest_position: 0,
@@ -158,8 +153,6 @@ impl Builder {
                         limited: false,
                         max_window_event_count: 100,
                         complete: true,
-                        preview_only: None,
-                        window_start_basis: None,
                         e2ee_epoch: None,
                     })
                     .collect(),

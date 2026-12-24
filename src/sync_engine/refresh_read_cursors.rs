@@ -37,7 +37,7 @@ impl InksonAccountProjector {
                 Err(error)
                     if !restarted
                         && query.cursor.is_some()
-                        && error.error_code() == Some(arkret_wire::ErrorCode::CursorExpired) =>
+                        && error.error_code() == Some(arkret_wire::ErrorCode::StreamResyncRequired) =>
                 {
                     // Never splice two frozen cuts. Bound immediate retries if the
                     // service repeatedly expires pages before the cut is complete.
@@ -341,10 +341,10 @@ impl InksonAccountProjector {
         // Preview rows stay display-only. Current requires a verified baseline
         // or an authenticated continuous extension of that baseline.
         let frame = &verified.product_frame(frame);
-        if !verified.preview_streams().is_empty() {
+        if !verified.isolated_streams().is_empty() {
             tracing::info!(
-                streams = verified.preview_streams().len(),
-                "Account stream windows stay preview only until a verified basis exists"
+                streams = verified.isolated_streams().len(),
+                "Interrupted streams remain isolated until their target commits are verified"
             );
         }
         let current_index = self.current_index().await?;
@@ -357,7 +357,7 @@ impl InksonAccountProjector {
                         .read(LocalStateStore::current_generation))
                 },
                 frame,
-                verified.resolved_preview_streams(),
+                &verified.isolated_streams(),
                 verified.current_snapshots(),
                 Some(&|| {
                     self.ctx
@@ -408,9 +408,6 @@ impl InksonAccountProjector {
                 if frame.kind == arkret_sdk::sync::AccountSubscribeFrameKind::ResyncRequired {
                     store.invalidate_sidecar_current(None);
                 }
-                for admission in frame.sidecar_admissions.iter().flatten() {
-                    store.invalidate_sidecar_current(Some(admission.realm_id.as_str()));
-                }
                 for (realm, role) in verified.genesis_roles() {
                     store.save_realm_collaboration_role(realm.clone(), *role);
                 }
@@ -420,9 +417,6 @@ impl InksonAccountProjector {
                     // until the exact prefix is complete; no older cut can
                     // replace this watermark during recovery.
                     store.install_verified_sidecar_current(snapshot)?;
-                }
-                if let Some(proof) = &verified.private_audience {
-                    store.stage_sidecar_audience(proof)?;
                 }
                 let staged = store
                     .prepare_account_demand_frame(
@@ -484,7 +478,6 @@ impl InksonAccountProjector {
             tracing::warn!(%error, "current product view remains pending");
         }
         if publish_private
-            && let Some(proof) = &verified.private_audience
             && let Some(entry) = frame.sidecar_windows.iter().flatten().next()
             && self.fence()
         {
@@ -492,15 +485,15 @@ impl InksonAccountProjector {
                 // An empty or preview window can refresh only an independently
                 // installed complete cut at the identical private head.
                 let window = &entry.window;
-                let id = proof.state().realm_id.as_str();
+                let Some(id)=window.stream_ref.realm_id().map(|id|id.as_str()) else{return;};
                 if let Ok((snapshot, _)) = store.verified_sidecar_inputs(id)
                     && matches!(snapshot.visible_stream_heads.as_slice(), [head]
                         if head.stream_ref == window.stream_ref
                         && head.commit_id == window.head_commit_ref
                         && head.stream_position.checked_add(1) == Some(window.next_position))
                 {
-                    store.publish_sidecar_audience(
-                        proof,
+                    store.publish_private_stream(
+                        id,window.next_position,
                         &local_account,
                         &self.private_subscription,
                     );

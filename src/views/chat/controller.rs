@@ -147,7 +147,7 @@ fn watch_read_retry_delay(
     let (status, problem) = crate::api_error::api_error_status_and_envelope(error)?;
     if !(status == reqwest::StatusCode::SERVICE_UNAVAILABLE
         && matches!(
-            problem.code(),
+            problem.diagnostic_code(),
             "revision_unavailable" | "temporarily_unavailable"
         ))
         && !(status == reqwest::StatusCode::TOO_MANY_REQUESTS && problem.code() == "rate_limited")
@@ -426,7 +426,6 @@ pub(super) struct ChatController {
     pub blocked_show_anyway: Cage<std::collections::BTreeSet<String>>,
     pub account_display_name: Cage<String>,
     pub sidecar_send_pending: Cage<bool>,
-    pub(crate) sidecar_plaintext: Cage<Option<(arkret_sdk::AccountId, String, String)>>,
     pub(crate) sidecar_enrollment: Cage<Option<crate::sidecar::PersonalSidecarEnrollment>>,
     /// Member handle lookups already in flight, so a re-render does not issue
     /// the same Directory request twice.
@@ -1065,7 +1064,6 @@ pub(super) fn chat_controller_for_initial_target(
         account_display_name: scope.cage((String::new)()),
         sidecar_send_pending: scope.cage(false),
         sidecar_enrollment: scope.cage(None),
-        sidecar_plaintext: scope.cage(None),
         member_handle_fetching: scope.cage((std::collections::BTreeSet::new)()),
     };
     context.chat_state.controllers.borrow_mut().insert(

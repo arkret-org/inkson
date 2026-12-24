@@ -216,11 +216,33 @@ jobs:
           path: cotest
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
 
-      - name: Complete native producer dependency layout
-        working-directory: coland
-        env:
-          CI_REPO_TOKEN: ${{ secrets.CI_REPO_TOKEN || github.token }}
-        run: bash .ci/checkout-build-dependencies.sh
+      - name: Checkout Bridge runtime for native reads
+        if: inputs.record_native_reads == true
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/bridges
+          path: bridges
+          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
+
+      - name: Checkout default Savfox consumer
+        if: inputs.record_native_reads == true
+        uses: actions/checkout@v7
+        with:
+          repository: savfox-ai/savfox
+          path: _native-savfox-checkout
+          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: Complete native read workspace with the same SDK for both consumers
+        if: inputs.record_native_reads == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent="$(dirname -- "$GITHUB_WORKSPACE")"
+          mkdir -p -- "$parent/savfox-ai"
+          test ! -e "$parent/savfox-ai/savfox"
+          test ! -L "$parent/savfox-ai/savfox"
+          mv -- "$GITHUB_WORKSPACE/_native-savfox-checkout" "$parent/savfox-ai/savfox"
 
       - name: Install Linux desktop dependencies
         run: |

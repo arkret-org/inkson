@@ -33,7 +33,6 @@ pub fn account_profile_update(
         arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload {
             actor_profile_id: profile_id,
             patch,
-            expected_state_digest: None,
             expected_commit_id: None,
         },
     )

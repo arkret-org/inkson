@@ -179,7 +179,7 @@ test('Realm Chat defaults use exact Strand CAS while personal order wins through
     const event=submittedEvent(response.request().postDataJSON()); accepted.push(event);
     expect(event.kind).toBe('ak.strand.update');
     expect(Object.keys(event.payload.patch)).toEqual(['chat_rank']);
-    expect(event.payload.expected_state_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(event.payload.expected_commit_id).toMatch(/^ak:stream_commit:[A-Za-z0-9_-]+$/);
     expected=[expected[2],expected[0],expected[1]];
     await expect(names).toHaveText(expected);
     await expect(sidebar).toHaveText(personal);

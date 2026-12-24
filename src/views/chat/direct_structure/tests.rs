@@ -57,9 +57,9 @@ fn sample_write(action: &str) -> StructureWrite {
         rank: "a0".into(),
     });
     view.chats.insert(chat.clone(), strand);
-    view.chat_state_digests.insert(
+    view.chat_revisions.insert(
         chat.clone(),
-        arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
+        arkret_sdk::StreamCommitId::from_digest([8;32]),
     );
     view.spaces.insert(
         topic.clone(),
@@ -95,8 +95,8 @@ fn direct_structure_classifies_and_unsets_with_exact_current_cas() {
         .unwrap();
     assert_eq!(payload.strand_id.as_str(), write.chat);
     assert_eq!(
-        payload.expected_state_digest.as_ref().unwrap(),
-        write.view.chat_state_digests.values().next().unwrap()
+        payload.expected_commit_id.as_ref().unwrap(),
+        write.view.chat_revisions.values().next().unwrap()
     );
     assert_eq!(
         serde_json::to_value(&payload).unwrap()["patch"]["topic"]["value"]["space_id"],
@@ -124,7 +124,7 @@ fn direct_structure_rejects_missing_current_and_preserves_topic_on_reorder() {
         .realm_id
         .to_string();
     let actor = "ak:did_core:web:alice.example";
-    write.view.chat_state_digests.clear();
+    write.view.chat_revisions.clear();
     assert!(builder_for(&write, &realm, actor).is_err());
     let write = StructureWrite {
         action: "reorder".into(),

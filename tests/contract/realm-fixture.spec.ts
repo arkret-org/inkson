@@ -40,23 +40,24 @@ test("Plaintext-visible service bootstrap retains the signed declaration and exa
   const original = build();
   for (const payload of [{ services: [] }, declaredPlaintextServices(original)]) {
     const fixture = inksonWire<Fixture>("mock-realm-fixture", {
-      salt: 9, title: "Declared service Realm", plaintext_visible_services: payload,
+      salt: 9, title: "Declared service Realm", plaintext_visible_services: payload.services,
     });
     expect(verify(fixture)).toEqual({ verified: true });
-    const index = fixture.committed_events.findIndex(full => full.event.kind === "ak.realm.plaintext_visible_services");
+    const index = fixture.committed_events.findIndex(full => full.event.kind === "ak.realm.settings.update");
     expect(index).toBeGreaterThan(0);
     const full = fixture.committed_events[index];
     const creatorJoin = fixture.committed_events.findIndex(({ event }) => event.kind === "ak.member.state");
     expect(index).toBeLessThan(creatorJoin);
-    expect(full.event.payload).toEqual(payload);
+    expect(full.event.payload.expected_commit_id).toBeNull();
+    expect(full.event.payload.settings.plaintext_visible_services).toEqual(payload.services);
     expect(full.commit.event_id).toBe(full.event.event_id);
     expect(full.commit.previous_commit_id).toBe(fixture.committed_events[index - 1].commit.commit_id);
     expect(full.event.producer_proof.signature).toMatch(/^[A-Za-z0-9_-]{86}$/);
-    const row = fixture.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_plaintext_visible_services");
+    const row = fixture.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_settings");
     expect(row).toEqual({
-      selector: { kind: "realm_plaintext_visible_services" },
+      selector: { kind: "realm_settings" },
       revision: { commit_id: full.commit.commit_id, stream_position: full.commit.stream_position },
-      value: payload,
+      value: full.event.payload.settings,
     });
     expect(fixture.account_entry.current.entries).toContainEqual(row);
     validateMockSchema("schemas/current-state.schema.json", row);
@@ -67,25 +68,25 @@ test("Plaintext-visible service fixtures reject invalid declarations and signed/
   const original = build();
   const declaration = declaredPlaintextServices(original);
   for (const payload of [
-    { ...declaration, undeclared_field: true },
-    { services: [{ ...declaration.services[0], data_classes: ["unregistered_plaintext_class"] }] },
+    [{ ...declaration.services[0], undeclared_field: true }],
+    [{ ...declaration.services[0], data_classes: ["unregistered_plaintext_class"] }],
   ]) {
     expect(() => inksonWire("mock-realm-fixture", {
       salt: 9, title: "Invalid declaration", plaintext_visible_services: payload,
     })).toThrow();
   }
   const fixture = inksonWire<Fixture>("mock-realm-fixture", {
-    salt: 9, title: "Declaration negatives", plaintext_visible_services: declaration,
+    salt: 9, title: "Declaration negatives", plaintext_visible_services: declaration.services,
   });
   for (const mutation of ["service", "signature", "current value", "current source", "current revision", "unknown kind"] as const) {
     const changed = structuredClone(fixture);
-    const full = changed.committed_events.find(full => full.event.kind === "ak.realm.plaintext_visible_services")!;
-    const row = changed.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_plaintext_visible_services");
-    if (mutation === "service") full.event.payload.services[0].service_id = "ak:did_core:web:unapproved.example";
+    const full = changed.committed_events.find(full => full.event.kind === "ak.realm.settings.update")!;
+    const row = changed.snapshot.current_state_entries.find((row: any) => row.selector.kind === "realm_settings");
+    if (mutation === "service") full.event.payload.settings.plaintext_visible_services[0].service_id = "ak:did_core:web:unapproved.example";
     if (mutation === "signature") {
       full.event.producer_proof.signature = changedSignature(full.event.producer_proof.signature);
     }
-    if (mutation === "current value") row.value.services = [];
+    if (mutation === "current value") row.value.plaintext_visible_services = [];
     if (mutation === "current source") row.source_stream_ref = { kind: "realm", realm_id: original.identity.principal_control_realm_id };
     if (mutation === "current revision") row.revision = { commit_id: changed.committed_events[0].commit.commit_id, stream_position: 0 };
     if (mutation === "unknown kind") full.event.kind = "ak.realm.unregistered_fixture_kind";

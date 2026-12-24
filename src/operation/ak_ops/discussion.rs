@@ -67,21 +67,3 @@ pub fn initial_default_discussion_strand_create(
         .with_track("discussion", arkret_sdk::StrandTrack::discussion_primary());
     strand_create_operation(realm_id, actor, strand)
 }
-
-pub fn realm_set_default_strand(
-    realm_id: &str,
-    actor: &str,
-    strand_id: &str,
-) -> anyhow::Result<TypedOperationBuilder> {
-    arkret_sdk::RealmId::new(trim_realm_id(realm_id))
-        .map_err(|e| anyhow::anyhow!("invalid realm_id: {e:?}"))?;
-    let strand_id_value = arkret_sdk::StrandId::new(strand_id.to_owned())
-        .map_err(|e| anyhow::anyhow!("invalid strand_id: {e:?}"))?;
-    Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::RealmDefaultStrandSet,
-    >(
-        realm_id,
-        actor,
-        arkret_sdk::RealmSetDefaultStrandPayload::new(strand_id_value),
-    ))
-}

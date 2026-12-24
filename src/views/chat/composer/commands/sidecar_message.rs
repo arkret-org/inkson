@@ -134,14 +134,7 @@ pub(super) fn send_sidecar_message_with_hosted(
                 )
                 .and_then(|_| {
                     anyhow::ensure!(
-                        session.reviewed_audience_revision
-                            == Some(view.audience_state.audience_revision)
-                            && session.reviewed_audience.as_ref()
-                                == Some(&view.participant_authority)
-                            && session.effective_endpoints == view.effective_endpoints
-                            && session.plaintext_ready == crate::sidecar::is_plaintext(&view)
-                            && session.mls_context.as_ref().map(|c| &c.genesis_event_ref)
-                                == view.mls_context.as_ref().map(|c| &c.genesis_event_ref),
+                        session.effective_endpoints==view.effective_endpoints && session.mls_context.as_ref()==Some(&view.mls_context),
                         "Private recipients or protection changed. Review this draft."
                     );
                     authoring_fence.check()

@@ -322,19 +322,23 @@ fn extracts_participant_handle_label_from_inline_handle_claims() {
     });
     const POLICY_REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
     let policy = arkret_wire::CurrentState::Value {
-        selector: arkret_wire::CurrentSelector::RealmPolicyBundle,
+        selector: arkret_wire::CurrentSelector::RealmSettings,
         revision: arkret_wire::CurrentRevision {
             commit_id: arkret_sdk::StreamCommitId::from_digest([0x41; 32]),
             stream_position: 1,
         },
-        value: json!({
-            "policy_revision": 1,
-            "handle_issuer_policies": [{
-                "issuer_id": "ak:did_core:web:local.host",
-                "authorized_handle_domains": ["local.host"],
-                "issuer_class": "domain_authority"
-            }]
-        }),
+        value: {
+            let mut settings = crate::test_support::realm_settings();
+            settings["policy_components"] = json!({
+                "policy_revision": 1,
+                "handle_issuer_policies": [{
+                    "issuer_id": "ak:did_core:web:local.host",
+                    "authorized_handle_domains": ["local.host"],
+                    "issuer_class": "domain_authority"
+                }]
+            });
+            settings
+        },
     };
 
     let temp = std::env::temp_dir().join(format!("inkson-chat-roster-{}", uuid_v7()));

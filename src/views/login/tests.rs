@@ -555,9 +555,9 @@ fn returning_session_errors_preserve_retry_setup_and_security_boundaries() {
         ReturningSessionExchangeError::Retryable(_)
     ));
     for code in [
-        arkret_sdk::error_codes::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
-        arkret_sdk::error_codes::ErrorCode::SESSION_GRANT_REPLAY_EXPIRED,
-        arkret_sdk::error_codes::ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
     ] {
         assert!(matches!(
             classify_returning_session_exchange_error(api_exchange_error(503, code)),
@@ -576,35 +576,28 @@ fn returning_session_errors_preserve_retry_setup_and_security_boundaries() {
     assert!(matches!(
         classify_returning_session_exchange_error(api_exchange_error(
             403,
-            arkret_sdk::error_codes::ErrorCode::DEVICE_UNAUTHORIZED,
+            arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
         )),
         ReturningSessionExchangeError::DeviceSetupRequired(_)
     ));
     assert!(matches!(
         classify_returning_session_exchange_error(api_exchange_error(
-            409,
-            arkret_sdk::error_codes::ErrorCode::DEVICE_REVOCATION_PENDING,
-        )),
-        ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::RevocationPending, _)
-    ));
-    assert!(matches!(
-        classify_returning_session_exchange_error(api_exchange_error(
             403,
-            arkret_sdk::error_codes::ErrorCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
         )),
         ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::Revoked, _)
     ));
     assert!(matches!(
         classify_returning_session_exchange_error(api_exchange_error(
             403,
-            arkret_sdk::error_codes::ErrorCode::DEVICE_GENERATION_FENCED,
+            arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
         )),
         ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::GenerationFenced, _)
     ));
     assert!(matches!(
         classify_returning_session_exchange_error(api_exchange_error(
             404,
-            arkret_sdk::error_codes::ErrorCode::PRINCIPAL_UNKNOWN,
+            arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
         )),
         ReturningSessionExchangeError::Fatal(message)
             if message.contains("No new identity was created")

@@ -115,8 +115,8 @@ async fn routed_policy(value: Option<Value>, complete: bool) -> Vec<arkret_sdk::
     ));
     if let Some(value) = value {
         entries.push(row(
-            arkret_sdk::CurrentSelector::ScopeReadReceiptPolicy,
-            value,
+            arkret_sdk::CurrentSelector::RealmSettings,
+            {let mut settings=crate::test_support::realm_settings();settings["read_receipt_policy"]=value;settings},
         ));
     }
     let head = arkret_sdk::CommitStreamHead {

@@ -43,6 +43,7 @@ fn creator_leaf_authority_from_group(
         ));
     }
     let (endpoint, authorization_event_ref) = match &creator.endpoint {
+        arkret_sdk::MlsEndpointIdentity::RealmDevice {..} => return Err(MlsRuntimeError::Genesis("Bot endpoint cannot act as the local account creator".into())),
         arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => (
             arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),
@@ -215,6 +216,7 @@ pub(crate) fn generate_creator_epoch_zero(
         .create_group_with_governance_binding(effective_scope, governance_binding)
         .map_err(|err| MlsRuntimeError::Genesis(format!("create group: {err}")))?;
     let device_authorize_event_id = match &group.identity().endpoint {
+        arkret_sdk::MlsEndpointIdentity::RealmDevice {..} => return Err(MlsRuntimeError::Genesis("Bot endpoint cannot act as the local account creator".into())),
         arkret_sdk::MlsEndpointIdentity::HumanDevice {
             principal_id: _,
             device_id,
@@ -521,8 +523,7 @@ pub(crate) fn initial_mls_checkpoint_summary_with_pinned_binding(
     }
     let creator_leaf_authority = creator_leaf_authority_from_group(&group, authority)?;
     if (sidecar_id.is_some()
-        || state_store.verified_sidecar_inputs(realm).is_ok()
-        || expected_binding.participant_authority_digest().is_some())
+        || state_store.verified_sidecar_inputs(realm).is_ok())
         && creator_leaf_authority.endpoint
             != (arkret_sdk::EndpointId::Device {
                 device_id: device_id.clone(),

@@ -297,15 +297,12 @@ pub(crate) fn move_default(
         let Some(rank) = drop_rank(&entries, &keys, moved, target, after)? else {
             return Ok(None);
         };
-        let CurrentState::Value { value, .. } = rows
+        let CurrentState::Value { value, revision, .. } = rows
             .get(moved)
             .ok_or_else(|| anyhow::anyhow!("Chat current is unavailable"))?;
-        let hash = arkret_sdk::Hash::new(arkret_sdk::canonical::sha256_digest(
-            arkret_sdk::canonical::canonical_json_bytes(value)?,
-        ))?;
         let body =
-            StrandPatchPayload::for_chat_rank(arkret_sdk::StrandId::new(moved)?, Some(rank), hash)?;
-        body.validate_chat_rank_update(value)?;
+            StrandPatchPayload::for_chat_rank(arkret_sdk::StrandId::new(moved)?, Some(rank), revision.commit_id.clone())?;
+        body.validate_chat_rank_update(value,&revision.commit_id)?;
         let builder =
             crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(
                 &realm,

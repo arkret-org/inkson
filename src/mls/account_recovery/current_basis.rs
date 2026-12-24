@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow};
 use arkret_sdk::http_client::own_station_results::OwnStationStateClient;
 
-use super::rotation_transaction::{
+use super::device_revoke::{
     ControllerBackupTrustAnchor, current_controller_backup_trust_anchor,
 };
 
@@ -469,14 +469,20 @@ mod tests {
         )
         .unwrap();
         expected.secret_storage = arkret_sdk::BackupActiveSeriesPointer::Active {
+            current_commit_id: arkret_wire::StreamCommitId::from_digest([12; 32]),
             active_series_id: series,
             series_pointer_revision: 2,
             series_tail_mutation_revision: 0,
         };
-        for version in ["0", "1", "3"] {
+        for (field, value) in [
+            ("series_pointer_revision",serde_json::json!("0")),
+            ("series_pointer_revision",serde_json::json!("1")),
+            ("series_pointer_revision",serde_json::json!("3")),
+            ("current_commit_id",serde_json::json!(expected.authority_commit_id)),
+            ("current_commit_id",serde_json::Value::Null),
+        ] {
             let mut returned = body(&expected);
-            returned["active_series"]["secret_storage"]["series_pointer_revision"] =
-                serde_json::json!(version);
+            returned["active_series"]["secret_storage"][field] = value;
             let (raw, source, server) = http(returned, false);
             assert!(
                 read_list_with_source(

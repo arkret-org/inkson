@@ -856,7 +856,6 @@ fn sign_ed25519_attaches_typed_proof() {
             .signature
             .as_deref()
             .is_some_and(|sig| !sig.is_empty())
-            && proof.jws.is_none()
     );
     assert!(event.require_proof().is_ok());
     // Attaching the proof does not move the identity it committed to.

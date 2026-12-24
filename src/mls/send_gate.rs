@@ -138,12 +138,7 @@ pub(crate) async fn read_durable_mls_current(
         );
         let current =
             crate::current_projection::current_mls_group(&snapshot.current_state_entries, scope);
-        if current.is_none() {
-            anyhow::ensure!(matches!(scope,arkret_sdk::ScopeRef::Realm{..})
-                && definition.encryption_mode==arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
-                && !snapshot.current_state_entries.iter().any(|row|matches!(row,arkret_sdk::CurrentState::Value{selector:arkret_sdk::CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==scope)),
-                "Private MLS group is unavailable");
-        }
+        anyhow::ensure!(current.is_some(), "Private MLS group unavailable");
         return Ok(current);
     }
     let index = CurrentIndex::open_committed(authority, input.location.clone(), || {
@@ -240,7 +235,7 @@ pub(crate) async fn resolve_mls_send_gate(
     if let arkret_sdk::ScopeRef::Realm { realm_id } = scope
         && input.store.read(|store| {
             store.is_known_sidecar(realm_id.as_str())
-                && store.live_sidecar_audience(realm_id.as_str()).is_none()
+                && store.live_sidecar_position(realm_id.as_str()).is_none()
         })
     {
         return Err(MlsSendGateBlocked::NotReady(
@@ -486,15 +481,13 @@ impl ApplicationEvent for arkret_sdk::Event {
     }
 }
 
-/// The same frozen audience must survive initial authoring and durable retries.
-/// No current cut can be substituted into an already authored Event.
+/// Every private content write requires a live subscription and encryption.
 pub(crate) fn check_sidecar_event(
     input: &MlsSendGateInput,
     scope: &arkret_sdk::ScopeRef,
-    event: &impl ApplicationEvent,
+    _event: &impl ApplicationEvent,
     body: &ApplicationBody,
 ) -> anyhow::Result<()> {
-    use arkret_sdk::{EventKind, event_spec};
     let arkret_sdk::ScopeRef::Realm { realm_id } = scope else {
         return Ok(());
     };
@@ -503,34 +496,10 @@ pub(crate) fn check_sidecar_event(
         if !store.is_known_sidecar(id) {
             return Ok(());
         }
-        let state = store
-            .live_sidecar_audience(id)
-            .ok_or_else(|| anyhow::anyhow!("Private audience is no longer current"))?;
-        if matches!(body, ApplicationBody::Encrypted(_)) {
-            return Ok(());
-        }
-        macro_rules! binding {
-            ($kind:ty) => {{
-                let payload = event.typed_payload::<$kind>()?;
-                (
-                    payload.participant_authority_digest,
-                    payload.audience_revision,
-                )
-            }};
-        }
-        let (digest, revision) = match event.kind() {
-            EventKind::MessageCreate => binding!(event_spec::MessageCreate),
-            EventKind::MessageRevise => binding!(event_spec::MessageRevise),
-            EventKind::StrandCreate => binding!(event_spec::StrandCreate),
-            EventKind::StrandUpdate => binding!(event_spec::StrandUpdate),
-            EventKind::SidecarExchangeControl => binding!(event_spec::SidecarExchangeControl),
-            _ => anyhow::bail!("Unsupported private plaintext Event"),
-        };
         anyhow::ensure!(
-            state.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
-                && digest.as_ref() == Some(&state.participant_authority_digest)
-                && revision == Some(state.audience_revision),
-            "Private plaintext is bound to a different audience"
+            store.live_sidecar_position(id).is_some()
+                && matches!(body, ApplicationBody::Encrypted(_)),
+            "Private content requires current MLS"
         );
         Ok(())
     })
@@ -564,10 +533,7 @@ impl ApplicationBody {
             arkret_sdk::EventKind::SidecarExchangeControl => {
                 let payload = event.typed_payload::<event_spec::SidecarExchangeControl>()?;
                 payload.validate()?;
-                Ok(Some(match payload.encrypted_payload {
-                    Some(envelope) => Self::Encrypted(vec![envelope]),
-                    None => Self::Plaintext,
-                }))
+                Ok(Some(Self::Encrypted(vec![payload.encrypted_payload])))
             }
             arkret_sdk::EventKind::MessageCreate => {
                 let payload = event.typed_payload::<event_spec::MessageCreate>()?;

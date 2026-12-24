@@ -577,7 +577,6 @@ impl Builder {
             issued_at: at(5),
             expires_at: Some(proposal.expires_at),
             expected_control_commit_id: genesis.commit.commit_id.clone(),
-            supersedes: Default::default(),
             revocation_check_ref: None,
             runtime_attestation: None,
         };

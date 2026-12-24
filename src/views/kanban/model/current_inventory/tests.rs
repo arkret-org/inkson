@@ -136,8 +136,8 @@ fn view(
             arkret_models_kernel::events_payloads::realm::RealmProfile::new("Realm").unwrap(),
         ),
         row(
-            CurrentSelector::RealmPolicyBundle,
-            arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload::new(1),
+            CurrentSelector::RealmSettings,
+            crate::test_support::realm_settings(),
         ),
     ];
     entries.extend(space(&board, "board", None));

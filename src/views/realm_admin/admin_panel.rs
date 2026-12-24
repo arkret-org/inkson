@@ -805,7 +805,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                     return;
                                 };
                                 let payload = arkret_sdk::RealmAuthorityResetPayload {
-                                    expected_state_digest: root.expected_state_digest,
+                                    expected_commit_id: root.expected_commit_id,
                                 };
                                 let ctx = submit_ctx.clone();
                                 let generation = ctx.session_generation.get_untracked();
@@ -1139,7 +1139,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                     for entry in view.entries {
                         match entry {
                             arkret_sdk::CurrentState::Value {
-                                selector: arkret_sdk::CurrentSelector::RealmArchive,
+                                selector: arkret_sdk::CurrentSelector::RealmLifecycle,
                                 value,
                                 ..
                             } => {
@@ -1147,12 +1147,6 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                     .get("archived")
                                     .and_then(serde_json::Value::as_bool)
                                     .unwrap_or(!value.is_null());
-                            }
-                            arkret_sdk::CurrentState::Value {
-                                selector: arkret_sdk::CurrentSelector::RealmFreeze,
-                                value,
-                                ..
-                            } => {
                                 frozen = value
                                     .get("frozen")
                                     .and_then(serde_json::Value::as_bool)

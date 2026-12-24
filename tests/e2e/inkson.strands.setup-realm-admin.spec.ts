@@ -284,7 +284,7 @@ test("setup, onboarding, and Board entry works", async ({ page }) => {
       request.url().endsWith("/_arkret/self/events") &&
       request.method() === "POST" &&
       (request.postData() ?? "").includes(
-        "ak.realm.plaintext_visible_services",
+        "ak.realm.settings.update",
       ),
   );
   await byClass(page, "create-realm-button").click();

@@ -17,6 +17,7 @@ from check_native_read_evidence import ROOT, REPO, PRODUCER_TEST, accept, digest
 
 def source_files():
     files = [
+        "../savfox-ai/savfox/Cargo.toml",
         "inkson/tools/run_native_read_evidence.py",
         "inkson/tools/check_native_read_evidence.py",
         "coland/Cargo.toml",
@@ -56,6 +57,7 @@ def source_files():
     # Wire serializers and native admission/read implementations are part of
     # the producing SUT, including transitive helpers beyond the test module.
     for repository, crates in (
+        ("../savfox-ai/savfox", ("channels", "gateway-server")),
         ("arkret-rust-sdk", ("canonical", "crypto", "identifiers", "wire", "models-kernel", "models-crypto", "models-identity",
             "models-collaboration", "models-discovery", "models-applet", "identity", "signatures", "mls", "sdk", "http-client",
             "policy", "test-kit", "event-draft", "egress-reqwest")),

@@ -9,14 +9,8 @@ pub(super) fn panel(
     session: HostedSidecarState,
     busy: Cage<bool>,
 ) -> View {
-    if !session.reviewed_audience.as_ref().is_some_and(|cut| {
-        cut.mode == arkret_sdk::SidecarAudienceMode::Solo && session.membership_ready()
-    }) {
-        return empty();
-    }
     let draft = scope.cage(String::new());
     let status = scope.cage(String::new());
-    let refresh = scope.cage(0u64);
     let owner = scope.downgrade();
     let generation = ctx.session_generation.get_untracked();
     let active = ctx.active_account.get_untracked();
@@ -27,73 +21,79 @@ pub(super) fn panel(
     else {
         return empty();
     };
-    let history = {
-        let ctx = ctx.clone();
-        let session = session.clone();
-        let active = active.clone();
-        let device = account.device_id.clone();
-        let notes = scope.bond(move || {
-            let _ = ctx.state_revision.get();
-            let _ = refresh.get();
-            if !ctx.session_matches(generation, &active) {
-                return Vec::new();
-            }
-            ctx.state_store.read(|store| {
-                let realm = session.sidecar_id.as_str();
-                let Ok((_, histories)) = store.verified_sidecar_inputs(realm) else {
-                    return Vec::new();
-                };
-                let Some(rows) = histories.get(realm) else {
-                    return Vec::new();
-                };
-                let owner = &session.controller_account_id;
-                let (Some(cut), Some(revision), Some(live)) = (
-                    session.reviewed_audience.as_ref(),
-                    session.reviewed_audience_revision,
-                    store.live_sidecar_audience(realm),
-                ) else {
-                    return Vec::new();
-                };
-                let Ok(selection) = garth::sidecar_send::solo_history(
-                    owner,
-                    &session.sidecar_id,
-                    cut,
-                    revision,
-                    live,
-                    rows.iter().map(|row| &row.event),
-                ) else {
-                    return Vec::new();
-                };
-                let events = selection
-                    .into_iter()
-                    .map(serde_json::to_value)
-                    .collect::<std::result::Result<Vec<_>, _>>();
-                let Ok(events) = events else {
-                    return Vec::new();
-                };
-                model::chat_messages_from_events_with_sidecar(
-                    realm,
-                    &events,
-                    Some(store),
-                    Some((owner, owner.principal_id.as_str(), &device)),
-                )
-                .into_iter()
-                .filter(|message| !message.redacted)
-                .map(|message| message.body)
-                .collect::<Vec<_>>()
-            })
-        });
-        reactive_distinct(notes, |_, notes| {
-            Box::new(
-                view().fill(
-                    notes
-                        .into_iter()
-                        .map(|body| paragraph("sidecar-solo-note", body))
-                        .collect::<Vec<View>>(),
-                ),
-            )
-        })
-    };
+    if !session.membership_ready() || !session.effective_endpoints.is_empty() {
+        let label = ctx.translated(scope, "sidecar.action.owner_only");
+        return Box::new(view().fill((
+            native::button(
+                label,
+                "btn btn-secondary sidecar-owner-only",
+                scope.bond(move || !busy.get()),
+                move || {
+                    let Some(owner) = owner.upgrade() else { return };
+                    if busy.get_untracked() || !ctx.session_matches(generation, &active) {
+                        return;
+                    }
+                    let ctx = ctx.clone();
+                    let session = session.clone();
+                    let account = account.clone();
+                    let active = active.clone();
+                    busy.revise(|value| *value = true);
+                    let _ = owner.spawn(async move {
+                        let result = async {
+                            let api = crate::transport::auth::authed_api_ready(
+                                &ctx.base_url.get_untracked(),
+                                ctx.token.get_untracked(),
+                            )
+                            .await?;
+                            let view = garth::sidecar_query::get(
+                                &api.sdk_http_client()?,
+                                &account.authority,
+                                &session.sidecar_id,
+                                Some(&session.source_realm_id),
+                            )
+                            .await?;
+                            anyhow::ensure!(
+                                ctx.session_matches(generation, &active)
+                                    && ctx.hosted_sidecar.get_untracked().as_ref()
+                                        == Some(&session),
+                                "Private session changed"
+                            );
+                            crate::mls::sidecar_bootstrap::switch_to_owner_only(
+                                &api,
+                                &ctx.state_store.handle(),
+                                &account.authority,
+                                &account.device_id,
+                                &view,
+                            )
+                            .await
+                        }
+                        .await;
+                        if !busy.is_alive() || !ctx.session_matches(generation, &active) {
+                            return;
+                        }
+                        busy.revise(|value| *value = false);
+                        match result {
+                            Ok(view) => ctx.hosted_sidecar.revise(|open| {
+                                if let Some(open) = open
+                                    .as_mut()
+                                    .filter(|open| open.trace_id == session.trace_id)
+                                {
+                                    open.retire_access();
+                                    open.access_readiness = view.access_readiness;
+                                    open.native_mls_ready = ctx.state_store.read(|store| {
+                                        crate::sidecar::native_mls_ready_for_view(store, &view)
+                                    });
+                                    open.mls_context = Some(view.mls_context);
+                                }
+                            }),
+                            Err(error) => status.revise(|value| *value = error.to_string()),
+                        }
+                    });
+                },
+            ),
+            paragraph("muted sidecar-note-status", status),
+        )));
+    }
     let editor = native::field(
         ctx.translated(scope, "sidecar.note.placeholder"),
         "sidecar-solo-editor",
@@ -137,11 +137,8 @@ pub(super) fn panel(
                     anyhow::ensure!(
                         draft.is_alive()
                             && ctx.session_matches(generation, &active)
-                            && session.reviewed_audience.as_ref()
-                                == Some(&view.participant_authority)
-                            && session.reviewed_audience_revision
-                                == Some(view.audience_state.audience_revision)
-                            && session.mls_context == view.mls_context,
+                            && view.effective_endpoints.is_empty()
+                            && session.mls_context.as_ref() == Some(&view.mls_context),
                         "Solo audience changed. Review your note before saving."
                     );
                     submit_private_sidecar_message(
@@ -171,7 +168,6 @@ pub(super) fn panel(
                         if draft.get_untracked() == body {
                             draft.revise(|value| value.clear());
                         }
-                        refresh.revise(|value| *value = value.wrapping_add(1));
                         crate::i18n::tr(if accepted.history_pending.is_some() {
                             "sidecar.note.refresh"
                         } else {
@@ -185,7 +181,6 @@ pub(super) fn panel(
         },
     );
     Box::new(view().class("sidecar-solo-notes").fill((
-        history,
         editor,
         send,
         paragraph("muted sidecar-note-status", status),

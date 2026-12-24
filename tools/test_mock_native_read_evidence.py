@@ -8,7 +8,11 @@ class NativeReadEvidenceTests(unittest.TestCase):
         self.corpus = read(FIXTURE)
         self.manifest = read(MANIFEST)
     def test_complete_actual_corpus(self):
-        self.assertEqual(validate(self.corpus, self.manifest, digest(FIXTURE))["native_read_operations"], 12)
+        self.assertEqual(validate(self.corpus, self.manifest, digest(FIXTURE))["native_read_operations"], 13)
+    def test_ghost_query_cannot_rebind_the_original(self):
+        row = next(r for r in self.corpus["operations"] if r["operation_id"] == "ak.edge.applet.ghost.read.resolve.v1")
+        row["path"] += "x"
+        with self.assertRaises(AssertionError): validate(self.corpus, self.manifest)
     def test_missing_operation_is_not_coverage(self):
         self.corpus["operations"].pop()
         with self.assertRaises(AssertionError): validate(self.corpus, self.manifest)

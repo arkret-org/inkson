@@ -25,14 +25,6 @@ impl PrivateFixture {
         let create = &self.rows[0];
         let account = create.event.actor_id.as_account_id().unwrap().clone();
         snapshot.realm_id = self.sidecar.clone();
-        snapshot.purpose = arkret_wire::RealmSnapshotPurpose::StreamHistory;
-        snapshot.history_basis = Some(arkret_wire::RealmSnapshotHistoryBasis {
-            account_id: account.clone(),
-            stream_ref: row.commit.stream_ref.clone(),
-            anchor_position: row.commit.stream_position,
-            anchor_commit_ref: row.commit.commit_id.clone(),
-            accepted_dependency_refs: vec![],
-        });
         let sidecar_id = &self.sidecar;
         snapshot
             .current_state_entries
@@ -51,13 +43,6 @@ impl PrivateFixture {
                             source_realm_id: self.project.clone(),
                             controller_account_id: account,
                             state: arkret_sdk::SidecarState::Active,
-                            encryption_mode:
-                                serde_json::from_value(
-                                    serde_json::to_value(&create.event.payload).unwrap()["object"]
-                                        ["encryption_mode"]
-                                        .clone()
-                                )
-                                .unwrap(),
                             state_changed_at: None,
                             created_at: create.event.created_at,
                             updated_at: None,
@@ -143,22 +128,6 @@ fn fixture(seed: u8, key: &serde_json::Value) -> PrivateFixture {
 }
 
 fn fixture_at_host(host_seed: u8, source_seed: u8, key: &serde_json::Value) -> PrivateFixture {
-    fixture_with_mode(host_seed, source_seed, key, false)
-}
-
-fn fixture_with_mode(
-    host_seed: u8,
-    source_seed: u8,
-    key: &serde_json::Value,
-    plaintext: bool,
-) -> PrivateFixture {
-    use arkret_models_collaboration::events_payloads::sidecar::{
-        SidecarAudienceConfirmPayload, SidecarPermissionSetPayload,
-    };
-    use arkret_models_collaboration::sidecar::{
-        SIDECAR_PARTICIPANT_AUTHORITY_DOMAIN, SidecarParticipantAuthorityAgent,
-        SidecarParticipantAuthorityPreimage,
-    };
     use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
     let station = FixtureStation::did_web();
     let device = crate::test_support::committed_event::endpoint_anchor()
@@ -209,11 +178,6 @@ fn fixture_with_mode(
                 "initial_history_access": "since_join",
                 "initial_discoverability": "invite_only",
                 "initial_encryption_backup_policy": "ak.encryption_backup.epoch_content_roots.v1",
-                "encryption_mode": if plaintext {
-                    arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
-                } else {
-                    arkret_sdk::SidecarEncryptionMode::MlsRequired
-                }
             }
         }),
     )
@@ -273,70 +237,6 @@ fn fixture_with_mode(
             .sign_verifiable(&signer)
             .unwrap()
             .expect_verifiable()
-        } else if plaintext && position >= 3 {
-            let owner = actor.as_account_id().unwrap().clone();
-            let agent = SidecarParticipantAuthorityAgent {
-                agent_account_id: arkret_sdk::AccountId::new(
-                    crate::mls_api_helpers::principal_core_id("did:web:assistant.example").unwrap(),
-                    owner.station_id.clone(),
-                ),
-                agent_join_event_ref: arkret_sdk::EventId::from_digest(
-                    arkret_sdk::DigestSuite::Sha256,
-                    [72; 32],
-                ),
-                admission_generation: 7,
-            };
-            let target = SidecarParticipantAuthorityPreimage {
-                domain: SIDECAR_PARTICIPANT_AUTHORITY_DOMAIN.to_owned(),
-                realm_id: sidecar_id.clone(),
-                mode: arkret_models_collaboration::sidecar::SidecarAudienceMode::Project,
-                solo_intent_event_ref: None,
-                source_realm_id: source_realm.clone(),
-                controller_account_id: owner,
-                controller_join_event_ref: Some(arkret_sdk::EventId::from_digest(
-                    arkret_sdk::DigestSuite::Sha256,
-                    [71; 32],
-                )),
-                desired_agents: Some(vec![agent.clone()]),
-            };
-            let (kind, payload) = if position == 3 {
-                (
-                    "ak.sidecar.audience.confirm",
-                    serde_json::json!(SidecarAudienceConfirmPayload {
-                        epoch: None,
-                        expected_audience_revision: 0,
-                        participant_authority: target,
-                        encryption_mode: arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
-                        genesis_event_ref: None,
-                    }),
-                )
-            } else {
-                (
-                    "ak.sidecar.permission.set",
-                    serde_json::json!(SidecarPermissionSetPayload {
-                        agent_account_id: agent.agent_account_id,
-                        agent_join_event_id: agent.agent_join_event_ref,
-                        controller_join_event_id: target.controller_join_event_ref.unwrap(),
-                        admission_generation: agent.admission_generation,
-                        expected_commit_id: None,
-                        reply_allowed: true,
-                        call_initiate_allowed: false,
-                        allowed_call_media:
-                            arkret_models_collaboration::call_invitation::CallInvitationMedia {
-                                audio: false,
-                                video: false,
-                                screen: false
-                            },
-                        recording_allowed: false,
-                        transcription_allowed: false,
-                    }),
-                )
-            };
-            SignedEventFixtureBuilder::new(kind, scope.clone(), actor.clone(), payload)
-                .with_created_at(fixture_time(4 + position))
-                .sign_verifiable(&signer)
-                .unwrap()
-                .expect_verifiable()
         } else {
             let mut payload = serde_json::json!({
             "source_context_ref":{"kind":"strand","strand_id":strand_id},"revision":position - 1});
@@ -393,19 +293,14 @@ fn fixture_with_mode(
 }
 
 #[test]
-fn both_sidecar_modes_use_their_own_realm_creation_for_backup() {
+fn sidecar_creation_pins_its_own_backup_strategy(){
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
-    for plaintext in [true, false] {
-        let fixture = fixture_with_mode(30, 42, &key, plaintext);
+    {let fixture=fixture_at_host(30,42,&key);
         let creation = &fixture.rows[0].event;
-        let (mode, strategy, reference) =
+        let (strategy, reference)=
             crate::mls::content_roots::sidecar_creation_strategy(&fixture.sidecar, creation)
                 .unwrap();
-        assert_eq!(
-            mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed,
-            plaintext
-        );
         assert_eq!(
             strategy,
             arkret_sdk::EncryptionBackupStrategy::EpochContentRoots
@@ -430,11 +325,10 @@ fn local_store(path: &std::path::Path) -> Arc<Mutex<crate::state::LocalStateStor
 }
 
 #[tokio::test]
-async fn private_fold_requires_the_founding_discussion_in_both_protection_modes() {
+async fn private_fold_requires_the_founding_discussion(){
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
-    for plaintext in [false, true] {
-        let fixture = fixture_with_mode(44, 45, &key, plaintext);
+    {let fixture=fixture_at_host(44,45,&key);
         let controller = fixture.rows[0].event.actor_id.as_account_id().unwrap();
         let (client, _, server) = http_for_account_observed(
             fixture.reads(None, 2, false),
@@ -703,7 +597,6 @@ async fn private_tail_failure_never_advances_the_durable_cut_and_retries_indepen
             rejected = fixture.snapshot(2);
             let wrong = arkret_sdk::StreamCommitId::from_digest([99; 32]);
             rejected.visible_stream_heads[0].commit_id = wrong.clone();
-            rejected.history_basis.as_mut().unwrap().anchor_commit_ref = wrong.clone();
             let arkret_sdk::CurrentState::Value { revision, .. } =
                 rejected.current_state_entries.last_mut().unwrap();
             revision.commit_id = wrong;
@@ -933,100 +826,14 @@ pub(crate) fn private_cut(
     )
 }
 
-#[tokio::test]
-async fn cold_plaintext_sidecar_recovers_audience_and_permission_for_the_same_admission() {
-    use crate::sidecar::PersonalSidecarEnrollment;
-    let _scope = DeviceSeedScopeTestGuard::replace(None);
-    let (_, _, key) = content_burst_fixture();
-    let f = fixture_with_mode(48, 49, &key, true);
-    let mut bodies = f.reads(None, 4, false);
-    bodies.extend(f.reads(None, 4, false));
-    let account = f.rows[0].event.actor_id.as_account_id().unwrap().clone();
-    let (client, _, server) = http_for_account_observed(bodies, account, None, None);
-    let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("plaintext-private.json");
-    let store = local_store(&path);
-    f.read(&client, &store).await.unwrap();
-    *store.lock().unwrap() = Arc::try_unwrap(local_store(&path))
-        .ok()
-        .unwrap()
-        .into_inner()
-        .unwrap();
-    f.read(&client, &store).await.unwrap();
-    server.join().unwrap();
-    let audience:arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload=serde_json::from_value(serde_json::to_value(&f.rows[3].event.payload).unwrap()).unwrap();
-    let unsigned = arkret_models_collaboration::sidecar::SidecarAudienceUnsigned {
-        realm_id: audience.participant_authority.realm_id.clone(),
-        participant_authority_digest: audience.participant_authority.digest().unwrap(),
-        audience_revision: audience.expected_audience_revision,
-        encryption_mode: audience.encryption_mode,
-        confirmation_pending: false,
-        governance_station_id: audience
-            .participant_authority
-            .controller_account_id
-            .station_id
-            .clone(),
-        issued_at: f.rows[3].event.created_at,
-    };
-    let mut view = arkret_sdk::SidecarView {
-        current_permissions: None,
-        audience_state: unsigned
-            .into_authenticated_view(
-                &audience
-                    .participant_authority
-                    .controller_account_id
-                    .station_id,
-            )
-            .unwrap(),
-        main_strand_id: arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id),
-        project_resume_candidate: None,
-        sidecar: serde_json::from_value(
-            f.snapshot(4)
-                .sidecar_history_definition()
-                .unwrap()
-                .1
-                .clone(),
-        )
-        .unwrap(),
-        mls_context: None,
-        access_readiness: arkret_sdk::SidecarAccessReadiness::Opening,
-        participant_authority: audience.participant_authority,
-        effective_endpoints: vec![],
-    };
-    let agent = view.participant_authority.agents()[0]
-        .agent_account_id
-        .clone();
-    let review = |v: &arkret_sdk::SidecarView| {
-        PersonalSidecarEnrollment::review(
-            v,
-            vec![agent.clone()],
-            "discussion".to_owned(),
-            &store.lock().unwrap(),
-        )
-        .unwrap()
-    };
-    let access = crate::sidecar::PrivateSendAccess::capture(&view);
-    assert!(access.matches(&view));
-    let mut returned = view.clone();
-    returned.audience_state.audience_revision += 2;
-    assert!(
-        !access.matches(&returned),
-        "A returning roster cannot revive a queued request"
-    );
-    let restored = review(&view);
-    assert!(!restored.needs_confirmation);
-    assert!(restored.permissions[0].reply_allowed);
-    assert_eq!(
-        restored.permissions[0].expected_commit_id.as_ref(),
-        Some(&f.rows[4].commit.commit_id)
-    );
-    view.participant_authority.desired_agents.as_mut().unwrap()[0].admission_generation += 1;
-    view.audience_state.participant_authority_digest = view.participant_authority.digest().unwrap();
-    let replacement = crate::sidecar::PrivateSendAccess::capture(&view);
-    assert_ne!(replacement, access);
-    let returning = review(&view);
-    assert!(returning.needs_confirmation);
-    assert_eq!(returning.permissions[0].admission_generation, 8);
-    assert!(!returning.permissions[0].reply_allowed);
-    assert!(returning.permissions[0].expected_commit_id.is_none());
+#[test]
+fn private_view_requires_mls_context(){
+    let _scope=DeviceSeedScopeTestGuard::replace(None);
+    let (_,_,key)=content_burst_fixture();
+    let f=fixture_at_host(44,45,&key);
+    let snapshot=f.snapshot(2);
+    use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
+    let (_,value)=snapshot.sidecar_history_definition().unwrap();
+    let missing=serde_json::json!({"sidecar":value,"access_readiness":"ready","effective_endpoints":[],"main_strand_id":arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id)});
+    assert!(serde_json::from_value::<arkret_sdk::SidecarView>(missing).is_err());
 }

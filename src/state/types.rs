@@ -798,18 +798,25 @@ pub(crate) struct LocallyAuthenticatedIdentityLink {
 /// invalidation only to reject rollback. Never a replay or authoring capability.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ObservedSidecarCurrentWatermark {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) audience: Option<arkret_models_collaboration::sidecar::SidecarAudienceState>,
     pub(crate) governance_generation: u64,
     pub(crate) stream_heads: Vec<arkret_sdk::CommitStreamHead>,
 }
 
-/// Persisted non-secret accounting for one resident external history-secret
-/// candidate. The SDK material key is the protocol identity; secret bytes are
-/// stored separately in `SecureKeyStore`.
+/// Durable recovery target scoped to the active account and stream.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DegradedStream {
+    pub reason: String,
+    pub last_valid_head: Option<arkret_sdk::CommitStreamHead>,
+    pub pending_target_head: arkret_sdk::CommitStreamHead,
+    #[serde(default)]
+    pub pending_deliveries: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClientLocalState {
     pub sync_cursor: Option<String>,
+    #[serde(default)]
+    pub(crate) degraded_streams: imbl::OrdMap<String, DegradedStream>,
     #[serde(default)]
     pub(crate) demand_sync: super::demand_sync::DemandSyncState,
     /// Per committed-Event stream resume cursors, keyed by the serialized
@@ -1470,6 +1477,7 @@ impl Default for ClientLocalState {
     fn default() -> Self {
         Self {
             sync_cursor: None,
+            degraded_streams: imbl::OrdMap::new(),
             demand_sync: Default::default(),
             commit_stream_cursors: imbl::OrdMap::new(),
             verified_commit_stream_cursors: imbl::OrdMap::new(),

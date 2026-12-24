@@ -106,11 +106,6 @@ fn prior_private_session(controller: arkret_sdk::AccountId) -> crate::sidecar::H
         access_readiness: arkret_sdk::SidecarAccessReadiness::KeyMaterialPending,
 
         mls_context: Some(arkret_sdk::SidecarMlsContext {
-            participant_authority_digest: arkret_sdk::Hash::new(format!(
-                "sha256:{}",
-                "1".repeat(64)
-            ))
-            .unwrap(),
             mls_group_id: arkret_sdk::ScopeRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(
                     "ak:realm:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx",
@@ -127,10 +122,6 @@ fn prior_private_session(controller: arkret_sdk::AccountId) -> crate::sidecar::H
             current_controller_device_ready: false,
         }),
         native_mls_ready: false,
-        plaintext_ready: false,
-        audience_revision_floor: 0,
-        reviewed_audience_revision: None,
-        reviewed_audience: None,
         effective_endpoints: vec![],
         migrated_draft: "an old private draft".into(),
         opened_at: arkret_canonical::Timestamp::now(),

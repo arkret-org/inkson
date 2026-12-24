@@ -131,7 +131,7 @@ async fn rekeyed(
             && root.root_context.cipher_suite == current.cipher_suite.as_str(),
         "root differs from winning epoch"
     );
-    let backup_refs = vault
+    vault
         .published_backup_refs(&root)
         .await?
         .context("native backup receipt for the winning root is pending")?;
@@ -161,7 +161,6 @@ async fn rekeyed(
         },
         remaining_old_leaf_count: 0,
         root_refs: vec![root.root_ref],
-        backup_refs,
     })
 }
 

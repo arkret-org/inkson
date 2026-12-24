@@ -120,8 +120,17 @@ pub async fn run_sync_engine(
                 // a slow or withheld original must not stall the Account cursor.
                 let index = current_index_maintenance(&provider, &projector);
                 let senders = notification_senders::resolve_pending(&projector);
-                futures_util::pin_mut!(index, senders);
-                let _ = futures_util::future::select(index, senders).await;
+                let deposits = crate::runtime::boxed_future_from(|| {
+                    maintain_root_deposits(&provider, &projector, &device_id)
+                });
+                let recovery =
+                    crate::runtime::boxed_future_from(|| recover_streams(&provider, &projector));
+                futures_util::pin_mut!(index, senders, deposits, recovery);
+                let _ = futures_util::future::select(
+                    futures_util::future::select(index, senders),
+                    futures_util::future::select(deposits, recovery),
+                )
+                .await;
             };
             futures_util::pin_mut!(run, maintenance);
             match futures_util::future::select(run, maintenance).await {
@@ -222,6 +231,92 @@ pub(super) async fn reconnect_after(
         "account subscription interrupted; reconnecting"
     );
     crate::runtime_helpers::wait_for_reconnect(delay, || provider.is_active()).await
+}
+
+/// A failed or slow backup never holds the subscription or an outbound draft.
+async fn maintain_root_deposits(
+    provider: &AccountTransportProvider,
+    projector: &InksonAccountProjector,
+    device: &arkret_sdk::DeviceId,
+) {
+    let ctx = &projector.ctx;
+    let account = &ctx.account.authority;
+    let actor = arkret_sdk::ActorId::account(account.clone());
+    let endpoint = arkret_sdk::EndpointId::Device {
+        device_id: device.clone(),
+    };
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let vault =
+        garth::mls::content_roots::ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
+    let mut warned = std::collections::BTreeSet::new();
+    let mut retry = 2;
+    while provider.is_active() && projector.fence() {
+        let pending = vault.pending_deposits().await;
+        let mut failed = pending.is_err();
+        let mut warnings = std::collections::BTreeSet::new();
+        for reference in pending.unwrap_or_default() {
+            if !provider.is_active() || !projector.fence() {
+                return;
+            }
+            let mut coordinates = (String::from("?"), String::from("?"));
+            let result: anyhow::Result<()> = async {
+                let root = vault
+                    .root(&reference)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("pending root unavailable"))?;
+                coordinates = (
+                    root.root_context
+                        .effective_scope
+                        .effective_scope_key()?
+                        .to_owned(),
+                    root.root_context.epoch.to_string(),
+                );
+                let api = TransportClient::from_http(
+                    projector.transport.http().http().clone(),
+                    crate::transport::RequestContext::new(ctx.token.get()),
+                );
+                crate::mls::account_recovery::ensure_content_root_backup(
+                    &api,
+                    secure.as_ref(),
+                    account,
+                    device,
+                    &root,
+                )
+                .await?;
+                vault.finish_deposit(&root).await?;
+                Ok(())
+            }
+            .await;
+            if result.is_err() {
+                failed = true;
+                warnings.insert(coordinates);
+            }
+        }
+        if !provider.is_active() || !projector.fence() {
+            return;
+        }
+        if failed && warnings.is_empty() {
+            warnings.insert((String::from("?"), String::from("?")));
+        }
+        for (scope, epoch) in warnings.difference(&warned) {
+            ctx.projection_sink
+                .projection(ClientProjectionEvent::HistoryBackupPending {
+                    scope: scope.clone(),
+                    epoch: epoch.clone(),
+                });
+        }
+        if !failed && !warned.is_empty() {
+            ctx.projection_sink
+                .projection(ClientProjectionEvent::HistoryBackupSynced);
+        }
+        warned = warnings;
+        let delay = if failed { retry } else { 60 };
+        retry = if failed { (retry * 2).min(300) } else { 2 };
+        let timer = crate::runtime_helpers::sleep_for(Duration::from_secs(delay));
+        let ready = crate::mls::content_roots::DEPOSIT_READY.notified();
+        futures_util::pin_mut!(timer, ready);
+        let _ = futures_util::future::select(timer, ready).await;
+    }
 }
 
 /// Background compaction of the durable current index, paced by how much work
@@ -453,4 +548,48 @@ pub(super) fn scope_rotate_realm_ids(
             .map(|record| record.realm_id),
     );
     realm_ids.into_iter().collect()
+}
+
+/// Replay quarantined streams independently of the Account subscription and cursor.
+async fn recover_streams(provider: &AccountTransportProvider, projector: &InksonAccountProjector) {
+    while provider.is_active() {
+        recover_pending(projector, || provider.is_active()).await;
+        crate::runtime_helpers::sleep_for(Duration::from_secs(5)).await;
+    }
+}
+
+pub(super) async fn recover_pending(
+    projector: &InksonAccountProjector,
+    active: impl Fn() -> bool + Copy,
+) {
+    use futures_util::StreamExt as _;
+    let store = &projector.ctx.state_store;
+    let targets = store.read(|state| {
+        state
+            .isolated_heads()
+            .into_iter()
+            .filter(|head| !state.stream_frozen(&head.stream_ref))
+            .collect::<Vec<_>>()
+    });
+    futures_util::stream::iter(targets)
+        .for_each_concurrent(4, |target| async move {
+            if !active() {
+                return;
+            }
+            let replay = crate::realm_events_engine::recover_isolated_stream(
+                projector.transport.http().http(),
+                store,
+                &target,
+                projector.selected_private_stream(),
+            );
+            let timeout = crate::runtime_helpers::sleep_for(Duration::from_secs(30));
+            futures_util::pin_mut!(replay, timeout);
+            if !matches!(
+                futures_util::future::select(replay, timeout).await,
+                futures_util::future::Either::Left((Ok(()), _))
+            ) {
+                tracing::warn!("Stream replay remains pending");
+            }
+        })
+        .await;
 }

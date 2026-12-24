@@ -39,13 +39,13 @@ pub(crate) fn payload_from_current(
         Some(level) => StrandWatchSetPayload::set(request.strand_id.clone(), level, publication),
         None => StrandWatchSetPayload::clear(request.strand_id.clone()),
     };
-    // A written null is a CAS value; it must never become an omitted guard.
+    // A cleared preference retains the revision of the clear.
     if let StrandWatchObservation::Current {
         current_state: result,
         ..
     } = current
     {
-        payload = payload.with_expected_value(result.value);
+        payload = payload.with_expected_commit_id(result.revision.commit_id.clone());
     }
     Ok(payload)
 }
@@ -341,19 +341,16 @@ mod tests {
     fn exact_current_preimages_keep_never_written_cleared_and_public_flag_distinct() {
         let (request, never, _) = observation(None);
         let first = payload_from_current(&request, &never, Some(StrandWatchLevel::All)).unwrap();
-        assert!(
-            !serde_json::to_value(first)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .contains_key("expected_value")
+        assert_eq!(
+            serde_json::to_value(first).unwrap()["expected_commit_id"],
+            serde_json::Value::Null
         );
         let (request, cleared, _) = observation(Some(serde_json::Value::Null));
         let reset = serde_json::to_value(
             payload_from_current(&request, &cleared, Some(StrandWatchLevel::All)).unwrap(),
         )
         .unwrap();
-        assert_eq!(reset.get("expected_value"), Some(&serde_json::Value::Null));
+        assert!(reset["expected_commit_id"].is_string());
         let (request, set, _) = observation(Some(json!({"level":"all","level_public":true})));
         let update = payload_from_current(&request, &set, Some(StrandWatchLevel::Muted)).unwrap();
         assert_eq!(update.level_public, Some(true));
@@ -373,10 +370,7 @@ mod tests {
         );
         let clear =
             serde_json::to_value(payload_from_current(&request, &set, None).unwrap()).unwrap();
-        assert_eq!(
-            clear["expected_value"],
-            json!({"level":"all","level_public":true})
-        );
+        assert_eq!(clear["expected_commit_id"], reset["expected_commit_id"]);
         assert_eq!(clear["level"], serde_json::Value::Null);
         assert!(clear.get("level_public").is_none());
         assert_eq!(current_level(&never), StrandWatchLevel::MentionsOnly);
@@ -401,8 +395,6 @@ mod tests {
         let signature = bundle.current_assertion.signature.clone();
         // Shape fixture for observation checks, not authenticated origin proof.
         arkret_sdk::RealmStateSnapshot {
-            purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-            history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([3; 32]),
             realm_id: bundle.realm_id.clone(),
             governance_generation: bundle.current_assertion.current_generation,

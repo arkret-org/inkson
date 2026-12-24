@@ -456,16 +456,8 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
             let scope = arkret_sdk::ScopeRef::Realm {
                 realm_id: sidecar.clone(),
             };
-            let digest = arkret_sdk::sidecar_participant_authority_digest(
-                &sidecar,
-                &realm,
-                &account,
-                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-                &[],
-            )
-            .unwrap();
             let binding =
-                arkret_sdk::MlsGovernanceBindingPayload::sidecar(sidecar, None, 0, 0, 0, digest)
+                arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar, None, 0, 0, 0)
                     .unwrap();
             let (checkpoint, summary) = crate::mls::runtime::generate_creator_epoch_zero(
                 &scope,

@@ -199,7 +199,7 @@ pub(super) fn sidecar_reconciliation(
         let key = format!(
             "{base_url}|{authority}|{device_id}|{realm_id}|{strand_id}|{}|{}|{}|{credential}",
             session.trace_id,
-            session.mls_context.as_ref().map(|c|c.participant_authority_digest.to_string()).unwrap_or_default(),
+            session.mls_context.as_ref().map(|c|format!("{}:{}",c.genesis_event_ref,c.epoch)).unwrap_or_default(),
             session.membership_ready(),
         );
         if seen.get_untracked() == key {
@@ -207,10 +207,7 @@ pub(super) fn sidecar_reconciliation(
         }
         running.cancel();
         { let next_value = key.clone(); seen.revise(|value| *value = next_value); };
-        let solo = session.reviewed_audience.as_ref().is_some_and(|cut| {
-            cut.mode == arkret_sdk::SidecarAudienceMode::Solo
-        });
-        if credential.is_empty() || (session.membership_ready() && !solo) {
+        if credential.is_empty() || session.membership_ready() {
             return;
         }
         let generation_stamp=context.session_generation.get_untracked();let account_stamp=context.active_account.get_untracked();
@@ -243,10 +240,7 @@ pub(super) fn sidecar_reconciliation(
                     let view = garth::sidecar_query::get(
                         &api.sdk_http_client()?, &authority, &session.sidecar_id, Some(&realm_id),
                     ).await?;
-                    anyhow::ensure!(is_current() && session.accepts_audience_revision(view.audience_state.audience_revision),
-                        "Private audience transition has not reached this read yet");
-                    let solo = view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo;
-                    if !solo && (prepared || crate::sidecar::is_plaintext(&view)) {
+                    anyhow::ensure!(is_current(),"Private route changed"); if prepared {
                         Ok::<_, anyhow::Error>(view)
                     } else {
                         crate::mls::sidecar_bootstrap::reconcile_sidecar_mls(
@@ -266,13 +260,7 @@ pub(super) fn sidecar_reconciliation(
                         let Some(mut open) = hosted.get_untracked().clone() else {
                             return;
                         };
-                        if !open.accepts_audience_revision(view.audience_state.audience_revision) {
-                            prepared = false;
-                            crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)).await;
-                            continue;
-                        }
-                        open.audience_revision_floor = view.audience_state.audience_revision;
-                        if view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo {
+                        if view.effective_endpoints.is_empty(){
                             open.addressed_agent_ids.clear();
                             open.addressed_agent_label.clear();
                         }
@@ -280,13 +268,10 @@ pub(super) fn sidecar_reconciliation(
                             state_store.read(|store|crate::sidecar::native_mls_ready_for_view(store,&view));
                         let ready=state_store.read(|store|crate::sidecar::host_ready(store,&view));
                         open.native_mls_ready &= ready;
-                        open.plaintext_ready=crate::sidecar::is_plaintext(&view)&&ready;
                         open.effective_endpoints=view.effective_endpoints.clone();
-                        open.reviewed_audience_revision=ready.then_some(view.audience_state.audience_revision);
-                        open.reviewed_audience=ready.then(||view.participant_authority.clone());
                         open.access_readiness = view.access_readiness;
 
-                        open.mls_context = view.mls_context;
+                        open.mls_context=Some(view.mls_context);
                         let ready = open.membership_ready();
                         if hosted.get_untracked().as_ref() != Some(&open) {
                             hosted.revise(|value|*value=Some(open));
@@ -401,10 +386,7 @@ pub(super) fn sidecar_restore(
                             && session.sidecar_id == candidate.id
                             && session.matches_route(&realm_id, &strand_id)
                     });
-                    if existing.as_ref().is_some_and(|open| !open.accepts_audience_revision(view.audience_state.audience_revision)) {
-                        return Ok(());
-                    }
-                    let solo = view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Solo;
+                    let solo=view.effective_endpoints.is_empty();
                     let last_addressed = if existing.is_some() || solo {
                         Vec::new()
                     } else {
@@ -446,17 +428,12 @@ pub(super) fn sidecar_restore(
                             sidecar_id: candidate.id.clone(),
                             access_readiness: view.access_readiness,
 
-                            mls_context: view.mls_context.clone(),
+                            mls_context:Some(view.mls_context.clone()),
                             native_mls_ready: false,
-                            plaintext_ready:false,
-                            audience_revision_floor: view.audience_state.audience_revision,
-                            reviewed_audience_revision:None,
-                            reviewed_audience:None,
                             effective_endpoints:vec![],
                             migrated_draft: String::new(),
                             opened_at: crate::clock::now_utc(),
                         });
-                    session.audience_revision_floor = view.audience_state.audience_revision;
                     if solo {
                         session.addressed_agent_ids.clear();
                         session.addressed_agent_label.clear();
@@ -464,11 +441,8 @@ pub(super) fn sidecar_restore(
                     session.access_readiness = view.access_readiness;
 
                     let ready=crate::sidecar::host_ready(store,&view);
-                    session.plaintext_ready=crate::sidecar::is_plaintext(&view)&&ready;
                     session.effective_endpoints=view.effective_endpoints.clone();
-                    session.reviewed_audience_revision=ready.then_some(view.audience_state.audience_revision);
-                    session.reviewed_audience=ready.then(||view.participant_authority.clone());
-                    session.mls_context = view.mls_context;
+                    session.mls_context=Some(view.mls_context);
                     session.native_mls_ready = native_ready && ready;
 
                     if hosted.get_untracked().as_ref() != Some(&session) {

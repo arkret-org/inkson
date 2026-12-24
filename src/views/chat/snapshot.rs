@@ -228,8 +228,6 @@ pub(super) fn snapshot(
     let sidecar_security_label = sidecar_session.as_ref().map(|session| {
         if !session.membership_ready() {
             "Reconciling access"
-        } else if session.plaintext_ready {
-            "Private · readable by your Station"
         } else {
             "E2EE"
         }

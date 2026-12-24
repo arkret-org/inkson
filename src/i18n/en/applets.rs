@@ -102,12 +102,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "This Account has no local installation or revoke attempts in this exact scope.",
     );
     dict.set(
-        "applets.audit.manager",
-        "Bot / Ghost manager binding in verified private material",
+        "applets.audit.bot_service",
+        "Verified Bot service and registration",
     );
     dict.set(
         "applets.audit.actor_registration",
-        "Actor registration basis",
+        "Bot name and control generation",
     );
     dict.set("applets.audit.actor_gate", "Actor status gate");
     dict.set("applets.pick_realm", "Select a Realm");
@@ -130,7 +130,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.revoke_all", "Entire installation");
     dict.set("applets.prepare", "Prepare revocation");
     dict.set("applets.existing", "Existing Realm actor");
-    dict.set("applets.actor_did", "Actor principal DID");
+    dict.set("applets.bot_id", "Bot ID");
     dict.set("applets.configure_actor", "Configure actor");
     dict.set("applets.configuration_request_id", "Configuration request");
     dict.set("applets.signatures", "Approval signatures (JSON)");

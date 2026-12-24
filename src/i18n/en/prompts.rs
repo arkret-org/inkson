@@ -204,14 +204,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Device verification state: {state}",
     );
     dict.set("settings.devices.revoke_title", "Revoke device");
-    dict.set(
-        "settings.devices.revoke_recovery_label",
-        "Recovery Key (24 words)",
-    );
-    dict.set(
-        "settings.devices.revoke_recovery_placeholder",
-        "Your 24-word Recovery Key — required to rotate encrypted history backups",
-    );
     dict.set("settings.devices.revoke_confirm", "Confirm revoke");
     dict.set("settings.devices.accept_title", "Approve using a link");
     dict.set(
@@ -228,8 +220,7 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.reconfirm", "Approve rejoining");
     dict.set("settings.devices.revoke_self_blocked", "Cannot self-revoke");
     dict.set("settings.devices.revoke", "Revoke");
-    dict.set("settings.devices.revoke_body_before", "This will write ");
-    dict.set("settings.devices.revoke_body_after", " to your principal control Realm, remove the device from any E2EE Realm it participates in, and rotate the account MLS history secret. The action cannot be undone.");
+    dict.set("settings.devices.revoke_body_before", "Confirm to request approval. Once the revocation commits, this device cannot start sessions or receive new keys.");
     dict.set("settings.devices.accept_resolving", "Resolving…");
     dict.set("settings.devices.accept_resolve", "Resolve link");
     dict.set(
@@ -396,7 +387,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "login.cancel_previous",
         "Cancel and return to previous account",
     );
-    dict.set("login.device_revocation_pending", "This device has a pending revocation. Check its status on an authorized device before retrying.");
     dict.set("login.device_revoked", "This device has been revoked. Use an authorized device or your recovery material to set up a new one.");
     dict.set("login.device_generation_fenced", "This device belongs to an earlier recovery generation. Check your account recovery status before trying again.");
     dict.set(

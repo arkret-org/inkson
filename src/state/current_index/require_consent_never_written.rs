@@ -176,7 +176,7 @@ impl CurrentIndex {
                 .any(|head| head.stream_ref.scope_ref() == *scope)),
             "receipt policy scope is not covered by this authorized cut"
         );
-        let selector = CurrentSelector::ScopeReadReceiptPolicy;
+        let selector = CurrentSelector::RealmSettings;
         let row = self
             .ready_selector(realm.as_str(), &selector, generation)
             .await?;
@@ -275,11 +275,11 @@ impl CurrentIndex {
                         }
                     }
                     CurrentSelector::DirectConversationBinding { pair_key } => {
-                        let binding: arkret_models_collaboration::events_payloads::DirectConversationBindingCurrentValue =
+                        let binding: arkret_models_collaboration::events_payloads::DirectConversationBindingFacts =
                             serde_json::from_value(value)?;
                         binding.validate_shape()?;
                         anyhow::ensure!(
-                            binding.binding.pair_key == pair_key && direct_binding.is_none(),
+                            binding.pair_key == pair_key && direct_binding.is_none(),
                             "MLS admission Direct binding differs from its current selector"
                         );
                         direct_binding = Some(binding);

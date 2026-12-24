@@ -456,21 +456,12 @@ fn staged_sidecar_commit_installs_from_immutable_base_after_restart() {
         .install_local_creator_binding(actor.clone(), Some(create.clone()))
         .unwrap();
     let base = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [52; 32]);
-    let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar.clone(),
         Some(base.clone()),
         0,
         1,
-        0,
-        arkret_sdk::sidecar_participant_authority_digest(
-            &sidecar,
-            &realm_id(),
-            &account,
-            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-            &[],
-        )
-        .unwrap(),
-    )
+        0)
     .unwrap();
     let before = group.export_state_record().unwrap();
     let envelope = group
@@ -836,8 +827,6 @@ fn recovery_responses(
     let scope = current.effective_scope.clone();
     let stream = rows[0].commit.stream_ref.clone();
     let mut snapshot = arkret_wire::RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
         realm_id: recovery_realm_id(),
         governance_generation: 0,

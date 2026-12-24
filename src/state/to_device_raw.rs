@@ -507,6 +507,47 @@ impl LocalStateStore {
         let _ = self.flush();
     }
 
+    /// Resolve each item against its immutable identity. An isolated stream
+    /// retains its originals, but does not authorize pruning those positions.
+    pub(crate) fn ingest_recipient_page(
+        &mut self,
+        deliveries: &[arkret_models_kernel::device_messages::RecipientDelivery],
+    ) -> Result<(usize, Vec<u8>), RecipientJournalError> {
+        use arkret_models_kernel::device_messages::RecipientDelivery;
+        if deliveries.len() > 100 {
+            return Err(RecipientJournalError::Invalid(
+                "oversized recipient page".into(),
+            ));
+        }
+        let mut inserted = 0;
+        let mut selected = Vec::new();
+        for (index, item) in deliveries.iter().enumerate() {
+            match self.ingest_recipient_deliveries(std::slice::from_ref(item)) {
+                Ok(count) => inserted += count,
+                Err(err @ RecipientJournalError::Storage(_)) => return Err(err),
+                Err(_) => {
+                    tracing::warn!(index, "recipient delivery withheld from acknowledgement");
+                    continue;
+                }
+            }
+            let key = match item {
+                RecipientDelivery::MlsWelcome { mls_welcome } => mls_welcome.welcome_id.to_string(),
+                RecipientDelivery::DeviceMessage { device_message } => {
+                    to_device_envelope_dedup_key(device_message)
+                }
+            };
+            if !self
+                .cached
+                .degraded_streams
+                .values()
+                .any(|row| row.pending_deliveries.contains_key(&key))
+            {
+                selected.push(index as u8);
+            }
+        }
+        Ok((inserted, selected))
+    }
+
     /// Validate a whole page before installing any receipt or product effect.
     /// A replay must still cross the durable barrier before its ACK.
     pub fn ingest_recipient_deliveries(
@@ -545,7 +586,53 @@ impl LocalStateStore {
         }
         let mut messages = Vec::new();
         let mut welcomes = Vec::new();
+        let mut quarantine = self.cached.degraded_streams.clone();
+        let mut deferred = false;
         for delivery in deliveries {
+            let blocked = quarantine.iter().find(|(_, row)| {
+                let stream = &row.pending_target_head.stream_ref;
+                match delivery {
+                    RecipientDelivery::MlsWelcome { mls_welcome } =>
+                        mls_welcome.effective_scope == stream.scope_ref(),
+                    RecipientDelivery::DeviceMessage { device_message } => {
+                        let content = &device_message.content;
+                        let mut explicit = ["scope_ref", "effective_scope", "scope"].into_iter()
+                            .filter_map(|field| content.get(field));
+                        if let Some(scope) = explicit.next() {
+                            let expected = serde_json::to_value(stream.scope_ref()).ok();
+                            std::iter::once(scope).chain(explicit).any(|value| Some(value) == expected.as_ref())
+                        } else {
+                            matches!(stream, arkret_sdk::StreamRef::Realm { realm_id }
+                                if content.get("realm_id").and_then(serde_json::Value::as_str) == Some(realm_id.as_str()))
+                        }
+                    }
+                }
+            }).map(|(key, _)| key.clone());
+            if let Some(key) = blocked {
+                let id = match delivery {
+                    RecipientDelivery::MlsWelcome { mls_welcome } => {
+                        mls_welcome.welcome_id.to_string()
+                    }
+                    RecipientDelivery::DeviceMessage { device_message } => {
+                        to_device_envelope_dedup_key(device_message)
+                    }
+                };
+                let raw = serde_json::to_value(delivery).map_err(|e| Invalid(e.to_string()))?;
+                let row = quarantine
+                    .get_mut(&key)
+                    .ok_or_else(|| Invalid("missing isolation scope".into()))?;
+                if let Some(prior) = row.pending_deliveries.get(&id) {
+                    if prior != &raw {
+                        return Err(Conflict(id));
+                    }
+                } else if row.pending_deliveries.len() < TO_DEVICE_INBOX_MAX {
+                    row.pending_deliveries.insert(id, raw);
+                    deferred = true;
+                } else {
+                    return Err(Full("isolated endpoint queue"));
+                }
+                continue;
+            }
             match delivery {
                 RecipientDelivery::DeviceMessage { device_message } => {
                     let key = to_device_envelope_dedup_key(device_message);
@@ -619,8 +706,9 @@ impl LocalStateStore {
                 return Err(Full("inbox"));
             }
         }
-        if inserted > 0 {
+        if inserted > 0 || deferred {
             self.batch(|store| {
+                store.cached.degraded_streams = quarantine;
                 if !consumed.is_empty() {
                     let mut index = 0;
                     store.cached.to_device_inbox.retain(|_| {

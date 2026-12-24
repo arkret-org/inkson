@@ -4,7 +4,7 @@ import type { MockOperation } from "./mockShapeDriver";
 // Transcript coordinates are test plumbing. Protocol bodies remain opaque and
 // are checked by the SDK schema gate and the native producing contract.
 export const NATIVE_READ_OPERATIONS = new Set([
-  "ak.edge.applet.actor.read.resolve.v1",
+  "ak.edge.applet.actor.read.resolve.v1", "ak.edge.applet.ghost.read.resolve.v1",
   "ak.open.principal.resolution.resource.get.v1", "ak.self.identity.resolution_audit.read.list.v1",
   "ak.self.actor_profile.read.resolve.v1", "ak.self.consent.read.list.v1",
   "ak.self.media_service_binding.read.resolve.v1",

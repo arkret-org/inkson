@@ -92,7 +92,7 @@ pub(in crate::views::chat::composer) async fn observations(
     view: &SidecarView,
 ) -> anyhow::Result<Vec<(AccountId, Reason)>> {
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
-    let authority = &view.participant_authority;
+    let authority=&view.sidecar;
     let owner = &authority.controller_account_id;
     let realm = &authority.source_realm_id;
     let stream = arkret_sdk::StreamRef::Realm {
@@ -111,7 +111,7 @@ pub(in crate::views::chat::composer) async fn observations(
     let controller = ActorId::account(owner.clone());
     let join = crate::event_submit::join_original(&submitter, realm, &controller, snapshot).await?;
     anyhow::ensure!(
-        Some(&join.event_id) == authority.controller_join_event_ref.as_ref(),
+        view.current_permissions.iter().flatten().all(|p|join.event_id==p.controller_join_event_id),
         "Project membership changed"
     );
     let current = policies(snapshot).ok();
@@ -120,9 +120,7 @@ pub(in crate::views::chat::composer) async fn observations(
     for agent in agents {
         fence.check()?;
         let id = AccountId::new(agent.agent_id, owner.station_id.clone());
-        if authority
-            .agents()
-            .iter()
+        if view.current_permissions.iter().flatten()
             .any(|entry| entry.agent_account_id == id)
         {
             continue;

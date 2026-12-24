@@ -279,7 +279,7 @@ impl InksonSignalSink {
         }
     }
 
-    /// The exact scope's accepted `ak.scope.read_receipt_policy` at the account's
+    /// The exact scope's accepted `settings.read_receipt_policy` at the account's
     /// current committed generation.
     ///
     /// Only an accepted complete current cut can prove an undeclared policy.

@@ -307,24 +307,11 @@ async fn actor_lines(
     use arkret_models_applet::{
         RealmActorMaterial, RealmActorMaterialCurrentEntry, RealmActorMaterialRequestBody,
     };
-    use arkret_wire::{CurrentSelector, CurrentState, RealmActorStatusGate};
+    use arkret_wire::{CurrentSelector, CurrentState};
     let requester = arkret_sdk::ActorId::account(record.authority.clone());
-    let selectors = vec![
-        CurrentSelector::RealmActorIdentity {
-            actor_id: actor.clone(),
-        },
-        CurrentSelector::RealmActorManager {
-            actor_id: actor.clone(),
-        },
-        CurrentSelector::RealmActorStatus {
-            actor_id: actor.clone(),
-            gate: RealmActorStatusGate::Owner,
-        },
-        CurrentSelector::RealmActorStatus {
-            actor_id: actor.clone(),
-            gate: RealmActorStatusGate::Governance,
-        },
-    ];
+    let selectors = vec![CurrentSelector::RealmActorState {
+        actor_id: actor.clone(),
+    }];
     let request = RealmActorMaterialRequestBody::Current {
         actor_id: actor.clone(),
         request_nonce: material_nonce()?,
@@ -347,63 +334,48 @@ async fn actor_lines(
             RealmActorMaterialCurrentEntry::Present {
                 current_state,
                 source_ref,
-            } => Ok((current_state, source_ref)),
-            _ => anyhow::bail!("audit private selector is unavailable"),
+            } => (current_state, source_ref),
         })
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     anyhow::ensure!(
         current.len() == selectors.len(),
         "audit private selector set differs"
     );
     let CurrentState::Value {
-        value: identity,
-        revision: identity_revision,
-        ..
-    } = &current[0].0;
-    if identity.get("applet_id").and_then(Value::as_str) != Some(record.applet_id.as_str()) {
-        return Ok(None);
-    }
-    let role = identity
-        .get("actor_role")
-        .and_then(Value::as_str)
-        .filter(|role| matches!(*role, "bot" | "ghost"))
-        .context("audit actor role unavailable")?;
-    let CurrentState::Value {
+        selector,
         value,
-        revision: manager_revision,
-        ..
-    } = &current[1].0;
-    let manager: arkret_models_applet::RealmActorManagerValue =
-        serde_json::from_value(value.clone())?;
-    if manager.service_id != record.service_id {
+        revision,
+    } = &current[0].0;
+    anyhow::ensure!(selector == &selectors[0], "audit Bot selector differs");
+    let state: arkret_models_applet::RealmActorStateValue = serde_json::from_value(value.clone())?;
+    if state.applet_id != record.applet_id || state.service_id != record.service_id {
         return Ok(None);
     }
-    let registration = original(client, record, &manager.registration_ref).await?;
+    let registration = original(client, record, &state.registration_ref).await?;
     anyhow::ensure!(
         registration.event.kind == arkret_sdk::EventKind::AppletRegistration,
-        "audit manager registration kind differs"
+        "audit Bot service registration kind differs"
     );
     let payload: arkret_sdk::AppletRegistrationPayload =
         serde_json::from_value(serde_json::to_value(&registration.event.payload)?)?;
     anyhow::ensure!(
         payload.applet_id == record.applet_id && payload.service_id == record.service_id,
-        "audit manager registration coordinates differ"
+        "audit Bot service registration coordinates differ"
     );
     let mut rows = vec![
         row(
-            "applets.audit.manager",
+            "applets.audit.bot_service",
             format!(
                 "{} · {} · {} · {} · {}",
-                actor,
-                manager.service_id,
-                manager.registration_ref,
-                manager_revision.commit_id,
-                head.commit_id
+                actor, state.service_id, state.registration_ref, revision.commit_id, head.commit_id
             ),
         ),
         row(
             "applets.audit.actor_registration",
-            format!("{} · {} · {}", actor, role, identity_revision.commit_id),
+            format!(
+                "{} · {} · {}",
+                actor, state.profile.display_name, state.control_generation
+            ),
         ),
     ];
     let mut originals = BTreeMap::new();
@@ -442,27 +414,17 @@ async fn actor_lines(
             ),
         ));
     }
-    for (state, _) in current.iter().skip(2) {
-        let CurrentState::Value {
-            selector: CurrentSelector::RealmActorStatus { gate, .. },
-            revision,
-            value,
-            ..
-        } = state
-        else {
-            anyhow::bail!("audit status selector differs")
-        };
-        let status = value
-            .as_str()
-            .filter(|status| matches!(*status, "active" | "paused" | "retired"))
-            .context("audit status unavailable")?;
+    for (gate, status) in [
+        ("owner", &state.owner_status),
+        ("governance", &state.governance_status),
+    ] {
         rows.push(row(
             "applets.audit.actor_gate",
             format!(
                 "{} · {} · {} · {}",
                 actor,
-                text(gate),
-                status,
+                gate,
+                text(status),
                 revision.commit_id
             ),
         ));
@@ -786,7 +748,10 @@ async fn verified_lines(
         }
     }
     if !managed || unavailable {
-        rows.push(row("applets.audit.manager", tr("applets.audit.unknown")));
+        rows.push(row(
+            "applets.audit.bot_service",
+            tr("applets.audit.unknown"),
+        ));
     }
     let after = crate::transport::own_station_results::current_realm_authority(http, realm)
         .await

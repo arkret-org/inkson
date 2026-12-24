@@ -41,9 +41,7 @@ fn completed_recovery(
         crate::fresh_device_recovery::transaction_is_completed(transaction),
         "recovery transaction is not completed"
     );
-    let SecurityTransaction::Recovery(completed) = transaction else {
-        anyhow::bail!("completed transaction is not Recovery")
-    };
+    let SecurityTransaction::Recovery(completed) = transaction;
     let receipt = &completed.recovery_receipt;
     Ok(CompletedFreshDeviceRecovery {
         transaction_id: transaction.transaction_id().clone(),
@@ -83,12 +81,8 @@ pub(crate) async fn load_completed_pending_pcr_policy_recovery(
     };
     let request: SecurityTransactionCreateRequestBody =
         serde_json::from_slice(&local.canonical_create_request)?;
-    let SecurityTransactionCreateRequestBody::Recovery(request) = request else {
-        anyhow::bail!("pending recovery changed branch")
-    };
-    let SecurityTransaction::Recovery(completed) = resource else {
-        anyhow::bail!("pending recovery changed observed branch")
-    };
+    let SecurityTransactionCreateRequestBody::Recovery(request) = request;
+    let SecurityTransaction::Recovery(completed) = resource;
     completed.validate_for_request(&request)?;
     anyhow::ensure!(
         resource.account_id() == account_id
@@ -121,9 +115,7 @@ pub(crate) async fn load_signed_pending_pcr_policy_recovery(
         arkret_sdk::canonical::canonical_json_bytes(&request)? == local.canonical_create_request,
         "pending create is not canonical"
     );
-    let SecurityTransactionCreateRequestBody::Recovery(request) = request else {
-        anyhow::bail!("pending Recovery changed branch")
-    };
+    let SecurityTransactionCreateRequestBody::Recovery(request) = request;
     request.validate()?;
     let receipt = request.recovery_receipt;
     anyhow::ensure!(
@@ -535,9 +527,7 @@ pub(crate) async fn resume_pending_pcr_policy_recovery(
     };
     let create: SecurityTransactionCreateRequestBody =
         serde_json::from_slice(&local.canonical_create_request)?;
-    let SecurityTransactionCreateRequestBody::Recovery(create) = create else {
-        anyhow::bail!("pending fresh-device recovery is not a recovery transaction");
-    };
+    let SecurityTransactionCreateRequestBody::Recovery(create) = create;
     anyhow::ensure!(
         create.recovery_receipt.account_id == *expected_account
             && create.recovery_receipt.transaction_id == transaction_id

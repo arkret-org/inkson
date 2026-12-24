@@ -906,7 +906,6 @@ fn seal_signal_envelope_with_signer(
             domain: None,
             audience: None,
             signature: None,
-            jws: None,
         },
     };
     let binding_bytes = envelope

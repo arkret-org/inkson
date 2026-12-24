@@ -90,6 +90,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "mls_backup.status.confirm_mismatch",
         "两次输入的恢复密钥不一致",
     );
+    dict.set("mls_backup.pending", "{scope} · Epoch {epoch} — 加密历史尚未备份，仍可正常聊天。备份完成前若丢失此设备，近期消息可能无法恢复。");
+    dict.set("mls_backup.synced", "加密历史备份已同步。");
     dict.set("mls_backup.aria_label", "备份加密历史");
     dict.set("mls_backup.title", "保护你的加密历史");
     dict.set("mls_backup.subtitle", "24 个恢复词");
@@ -660,29 +662,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("sidecar.action.attach_strand", "挂载话题");
     dict.set("sidecar.action.attached", "已挂载当前话题");
     dict.set("sidecar.action.attach_failed", "无法挂载当前话题");
-    dict.set("sidecar.action.solo_begin", "切换为仅自己");
-    dict.set("sidecar.action.solo_pending", "已发起独用（等待换钥确认）");
+    dict.set("sidecar.action.owner_only", "切换为仅自己");
     dict.set("sidecar.action.solo_failed", "无法切换为独用");
-    dict.set("sidecar.action.resume_review", "核对项目协作名单");
-    dict.set("sidecar.action.resume_confirm", "按此名单恢复协作");
-    dict.set("sidecar.action.resume_cancel", "取消核对");
-    dict.set("sidecar.action.resume_protection", "私人空间 {private} 将与项目 {project} 恢复协作，继续使用 MLS 加密。Agent 权限默认关闭，独用期历史仍保密。");
-    dict.set(
-        "sidecar.action.resume_empty",
-        "没有要加入的 Agent，仍会更新群组密钥。",
-    );
-    dict.set(
-        "sidecar.action.resume_recipient",
-        "{agent} · {station} · 准入世代 {generation}",
-    );
-    dict.set(
-        "sidecar.action.resume_pending",
-        "已提交确认，等待换钥和设备准入。",
-    );
-    dict.set(
-        "sidecar.action.resume_accepted",
-        "站点已确认协作名单，正在核对本机密钥。",
-    );
     dict.set(
         "sidecar.note.placeholder",
         "独用笔记，仅本人设备可读，MLS 加密",

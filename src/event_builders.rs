@@ -57,7 +57,7 @@ pub fn build_realm_bootstrap_steps_for_station(
         history_access: history_access.to_owned(),
         federation_policy: federation_policy.to_owned(),
         alias: alias.map(ToOwned::to_owned),
-        plaintext_visible_services: plaintext_visible_services.to_vec(),
+        plaintext_visible_services: plaintext_services(plaintext_visible_services)?,
     };
     let membership_facets = facets.clone();
 
@@ -103,7 +103,7 @@ pub struct RealmBootstrapFacets {
     pub history_access: String,
     pub federation_policy: String,
     pub alias: Option<String>,
-    pub plaintext_visible_services: Vec<String>,
+    pub plaintext_visible_services: Vec<arkret_sdk::PlaintextVisibleService>,
 }
 
 /// The closed follow-up facet whitelist, scoped to the Realm the create named.
@@ -146,49 +146,32 @@ pub fn build_realm_bootstrap_facet_intents(
         "federation_policy",
         &facets.federation_policy,
     )?);
+    let settings: arkret_sdk::RealmSettingsUpdatePayload = serde_json::from_value(
+        serde_json::json!({
+            "expected_commit_id":null,
+            "settings":{
+                "join_rule":facets.join_rule,
+                "discoverability":{"discoverability":facets.discoverability},
+                "history_access":history_access,
+                "schema_refs":["ak.schema.realm.v1"],
+                "default_strand_id":null,
+                "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
+                "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
+                "read_receipt_policy":{"disclosure":"disabled"},
+                "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
+                "plaintext_visible_services":facets.plaintext_visible_services,
+                "media_service":null,
+                "policy_components":policy_bundle
+            }
+        }),
+    )?;
     events.push(
-        build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmPolicyBundle>(
+        build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmSettingsUpdate>(
             facets.station_id.clone(),
             realm_id,
             actor_id,
             digest_suite,
-            policy_bundle,
-        )?
-        .into_intent(),
-    );
-    events.push(
-        build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmJoinRule>(
-            facets.station_id.clone(),
-            realm_id,
-            actor_id,
-            digest_suite,
-            arkret_sdk::RealmJoinRulePayload::new(
-                parse_wire_enum::<arkret_sdk::RealmJoinRuleValue>("join_rule", &facets.join_rule)?,
-            ),
-        )?
-        .into_intent(),
-    );
-    events.push(
-        build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmHistoryAccess>(
-            facets.station_id.clone(),
-            realm_id,
-            actor_id,
-            digest_suite,
-            arkret_sdk::HistoryAccessPayload::initialize(history_access),
-        )?
-        .into_intent(),
-    );
-    events.push(
-        build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmDiscovery>(
-            facets.station_id.clone(),
-            realm_id,
-            actor_id,
-            digest_suite,
-            arkret_sdk::RealmDiscoveryPayload::new(parse_wire_enum::<
-                arkret_sdk::RealmDiscoverability,
-            >(
-                "discoverability", &facets.discoverability
-            )?),
+            settings,
         )?
         .into_intent(),
     );
@@ -215,15 +198,6 @@ pub fn build_realm_bootstrap_facet_intents(
             )?
             .into_intent(),
         );
-    }
-
-    if let Some(event) = build_plaintext_visible_services_event_for_station(
-        facets.station_id.clone(),
-        realm_id,
-        actor_id,
-        &facets.plaintext_visible_services,
-    )? {
-        events.push(event.into_intent());
     }
 
     Ok(events)
@@ -396,8 +370,8 @@ fn build_realm_create_event_for_station(
 /// A PCR is not joinable and not discoverable: it exists to hold one
 /// principal's own control facts. `history_access` is pinned by
 /// `identity/key-management.md` §4.1 (`history_access=since_join`); the other
-/// two are the fail-closed ends of their enums, because no `ak.realm.join_rule`
-/// or `ak.realm.discovery` follow-up is in the PCR profile's event-kind
+/// two are the fail-closed ends of their enums because PCRs have no
+/// settings update in their event-kind
 /// allowlist to widen them later.
 const PCR_INITIAL_JOIN_RULE: arkret_sdk::JoinRule = arkret_sdk::JoinRule::Closed;
 const PCR_INITIAL_HISTORY_ACCESS: arkret_sdk::HistoryAccess = arkret_sdk::HistoryAccess::SinceJoin;
@@ -629,7 +603,7 @@ pub fn build_direct_conversation_founding_steps(
 const DIRECT_CONVERSATION_GENESIS_SCOPE_PLACEHOLDER: &str =
     "ak:realm:ASyOHakrqmsRPkLKvhTD20V-YWCl-X7zYrlca5tdQLaR";
 
-/// Genesis `ak.realm.policy_bundle` payload. Realm creation has no content
+/// Initial `settings.policy_components`. Realm creation has no content
 /// scheme or encryption-profile branch; the Station admits the same closed
 /// policy facet regardless of later MLS activation.
 pub fn recommended_realm_policy_bundle_value() -> arkret_sdk::RealmPolicyBundlePayload {
@@ -803,8 +777,7 @@ pub fn build_realm_profile_update_event(
     build_realm_profile_replacement_event(realm_id, actor_id, digest_suite, payload)
 }
 
-/// Build a Realm facet state event (`ak.realm.join_rule`,
-/// `ak.realm.history_access`, `ak.realm.discovery`, ...) for the author's
+/// Build a typed Realm state event for the author’s
 /// explicit Station. Production callers take the Station from the submitter's
 /// captured authority; there is no ambient variant.
 pub fn build_realm_state_event_for_station<K: arkret_sdk::EventSpec>(
@@ -826,32 +799,21 @@ pub fn build_realm_state_event_for_station<K: arkret_sdk::EventSpec>(
     builder.build_sdk_event("inkson")
 }
 
-/// Build the explicit archive or restore Event selected by the user intent.
+/// Preserve the other lifecycle flag and bind the observed revision.
 pub fn build_realm_archive_event(
     realm_id: &str,
     actor_id: &str,
+    mut payload: arkret_models_kernel::governance::realm_lifecycle::RealmLifecycleSetPayload,
     archived: bool,
     reason: Option<&str>,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
-    let created_at = event_timestamp();
-    // Strong type: realm_archive_payload (additionalProperties:false).
-    let mut typed = arkret_sdk::RealmArchivePayload::new();
-    if let Some(reason) = reason.map(str::trim).filter(|value| !value.is_empty()) {
-        typed = typed.with_reason(reason);
-    }
-    if archived {
-        TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmArchive>(
-            realm_id, actor_id, typed,
-        )
-        .created_at(created_at)
-        .build_sdk_event("inkson")
-    } else {
-        TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmRestore>(
-            realm_id, actor_id, typed,
-        )
-        .created_at(created_at)
-        .build_sdk_event("inkson")
-    }
+    payload.archived = archived;
+    payload.reason = reason.map(str::to_owned);
+    TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmLifecycleSet>(
+        realm_id, actor_id, payload,
+    )
+    .created_at(event_timestamp())
+    .build_sdk_event("inkson")
 }
 
 fn realm_authority_builder_context(
@@ -889,7 +851,7 @@ pub fn build_realm_owner_transfer_control_intent(
 
 /// Build a destructive authority-generation reset after the caller's local
 /// exact-phrase confirmation. The governing Station checks the typed current
-/// `expected_state_digest`; the Event carries no retired root-cell reference.
+/// `expected_commit_id`; the Event carries no retired root-cell reference.
 pub fn build_realm_authority_reset_control_intent(
     realm: &arkret_sdk::RealmId,
     actor_id: &str,
@@ -1008,35 +970,9 @@ fn build_realm_alias_payload_event_for_station(
     .build_sdk_event("inkson")
 }
 
-/// Build a `ak.realm.plaintext_visible_services` event when the caller
-/// supplies at least one service DID. Returns `None` when the input
-/// list is empty so the bootstrap chain can skip emission entirely.
-pub fn build_plaintext_visible_services_event(
-    realm_id: &str,
-    actor_id: &str,
+fn plaintext_services(
     service_ids: &[String],
-) -> anyhow::Result<Option<crate::operation::LocalOperation>> {
-    build_plaintext_visible_services_event_for_station(
-        crate::operation::authoring_station_id()?,
-        realm_id,
-        actor_id,
-        service_ids,
-    )
-}
-
-fn build_plaintext_visible_services_event_for_station(
-    station_id: arkret_sdk::DidCoreId,
-    realm_id: &str,
-    actor_id: &str,
-    service_ids: &[String],
-) -> anyhow::Result<Option<crate::operation::LocalOperation>> {
-    // Strong type: plaintext_visible_services_payload (top-level
-    // additionalProperties:false; item required fields strongly typed via the
-    // SDK PlaintextDataClassKind / PlaintextServiceVisibility enums).
-    //
-    // Spec rename (head 37ce729 / SDK 4d5a1af): privacy / service feature enums
-    // renamed `strand_body / message_body / body_only` → `strand_content /
-    // message_content / content_only`. No serde alias — aggressive migration.
+) -> anyhow::Result<Vec<arkret_sdk::PlaintextVisibleService>> {
     use arkret_sdk::{PlaintextDataClassKind, PlaintextServiceVisibility, PlaintextVisibleService};
     let services = service_ids
         .iter()
@@ -1065,19 +1001,8 @@ fn build_plaintext_visible_services_event_for_station(
             ))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    if services.is_empty() {
-        return Ok(None);
-    }
-    let created_at = event_timestamp();
-    let body_value = arkret_sdk::PlaintextVisibleServicesPayload::new(services);
-    let event = TypedOperationBuilder::new_for_station::<
-        arkret_sdk::event_spec::RealmPlaintextVisibleServices,
-    >(realm_id, actor_id, station_id, body_value)
-    .created_at(created_at)
-    .build_sdk_event("inkson")?;
-    Ok(Some(event))
+    Ok(services)
 }
-
 /// Build a generic `ak.member.state` event on `ak.component.member.state.v1`,
 /// modeling a single FSM transition (e.g. `join → leave` kick, `join → ban`
 /// member ban, `leave → join` direct admission). `reason` shows up in the audit

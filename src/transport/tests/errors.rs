@@ -54,7 +54,7 @@ fn decodes_canonical_problem_details() {
     )
     .unwrap();
     let decoded = decode_arkret_error(StatusCode::CONFLICT, &body);
-    assert_eq!(decoded.code(), "conflict");
+    assert_eq!(decoded.diagnostic_code(), "conflict");
     assert_eq!(decoded.detail, "revision mismatch");
     assert_eq!(decoded.retry_after_ms(), Some(250));
     assert_eq!(decoded.extensions["scope"], "repo");

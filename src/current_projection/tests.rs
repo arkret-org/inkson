@@ -228,9 +228,9 @@ fn a_realm_view_is_ready_once_profile_and_policy_are_current() {
         serde_json::json!({"schema": "ak.schema.realm_profile.v1", "title": "Launch"}),
     );
     let policy = entry(
-        CurrentSelector::RealmPolicyBundle,
+        CurrentSelector::RealmSettings,
         4,
-        serde_json::json!({"policy_revision": 1}),
+        crate::test_support::realm_settings(),
     );
     assert!(!required_realm_values_ready(std::slice::from_ref(&profile)));
     let entries = vec![profile, policy];
@@ -278,11 +278,9 @@ fn direct_current_uses_fixed_genesis_policy_only_at_a_complete_cut() {
     );
     let mut written = entries.clone();
     written.push(entry(
-        CurrentSelector::RealmSchema,
+        CurrentSelector::RealmSettings,
         1,
-        serde_json::json!({
-            "schema_refs": ["ak.schema.strand.v1", "ak.schema.realm.v1"]
-        }),
+        {let mut value=crate::test_support::realm_settings(); value["schema_refs"]=serde_json::json!(["ak.schema.strand.v1","ak.schema.realm.v1"]);value},
     ));
     assert_eq!(
         RealmCurrentView::new(REALM, written, true)

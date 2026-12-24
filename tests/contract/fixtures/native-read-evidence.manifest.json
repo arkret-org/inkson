@@ -1,9 +1,9 @@
 {
-  "producer_test": "public_read_contracts_preserve_fourteen_native_authority_closures",
+  "producer_test": "public_read_contracts_preserve_native_authority_closures",
   "native_result": {
     "passed": 1,
     "failed": 0,
     "ignored": 0
   },
-  "corpus_sha256": "c232e4d7e7e759877f456f82d6e8901a62ca8135d2bb6f974c963b781a9e265b"
+  "corpus_sha256": "772489277f28704ce7d0cecc30ca30c301c102c07754003a0e817825450dde08"
 }

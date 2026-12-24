@@ -853,9 +853,7 @@ mod tests {
         );
         let mut changed = unit;
         let proof = changed.events[0].producer_proof.as_mut().unwrap();
-        if let Some(jws) = proof.jws.as_mut() {
-            jws.push('A');
-        } else if let Some(sig) = proof.signature.as_mut() {
+        if let Some(sig) = proof.signature.as_mut() {
             sig.push('A');
         } else {
             panic!("expected producer proof signature or jws");

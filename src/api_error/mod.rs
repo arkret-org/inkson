@@ -111,6 +111,12 @@ pub(crate) fn display_with_reason_detail(error: &anyhow::Error) -> String {
     else {
         return rendered;
     };
+    let selector = envelope.diagnostic_code();
+    let rendered = if selector != envelope.code() && !rendered.contains(selector) {
+        format!("{rendered} [{selector}]")
+    } else {
+        rendered
+    };
     if rendered.contains(detail) {
         rendered
     } else {
@@ -204,6 +210,9 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         ) {
             return Some("error.unsupported_profile");
         }
+        if let Some(rtc) = crate::media::rtc::RtcClientError::from_wire(reason) {
+            return Some(rtc.i18n_key());
+        }
         if reason == ReasonCode::MLS_GOVERNANCE_BINDING_STALE {
             return Some("error.call.mls_governance_binding_stale");
         }
@@ -246,7 +255,7 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         }
     }
 
-    let code = envelope.code();
+    let code = envelope.diagnostic_code();
     // The media-binding code set already owns its `error.call.*`
     // copy keys; reuse that mapping instead of duplicating it.
     if let Some(rtc) = crate::media::rtc::RtcClientError::from_wire(code) {
@@ -256,16 +265,16 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         code,
         c if c == ErrorCode::AUTH_EXPIRED
             || c == ErrorCode::UNAUTHENTICATED
-            || c == ErrorCode::SOFT_LOGGED_OUT
-            || c == ErrorCode::SESSION_LOGGED_OUT
-            || c == ErrorCode::DEVICE_REVOKED
+            || c == arkret_wire::ReasonCode::SOFT_LOGGED_OUT
+            || c == arkret_wire::ReasonCode::SESSION_LOGGED_OUT
+            || c == arkret_wire::ReasonCode::DEVICE_REVOKED
     ) {
         return Some("error.session_expired");
     }
     // Same two wire codes as `is_device_not_authorized_error`.
     if matches!(
         code,
-        c if c == ErrorCode::DEVICE_UNAUTHORIZED
+        c if c == arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED
             || c == "recovery_policy_device_unauthorized"
     ) {
         return Some("error.device_not_authorized");
@@ -279,7 +288,7 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
     if code == ErrorCode::CAPABILITY_DENIED {
         return Some("error.permission_denied");
     }
-    if code == ErrorCode::UNSUPPORTED_PROFILE {
+    if code == arkret_wire::ReasonCode::UNSUPPORTED_PROFILE {
         return Some("error.unsupported_profile");
     }
     if matches!(
@@ -288,26 +297,26 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         // registry as one of the codes no implementation could produce
         // (arkret 0026). `unsupported_operation_version` is the
         // registered code that stayed and belongs in the same bucket.
-        c if c == ErrorCode::UNSUPPORTED_EVENT_KIND
-            || c == ErrorCode::UNSUPPORTED_FEATURE
-            || c == ErrorCode::UNSUPPORTED_OPERATION_VERSION
-            || c == ErrorCode::UNSUPPORTED_PROTOCOL_VERSION
+        c if c == arkret_wire::ReasonCode::UNSUPPORTED_EVENT_KIND
+            || c == arkret_wire::ReasonCode::UNSUPPORTED_FEATURE
+            || c == arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION
+            || c == arkret_wire::ReasonCode::UNSUPPORTED_PROTOCOL_VERSION
     ) {
         return Some("error.unsupported_protocol_data");
     }
     if matches!(
         code,
-        c if c == ErrorCode::SCHEMA_VIOLATION || c == ErrorCode::JSON_INVALID
+        c if c == ErrorCode::SCHEMA_VIOLATION || c == arkret_wire::ReasonCode::JSON_INVALID
     ) {
         return Some("error.invalid_protocol_data");
     }
     if code == ErrorCode::FAILED_PRECONDITION {
         return Some("error.precondition_not_met");
     }
-    if code == ErrorCode::STATE_MISMATCH {
+    if code == arkret_wire::ReasonCode::STATE_MISMATCH {
         return Some("error.realm_state_conflict");
     }
-    if code == ErrorCode::SERVICE_UNAVAILABLE {
+    if code == arkret_wire::ReasonCode::SERVICE_UNAVAILABLE {
         return Some("error.server_unavailable");
     }
 
@@ -349,7 +358,7 @@ pub fn decode_arkret_error(status: StatusCode, bytes: &[u8]) -> Problem {
         target: "inkson.api",
         request_id = envelope.instance.as_deref().unwrap_or("-"),
         status = %status.as_u16(),
-        code = %envelope.code(),
+        code = %envelope.diagnostic_code(),
         "arkret error envelope decoded"
     );
     envelope
@@ -489,7 +498,7 @@ mod tests {
             english("error.rate_limited")
         );
 
-        let device = sdk_api_error(403, arkret_sdk::error_codes::ErrorCode::DEVICE_UNAUTHORIZED);
+        let device = sdk_api_error(403, arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED);
         assert_eq!(
             user_facing_error_key(&device),
             Some("error.device_not_authorized")
@@ -564,11 +573,11 @@ mod tests {
         use arkret_sdk::error_codes::ErrorCode;
 
         let permission = sdk_api_error(403, ErrorCode::CAPABILITY_DENIED);
-        let profile = sdk_api_error(422, ErrorCode::UNSUPPORTED_PROFILE);
-        let unsupported_data = sdk_api_error(422, ErrorCode::UNSUPPORTED_EVENT_KIND);
-        let unsupported_version = sdk_api_error(422, ErrorCode::UNSUPPORTED_OPERATION_VERSION);
+        let profile = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_PROFILE);
+        let unsupported_data = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_EVENT_KIND);
+        let unsupported_version = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION);
         let invalid_data = sdk_api_error(422, ErrorCode::SCHEMA_VIOLATION);
-        let state_conflict = sdk_api_error(409, ErrorCode::STATE_MISMATCH);
+        let state_conflict = sdk_api_error(409, arkret_wire::ReasonCode::STATE_MISMATCH);
 
         let cases = [
             (&permission, "error.permission_denied"),
@@ -586,7 +595,8 @@ mod tests {
 
     #[test]
     fn user_facing_key_maps_media_wire_codes_via_rtc_mapping() {
-        let error = sdk_api_error(403, "focus_mismatch");
+        let error = api_error(Problem::new(arkret_wire::ErrorCode::FAILED_PRECONDITION, 409, "focus conflict")
+            .with_extension("reason_code", Value::String(arkret_wire::ReasonCode::FOCUS_MISMATCH.into())));
         assert_eq!(
             user_facing_error_key(&error),
             Some("error.call.focus_mismatch")
@@ -621,24 +631,10 @@ mod tests {
     }
 
     #[test]
-    fn revocation_pending_is_typed_and_never_terminal() {
-        let error = sdk_api_error(
-            409,
-            arkret_sdk::error_codes::ErrorCode::DEVICE_REVOCATION_PENDING,
-        );
-
-        assert!(is_device_revocation_pending_error(&error));
-        assert!(!is_device_revoked_error(&error));
-        assert!(!is_auth_expired_error(&error));
-        assert!(!is_terminal_session_grant_refresh_error(&error));
-    }
-
-    #[test]
-    fn sealed_device_revocation_is_terminal_for_session_refresh() {
-        let error = sdk_api_error(409, arkret_sdk::error_codes::ErrorCode::DEVICE_REVOKED);
+    fn committed_device_revocation_is_terminal_for_session_refresh() {
+        let error = sdk_api_error(409, arkret_wire::ReasonCode::DEVICE_REVOKED);
 
         assert!(is_device_revoked_error(&error));
-        assert!(!is_device_revocation_pending_error(&error));
         assert!(is_auth_expired_error(&error));
         assert!(is_terminal_session_grant_refresh_error(&error));
     }
@@ -659,13 +655,8 @@ mod tests {
 
     #[test]
     fn revocation_classifiers_require_registered_conflict_status() {
-        let pending = sdk_api_error(
-            503,
-            arkret_sdk::error_codes::ErrorCode::DEVICE_REVOCATION_PENDING,
-        );
-        let revoked = sdk_api_error(403, arkret_sdk::error_codes::ErrorCode::DEVICE_REVOKED);
+        let revoked = sdk_api_error(403, arkret_wire::ReasonCode::DEVICE_REVOKED);
 
-        assert!(!is_device_revocation_pending_error(&pending));
         assert!(!is_device_revoked_error(&revoked));
     }
 
@@ -675,7 +666,7 @@ mod tests {
         let unavailable = sdk_api_error(503, arkret_sdk::error_codes::ErrorCode::NOT_FOUND);
         let unrelated = sdk_api_error(
             404,
-            arkret_sdk::error_codes::ErrorCode::UNSUPPORTED_OPERATION_VERSION,
+            arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION,
         );
 
         assert!(is_account_viewer_projection_missing_error(&missing));
@@ -710,7 +701,7 @@ mod tests {
     #[test]
     fn mls_send_refusal_refreshes_on_top_level_epoch_mismatch() {
         let envelope = Problem::from_code(
-            arkret_sdk::error_codes::ErrorCode::EPOCH_MISMATCH,
+            arkret_wire::ReasonCode::EPOCH_MISMATCH,
             "frozen epoch is superseded",
         );
         assert_eq!(
@@ -740,7 +731,7 @@ mod tests {
         assert_eq!(mls_send_refusal(&api_error(wording)), None);
 
         let wrong_outer = Problem::from_code(
-            arkret_sdk::error_codes::ErrorCode::POLICY_VIOLATION,
+            arkret_wire::ReasonCode::POLICY_VIOLATION,
             "ordinary policy denial",
         )
         .with_extension(
@@ -851,26 +842,26 @@ mod tests {
         use arkret_sdk::error_codes::ErrorCode;
         for (code, state, expected_status) in [
             (
-                ErrorCode::SESSION_GRANT_REPLAY_EXPIRED,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
                 Some("expired"),
                 410,
             ),
             (
-                ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
                 Some("revoked"),
                 409,
             ),
             (
-                ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
                 Some("superseded"),
                 409,
             ),
-            (ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE, None, 409),
+            (arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE, None, 409),
         ] {
             let error = replay_refresh_refusal(code, state, expected_status);
             let (status, envelope) = api_error_status_and_envelope(&error).unwrap();
             assert_eq!(status.as_u16(), expected_status);
-            assert_eq!(envelope.code(), code);
+            assert_eq!(envelope.diagnostic_code(), code);
             assert!(is_terminal_session_grant_refresh_error(&error), "{code}");
             assert!(!is_terminal_session_grant_error(&error));
         }
@@ -881,22 +872,22 @@ mod tests {
         use arkret_sdk::error_codes::ErrorCode;
         for error in [
             replay_refresh_refusal(
-                ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
                 Some("revoked"),
                 503,
             ),
             replay_refresh_refusal(
-                ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
                 Some("active"),
                 409,
             ),
             replay_refresh_refusal(
-                ErrorCode::SESSION_GRANT_REPLAY_EXPIRED,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
                 Some("expired"),
                 409,
             ),
-            replay_refresh_refusal(ErrorCode::SESSION_GRANT_REPLAY_EXPIRED, None, 409),
-            replay_refresh_refusal(ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE, None, 503),
+            replay_refresh_refusal(arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED, None, 409),
+            replay_refresh_refusal(arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE, None, 503),
             replay_refresh_refusal("unregistered_refresh_refusal", None, 409),
             anyhow::Error::new(garth::Error::Http("session grant revoked".into())),
         ] {

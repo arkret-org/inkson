@@ -605,8 +605,6 @@ mod tests {
             arkret_sdk::StrandCreatePayload {
                 initial_placement: None,
                 object,
-                participant_authority_digest: None,
-                audience_revision: None,
             },
         )
         .unwrap()
@@ -794,8 +792,6 @@ mod tests {
             arkret_sdk::StrandCreatePayload {
                 initial_placement: None,
                 object,
-                participant_authority_digest: None,
-                audience_revision: None,
             },
         )
         .unwrap()

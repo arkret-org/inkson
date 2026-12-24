@@ -20,7 +20,7 @@ use crate::event_builders::{
     build_realm_authority_reset_control_intent, build_realm_bootstrap_steps_for_station,
     build_realm_owner_transfer_control_intent, build_realm_profile_update_event,
     build_realm_state_event_for_station, build_space_create_event, build_space_lifecycle_event,
-    parse_wire_enum, recommended_realm_policy_bundle_value,
+    parse_wire_enum,
 };
 use crate::event_submit::EventSubmitter;
 use crate::models::{
@@ -383,7 +383,7 @@ pub async fn update_space_metadata(
 }
 
 /// Set Realm join_rule, optionally tighten history_access, and optionally emit
-/// `ak.realm.policy_bundle` for Join Policy gates.
+/// `settings.policy_components` for Join Policy gates.
 pub async fn set_realm_policy_events(
     submitter: &EventSubmitter,
     realm_id: &str,
@@ -400,54 +400,30 @@ pub async fn set_realm_policy_events(
         ));
     }
     let join_rule = validate_join_rule_v1(join_rule)?;
-    // The facet writes are authored by the authenticated account, whose closed
-    // AccountId the submitter captured; its Station is named explicitly.
-    let station_id = submitter.authority()?.station_id.clone();
-    let mut events = vec![build_realm_state_event_for_station::<
-        arkret_sdk::event_spec::RealmJoinRule,
-    >(
-        station_id.clone(),
+    let mut update = submitter.current_settings(realm_id).await?;
+    update.settings.join_rule = parse_wire_enum("join_rule", join_rule)?;
+    if tighten_history_access {
+        update.settings.history_access = arkret_wire::HistoryAccess::SinceJoin;
+    }
+    if let Some(policy) = join_policy {
+        let components = &mut update.settings.policy_components;
+        if components.join_policy.as_ref() != Some(&policy) {
+            components.policy_revision = components
+                .policy_revision
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("policy revision exhausted"))?;
+            components.join_policy = Some(policy);
+        }
+    }
+    update.validate()?;
+    let event = build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmSettingsUpdate>(
+        submitter.authority()?.station_id.clone(),
         realm_id,
         actor_id,
         digest_suite,
-        arkret_sdk::RealmJoinRulePayload::new(parse_wire_enum::<arkret_sdk::RealmJoinRuleValue>(
-            "join_rule",
-            join_rule,
-        )?),
-    )?];
-    if tighten_history_access {
-        events.push(build_realm_state_event_for_station::<
-            arkret_sdk::event_spec::RealmHistoryAccess,
-        >(
-            station_id.clone(),
-            realm_id,
-            actor_id,
-            digest_suite,
-            arkret_sdk::HistoryAccessPayload::tighten(),
-        )?);
-    }
-    if let Some(join_policy) = join_policy {
-        // `join_policy` is now a declared component of the closed bundle def,
-        // so this write is a legal policy_bundle revision rather than an
-        // unregistered extra key.
-        //
-        // The cell is sequenced state: this revision restates the complete
-        // enabled component set, and anything omitted is cleared.
-        let mut policy_bundle = recommended_realm_policy_bundle_value();
-        policy_bundle.join_policy = Some(join_policy);
-        events.push(build_realm_state_event_for_station::<
-            arkret_sdk::event_spec::RealmPolicyBundle,
-        >(
-            station_id,
-            realm_id,
-            actor_id,
-            digest_suite,
-            policy_bundle,
-        )?);
-    }
-    for event in events {
-        submitter.submit_sdk_event(&event).await?;
-    }
+        update,
+    )?;
+    submitter.submit_sdk_event(&event).await?;
     Ok(RealmPolicyView {
         ok: true,
         realm_id: realm_id.to_owned(),
@@ -515,27 +491,39 @@ pub async fn rejoin_direct_conversation(
     .await
 }
 
-/// Archive a Realm via the reversible `ak.realm.archive` lifecycle facet.
+/// Archive a Realm via the reversible `ak.realm.lifecycle.set` lifecycle facet.
 pub async fn archive_realm(
     submitter: &EventSubmitter,
     realm_id: &str,
     actor_id: &str,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let event = build_realm_archive_event(realm_id, actor_id, true, Some("operator_request"))?;
+    let event = build_realm_archive_event(
+        realm_id,
+        actor_id,
+        submitter.current_lifecycle(realm_id).await?,
+        true,
+        Some("operator_request"),
+    )?;
     submitter.submit_sdk_event(&event).await
 }
 
-/// Restore a previously archived Realm (`ak.realm.restore`).
+/// Restore a previously archived Realm (`ak.realm.lifecycle.set`).
 pub async fn restore_realm(
     submitter: &EventSubmitter,
     realm_id: &str,
     actor_id: &str,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let event = build_realm_archive_event(realm_id, actor_id, false, Some("operator_request"))?;
+    let event = build_realm_archive_event(
+        realm_id,
+        actor_id,
+        submitter.current_lifecycle(realm_id).await?,
+        false,
+        Some("operator_request"),
+    )?;
     submitter.submit_sdk_event(&event).await
 }
 
-/// Freeze or unfreeze a Realm (`ak.realm.freeze` / `ak.realm.unfreeze`).
+/// Freeze or unfreeze a Realm (`ak.realm.lifecycle.set`).
 pub async fn set_realm_frozen(
     submitter: &EventSubmitter,
     realm_id: &str,
@@ -543,20 +531,13 @@ pub async fn set_realm_frozen(
     frozen: bool,
     reason: Option<&str>,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let payload = arkret_sdk::RealmFreezePayload {
-        reason: reason.map(str::to_owned),
-    };
-    let event = if frozen {
-        crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmFreeze>(
-            realm_id, actor_id, payload,
-        )
-        .build_sdk_event("inkson")?
-    } else {
-        crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmUnfreeze>(
-            realm_id, actor_id, payload,
-        )
-        .build_sdk_event("inkson")?
-    };
+    let mut payload = submitter.current_lifecycle(realm_id).await?;
+    payload.frozen = frozen;
+    payload.reason = reason.map(str::to_owned);
+    let event = crate::operation::TypedOperationBuilder::new::<
+        arkret_sdk::event_spec::RealmLifecycleSet,
+    >(realm_id, actor_id, payload)
+    .build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await
 }
 
@@ -594,7 +575,7 @@ pub async fn governance_station_handoff(
     submitter.submit_sdk_event(&event).await
 }
 
-/// Set `ak.realm.preview_policy` (`G-17`).
+/// Replace the complete Realm settings at the observed revision.
 pub async fn set_realm_preview_policy(
     submitter: &EventSubmitter,
     realm_id: &str,
@@ -605,13 +586,19 @@ pub async fn set_realm_preview_policy(
     reason: Option<String>,
 ) -> anyhow::Result<EventSubmissionProgress> {
     let event = crate::operation::ak_ops::realm_preview_policy_set(
-        realm_id, actor_id, mode, audiences, fields, reason,
+        realm_id,
+        actor_id,
+        submitter.current_settings(realm_id).await?,
+        mode,
+        audiences,
+        fields,
+        reason,
     )?
     .build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await
 }
 
-/// Set `ak.realm.asset_privacy_policy` (`G-17`).
+/// Replace the complete Realm settings at the observed revision.
 pub async fn set_realm_asset_privacy_policy(
     submitter: &EventSubmitter,
     realm_id: &str,
@@ -623,6 +610,7 @@ pub async fn set_realm_asset_privacy_policy(
     let event = crate::operation::ak_ops::realm_asset_privacy_policy_set(
         realm_id,
         actor_id,
+        submitter.current_settings(realm_id).await?,
         download_mode,
         direct_download_allowed,
         client_digest_check_required,
@@ -631,7 +619,7 @@ pub async fn set_realm_asset_privacy_policy(
     submitter.submit_sdk_event(&event).await
 }
 
-/// Set `ak.realm.search_policy` (`G-17`).
+/// Replace the complete Realm settings at the observed revision.
 pub async fn set_realm_search_policy(
     submitter: &EventSubmitter,
     realm_id: &str,
@@ -642,6 +630,7 @@ pub async fn set_realm_search_policy(
     let event = crate::operation::ak_ops::realm_search_policy_set(
         realm_id,
         actor_id,
+        submitter.current_settings(realm_id).await?,
         enabled_profile_refs,
         data_classes,
     )?
@@ -649,7 +638,7 @@ pub async fn set_realm_search_policy(
     submitter.submit_sdk_event(&event).await
 }
 
-/// Set `ak.realm.media_service` (`G-17`).
+/// Replace the complete Realm settings at the observed revision.
 #[allow(clippy::too_many_arguments)]
 pub async fn set_realm_media_service(
     submitter: &EventSubmitter,
@@ -666,6 +655,7 @@ pub async fn set_realm_media_service(
     let event = crate::operation::ak_ops::realm_media_service_set(
         realm_id,
         actor_id,
+        submitter.current_settings(realm_id).await?,
         service_id,
         focus_id,
         focus_kind,
@@ -678,7 +668,7 @@ pub async fn set_realm_media_service(
     submitter.submit_sdk_event(&event).await
 }
 
-/// Set `ak.scope.read_receipt_policy` (`G-17`).
+/// Replace the complete Realm settings at the observed revision.
 pub async fn set_scope_read_receipt_policy(
     submitter: &EventSubmitter,
     realm_id: &str,
@@ -687,7 +677,11 @@ pub async fn set_scope_read_receipt_policy(
     visibility: arkret_sdk::ReadReceiptVisibility,
 ) -> anyhow::Result<EventSubmissionProgress> {
     let event = crate::operation::ak_ops::scope_read_receipt_policy_set(
-        realm_id, actor_id, disclosure, visibility,
+        realm_id,
+        actor_id,
+        submitter.current_settings(realm_id).await?,
+        disclosure,
+        visibility,
     )?
     .build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await
@@ -911,9 +905,9 @@ pub async fn set_strand_stage(
     actor_id: &str,
     strand_id: &str,
     stage: &str,
-    expected_stage: Option<&str>,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let event = ak_ops::strand_stage_set(realm_id, actor_id, strand_id, stage, expected_stage)?
+    let event = ak_ops::strand_stage_set(realm_id, actor_id, strand_id, stage, expected_commit_id)?
         .build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await
 }

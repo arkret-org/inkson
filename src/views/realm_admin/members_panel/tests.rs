@@ -351,20 +351,24 @@ const PANEL_ISSUER: &str = "ak:did_core:web:acme.example";
 
 /// The Station-selected Realm policy bundle from the typed current snapshot.
 fn acme_policy_current() -> Vec<arkret_wire::CurrentState> {
+    let mut settings = serde_json::json!({"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
+    "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
+    "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
+    "read_receipt_policy":{"disclosure":"disabled"},
+    "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
+    "plaintext_visible_services":[],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"closed"}});
+    settings["policy_components"]["handle_issuer_policies"] = serde_json::json!([{
+        "issuer_id": PANEL_ISSUER,
+        "authorized_handle_domains": ["acme.example"],
+        "issuer_class": "domain_authority"
+    }]);
     serde_json::from_value(serde_json::json!([{
-        "selector": {"kind": "realm_policy_bundle"},
+        "selector": {"kind": "realm_settings"},
         "revision": {
             "commit_id": arkret_wire::StreamCommitId::from_digest([0x31; 32]),
             "stream_position": 1
         },
-        "value": {
-            "policy_revision": 1,
-            "handle_issuer_policies": [{
-                "issuer_id": PANEL_ISSUER,
-                "authorized_handle_domains": ["acme.example"],
-                "issuer_class": "domain_authority"
-            }]
-        }
+        "value": settings
     }]))
     .unwrap()
 }

@@ -187,8 +187,7 @@ fn target_of(selector: &CurrentSelector) -> CurrentTarget {
         CurrentSelector::PolicyAction { subject } => CurrentTarget::PolicyAction {
             subject: subject.clone(),
         },
-        CurrentSelector::DeviceAuthorization { device_id }
-        | CurrentSelector::DeviceRevocationProposals { device_id } => CurrentTarget::Device {
+        CurrentSelector::DeviceAuthorization { device_id } => CurrentTarget::Device {
             device_id: device_id.clone(),
         },
         CurrentSelector::MemberState { actor_id } => CurrentTarget::Member {
@@ -275,7 +274,7 @@ pub(crate) struct RealmAdmissionCurrent {
     pub joined: std::collections::BTreeMap<String, arkret_wire::CurrentRevision>,
     pub mls_group: Option<arkret_wire::MlsGroupValue>,
     pub direct_binding:
-        Option<arkret_models_collaboration::events_payloads::DirectConversationBindingCurrentValue>,
+        Option<arkret_models_collaboration::events_payloads::DirectConversationBindingFacts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -530,24 +529,11 @@ fn cached_typed_value_valid(entry: &CurrentState) -> bool {
     }
 }
 
-/// Preflight one Realm entry's baseline transition without changing host state.
-/// Whether a Realm entry's current cut, any row in it, or its baseline
-/// coverage reads a stream whose window in the same entry is preview only
-/// and was not `resolved` as exact by a verified replay from genesis.
-pub(crate) fn current_reads_preview_stream(
+pub(crate) fn current_reads_isolated_stream(
     entry: &arkret_sdk::sync::RealmSyncEntry,
-    resolved: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
+    blocked: &std::collections::BTreeSet<arkret_sdk::StreamRef>,
 ) -> bool {
-    let preview = entry
-        .streams
-        .iter()
-        .flatten()
-        .filter(|window| {
-            window.preview_only == Some(true) && !resolved.contains(&window.stream_ref)
-        })
-        .map(|window| &window.stream_ref)
-        .collect::<std::collections::BTreeSet<_>>();
-    current_reads_any_stream(entry, &preview)
+    current_reads_any_stream(entry, &blocked.iter().collect())
 }
 
 /// Whether the entry's current cut, any current row, or its baseline

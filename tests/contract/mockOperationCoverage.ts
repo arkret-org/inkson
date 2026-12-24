@@ -29,7 +29,7 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.gate.account.read.onboarding.v1",
   "ak.gate.account.recovery_completion_grant.command.issue.v1",
   "ak.gate.account.recovery_policy_approval.command.issue.v1",
-  "ak.gate.account.security_rotation_approval.command.issue.v1",
+  "ak.gate.account.device_revoke_approval.command.issue.v1",
   "ak.gate.account.session_grant.command.issue.v1",
   "ak.gate.account.session_grant.command.refresh.v1",
   "ak.open.principal.resolution.resource.get.v1",
@@ -124,7 +124,6 @@ export const UNIMPLEMENTED_OPERATIONS = new Set<string>(
   "ak.self.call.media_token.exchange.issue.v1",
   "ak.self.security_transaction.command.create.v1",
   "ak.self.security_transaction.resource.get.v1",
-  "ak.self.security_transaction.command.continue.v1",
 ]);
 
 // This deployment-level refusal is observed without exercising native authority.

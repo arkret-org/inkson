@@ -213,11 +213,11 @@ pub(super) fn classify_account_data_conflict(
         &request,
         cas_retries_used,
     ) {
-        Some(Recovery::Once("merge_account_data_with_inline_current_entry")) => {
+        Some(Recovery::Once("resync_state_and_rebase")) if error.extensions.contains_key("current_entry") => {
             account_data_snapshot_from_details(type_key, &error.extensions)
                 .map(AccountDataConflictResolution::InlineSnapshot)
         }
-        Some(Recovery::Once("fetch_account_data_via_resource_get_then_recompute")) => {
+        Some(Recovery::Once("resync_state_and_rebase")) => {
             let snapshot = account_data_snapshot_from_details(type_key, &error.extensions)?;
             Ok(AccountDataConflictResolution::FetchViaResourceGet {
                 min_revision: snapshot.revision,

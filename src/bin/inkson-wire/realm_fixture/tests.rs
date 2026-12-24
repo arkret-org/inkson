@@ -79,7 +79,7 @@ fn watch_current_keeps_original_cas_null_and_exact_retry_without_new_commits() -
     );
     builder.author::<event_spec::StrandWatchSet>(
         &request.realm_id,
-        StrandWatchSetPayload::clear(request.strand_id.clone()).with_expected_value(result.value),
+        StrandWatchSetPayload::clear(request.strand_id.clone()).with_expected_commit_id(result.revision.commit_id.clone()),
     )?;
     let cleared = builder.finish()?;
     validate_fixture(&cleared)?;
@@ -95,7 +95,7 @@ fn watch_current_keeps_original_cas_null_and_exact_retry_without_new_commits() -
     let second = builder.author::<event_spec::StrandWatchSet>(
         &request.realm_id,
         StrandWatchSetPayload::set(request.strand_id.clone(), StrandWatchLevel::Muted, None)
-            .with_expected_value(result.value),
+            .with_expected_commit_id(result.revision.commit_id.clone()),
     )?;
     let finished = builder.finish()?;
     validate_fixture(&finished)?;

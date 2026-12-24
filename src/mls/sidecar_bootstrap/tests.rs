@@ -41,17 +41,10 @@ struct RepairFixture {
     genesis: EventId,
     expected: EndpointCut,
 }
-fn participant(name: &str, join: u8) -> arkret_sdk::SidecarParticipantAuthorityAgent {
-    arkret_sdk::SidecarParticipantAuthorityAgent {
-        agent_account_id: account(name),
-        agent_join_event_ref: event(join),
-        admission_generation: 1,
-    }
-}
+fn participant(name:&str,_join:u8)->AccountId{account(name)}
 fn binding(
     scope: &ScopeRef,
-    authority: &AccountId,
-    desired: &[arkret_sdk::SidecarParticipantAuthorityAgent],
+    _authority:&AccountId,_desired:&[AccountId],
     base: Option<EventId>,
     previous: u64,
     next: u64,
@@ -62,21 +55,12 @@ fn binding(
     else {
         unreachable!()
     };
-    arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar_id.clone(),
         base,
         previous,
         next,
-        0,
-        arkret_sdk::sidecar_participant_authority_digest(
-            sidecar_id,
-            &arkret_sdk::RealmId::from_event_id(&event(51)),
-            authority,
-            &event(52),
-            desired,
-        )
-        .unwrap(),
-    )
+        0)
     .unwrap()
 }
 fn checkpoint(
@@ -330,26 +314,14 @@ fn current(
 #[test]
 fn solo_rotation_removes_every_agent_and_revoked_device_without_adding_missing_devices() {
     let f = fixture_with_revoked_device(true);
-    let mode = arkret_sdk::SidecarAudienceMode::Solo;
+    let mode=true;
     let realm_id = f.scope.realm_id().unwrap().clone();
-    let target = arkret_sdk::SidecarParticipantAuthorityPreimage {
-        domain: arkret_sdk::SIDECAR_PARTICIPANT_AUTHORITY_DOMAIN.into(),
-        realm_id: realm_id.clone(),
-        source_realm_id: arkret_sdk::RealmId::from_event_id(&event(51)),
-        controller_account_id: f.authority.clone(),
-        controller_join_event_ref: None,
-        desired_agents: None,
-        mode,
-        solo_intent_event_ref: Some(event(88)),
-    };
-    let next = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let next = arkret_sdk::MlsGovernanceBindingPayload::realm(
         realm_id,
         Some(f.base.clone()),
         3,
         4,
-        0,
-        target.digest().unwrap(),
-    )
+        0)
     .unwrap();
     let mut expected = f.expected.clone();
     let owner = ActorId::account(f.authority.clone());
@@ -386,6 +358,7 @@ fn solo_rotation_removes_every_agent_and_revoked_device_without_adding_missing_d
     );
     let staged = stage_sidecar_repair(
         mode,
+        false,
         &f.state,
         &f.secure,
         &f.scope,
@@ -437,7 +410,8 @@ pub(crate) fn sidecar_repair_actual_remove_rotates_and_excludes_paused_endpoint_
         3,
     );
     let staged = stage_sidecar_repair(
-        arkret_sdk::SidecarAudienceMode::Project,
+        false,
+        false,
         &f.state,
         &f.secure,
         &f.scope,
@@ -561,7 +535,7 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
     );
     assert_eq!(
         sidecar_repair_plan(
-            arkret_sdk::SidecarAudienceMode::Project,
+            false,
             &f.authority,
             &f.device,
             &leaves,
@@ -573,7 +547,8 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
         SidecarRepairPlan::Remove(vec![1, 3])
     );
     let staged = stage_sidecar_repair(
-        arkret_sdk::SidecarAudienceMode::Project,
+        false,
+        false,
         &f.state,
         &f.secure,
         &f.scope,
@@ -686,7 +661,8 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
     );
     assert!(
         stage_sidecar_repair(
-            arkret_sdk::SidecarAudienceMode::Project,
+            false,
+            false,
             &f.state,
             &f.secure,
             &f.scope,
@@ -711,7 +687,8 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
     );
     assert!(
         stage_sidecar_repair(
-            arkret_sdk::SidecarAudienceMode::Project,
+            false,
+            false,
             &f.state,
             &f.secure,
             &f.scope,
@@ -725,7 +702,7 @@ fn sidecar_repair_keeps_same_actor_active_endpoint_and_rejects_wrong_base_scope_
     );
     assert!(
         sidecar_repair_plan(
-            arkret_sdk::SidecarAudienceMode::Project,
+            false,
             &account("other"),
             &f.device,
             &leaves,
@@ -762,7 +739,8 @@ fn sidecar_repair_same_roster_changed_cut_authors_real_self_update() {
         3,
     );
     let staged = stage_sidecar_repair(
-        arkret_sdk::SidecarAudienceMode::Project,
+        false,
+        false,
         &f.state,
         &f.secure,
         &f.scope,
@@ -879,7 +857,8 @@ fn sidecar_repair_matching_cut_is_noop_and_missing_endpoint_does_not_self_update
         .collect::<EndpointCut>();
     assert!(
         stage_sidecar_repair(
-            arkret_sdk::SidecarAudienceMode::Project,
+            false,
+            false,
             &f.state,
             &f.secure,
             &f.scope,
@@ -911,7 +890,8 @@ fn sidecar_repair_matching_cut_is_noop_and_missing_endpoint_does_not_self_update
     );
     assert!(
         stage_sidecar_repair(
-            arkret_sdk::SidecarAudienceMode::Project,
+            false,
+            false,
             &f.state,
             &f.secure,
             &f.scope,
@@ -929,7 +909,7 @@ fn snapshot_unavailable() -> anyhow::Error {
     sidecar_snapshot_read::<()>(Err(anyhow::Error::new(garth::Error::Api {
         status: 503,
         error: Box::new(arkret_sdk::Problem::from_code(
-            arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
+            arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
             "temporary cut read",
         )),
         retry_after: None,
@@ -1036,7 +1016,7 @@ async fn sidecar_prepare_retry_is_bounded_and_never_retries_unknown_write_outcom
     for (status, code) in [
         (
             403,
-            arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
+            arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
         ),
         (
             503,
@@ -1117,7 +1097,7 @@ async fn sidecar_prepare_retry_is_bounded_and_never_retries_unknown_write_outcom
                 std::future::ready(Err::<(), _>(anyhow::Error::new(garth::Error::Api {
                     status: 503,
                     error: Box::new(arkret_sdk::Problem::from_code(
-                        arkret_sdk::error_codes::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
+                        arkret_wire::ReasonCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
                         "unclassified submit outcome",
                     )),
                     retry_after: None,

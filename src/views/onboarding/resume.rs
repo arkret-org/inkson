@@ -457,9 +457,9 @@ pub(super) async fn issue_recovery_completion_grant(
         Err(arkret_sdk::http_client::Error::Api { status, error, .. })
             if status == 401
                 && error.status == 401
-                && error.code() == arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED
+                && error.code() == arkret_wire::ErrorCode::UNAUTHENTICATED
                 && error.problem_type
-                    == "https://arkret.org/problems/reauthentication_required"
+                    == "https://arkret.org/problems/unauthenticated"
                 && error
                     .extensions
                     .get("reason_code")

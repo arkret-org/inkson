@@ -115,7 +115,6 @@ pub(crate) fn test_handle_claim(
         audience: None,
         proof_purpose: Some(purpose),
         signature: Some("A".repeat(86)),
-        jws: None,
     };
     let mut core = HandleClaimCore {
         schema: HandleClaimCore::SCHEMA.to_owned(),

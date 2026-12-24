@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use arkret_models_collaboration::sidecar::SidecarAudienceState;
 use arkret_sdk::{CommittedEventView, RealmStateSnapshot, StreamRef};
 use garth::sidecar_exchange::private_stream;
 
@@ -13,15 +12,16 @@ pub(super) struct LivePrivateReplicas {
     replicas: imbl::OrdMap<String, std::sync::Arc<garth::own_station_results::OwnStationReplica>>,
     // One private stream per selected project. Dropping the subscription
     // immediately disables sends, without deleting history or the watermark.
-    audience: Option<LiveAudience>,
+    audience: Option<PrivateSubscription>,
 }
 
 #[derive(Clone)]
-struct LiveAudience {
+struct PrivateSubscription {
     subscription: std::sync::Weak<()>,
     session_epoch: u64,
     owner: arkret_sdk::AccountId,
-    state: SidecarAudienceState,
+    id: String,
+    position: u64,
 }
 
 impl std::fmt::Debug for LivePrivateReplicas {
@@ -40,82 +40,38 @@ impl LocalStateStore {
         })
     }
 
-    pub(crate) fn observed_sidecar_audience(&self, id: &str) -> Option<SidecarAudienceState> {
-        self.with_unoverlaid_account_fields(|state| {
-            state
-                .verified_sidecar_current_watermarks
-                .get(id)?
-                .audience
-                .clone()
-        })
-    }
-
-    pub(crate) fn suspend_sidecar_audience(&mut self, sidecar: Option<&str>) {
+    pub(crate) fn suspend_private_stream(&mut self, sidecar: Option<&str>) {
         if self
             .sidecar_replicas
             .audience
             .as_ref()
-            .is_some_and(|current| sidecar.is_none_or(|id| current.state.realm_id.as_str() == id))
+            .is_some_and(|current| sidecar.is_none_or(|id| current.id == id))
         {
             self.sidecar_replicas.audience = None;
         }
     }
 
-    pub(crate) fn stage_sidecar_audience(
+    pub(crate) fn publish_private_stream(
         &mut self,
-        proof: &crate::sidecar::VerifiedAudience,
-    ) -> Result<(), String> {
-        self.ensure_cached_loaded();
-        let state = proof.state();
-        let id = state.realm_id.as_str();
-        let watermark = self
-            .cached
-            .verified_sidecar_current_watermarks
-            .entry(id.to_owned())
-            .or_default();
-        if let Some(previous) = watermark.audience.as_ref() {
-            proof.check_previous(previous).map_err(|e| e.to_string())?;
-        }
-        watermark.audience = Some(state.clone());
-        Ok(())
-    }
-
-    pub(crate) fn publish_sidecar_audience(
-        &mut self,
-        proof: &crate::sidecar::VerifiedAudience,
+        id: &str, position:u64,
         owner: &arkret_sdk::AccountId,
         subscription: &std::sync::Arc<()>,
     ) {
-        let state = proof.state();
-        if self.active_authority().as_ref() == Some(owner)
-            && self
-                .observed_sidecar_audience(state.realm_id.as_str())
-                .as_ref()
-                == Some(state)
+        if self.active_authority().as_ref()==Some(owner)
         {
-            self.sidecar_replicas.audience = Some(LiveAudience {
+            self.sidecar_replicas.audience = Some(PrivateSubscription {
                 subscription: std::sync::Arc::downgrade(subscription),
                 session_epoch: crate::identity::device_directory::session_cache_epoch(),
                 owner: owner.clone(),
-                state: state.clone(),
+                id:id.to_owned(), position,
             });
         }
     }
 
-    pub(crate) fn live_sidecar_audience(&self, id: &str) -> Option<&SidecarAudienceState> {
-        let LiveAudience {
-            subscription,
-            session_epoch,
-            owner,
-            state,
-        } = self.sidecar_replicas.audience.as_ref()?;
-        (subscription.upgrade().is_some()
-            && *session_epoch == crate::identity::device_directory::session_cache_epoch()
-            && self.active_authority().as_ref() == Some(owner)
-            && state.realm_id.as_str() == id
-            && !state.confirmation_pending
-            && self.observed_sidecar_audience(id).as_ref() == Some(state))
-        .then_some(state)
+    pub(crate) fn live_sidecar_position(&self,id:&str)->Option<u64>{
+        let live=self.sidecar_replicas.audience.as_ref()?;
+        let (_, _)=self.verified_sidecar_inputs(id).ok()?;
+        (live.subscription.upgrade().is_some() && live.id==id && live.session_epoch==crate::identity::device_directory::session_cache_epoch() && self.active_authority().as_ref()==Some(&live.owner)).then_some(live.position)
     }
 
     pub(crate) fn holds_complete_private_cut(&self, snapshot: &RealmStateSnapshot) -> bool {
@@ -257,7 +213,6 @@ impl LocalStateStore {
                             || matches!(
                                 full.event.kind,
                                 arkret_sdk::EventKind::SidecarContextAttach
-                                    | arkret_sdk::EventKind::SidecarAudienceConfirm
                                     | arkret_sdk::EventKind::SidecarExchangeControl
                             )
                 );
@@ -433,7 +388,6 @@ impl LocalStateStore {
             return Err(super::current_index::CurrentCutSuperseded.into());
         }
         Ok(super::types::ObservedSidecarCurrentWatermark {
-            audience: prior.audience,
             governance_generation: generation,
             stream_heads: observed.into_values().collect(),
         })
@@ -441,7 +395,7 @@ impl LocalStateStore {
 
     pub(crate) fn invalidate_sidecar_current(&mut self, sidecar: Option<&str>) {
         self.ensure_cached_loaded();
-        self.suspend_sidecar_audience(sidecar);
+        self.suspend_private_stream(sidecar);
         match sidecar {
             Some(sidecar) => {
                 self.sidecar_replicas.replicas.remove(sidecar);
@@ -576,7 +530,6 @@ mod tests {
         let mut fork = initial.clone();
         let wrong = arkret_sdk::StreamCommitId::from_digest([100; 32]);
         fork.visible_stream_heads[0].commit_id = wrong.clone();
-        fork.history_basis.as_mut().unwrap().anchor_commit_ref = wrong.clone();
         let arkret_sdk::CurrentState::Value { revision, .. } =
             fork.current_state_entries.last_mut().unwrap();
         revision.commit_id = wrong;

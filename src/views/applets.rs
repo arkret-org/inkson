@@ -521,7 +521,14 @@ impl AppletPage {
     =>
                                                        {
                                                            let scope_count = preview.plan.approved_scopes.len();
-                                                           let digest = preview.plan.plan_digest.to_string();
+                                                           let digest = match preview.plan.compute_plan_digest() {
+                                                               Ok(value) => value.to_string(),
+                                                               Err(error) => {
+                                                                   install_preview.revise(|value| *value = None);
+                                                                   install_status.revise(|value| *value = Some(AppletInstallFeedback::InvalidPreview(error.to_string())));
+                                                                   return;
+                                                               }
+                                                           };
                                                            install_preview.revise(|value|{*value=Some(AppletInstallPreviewSnapshot {
                                                                package,
                                                                intent, issuer, epoch_evidence,
@@ -637,7 +644,7 @@ impl AppletPage {
                                                    let body = AppletInstallRequestBody {
                                                        applet_package: snapshot.package,
                                                        authoring_request_basis: basis,
-                                                       plan_digest: snapshot.preview.plan.plan_digest,
+                                                       plan_digest: snapshot.preview.plan.compute_plan_digest()?,
                                                    };
                                                    let record = audit::freeze(crate::outbound_store::applet_audit::AuditRecord {
                                                        authority: account, applet_id: body.applet_package.applet_id.clone(), service_id: body.applet_package.service_id.clone(),

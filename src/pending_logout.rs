@@ -406,7 +406,7 @@ async fn hard_logout_at_authority(
 }
 
 fn account_logout_error_is_terminal(error: &arkret_sdk::http_client::Error) -> bool {
-    error.error_code() == Some(arkret_sdk::ErrorCode::SessionLoggedOut)
+    error.error_code() == Some(arkret_sdk::ErrorCode::InvalidRequest)
 }
 
 fn account_logout_error_requires_repair(error: &arkret_sdk::http_client::Error) -> bool {
@@ -417,8 +417,8 @@ fn account_logout_error_requires_repair(error: &arkret_sdk::http_client::Error) 
                 Some(
                     arkret_sdk::ErrorCode::Unauthenticated
                         | arkret_sdk::ErrorCode::AuthExpired
-                        | arkret_sdk::ErrorCode::GrantAlreadyConsumed
-                        | arkret_sdk::ErrorCode::SessionGrantNotFound
+                        | arkret_sdk::ErrorCode::DuplicateConflict
+                        | arkret_sdk::ErrorCode::NotFound
                 )
             ) || matches!(*status, 400 | 401 | 403 | 404 | 422)
         }

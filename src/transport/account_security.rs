@@ -200,8 +200,8 @@ fn is_erasure_not_found(
         "request_id".to_owned(),
         serde_json::Value::String(request_id.to_string()),
     )]);
-    select(operation, mode, *status, error, &req, 0)
-        == Some(Recovery::Manual("stop_polling_with_outcome_unconfirmed"))
+    error.code() == "not_found" && select(operation, mode, *status, error, &req, 0)
+        == Some(Recovery::Manual("fail_terminal_no_retry"))
 }
 
 /// Persist the session-independent `DurableAccountErasureSlot` BEFORE issuing
@@ -279,7 +279,7 @@ pub async fn initiate_account_erasure(
                     "request_id".to_owned(),
                     serde_json::Value::String(slot.request_id.to_string()),
                 )]);
-                if *status == 401 && error.code() == "reauthentication_required" {
+                if *status == 401 && error.diagnostic_code() == "reauthentication_required" {
                     // Zero server intent was recorded on 401 reauthentication_required (0803
                     // §2.2.1).
                     let _ = cas_save_erasure_slot(

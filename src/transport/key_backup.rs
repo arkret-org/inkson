@@ -236,7 +236,7 @@ impl crate::transport::TransportClient {
             .map_err(anyhow::Error::from)
     }
 
-    /// Issue a server-bound delete challenge for one key backup series (`G-10`).
+    /// Issue a server-bound delete challenge for a single package (`G-10`).
     pub async fn issue_key_backup_delete_challenge(
         &self,
         backup_id: &str,
@@ -251,16 +251,14 @@ impl crate::transport::TransportClient {
             .map_err(anyhow::Error::from)
     }
 
-    /// Delete one key backup series using its validated challenge proof (`G-10`).
-    pub async fn delete_key_backup(
+    /// Erase a challenge-bound package or an already superseded secret storage series.
+    pub async fn erase_key_backup(
         &self,
-        backup_id: &str,
-        request: &arkret_sdk::KeysBackupsDeleteRequestBody,
+        request: &arkret_models_crypto::KeysBackupsEraseRequestBody,
     ) -> anyhow::Result<()> {
-        let backup_id = arkret_sdk::BackupId::new(backup_id.to_owned())
-            .map_err(|err| anyhow::anyhow!("invalid key backup id: {err}"))?;
+        request.validate()?;
         self.sdk_http_client()?
-            .delete_key_backup(&backup_id, request)
+            .erase_key_backup(request)
             .await
             .map_err(anyhow::Error::from)
     }

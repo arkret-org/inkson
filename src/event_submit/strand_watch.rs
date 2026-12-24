@@ -260,7 +260,7 @@ mod tests {
         };
         let payload =
             arkret_sdk::StrandWatchSetPayload::set(request.strand_id.clone(), level, None)
-                .with_expected_value(arkret_sdk::StrandWatchValue::Cleared(()));
+                .with_expected_commit_id(arkret_sdk::StreamCommitId::from_digest([7; 32]));
         let intent = arkret_sdk::TypedEventDraft::<arkret_sdk::event_spec::StrandWatchSet>::new(
             arkret_sdk::ScopeRef::Realm {
                 realm_id: request.realm_id.clone(),

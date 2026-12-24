@@ -178,7 +178,6 @@ fn sign_chat_fixture_collecting(value: &mut Value, remaps: &mut Vec<(String, Str
                 audience: None,
                 proof_purpose: None,
                 signature: None,
-                jws: None,
             };
             let binding = proof
                 .canonical_binding_bytes(&event_digest, &actor_id)

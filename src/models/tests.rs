@@ -37,7 +37,6 @@ fn since_join_member_roster_uses_authoritative_typed_projection_without_state_ev
     .unwrap();
     let frame = arkret_sdk::sync::AccountSubscribeFrame {
         sidecar_windows: None,
-        sidecar_admissions: None,
         kind: arkret_sdk::sync::AccountSubscribeFrameKind::Delta,
         cursor: Some("ak:cursor:YWNjb3VudA".to_owned()),
         realms_page: Some(arkret_sdk::sync::AccountSubscribeRealms {

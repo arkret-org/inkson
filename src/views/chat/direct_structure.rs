@@ -141,10 +141,10 @@ fn builder_for(
                 .ok_or_else(|| anyhow::anyhow!("Chat current is unavailable"))?;
             let expected = write
                 .view
-                .chat_state_digests
+                .chat_revisions
                 .get(&chat)
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Chat current digest is unavailable"))?;
+                .ok_or_else(|| anyhow::anyhow!("Chat revision is unavailable"))?;
             let classification = if write.action == "unplace" {
                 anyhow::ensure!(current.topic.is_some(), "This Chat is already unclassified");
                 None
@@ -1185,7 +1185,7 @@ fn structure_projection_stamp(
         match serde_json::to_vec(&(
             projection.chats,
             projection.spaces,
-            projection.chat_state_digests,
+            projection.chat_revisions,
             chats,
             topics,
             unread,

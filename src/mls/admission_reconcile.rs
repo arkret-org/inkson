@@ -283,7 +283,7 @@ async fn submit_mls_admission_for_invitee(
                 && claim.claim_attestation.actor_id == invitee_actor,
             "claim differs from current membership"
         );
-        garth::mls::timeout_compensation::candidate_leaf(
+        garth::mls::join_allocation::candidate_leaf(
             &claim.claim_attestation,
             &admission.public_material.0,
             &admission.public_material.1,

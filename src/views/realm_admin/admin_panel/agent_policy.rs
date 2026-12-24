@@ -386,7 +386,7 @@ fn definitive_policy_refusal(error: &anyhow::Error) -> bool {
         matches!(
             (*status, error.error_code().map(|code| code.as_str())),
             (409, Some(Code::FAILED_PRECONDITION))
-                | (403, Some(Code::CAPABILITY_DENIED | Code::POLICY_VIOLATION))
+                | (403, Some(Code::CAPABILITY_DENIED))
         )
     })
 }

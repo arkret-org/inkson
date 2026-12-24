@@ -274,6 +274,7 @@ impl super::ClientLocalState {
     pub(super) fn durable_changes(&self, old: &Self) -> anyhow::Result<Changes> {
         let Self {
             sync_cursor: _,
+            degraded_streams: _,
             demand_sync: _,
             commit_stream_cursors: _,
             verified_commit_stream_cursors: _,
@@ -377,6 +378,12 @@ impl super::ClientLocalState {
         )?;
         self.demand_sync
             .durable_changes(&old.demand_sync, &mut changes)?;
+        changes.map(
+            vec!["degraded_streams".into()],
+            Some(&old.degraded_streams),
+            Some(&self.degraded_streams),
+            |changes, path, old, next| changes.scalar(path, old, next),
+        )?;
         changes.map(
             vec!["commit_stream_cursors".into()],
             Some(&old.commit_stream_cursors),

@@ -101,11 +101,11 @@ impl EventSubmitter {
         )?;
         let id = arkret_sdk::StrandId::from_event_id(strand.event_id());
         events.push(strand);
-        let select = crate::operation::ak_ops::realm_set_default_strand(
-            realm_id.as_str(),
-            &actor,
-            id.as_str(),
-        )?
+        use arkret_sdk::EventPayloadExt as _;
+        let mut settings=events[2].as_realm_settings_update()?;
+        settings.settings.default_strand_id=Some(id);
+        let select = crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::RealmSettingsUpdate>(
+            realm_id.as_str(), &actor, settings)
         .build_sdk_event("inkson")?;
         let mut default = select
             .intent()
@@ -116,7 +116,7 @@ impl EventSubmitter {
             &mut default,
             self.event_proof_context(events[0].digest_suite()).await?,
         )?;
-        events.push(default);
+        events[2]=default;
         let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id))?,

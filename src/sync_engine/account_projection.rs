@@ -322,7 +322,7 @@ pub(super) fn apply_account_frame_payload(
     // invite-delivery cell and membership=`join`, the joined roster
     // is authoritative for the final notification projection and
     // must not let the stale delivery re-add the invite afterward.
-    store.ingest_recipient_deliveries(response.to_device())?;
+    store.ingest_recipient_page(response.to_device())?;
     apply_notification_projection(
         store,
         response,

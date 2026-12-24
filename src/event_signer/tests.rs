@@ -263,12 +263,11 @@ fn payload_proof_signer_round_trips_and_rejects_tampering() {
         audience: None,
         proof_purpose: None,
         signature: Some(signer.ed25519_payload_proof_signature(binding).unwrap()),
-        jws: None,
     };
-    let verify = arkret_sdk::signatures::verify_ed25519_detached_jws_payload_proof;
+    let verify = arkret_sdk::signatures::verify_ed25519_payload_proof;
     verify(&proof, binding, &key).unwrap();
     assert!(verify(&proof, b"changed binding", &key).is_err());
-    proof.jws = Some(format!(
+    proof.signature = Some(format!(
         "eyJhbGciOiJFZERTQSJ9..{}",
         proof.signature.take().unwrap()
     ));
@@ -329,7 +328,6 @@ fn sign_envelope_attaches_only_the_raw_ed25519_signature() {
     );
     use base64::Engine;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    assert!(proof.jws.is_none());
     let signature = proof.ed25519_signature().unwrap();
     assert_eq!(URL_SAFE_NO_PAD.decode(signature).unwrap().len(), 64);
 

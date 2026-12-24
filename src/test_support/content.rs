@@ -2,8 +2,8 @@
 //! a successful backup PUT, original read access or a recoverable server cut.
 
 use arkret_models_crypto::{
-    ContentEncryptionAlgorithm, ContentKdfContext, ContentProtection, ContentPurpose,
-    ContentRootContext, EventContentMaterial,
+    ContentEncryptionAlgorithm, ContentKdfContext, ContentPurpose, ContentRootContext,
+    EventContentMaterial,
 };
 
 pub(crate) fn public_refs(info: &[u8], tree: &[u8]) -> (arkret_sdk::BlobRef, arkret_sdk::BlobRef) {
@@ -70,11 +70,6 @@ pub(crate) fn material(
         .unwrap(),
         content_context,
         outer_event: intent.pre_encryption_outer_event().unwrap(),
-        protection: ContentProtection {
-            root_refs: vec![root_ref],
-            blob_refs: vec![],
-            backup_refs: vec![garth::mls::backup_series::fresh_backup_id().unwrap()],
-        },
     }
 }
 
@@ -110,7 +105,6 @@ pub(crate) fn checkpoint_material(
             .unwrap();
     serde_json::from_value(serde_json::json!({
         "content_context":{"root_context":fixture["kat"]["root_context"],"compact":fixture["kat"]["content_context"]},"outer_event":fixture["kat"]["outer_event"],
-        "protection":fixture["kat"]["envelope"]["encryption_context"]["protection"],
         "key_commitment":fixture["kat"]["envelope"]["encryption_context"]["key_commitment"],
     })).unwrap()
 }

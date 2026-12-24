@@ -236,8 +236,6 @@ pub async fn membership_grant(
         issued_at: now,
         expires_at: now + jiff::SignedDuration::from_mins(5),
         post_join_claim_max_count: 1,
-        timeout_authorization:
-            arkret_wire::MlsTimeoutAuthorization::LeaveIfNoAdmittedAddAndNoActiveLeaf,
     };
     grant.verify_member_event(event)?;
     grant.signature.signature = Base64UrlString::new(arkret_sdk::canonical::base64url_encode(
@@ -391,7 +389,9 @@ pub(crate) async fn discover_first_leaf(
     };
     let grant = match http.self_mls_first_leaf(&request).await {
         Ok(leaf) => leaf,
-        Err(e) if e.error_code() == Some(arkret_wire::ErrorCode::ClaimFailed) => return Ok(None),
+        Err(e) if e.error_code() == Some(arkret_wire::ErrorCode::InvalidRequest) => {
+            return Ok(None);
+        }
         Err(e) => return Err(e.into()),
     };
     ensure!(
@@ -624,9 +624,7 @@ pub(crate) async fn freeze_sidecar_claim(
         "Sidecar claim changed scope or Device"
     );
     let recipient = view
-        .participant_authority
-        .agents()
-        .iter()
+        .current_permissions.iter().flatten()
         .find(|agent| Some(&agent.agent_account_id.principal_id) == body.target_agent_id.as_ref())
         .context("Agent left the Sidecar audience")?;
     let key = local(&scope)?.secret_key(&slot(

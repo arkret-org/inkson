@@ -281,7 +281,10 @@ pub(super) fn page(
                                 AppletConfigurationSelection::ExistingRealmActor { actor_id } => {
                                     existing.revise(|v| *v = true);
                                     actor.revise(|v| {
-                                        *v = crate::models::actor_presentation_id(&actor_id)
+                                        *v = actor_id
+                                            .as_realm_actor_id()
+                                            .map(|bot| bot.bot_id.to_string())
+                                            .unwrap_or_default()
                                     });
                                 }
                             }
@@ -408,7 +411,7 @@ pub(super) fn page(
                         scope,
                         context.clone(),
                         "applet-actor-id",
-                        "applets.actor_did",
+                        "applets.bot_id",
                         actor,
                         editable,
                     )

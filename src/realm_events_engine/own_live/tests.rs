@@ -819,8 +819,6 @@ fn withheld(position: u64, previous: Option<arkret_sdk::StreamCommitId>) -> Comm
 pub(super) fn frozen(rows: &[CommittedEventView]) -> arkret_sdk::RealmStateSnapshot {
     let last = rows.last().unwrap().commit();
     let mut snapshot = arkret_sdk::RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
         realm_id: last
             .realm_id()
@@ -2610,7 +2608,7 @@ async fn own_live_current_failed_flush_recovers_independently_without_cursor_or_
 }
 
 #[tokio::test]
-async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_preview_flag() {
+async fn damaged_private_window_keeps_verified_sibling() {
     use arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow;
     let (rows, snapshot) = burst_fixture();
     let first = rows.first().unwrap().commit();
@@ -2625,7 +2623,6 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
     let arkret_sdk::CurrentState::Value { revision, .. } =
         private_cut.current_state_entries.last_mut().unwrap();
     revision.stream_position = 5;
-    private_cut.history_basis.as_mut().unwrap().anchor_position = 5;
     private_cut.retention_and_history_floor.stream_floors[0].oldest_position = 3;
     seal_current_snapshot(&mut private_cut);
     own_station::validate_current_product(&snapshot, &realm).unwrap();
@@ -2633,7 +2630,7 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
         .account
         .clone();
     let realm_stream = first.stream_ref.clone();
-    for preview in [true, false] {
+    {
         let private_window = RealmStreamWindow {
             stream_ref: private.clone(),
             head_commit_ref: private_head.commit_id.clone(),
@@ -2641,8 +2638,6 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
             limited: true,
             max_window_event_count: 1,
             complete: true,
-            preview_only: preview.then_some(true),
-            window_start_basis: None,
             e2ee_epoch: None,
         };
         let windows = vec![RealmStreamWindow {
@@ -2652,8 +2647,6 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
             limited: false,
             max_window_event_count: rows.len() as u32,
             complete: true,
-            preview_only: None,
-            window_start_basis: None,
             e2ee_epoch: None,
         }];
         let frame: arkret_sdk::sync::AccountSubscribeFrame =
@@ -2668,14 +2661,9 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
         let mut bodies = vec![
             crate::test_support::committed_event::snapshot_response(&snapshot),
             crate::test_support::committed_event::snapshot_response(&private_cut),
-            serde_json::json!({"__scan_request": StreamScanRequestBody {
-                stream_ref:private.clone(),
-                direction:arkret_sdk::StreamScanDirection::After(None), limit:6,
-            }, "response":{
-                "committed_events":[],"readable_floor":{"oldest_position":3,
-                    "floor_commit_id":arkret_sdk::StreamCommitId::from_digest([45;32]),
-                    "floor_reason_code":"membership_join"},"truncated":false,
-            }}),
+            // The private definition must be bound to its exact creation
+            // before scanning history. A sibling original cannot satisfy it.
+            serde_json::json!({"__event_get":rows[0]}),
         ];
         bodies.insert(
             1,
@@ -2686,34 +2674,20 @@ async fn preview_account_window_keeps_exact_sibling_and_requires_an_explicit_pre
                 "oldest_position":0,"floor_commit_id":first.commit_id,
                 "floor_reason_code":"stream_start"},"truncated":false}}),
         );
-        if preview {
-            bodies.truncate(2);
-        }
         let observed = Arc::new(Mutex::new(Vec::new()));
         let (client, _, server) =
             http_for_account_observed(bodies, account.clone(), None, Some(observed.clone()));
         let result = own_station::account_frame(client, &frame, &mut Default::default()).await;
-        if preview {
+        {
             let proof = result.unwrap();
-            assert!(proof.preview_streams().contains(&private));
-            assert!(!proof.preview_streams().contains(&realm_stream));
-            assert!(!proof.resolved_preview_streams().contains(&private));
+            assert!(proof.isolated_streams().contains(&private));
+            assert!(!proof.isolated_streams().contains(&realm_stream));
             assert_eq!(proof.own_pages().len(), 1);
             assert_eq!(proof.own_pages()[0].rows().unwrap(), rows.as_slice());
             assert!(proof.current_snapshots().contains_key(realm.as_str()));
-        } else {
-            let error = result
-                .err()
-                .expect("an exact window above genesis needs its own basis");
-            assert!(
-                error
-                    .to_string()
-                    .contains("verified stream requires a signed readable-floor snapshot anchor"),
-                "{error}"
-            );
         }
         server.join().unwrap();
-        assert_eq!(observed.lock().unwrap().len(), if preview { 2 } else { 4 });
+        assert_eq!(observed.lock().unwrap().len(), 4);
     }
 }
 

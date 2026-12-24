@@ -635,7 +635,7 @@ mod tests {
     fn mls_send_gate_refusals_never_replay_the_frozen_submission() {
         use arkret_sdk::error_codes::{ErrorCode, ReasonCode};
         let mismatch = problem_failure(arkret_sdk::Problem::from_code(
-            ErrorCode::EPOCH_MISMATCH,
+            arkret_wire::ReasonCode::EPOCH_MISMATCH,
             "stale",
         ));
         assert_eq!(

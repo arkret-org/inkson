@@ -394,18 +394,7 @@ pub(crate) async fn retained_sidecar_control_request(
         let payload: arkret_sdk::SidecarExchangeControlPayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
         payload.validate()?;
-        let control: arkret_sdk::SidecarExchangeControl = if let Some(clear) =
-            payload.plaintext_control
-        {
-            clear
-        } else {
-            let digest = payload
-                .encrypted_payload
-                .as_ref()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Sidecar control needs a protected or plaintext body")
-                })?
-                .payload_digest()?;
+            let control:arkret_sdk::SidecarExchangeControl={let digest=payload.encrypted_payload.payload_digest()?;
             let plaintext = store
                 .read(|store| store.mls_decrypted_plaintext_for(sidecar.as_str(), digest.as_str()))
                 .ok_or_else(|| {

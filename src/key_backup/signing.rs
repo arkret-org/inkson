@@ -283,14 +283,13 @@ fn sign_delete_leaf_proof(
         audience: None,
         proof_purpose: None,
         signature: Some(B64.encode(sig.to_bytes())),
-        jws: None,
     };
     proof.validate()?;
     Ok(proof)
 }
 
 /// Validate all 6 frozen anchors on `KeysBackupsDeleteChallenge` and construct
-/// a branch-bound 4-branch `HighRiskAuthorityProof` (`KeysBackupsDeleteRequestBody`)
+/// a branch-bound 4-branch `HighRiskAuthorityProof` (`KeysBackupsEraseRequestBody::Package`)
 /// using `KeysBackupsDeleteChallenge::delete_proof_binding_bytes`.
 pub fn build_key_backup_delete_request(
     challenge: &arkret_sdk::KeysBackupsDeleteChallenge,
@@ -299,10 +298,12 @@ pub fn build_key_backup_delete_request(
     reason: Option<arkret_wire::AuditReasonText>,
     created_at: arkret_canonical::Timestamp,
     branch: KeyBackupDeleteProofSigner<'_>,
-) -> anyhow::Result<arkret_sdk::KeysBackupsDeleteRequestBody> {
+) -> anyhow::Result<arkret_models_crypto::KeysBackupsEraseRequestBody> {
     challenge.validate_at(created_at)?;
     anyhow::ensure!(
-        challenge.operation == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1
+        challenge.request_id == request_id
+            && challenge.operation
+                == arkret_wire::ServiceOperationId::SELF_KEYS_BACKUP_COMMAND_ERASE_V1
             && challenge.account_id == expected.account_id
             && challenge.service_id == expected.account_id.station_id
             && challenge.audience.as_str() == expected.audience
@@ -444,7 +445,8 @@ pub fn build_key_backup_delete_request(
             );
         }
     }
-    let body = arkret_sdk::KeysBackupsDeleteRequestBody {
+    let body = arkret_models_crypto::KeysBackupsEraseRequestBody::Package {
+        backup_id: challenge.backup_id.clone(),
         request_id,
         challenge_token: challenge.challenge_token.clone(),
         reason,
@@ -1281,8 +1283,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(r1.proof.authority_branch(), "recovery_unlock");
-        if let arkret_models_crypto::HighRiskAuthorityProof::RecoveryUnlock(b) = &r1.proof {
+        let arkret_models_crypto::KeysBackupsEraseRequestBody::Package { proof, .. } = r1 else {
+            panic!("expected package erase")
+        };
+        assert_eq!(proof.authority_branch(), "recovery_unlock");
+        if let arkret_models_crypto::HighRiskAuthorityProof::RecoveryUnlock(b) = &proof {
             verify_sig(
                 &b.proof,
                 &challenge.delete_intent_transcript_for_recovery_unlock(None),
@@ -1305,8 +1310,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(r2.proof.authority_branch(), "did_root");
-        if let arkret_models_crypto::HighRiskAuthorityProof::DidRoot(b) = &r2.proof {
+        let arkret_models_crypto::KeysBackupsEraseRequestBody::Package { proof, .. } = r2 else {
+            panic!("expected package erase")
+        };
+        assert_eq!(proof.authority_branch(), "did_root");
+        if let arkret_models_crypto::HighRiskAuthorityProof::DidRoot(b) = &proof {
             verify_sig(
                 &b.proof,
                 &challenge.delete_intent_transcript_for_did_root(None),
@@ -1333,8 +1341,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(r3.proof.authority_branch(), "device_quorum");
-        if let arkret_models_crypto::HighRiskAuthorityProof::DeviceQuorum(b) = &r3.proof {
+        let arkret_models_crypto::KeysBackupsEraseRequestBody::Package { proof, .. } = r3 else {
+            panic!("expected package erase")
+        };
+        assert_eq!(proof.authority_branch(), "device_quorum");
+        if let arkret_models_crypto::HighRiskAuthorityProof::DeviceQuorum(b) = &proof {
             let transcript = challenge.delete_intent_transcript_for_device_quorum(None, 2);
             verify_sig(&b.signatures[0].proof, &transcript, &key_a.verifying_key());
             verify_sig(&b.signatures[1].proof, &transcript, &key_b.verifying_key());
@@ -1360,8 +1371,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(r4.proof.authority_branch(), "trusted_recovery_service");
-        if let arkret_models_crypto::HighRiskAuthorityProof::TrustedRecoveryService(b) = &r4.proof {
+        let arkret_models_crypto::KeysBackupsEraseRequestBody::Package { proof, .. } = r4 else {
+            panic!("expected package erase")
+        };
+        assert_eq!(proof.authority_branch(), "trusted_recovery_service");
+        if let arkret_models_crypto::HighRiskAuthorityProof::TrustedRecoveryService(b) = &proof {
             let transcript =
                 challenge.delete_intent_transcript_for_trusted_recovery_service(None, &trs_id);
             verify_sig(

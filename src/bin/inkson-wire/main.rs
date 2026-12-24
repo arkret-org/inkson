@@ -571,7 +571,6 @@ fn principal_locator(input: Value) -> Result<Value> {
         created_at: issued_at,
         domain: None,
         audience: None,
-        jws: None,
     };
     use ed25519_dalek::Signer;
     let signature = authority

@@ -212,7 +212,6 @@ pub fn strand_stage_selector(
     current_stage: Option<String>,
 ) -> View {
     let selected = scope.cage(current_stage.clone().unwrap_or_default());
-    let expected = scope.cage(current_stage);
     let busy = scope.cage(false);
     let status = scope.cage(String::new());
     let weak = scope.downgrade();
@@ -240,7 +239,22 @@ pub fn strand_stage_selector(
             let ctx = select_ctx.clone();
             let realm = realm_id.clone();
             let strand = strand_id.clone();
-            let prev = expected.get_untracked();
+            let Some(revision) = ctx.state_store.read(|store| {
+                let view = store.current_product_view()?;
+                if view.realm_id != realm {
+                    return None;
+                }
+                view.entries.iter().find_map(|row| match row {
+                    arkret_sdk::CurrentState::Value {
+                        selector: arkret_sdk::CurrentSelector::Strand { strand_id },
+                        revision,
+                        ..
+                    } if strand_id.as_str() == strand => Some(revision.commit_id.clone()),
+                    _ => None,
+                })
+            }) else {
+                return;
+            };
             let chosen = next.clone();
             let generation = ctx.session_generation.get_untracked();
             let account = ctx.active_account.get_untracked();
@@ -258,7 +272,7 @@ pub fn strand_stage_selector(
                             &strand_actor(&actor),
                             &strand,
                             &chosen,
-                            prev.as_deref(),
+                            revision,
                         )
                         .await
                     },
@@ -270,7 +284,6 @@ pub fn strand_stage_selector(
                 match res {
                     Ok(_) => {
                         selected.revise(|v| *v = next.clone());
-                        expected.revise(|v| *v = Some(next));
                         status.revise(String::clear);
                     }
                     Err(err) => status.revise(|s| *s = err.display()),

@@ -4,8 +4,6 @@
 //! ensure action into the source Strand shell without inventing a wire type or
 //! persisting message plaintext outside the existing composer lifecycle.
 
-mod audience;
-pub(crate) use audience::{VerifiedAudience, same_audience};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrivateRestriction {
@@ -22,14 +20,13 @@ pub(crate) enum PrivateRestriction {
 pub(crate) struct PersonalSidecarEnrollment {
     pub draft_versions: Option<(u64, u64, u64)>,
     pub owner: arkret_sdk::AccountId,
-    pub needs_confirmation: bool,
+    pub needs_confirmation:bool,
+    pub mls_context:arkret_sdk::SidecarMlsContext,
     /// Display-only observations. These cannot add or remove readers.
     pub restrictions: Vec<(arkret_sdk::AccountId, PrivateRestriction)>,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
     pub original:
         Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>,
-    pub audience:
-        arkret_models_collaboration::events_payloads::sidecar::SidecarAudienceConfirmPayload,
     pub permissions:
         Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>,
     pub sidecar: arkret_sdk::RealmId,
@@ -53,33 +50,19 @@ pub struct HostedSidecarState {
     /// native `(sidecar_id, mls_group_id)` scope. A server `ready`
     /// projection alone must never authorize a store this device cannot open.
     pub native_mls_ready: bool,
-    pub plaintext_ready: bool,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
-    /// A late GET must not reopen a cut retired by a local audience transition.
-    pub audience_revision_floor: u64,
-    pub reviewed_audience_revision: Option<u64>,
-    pub reviewed_audience:
-        Option<arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage>,
     pub migrated_draft: String,
     pub opened_at: arkret_canonical::Timestamp,
 }
 
 impl HostedSidecarState {
-    pub(crate) fn retire_audience(&mut self, next_revision: u64) {
-        self.audience_revision_floor = self.audience_revision_floor.max(next_revision);
-        self.reviewed_audience_revision = None;
-        self.reviewed_audience = None;
+    pub(crate) fn retire_access(&mut self){
         self.effective_endpoints.clear();
         self.addressed_agent_ids.clear();
         self.addressed_agent_label.clear();
         self.native_mls_ready = false;
-        self.plaintext_ready = false;
         self.access_readiness = arkret_sdk::SidecarAccessReadiness::EpochUpdateRequired;
         self.trace_id = crate::operation::uuid_v7();
-    }
-
-    pub(crate) fn accepts_audience_revision(&self, revision: u64) -> bool {
-        revision >= self.audience_revision_floor
     }
 
     pub fn matches_route(&self, realm_id: &str, strand_id: &str) -> bool {
@@ -88,12 +71,11 @@ impl HostedSidecarState {
 
     pub fn membership_ready(&self) -> bool {
         self.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
-            && ((self.plaintext_ready && self.mls_context.is_none())
-                || (self
+            && (self
                     .mls_context
                     .as_ref()
                     .is_some_and(|context| context.current_controller_device_ready)
-                    && self.native_mls_ready))
+                && self.native_mls_ready)
     }
 
     pub fn mls_scope_sidecar_id(&self) -> arkret_sdk::Result<arkret_sdk::RealmId> {
@@ -196,69 +178,19 @@ impl PersonalSidecarEnrollment {
         strand: String,
         store: &crate::state::LocalStateStore,
     ) -> anyhow::Result<Self> {
-        use arkret_models_collaboration::events_payloads::sidecar::{
-            SidecarAudienceConfirmPayload, SidecarPermissionSetPayload,
-        };
+        use arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload;
         view.validate()?;
-        let target = &view.participant_authority;
-        anyhow::ensure!(
-            target.mode == arkret_sdk::SidecarAudienceMode::Project,
-            "Solo access cannot be changed through project enrollment"
-        );
-        let audience = SidecarAudienceConfirmPayload {
-            epoch: None,
-            expected_audience_revision: view.audience_state.audience_revision,
-            participant_authority: target.clone(),
-            encryption_mode: view.sidecar.encryption_mode,
-            genesis_event_ref: view
-                .mls_context
-                .as_ref()
-                .map(|c| c.genesis_event_ref.clone()),
-        };
-        let mut confirmed = false;
         let mut permissions = Vec::new();
         let (_, histories) = store.verified_sidecar_inputs(view.sidecar.id.as_str())?;
         let history = histories
             .get(view.sidecar.id.as_str())
             .ok_or_else(|| anyhow::anyhow!("Private history is pending"))?;
-        if let Some(latest) = history
-            .iter()
-            .rev()
-            .find(|row| row.event.kind == arkret_sdk::EventKind::SidecarAudienceConfirm)
-        {
-            let prior: SidecarAudienceConfirmPayload =
-                serde_json::from_value(serde_json::to_value(&latest.event.payload)?)?;
-            prior.validate()?;
-            confirmed = latest.event.actor_id.as_account_id()
-                == Some(&view.sidecar.controller_account_id)
-                && latest.event.executed_by.is_none()
-                && latest.event.applet_id.is_none()
-                && prior.participant_authority.realm_id == target.realm_id
-                && prior.participant_authority.controller_account_id
-                    == target.controller_account_id
-                && prior.participant_authority.source_realm_id == target.source_realm_id
-                && prior.encryption_mode == audience.encryption_mode
-                && prior.genesis_event_ref == audience.genesis_event_ref
-                && prior.participant_authority.controller_join_event_ref
-                    == target.controller_join_event_ref
-                && target
-                    .agents()
-                    .iter()
-                    .all(|agent| prior.participant_authority.agents().contains(agent));
-        }
         for agent in &agents {
-            let recipient = target
-                .agents()
-                .iter()
-                .find(|a| &a.agent_account_id == agent)
-                .ok_or_else(|| anyhow::anyhow!("Selected Agent does not have project access"))?;
+            let recipient=view.current_permissions.iter().flatten().find(|p|&p.agent_account_id==agent).ok_or_else(||anyhow::anyhow!("Private membership evidence unavailable"))?;
             let mut grant = SidecarPermissionSetPayload {
                 agent_account_id: agent.clone(),
-                agent_join_event_id: recipient.agent_join_event_ref.clone(),
-                controller_join_event_id: target
-                    .controller_join_event_ref
-                    .clone()
-                    .ok_or_else(|| anyhow::anyhow!("Project membership required"))?,
+                agent_join_event_id:recipient.agent_join_event_id.clone(),
+                controller_join_event_id:recipient.controller_join_event_id.clone(),
                 admission_generation: recipient.admission_generation,
                 expected_commit_id: None,
                 reply_allowed: false,
@@ -297,12 +229,12 @@ impl PersonalSidecarEnrollment {
         }
         Ok(Self {
             draft_versions: None,
-            needs_confirmation: !confirmed || view.audience_state.confirmation_pending,
+            needs_confirmation:agents.iter().any(|agent| !view.effective_endpoints.iter().any(|row|&row.agent_account_id==agent)),
+            mls_context:view.mls_context.clone(),
             restrictions: Vec::new(),
             effective_endpoints: view.effective_endpoints.clone(),
             original: permissions.clone(),
             owner: view.sidecar.controller_account_id.clone(),
-            audience,
             permissions,
             sidecar: view.sidecar.id.clone(),
             project: view.sidecar.source_realm_id.to_string(),
@@ -311,81 +243,15 @@ impl PersonalSidecarEnrollment {
         })
     }
 }
-
-pub(crate) fn is_plaintext(view: &arkret_sdk::SidecarView) -> bool {
-    view.sidecar.encryption_mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed
-        && view.mls_context.is_none()
-}
-
-fn audience_confirmed(
-    store: &crate::state::LocalStateStore,
-    view: &arkret_sdk::SidecarView,
-) -> bool {
-    if view.participant_authority.mode == arkret_sdk::SidecarAudienceMode::Project {
-        return matches!(
-            PersonalSidecarEnrollment::from_view(view, Vec::new(), String::new(), store),
-            Ok(None)
-        );
-    }
-    let id = view.sidecar.id.as_str();
-    let Ok((_, histories)) = store.verified_sidecar_inputs(id) else {
-        return false;
-    };
-    histories.get(id).is_some_and(|rows| {
-        garth::sidecar_send::solo_history_ready(view, rows.iter().map(|row| &row.event))
-    })
-}
-
-/// A cold start never enables plaintext by absence of local MLS keys.
-/// Require the complete independent stream, its signed protection mode and
-/// a matching audience in addition to the current endpoint's admission.
 pub(crate) fn host_ready(
     store: &crate::state::LocalStateStore,
     view: &arkret_sdk::SidecarView,
 ) -> bool {
-    if !store
-        .live_sidecar_audience(view.sidecar.id.as_str())
-        .is_some_and(|state| same_audience(state, &view.audience_state))
-        || view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
-        || view.sidecar.state != arkret_sdk::SidecarState::Active
-        || store.active_authority().as_ref() != Some(&view.sidecar.controller_account_id)
-        || view.audience_state.confirmation_pending
-        || !audience_confirmed(store, view)
-    {
-        return false;
-    }
-    if !is_plaintext(view) {
-        return view
-            .mls_context
-            .as_ref()
-            .is_some_and(|c| c.current_controller_device_ready)
-            && native_mls_ready_for_view(store, view);
-    }
-    let scope = arkret_sdk::ScopeRef::Realm {
-        realm_id: view.sidecar.id.clone(),
-    };
-    let Ok((snapshot, _)) = store.verified_sidecar_inputs(view.sidecar.id.as_str()) else {
-        return false;
-    };
-    let mut definition = false;
-    for arkret_sdk::CurrentState::Value {
-        selector, value, ..
-    } in &snapshot.current_state_entries
-    {
-        match selector {
-            arkret_sdk::CurrentSelector::Sidecar {
-                realm_id: sidecar_id,
-            } if *sidecar_id == view.sidecar.id => {
-                definition = serde_json::from_value::<arkret_sdk::Sidecar>(value.clone())
-                    .is_ok_and(|accepted| accepted == view.sidecar);
-            }
-            arkret_sdk::CurrentSelector::MlsGroup { scope_ref } if *scope_ref == scope => {
-                return false;
-            }
-            _ => {}
-        }
-    }
-    definition && store.mls_checkpoint_for_scope(&scope).is_none()
+    store.live_sidecar_position(view.sidecar.id.as_str()).is_some()
+        && view.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
+        && view.sidecar.state == arkret_sdk::SidecarState::Active
+        && store.active_authority().as_ref()==Some(&view.sidecar.controller_account_id)
+        && view.mls_context.current_controller_device_ready && native_mls_ready_for_view(store,view)
 }
 
 pub(crate) fn native_mls_ready_for_view(
@@ -395,7 +261,7 @@ pub(crate) fn native_mls_ready_for_view(
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: view.sidecar.id.clone(),
     };
-    view.mls_context.as_ref().is_some_and(|context| {
+    { let context=&view.mls_context;
         let group = context.mls_group_id.as_str();
         let current = store
             .verified_sidecar_inputs(view.sidecar.id.as_str())
@@ -416,7 +282,7 @@ pub(crate) fn native_mls_ready_for_view(
                                 == Some(&current.current_mls_commit_event_ref)
                     })
             })
-    })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

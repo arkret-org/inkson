@@ -1,7 +1,7 @@
 //! Backup / rotation upload flow and superseded-backup cleanup.
 
-use anyhow::{Result, anyhow};
-use arkret_sdk::BackupRotationKind;
+use anyhow::{Context as _, Result, anyhow};
+use arkret_sdk::BackupKind;
 use garth::mls::backup_series::fresh_backup_id;
 use serde_json::Value;
 
@@ -273,12 +273,9 @@ pub(super) async fn fetch_active_series_tail(
     list_payload: &Value,
     actor_id: &str,
     device_id: &str,
-    backup_kind: BackupRotationKind,
+    backup_kind: BackupKind,
 ) -> Result<Option<Value>> {
-    let class = arkret_sdk::BackupKind::try_from(super::rotation_transaction::wire_backup_kind(
-        backup_kind,
-    ))
-    .map_err(|error| anyhow!(error))?;
+    let class = backup_kind;
     let list: arkret_sdk::KeysBackupsPage = serde_json::from_value(list_payload.clone())?;
     anyhow::ensure!(
         crate::mls_api_helpers::principal_core_id(actor_id)?
@@ -353,6 +350,217 @@ pub(super) async fn fetch_active_series_tail(
     .await?;
     source.check_session()?;
     Ok(Some(serde_json::to_value(tail)?))
+}
+
+/// A per-device retry receipt contains only the formerly active series and
+/// an idempotency key. The signed revocation never depends on these writes.
+struct SeriesCleanup<'a> {
+    store: &'a dyn crate::secure_key_store::SecureKeyStore,
+    key: String,
+}
+impl<'a> SeriesCleanup<'a> {
+    fn new(
+        store: &'a dyn crate::secure_key_store::SecureKeyStore,
+        authority: &arkret_sdk::AccountId,
+        device: &str,
+    ) -> Result<Self> {
+        let scope = crate::secure_key_store::UserLocalStore::new(
+            authority.clone(),
+            arkret_sdk::DeviceId::new(device.to_owned())?,
+        )?;
+        Ok(Self {
+            store,
+            key: scope.secret_key("key_backup.superseded_secret_storage.v1"),
+        })
+    }
+
+    async fn needs_switch(
+        &self,
+        api: &crate::transport::TransportClient,
+        state: &arkret_sdk::BackupActiveSeriesState,
+        authority: &arkret_sdk::AccountId,
+        realm: &arkret_sdk::RealmId,
+        device: &str,
+    ) -> Result<bool> {
+        let Some(raw) = self.store.read_secret_bytes_durable(&self.key).await? else {
+            return Ok(false);
+        };
+        let Some(request) = serde_json::from_slice::<
+            Option<arkret_models_crypto::KeysBackupsEraseRequestBody>,
+        >(raw.as_slice())?
+        else {
+            return Ok(false);
+        };
+        let arkret_models_crypto::KeysBackupsEraseRequestBody::SupersededSeries {
+            superseded_series_id,
+            ..
+        } = &request
+        else {
+            anyhow::bail!("unexpected package erase in series cleanup")
+        };
+        anyhow::ensure!(
+            state.account_id == *authority && state.control_realm_id == *realm,
+            "backup cleanup account changed"
+        );
+        let active = state
+            .secret_storage
+            .series_id()
+            .context("the active series disappeared")?;
+        if active == superseded_series_id {
+            return Ok(true);
+        }
+        let confirmed = super::current_basis::ConfirmedBackupBasis::read(
+            api,
+            authority,
+            realm,
+            device,
+            Some(state),
+        )
+        .await?;
+        confirmed.check()?;
+        api.erase_key_backup(&request).await?;
+        confirmed.check()?;
+        // Keep a tombstone so that a late erase response cannot clear a newer revocation.
+        if !self
+            .store
+            .compare_exchange_secret_bytes_durable(&self.key, Some(raw.as_slice()), b"null")
+            .await?
+        {
+            anyhow::ensure!(
+                self.store
+                    .read_secret_bytes_durable(&self.key)
+                    .await?
+                    .is_some_and(|v| v.as_slice() == b"null"),
+                "another revocation needs backup cleanup"
+            );
+        }
+        Ok(false)
+    }
+
+    async fn activate(
+        &self,
+        api: &crate::transport::TransportClient,
+        basis: &super::current_basis::ConfirmedBackupBasis,
+        body: &arkret_sdk::KeyBackup,
+        actor: &str,
+        device: &str,
+    ) -> Result<()> {
+        let prior = basis.state()?;
+        anyhow::ensure!(
+            body.backup_kind == BackupKind::SecretStorage
+                && body.series_sequence == 0
+                && body.actor_id.as_account_id() == Some(&prior.account_id)
+                && prior
+                    .secret_storage
+                    .series_id()
+                    .is_some_and(|id| id != &body.series_id),
+            "replacement must begin a fresh series"
+        );
+        let operation = super::device_revoke::build_active_series_event(
+            &prior.control_realm_id,
+            actor,
+            &prior.account_id,
+            BackupKind::SecretStorage,
+            body.series_id.as_str(),
+            &prior.secret_storage,
+            &prior.authority_commit_id,
+            basis.trust_anchor()?,
+        )?;
+        let outcome = api.event_submitter()?.submit_sdk_event(&operation).await?;
+        let commit = outcome
+            .commit
+            .context("backup pointer switch not confirmed")?;
+        basis.check()?;
+        let after = super::current_basis::ConfirmedBackupBasis::read(
+            api,
+            &prior.account_id,
+            &prior.control_realm_id,
+            device,
+            None,
+        )
+        .await?;
+        let state = after.state()?;
+        anyhow::ensure!(
+            matches!(&state.secret_storage,arkret_sdk::BackupActiveSeriesPointer::Active{current_commit_id,active_series_id,..} if current_commit_id==&commit.commit_id && active_series_id==&body.series_id),
+            "replacement pointer no longer current"
+        );
+        anyhow::ensure!(
+            !self
+                .needs_switch(
+                    api,
+                    state,
+                    &prior.account_id,
+                    &prior.control_realm_id,
+                    device
+                )
+                .await?,
+            "old backup still active"
+        );
+        Ok(())
+    }
+}
+
+pub(crate) async fn refresh_after_revoke(
+    api: &crate::transport::TransportClient,
+    authority: &arkret_sdk::AccountId,
+    device: &str,
+    public: Option<&[u8]>,
+) -> Result<()> {
+    let realm = crate::identity::principal_control::resolve_accepted_for_authority(
+        &api.sdk_http_client()?,
+        authority,
+    )
+    .await?;
+    let store = crate::secure_key_store::default_secure_key_store("inkson");
+    let cleanup = SeriesCleanup::new(store.as_ref(), authority, device)?;
+    let basis =
+        super::current_basis::ConfirmedBackupBasis::read(api, authority, &realm, device, None)
+            .await?;
+    let state = basis.state()?;
+    let Some(active) = state.secret_storage.series_id() else {
+        return Ok(());
+    };
+    let request = arkret_models_crypto::KeysBackupsEraseRequestBody::SupersededSeries {
+        request_id: arkret_sdk::RequestId::new(arkret_wire::new_prefixed_uuid7("ak:request:"))
+            .map_err(anyhow::Error::msg)?,
+        superseded_series_id: active.clone(),
+        reason: None,
+    };
+    let bytes = serde_json::to_vec(&request)?;
+    if !cleanup
+        .needs_switch(api, state, authority, &realm, device)
+        .await?
+    {
+        let previous = store.read_secret_bytes_durable(&cleanup.key).await?;
+        let expected = previous.as_ref().map(|value| value.as_slice());
+        anyhow::ensure!(
+            expected.is_none_or(|s| s == b"null")
+                && store
+                    .compare_exchange_secret_bytes_durable(&cleanup.key, expected, &bytes)
+                    .await?,
+            "a concurrent refresh is already pending"
+        );
+    }
+    basis.check()?;
+    let public = public.context("confirmed recovery material required to refresh the backup")?;
+    upload_mls_account_secret_backup_with_recovery_public_key(
+        api,
+        store.as_ref(),
+        authority,
+        &realm,
+        authority.principal_id.as_str(),
+        device,
+        public,
+    )
+    .await?;
+    anyhow::ensure!(
+        store
+            .read_secret_bytes_durable(&cleanup.key)
+            .await?
+            .is_some_and(|v| v.as_slice() == b"null"),
+        "backup refresh still pending"
+    );
+    Ok(())
 }
 
 /// Freeze the encrypted first link and its signed PCR pointer before network IO.
@@ -477,21 +685,29 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
         return Ok(id);
     }
     let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
-    let previous_account_backup = fetch_active_series_tail(
-        secure_store,
-        api,
-        &list_payload,
-        actor_id,
-        device_id,
-        BackupRotationKind::SecretStorage,
-    )
-    .await?;
-    let creates_initial_series = previous_account_backup.is_none();
+    let cleanup = SeriesCleanup::new(secure_store, authority, device_id)?;
+    let expected_pointer = super::current_basis::state_from_payload(&list_payload)?;
+    let replacing = cleanup
+        .needs_switch(api, &expected_pointer, authority, control_realm, device_id)
+        .await?;
+    let previous_account_backup = if replacing {
+        None
+    } else {
+        fetch_active_series_tail(
+            secure_store,
+            api,
+            &list_payload,
+            actor_id,
+            device_id,
+            BackupKind::SecretStorage,
+        )
+        .await?
+    };
+    let creates_initial_series = !replacing && previous_account_backup.is_none();
     // Fresh backup_id per immutable series link.
     let account_backup_id = fresh_backup_id().map_err(anyhow::Error::from)?;
 
     let kek = derive_vault_kek(passphrase).map_err(|err| anyhow!("derive KEK: {err}"))?;
-    let expected_pointer = super::current_basis::state_from_payload(&list_payload)?;
     let basis = super::current_basis::ConfirmedBackupBasis::read(
         api,
         authority,
@@ -539,14 +755,13 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
         Some(basis.source_commit_ref()?),
     )?;
     let pointer = if creates_initial_series {
-        let intent = super::rotation_transaction::build_active_series_event(
+        let intent = super::device_revoke::build_active_series_event(
             control_realm,
             actor_id,
             authority,
-            BackupRotationKind::SecretStorage,
+            BackupKind::SecretStorage,
             account_body.series_id.as_str(),
-            1,
-            &[],
+            &basis.state()?.secret_storage,
             &basis.state()?.authority_commit_id,
             basis.trust_anchor()?,
         )?
@@ -576,6 +791,11 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
         .map_err(|err| anyhow!("upload account MLS secret backup: {err}"))?;
     basis.check()?;
     remember_uploaded_link(secure_store, authority, device_id, &account_body, &accepted).await?;
+    if replacing {
+        cleanup
+            .activate(api, &basis, &account_body, actor_id, device_id)
+            .await?;
+    }
     basis.check()?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
         .await
@@ -655,16 +875,25 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
         return Ok(id);
     }
     let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
-    let previous_account_backup = fetch_active_series_tail(
-        secure_store,
-        api,
-        &list_payload,
-        actor_id,
-        device_id,
-        BackupRotationKind::SecretStorage,
-    )
-    .await?;
-    let creates_initial_series = previous_account_backup.is_none();
+    let cleanup = SeriesCleanup::new(secure_store, authority, device_id)?;
+    let expected_pointer = super::current_basis::state_from_payload(&list_payload)?;
+    let replacing = cleanup
+        .needs_switch(api, &expected_pointer, authority, control_realm, device_id)
+        .await?;
+    let previous_account_backup = if replacing {
+        None
+    } else {
+        fetch_active_series_tail(
+            secure_store,
+            api,
+            &list_payload,
+            actor_id,
+            device_id,
+            BackupKind::SecretStorage,
+        )
+        .await?
+    };
+    let creates_initial_series = !replacing && previous_account_backup.is_none();
 
     // SEC-05: stamp the actor's currently-accepted recovery policy into the
     // backup's `recovery_policy_ref` so a fresh-device restore can verify it
@@ -680,7 +909,6 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
     let recovery_policy_ref = (recovery_policy_id.as_str(), recovery_policy_version);
 
     let account_backup_id = fresh_backup_id().map_err(anyhow::Error::from)?;
-    let expected_pointer = super::current_basis::state_from_payload(&list_payload)?;
     let basis = super::current_basis::ConfirmedBackupBasis::read(
         api,
         authority,
@@ -729,14 +957,13 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
             source_commit_ref,
         )?;
     let pointer = if creates_initial_series {
-        let intent = super::rotation_transaction::build_active_series_event(
+        let intent = super::device_revoke::build_active_series_event(
             control_realm,
             actor_id,
             authority,
-            BackupRotationKind::SecretStorage,
+            BackupKind::SecretStorage,
             account_body.series_id.as_str(),
-            1,
-            &[],
+            &basis.state()?.secret_storage,
             &basis.state()?.authority_commit_id,
             basis.trust_anchor()?,
         )?
@@ -766,6 +993,11 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
         .map_err(|err| anyhow!("upload recovery-key account MLS secret backup: {err}"))?;
     basis.check()?;
     remember_uploaded_link(secure_store, authority, device_id, &account_body, &accepted).await?;
+    if replacing {
+        cleanup
+            .activate(api, &basis, &account_body, actor_id, device_id)
+            .await?;
+    }
     basis.check()?;
     crate::mls::runtime::mark_account_mls_secret_verified(secure_store, authority)
         .await

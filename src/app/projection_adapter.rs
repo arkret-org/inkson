@@ -73,6 +73,12 @@ impl ProjectionSink for ProjectionAdapter {
             ClientProjectionEvent::DeviceQueue { pending } => {
                 self.device_queue.revise(|current| *current = pending);
             }
+            ClientProjectionEvent::HistoryBackupPending { scope, epoch } => {
+                crate::components::feedback::toast_warning("mls_backup.pending", vec![("scope", scope), ("epoch", epoch)]);
+            }
+            ClientProjectionEvent::HistoryBackupSynced => {
+                crate::components::feedback::toast_success("mls_backup.synced", vec![]);
+            }
             ClientProjectionEvent::DeviceDirectoryChanged => {
                 self.device_directory_revision
                     .revise(|revision| *revision = revision.wrapping_add(1));

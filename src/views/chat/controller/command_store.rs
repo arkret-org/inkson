@@ -61,7 +61,6 @@ impl ChatController {
         set!(typing_next_expires_at_ms, None);
         set!(sidecar_send_pending, false);
         set!(sidecar_enrollment, None);
-        set!(sidecar_plaintext, None);
         let _ = self
             .selection_revision
             .try_revise(|value| *value = value.wrapping_add(1));

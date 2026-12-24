@@ -1181,6 +1181,7 @@ fn active_secret_storage_series(series_id: &str) -> serde_json::Value {
         "authority_commit_id": arkret_wire::StreamCommitId::from_digest([0x58; 32]),
         "secret_storage": {
             "state": "active",
+            "current_commit_id": arkret_wire::StreamCommitId::from_digest([0x42; 32]),
             "series_pointer_revision": "1",
             "series_tail_mutation_revision": "0",
             "active_series_id": series_id,

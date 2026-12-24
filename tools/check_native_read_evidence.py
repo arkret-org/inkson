@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
 FIXTURE = REPO / "tests/contract/fixtures/native-read-evidence.json"
 MANIFEST = FIXTURE.with_suffix(".manifest.json")
-PRODUCER_TEST = "public_read_contracts_preserve_fourteen_native_authority_closures"
+PRODUCER_TEST = "public_read_contracts_preserve_native_authority_closures"
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -155,8 +155,25 @@ def validate(corpus, manifest, fixture_digest=None):
             expiry = body["projection_attestation"]["attestation"]["expires_at"]
         if expiry:
             assert observed < datetime.fromisoformat(expiry.replace("Z", "+00:00")), identifier
-        if identifier.startswith("ak.edge.applet."):
+        if identifier == "ak.edge.applet.actor.read.resolve.v1":
             assert body["exists"] is True and body["actor_id"]["kind"] == "realm", identifier
+        if identifier == "ak.edge.applet.ghost.read.resolve.v1":
+            creation = row["accepted_originals"]["creation"]["event"]
+            query = parse_qs(urlsplit(row["path"]).query, strict_parsing=True)
+            assert creation["kind"] == "ak.realm.ghost.create", identifier
+            assert query["applet_id"] == [creation["payload"]["applet_id"]], identifier
+            assert body["exists"] is True and body["status"] == "active", identifier
+            assert body["actor_id"] == {"kind": "ghost", "realm_ghost_id": {
+                "realm_id": creation["scope_ref"]["realm_id"],
+                "ghost_id": creation["event_id"].replace("ak:event:", "ak:ghost:", 1),
+            }}, identifier
+            assert query["realm_id"] == [body["actor_id"]["realm_ghost_id"]["realm_id"]], identifier
+            original = creation["payload"]["external_ref"]
+            assert body["external_ref"] == {
+                "protocol": original["protocol"], "instance_id": original["instance_id"],
+                "external_id": original["external_user_id"],
+            }, identifier
+            assert all(query[key] == [value] for key, value in body["external_ref"].items()), identifier
         if identifier == "ak.self.actor_profile.read.resolve.v1":
             assert body["profiles"] and all(profile["profile_event"] and profile["profile_commit"] for profile in body["profiles"])
         if identifier == "ak.self.consent.read.list.v1": assert body["consents"] and body["consents"][0]["permission_scopes"]
@@ -173,6 +190,7 @@ def validate(corpus, manifest, fixture_digest=None):
 def accept(output: Path, log: Path, result: Path):
     run = read(result)
     assert run["exit_code"] == 0 and f"realm_actor_control::{PRODUCER_TEST}" in run["command"], "only a completed native producer may update the corpus"
+    assert "--no-default-features" not in run["command"], "native evidence requires the default Savfox consumer"
     summaries = re.findall(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored", log.read_text(encoding="utf-8"))
     assert summaries == [("1", "0", "0")], "a nonempty exact native contract must pass"
     corpus = read(output)

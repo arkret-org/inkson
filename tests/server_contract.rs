@@ -326,7 +326,7 @@ fn inkson_accepts_server_contract_payloads() {
         StatusCode::CONFLICT,
         &problem_bytes(StatusCode::CONFLICT, "conflict", "revision mismatch"),
     );
-    assert_eq!(error.code(), "conflict");
+    assert_eq!(error.diagnostic_code(), "conflict");
     assert_eq!(error.detail, "revision mismatch");
 }
 
@@ -848,7 +848,7 @@ fn decoder_handles_problem_and_non_problem() {
     )
     .unwrap();
     let decoded = decode_arkret_error(StatusCode::CONFLICT, &problem);
-    assert_eq!(decoded.code(), "conflict");
+    assert_eq!(decoded.diagnostic_code(), "conflict");
     assert_eq!(decoded.retry_after_ms(), Some(250));
     assert_eq!(
         decoded.extensions["resource_ref"],

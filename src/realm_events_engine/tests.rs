@@ -172,7 +172,7 @@ fn signed_floor_watch_rows_admit_written_null_and_closed_object_but_reject_open_
         crate::test_support::committed_event::fixture_time(8),
     );
     let (_, _, probe) = chain(vec![strand.clone()]);
-    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[6].event.event_id);
+    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[3].event.event_id);
     for level in [None, Some(arkret_sdk::StrandWatchLevel::All)] {
         let watch = match level {
             Some(level) => {
@@ -627,8 +627,6 @@ async fn own_station_genesis_persists_role_without_readable_position_zero() {
             realm_id: realm.clone(),
         };
         let mut snapshot = arkret_sdk::RealmStateSnapshot {
-            purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-            history_basis: None,
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
             realm_id: realm.clone(),
             governance_generation: 0,
@@ -773,7 +771,6 @@ fn signed_floor_genesis_admits_both_collaboration_purposes_only() {
                     arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
                 ),
                 realm_id.clone(),
-                arkret_sdk::SidecarEncryptionMode::MlsRequired,
             )
             .unwrap())
         } else {
@@ -849,9 +846,9 @@ fn signed_floor_genesis_admits_both_collaboration_purposes_only() {
         let mut with_history = rows.clone();
         let CurrentState::Value { revision, .. } = rows[0].clone();
         with_history.push(CurrentState::Value {
-            selector: arkret_wire::CurrentSelector::RealmHistoryAccess,
+            selector: arkret_wire::CurrentSelector::RealmSettings,
             revision,
-            value: json!("since_join"),
+            value: crate::test_support::realm_settings(),
         });
         assert_eq!(
             validate_signed_floor_rows(
@@ -898,10 +895,10 @@ fn signed_floor_rows_admit_bootstrap_facets_and_messages_of_earlier_strands() {
         crate::test_support::committed_event::fixture_time(8),
     );
     let (_, _, probe) = chain(vec![strand.clone()]);
-    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[6].event.event_id);
+    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[3].event.event_id);
     let (bundle, _, items) = chain(vec![
         strand,
-        default_strand_entry(&strand_id, None),
+        default_strand_entry(&strand_id, &probe[1].commit.commit_id),
         message_create_entry(&strand_id, "discussion"),
         (
             "ak.strand.update".to_owned(),
@@ -926,29 +923,35 @@ fn signed_floor_rows_admit_bootstrap_facets_and_messages_of_earlier_strands() {
         value,
     };
     let mut rows = coland_bootstrap_rows(&bundle, &items[..items.len() - 1]);
-    let media_index = rows.len();
-    rows.push(facet(
-        arkret_wire::CurrentSelector::RealmMediaService,
-        json!({
-            "service_id": "ak:did_core:web:station.example",
-            "foci": [{
-                "focus_id": "call-focus",
-                "focus_kind": "livekit",
-                "token_endpoint": "https://station.example/token",
-                "connect_url": "wss://station.example/rtc"
-            }]
-        }),
-    ));
-    rows.push(facet(
-        arkret_wire::CurrentSelector::RealmPlaintextVisibleServices,
-        json!({"services": [{
-            "service_id": "ak:did_core:web:station.example",
-            "service_kind": "station",
-            "purposes": ["search"],
-            "data_classes": ["message_content"],
-            "visibility": "private_plaintext"
-        }]}),
-    ));
+    let media_index = rows
+        .iter()
+        .position(|row| {
+            matches!(
+                row,
+                CurrentState::Value {
+                    selector: arkret_wire::CurrentSelector::RealmSettings,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let CurrentState::Value { value, .. } = &mut rows[media_index];
+    value["media_service"] = json!({
+        "service_id": "ak:did_core:web:station.example",
+        "foci": [{
+            "focus_id": "call-focus",
+            "focus_kind": "livekit",
+            "token_endpoint": "https://station.example/token",
+            "connect_url": "wss://station.example/rtc"
+        }]
+    });
+    value["plaintext_visible_services"] = json!([{
+        "service_id": "ak:did_core:web:station.example",
+        "service_kind": "station",
+        "purposes": ["search"],
+        "data_classes": ["message_content"],
+        "visibility": "private_plaintext"
+    }]);
     rows.push(facet(
         arkret_wire::CurrentSelector::RealmAlias,
         json!({"tombstone": true}),
@@ -1222,10 +1225,10 @@ fn signed_floor_reactions_admit_active_metadata_without_old_add_bytes() {
         crate::test_support::committed_event::fixture_time(8),
     );
     let (_, _, probe) = chain(vec![strand.clone()]);
-    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[6].event.event_id);
+    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[3].event.event_id);
     let prefix = vec![
         strand,
-        default_strand_entry(&strand_id, None),
+        default_strand_entry(&strand_id, &probe[1].commit.commit_id),
         message_create_entry(&strand_id, "discussion"),
     ];
     let (_, _, probe) = chain(prefix.clone());
@@ -1319,10 +1322,10 @@ fn signed_floor_pins_install_the_effective_roster_without_old_events() {
         crate::test_support::committed_event::fixture_time(8),
     );
     let (_, _, probe) = chain(vec![strand.clone()]);
-    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[6].event.event_id);
+    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[3].event.event_id);
     let prefix = vec![
         strand,
-        default_strand_entry(&strand_id, None),
+        default_strand_entry(&strand_id, &probe[1].commit.commit_id),
         message_create_entry(&strand_id, "discussion"),
     ];
     let (_, _, probe) = chain(prefix.clone());
@@ -1414,10 +1417,10 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
         crate::test_support::committed_event::fixture_time(8),
     );
     let (_, _, probe) = chain(vec![strand.clone()]);
-    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[6].event.event_id);
+    let strand_id = arkret_sdk::StrandId::from_event_id(&probe[3].event.event_id);
     let (bundle, _, items) = chain(vec![
         strand,
-        default_strand_entry(&strand_id, None),
+        default_strand_entry(&strand_id, &probe[1].commit.commit_id),
         message_create_entry(&strand_id, "discussion"),
     ]);
     let head_commit = &items.last().unwrap().commit;
@@ -1723,12 +1726,12 @@ fn signed_floor_rows_admit_a_join_policy_and_its_restricted_join_rule() {
                 selector, value, ..
             } = row;
             match selector {
-                arkret_wire::CurrentSelector::RealmPolicyBundle => {
+                arkret_wire::CurrentSelector::RealmSettings => {
+                    value["join_rule"] = json!(rule);
                     if let Some(join_policy) = &join_policy {
-                        value["join_policy"] = join_policy.clone();
+                        value["policy_components"]["join_policy"] = join_policy.clone();
                     }
                 }
-                arkret_wire::CurrentSelector::RealmJoinRule => *value = json!(rule),
                 _ => {}
             }
         }
@@ -1818,26 +1821,23 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
     for item in items {
         let payload = serde_json::to_value(&item.event.payload).unwrap();
         let commit = &item.commit;
+        if item.event.kind == arkret_wire::EventKind::RealmSettingsUpdate {
+            rows.retain(|entry| {
+                !matches!(
+                    entry,
+                    arkret_wire::CurrentState::Value {
+                        selector: CurrentSelector::RealmSettings,
+                        ..
+                    }
+                )
+            });
+        }
         rows.push(match item.event.kind.as_str() {
             "ak.realm.profile" => row(CurrentSelector::RealmProfile, commit, payload),
-            "ak.scope.read_receipt_policy" => {
-                row(CurrentSelector::ScopeReadReceiptPolicy, commit, payload)
-            }
-            "ak.realm.policy_bundle" => row(CurrentSelector::RealmPolicyBundle, commit, payload),
-            "ak.realm.join_rule" => row(
-                CurrentSelector::RealmJoinRule,
+            "ak.realm.settings.update" => row(
+                CurrentSelector::RealmSettings,
                 commit,
-                payload["value"].clone(),
-            ),
-            "ak.realm.history_access" => row(
-                CurrentSelector::RealmHistoryAccess,
-                commit,
-                payload["to"].clone(),
-            ),
-            "ak.realm.discovery" => row(
-                CurrentSelector::RealmDiscovery,
-                commit,
-                payload["value"].clone(),
+                payload["settings"].clone(),
             ),
             "ak.member.state" => row(
                 CurrentSelector::MemberState {
@@ -1849,8 +1849,6 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
             "ak.sidecar.create" => {
                 let realm_id = arkret_sdk::RealmId::from_event_id(&item.event.event_id);
                 let sidecar = arkret_sdk::Sidecar {
-                    encryption_mode:
-                        arkret_models_kernel::sidecar_types::SidecarEncryptionMode::MlsRequired,
                     id: realm_id.clone(),
                     schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
 
@@ -1875,11 +1873,6 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
                 value["state"] = json!("active");
                 row(CurrentSelector::Strand { strand_id }, commit, value)
             }
-            "ak.realm.default_strand.set" => row(
-                CurrentSelector::RealmSetDefaultStrand,
-                commit,
-                json!({"default_strand_id": payload["strand_id"]}),
-            ),
             "ak.strand.watch.set" => {
                 let watch: arkret_sdk::StrandWatchSetPayload =
                     serde_json::from_value(payload).unwrap();
@@ -1923,17 +1916,8 @@ fn ordinary_bootstrap_entries(creator: &arkret_sdk::ActorId) -> Vec<(String, ser
             json!({"schema": "ak.schema.realm_profile.v1", "title": "Bootstrap"}),
         ),
         (
-            "ak.realm.policy_bundle".to_owned(),
-            json!({"policy_revision": 1}),
-        ),
-        ("ak.realm.join_rule".to_owned(), json!({"value": "invite"})),
-        (
-            "ak.realm.history_access".to_owned(),
-            json!({"from": null, "to": "since_join"}),
-        ),
-        (
-            "ak.realm.discovery".to_owned(),
-            json!({"value": {"discoverability": "listed"}}),
+            "ak.realm.settings.update".to_owned(),
+            json!({"expected_commit_id":null,"settings":crate::test_support::realm_settings()}),
         ),
         (
             "ak.member.state".to_owned(),
@@ -2713,8 +2697,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
             "next_position": head.stream_position + 1,
             "limited": true,
             "max_window_event_count": 1,
-            "complete": true,
-            "preview_only": true
+            "complete": true
         }))
         .unwrap(),
     ]);
@@ -2874,7 +2857,7 @@ fn signed_floor_policy_values_preserve_omissions_and_reject_invalid_current() {
         json!({"disclosure":"required","visibility":"private"}),
     ] {
         let mut entries = ordinary_bootstrap_entries(&creator);
-        entries.push(("ak.scope.read_receipt_policy".to_owned(), policy.clone()));
+        entries[1].1["settings"]["read_receipt_policy"] = policy.clone();
         let (bundle, _, items) =
             crate::test_support::committed_event::verified_realm_fixture_signed_by(
                 &crate::test_support::committed_event::FixtureStation::did_web(),
@@ -2901,14 +2884,14 @@ fn signed_floor_policy_values_preserve_omissions_and_reject_invalid_current() {
                 matches!(
                     row,
                     arkret_wire::CurrentState::Value {
-                        selector: arkret_wire::CurrentSelector::ScopeReadReceiptPolicy,
+                        selector: arkret_wire::CurrentSelector::RealmSettings,
                         ..
                     }
                 )
             })
             .unwrap();
         let arkret_wire::CurrentState::Value { value, .. } = &rows[index];
-        assert_eq!(*value, policy);
+        assert_eq!(value["read_receipt_policy"], policy);
         for invalid in [
             json!({}),
             json!({"disclosure":"sometimes"}),
@@ -2917,7 +2900,9 @@ fn signed_floor_policy_values_preserve_omissions_and_reject_invalid_current() {
             json!({"disclosure":"optional","unknown":true}),
         ] {
             let mut rejected = rows.clone();
-            set_row_value(&mut rejected[index], invalid);
+            let mut bad = value.clone();
+            bad["read_receipt_policy"] = invalid;
+            set_row_value(&mut rejected[index], bad);
             assert!(
                 validate_signed_floor_rows(
                     &realm_id,
@@ -3058,8 +3043,6 @@ fn snapshot_at(
     };
     let head = prefix.last().unwrap();
     arkret_sdk::RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
         realm_id: bundle.realm_id.clone(),
         governance_generation: 0,
@@ -3104,13 +3087,14 @@ fn strand_create_entry(
 
 fn default_strand_entry(
     target: &arkret_sdk::StrandId,
-    expected: Option<&arkret_sdk::StrandId>,
+    revision: &arkret_wire::StreamCommitId,
 ) -> (String, serde_json::Value) {
-    let mut payload = json!({"realm_id": collaboration_fixture_realm_id(), "strand_id": target});
-    if let Some(expected) = expected {
-        payload["expected_default_strand_id"] = json!(expected);
-    }
-    ("ak.realm.default_strand.set".to_owned(), payload)
+    let mut settings = crate::test_support::realm_settings();
+    settings["default_strand_id"] = json!(target);
+    (
+        "ak.realm.settings.update".to_owned(),
+        json!({"expected_commit_id":revision,"settings":settings}),
+    )
 }
 
 fn message_create_entry(
@@ -3151,7 +3135,6 @@ fn direct_message_event() -> ClientEvent {
         signature: Some(arkret_wire::test_support::structural_only_event_signature(
             &event.event_id.event_digest(),
         )),
-        jws: None,
     });
     match garth::InboundDecoder::new()
         .try_decode_event(event)

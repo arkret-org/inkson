@@ -32,7 +32,7 @@ pub(crate) fn is_realm_bootstrap_temporarily_unavailable_detail(detail: Option<&
 pub fn is_keypackage_unknown_error(error: &anyhow::Error) -> bool {
     api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
         status == StatusCode::NOT_FOUND
-            && envelope.code() == arkret_sdk::error_codes::ErrorCode::KEYPACKAGE_UNKNOWN
+            && envelope.diagnostic_code() == arkret_wire::ReasonCode::KEYPACKAGE_UNKNOWN
     })
 }
 
@@ -46,10 +46,10 @@ pub fn is_auth_expired_error(error: &anyhow::Error) -> bool {
             return false;
         }
         matches!(
-            envelope.code(),
+            envelope.diagnostic_code(),
             code if code == arkret_sdk::error_codes::ErrorCode::AUTH_EXPIRED
                 || code == arkret_sdk::error_codes::ErrorCode::UNAUTHENTICATED
-                || code == arkret_sdk::error_codes::ErrorCode::SOFT_LOGGED_OUT
+                || code == arkret_wire::ReasonCode::SOFT_LOGGED_OUT
         )
     })
 }
@@ -68,30 +68,15 @@ pub fn is_account_viewer_projection_missing_error(error: &anyhow::Error) -> bool
     })
 }
 
-#[cfg(test)]
-/// True only for the durable accepted-but-not-sealed device revocation gate.
-///
-/// This state is deliberately non-terminal for local client material: the
-/// client must retain recovery, session, KeyPackage and to-device state while
-/// the proposal can still receive a rejected command outcome in a Seal.
-/// Callers may surface or retry the blocked operation, but must not route this
-/// predicate through logout cleanup.
-pub fn is_device_revocation_pending_error(error: &anyhow::Error) -> bool {
-    api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
-        status == StatusCode::CONFLICT
-            && envelope.code() == arkret_sdk::error_codes::ErrorCode::DEVICE_REVOCATION_PENDING
-    })
-}
-
 /// True only when the server reports the exact device generation as revoked.
 ///
-/// Unlike `device_revocation_pending`, this is terminal for that generation's
+/// A committed revocation is terminal for that generation's
 /// SessionGrant and authorizes generation-scoped cleanup by callers that own
 /// the corresponding binding.
 pub fn is_device_revoked_error(error: &anyhow::Error) -> bool {
     api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
         status == StatusCode::CONFLICT
-            && envelope.code() == arkret_sdk::error_codes::ErrorCode::DEVICE_REVOKED
+            && envelope.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_REVOKED
     })
 }
 
@@ -121,7 +106,7 @@ pub fn is_authenticated_session_unavailable_error(error: &anyhow::Error) -> bool
 pub fn is_device_not_authorized_error(error: &anyhow::Error) -> bool {
     api_error_status_and_envelope(error).is_some_and(|(_, envelope)| {
         matches!(
-            envelope.code(),
+            envelope.diagnostic_code(),
             "device_unauthorized" | "recovery_policy_device_unauthorized"
         )
     })
@@ -179,7 +164,7 @@ pub fn is_terminal_session_grant_refresh_error(error: &anyhow::Error) -> bool {
     }
     api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
         terminal_session_grant_replay_error(status, envelope)
-            || terminal_session_grant_refresh_code(envelope.code())
+            || terminal_session_grant_refresh_code(envelope.diagnostic_code())
             || is_terminal_session_grant_api_error(status, envelope)
     })
 }
@@ -189,35 +174,35 @@ fn terminal_session_grant_replay_error(status: StatusCode, envelope: &Problem) -
     if envelope.status != status.as_u16() {
         return false;
     }
-    match envelope.code() {
-        ErrorCode::SESSION_GRANT_REPLAY_EXPIRED => {
+    match envelope.diagnostic_code() {
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED => {
             status == StatusCode::GONE
                 && matches!(envelope.session_grant_replay_expired_details(), Ok(Some(_)))
         }
-        ErrorCode::SESSION_GRANT_REPLAY_TERMINAL => {
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL => {
             status == StatusCode::CONFLICT
                 && matches!(
                     envelope.session_grant_replay_terminal_details(),
                     Ok(Some(_))
                 )
         }
-        ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE => status == StatusCode::CONFLICT,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE => status == StatusCode::CONFLICT,
         _ => false,
     }
 }
 
 fn is_terminal_session_grant_api_error(status: StatusCode, envelope: &Problem) -> bool {
     status == StatusCode::BAD_REQUEST
-        && envelope.code() == arkret_sdk::error_codes::ErrorCode::SESSION_LOGGED_OUT
+        && envelope.diagnostic_code() == arkret_wire::ReasonCode::SESSION_LOGGED_OUT
 }
 
 fn terminal_session_grant_refresh_code(code: &str) -> bool {
     [
-        arkret_sdk::error_codes::ErrorCode::GRANT_ALREADY_CONSUMED,
-        arkret_sdk::error_codes::ErrorCode::SESSION_GRANT_NOT_FOUND,
-        arkret_sdk::error_codes::ErrorCode::SESSION_LOGGED_OUT,
+        arkret_wire::ReasonCode::GRANT_ALREADY_CONSUMED,
+        arkret_wire::ReasonCode::SESSION_GRANT_NOT_FOUND,
+        arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
         arkret_sdk::error_codes::ErrorCode::SIGNATURE_INVALID,
-        arkret_sdk::error_codes::ErrorCode::DID_PROOF_REQUIRED,
+        arkret_wire::ReasonCode::DID_PROOF_REQUIRED,
     ]
     .contains(&code)
 }

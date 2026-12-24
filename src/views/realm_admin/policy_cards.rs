@@ -14,44 +14,48 @@ use crate::views::settings::widgets::{action, card, choice, input, status, switc
 
 // These events replace whole values. Refuse to discard settings that the
 // compact editor cannot represent, including additional media endpoints.
-fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSelector) -> bool {
-    use arkret_sdk::CurrentSelector;
+fn editable_policy(value: &serde_json::Value, selector: &str) -> bool {
+    if selector == "media_service" && value.is_null() {
+        return true;
+    }
     match selector {
-        CurrentSelector::RealmPreviewPolicy => serde_json::from_value::<
-            arkret_sdk::PreviewPolicyPayloadValue,
-        >(value.clone())
-        .is_ok_and(|v| {
-            v.history.is_none()
-                && v.token.is_none()
-                && v.audiences == ["invited"]
-                && crate::operation::ak_ops::PREVIEW_POLICY_MODES.contains(&v.preview_kind.as_str())
-                && v.fields
-                    .iter()
-                    .all(|field| matches!(field.as_str(), "title" | "avatar_blob_ref" | "summary"))
-        }),
-        CurrentSelector::RealmAssetPrivacyPolicy => serde_json::from_value::<
-            arkret_sdk::RealmAssetPrivacyPolicyValue,
-        >(value.clone())
-        .is_ok_and(|v| {
-            v.routing_unlinkability_required.is_none()
-                && v.upload_ids.is_none()
-                && v.download_proxy_ids.is_none()
-                && v.ohttp_gateway_ids.is_none()
-                && v.max_plaintext_metadata.is_none()
-                && v.download_mode != Some(arkret_sdk::AssetDownloadMode::ClientMirror)
-                && (v.allowed_modes.is_empty()
-                    || (v.allowed_modes.len() == 1 && v.download_mode == Some(v.allowed_modes[0]))
-                    || (v.direct_download_allowed == Some(true)
-                        && v.allowed_modes.len() == 2
-                        && v.allowed_modes
-                            .contains(&arkret_sdk::AssetDownloadMode::Direct)
-                        && v.download_mode.is_some_and(|mode| {
-                            mode != arkret_sdk::AssetDownloadMode::Direct
-                                && v.allowed_modes.contains(&mode)
-                        })))
-        }),
-        CurrentSelector::RealmSearchPolicy => {
-            serde_json::from_value::<arkret_sdk::SearchPolicy>(value.clone()).is_ok_and(|v| {
+        "preview_policy" => {
+            serde_json::from_value::<arkret_sdk::PreviewPolicyPayloadValue>(value.clone())
+                .is_ok_and(|v| {
+                    v.history.is_none()
+                        && v.token.is_none()
+                        && v.audiences == ["invited"]
+                        && crate::operation::ak_ops::PREVIEW_POLICY_MODES
+                            .contains(&v.preview_kind.as_str())
+                        && v.fields.iter().all(|field| {
+                            matches!(field.as_str(), "title" | "avatar_blob_ref" | "summary")
+                        })
+                })
+        }
+        "asset_privacy_policy" => {
+            serde_json::from_value::<arkret_sdk::RealmAssetPrivacyPolicyValue>(value.clone())
+                .is_ok_and(|v| {
+                    v.routing_unlinkability_required.is_none()
+                        && v.upload_ids.is_none()
+                        && v.download_proxy_ids.is_none()
+                        && v.ohttp_gateway_ids.is_none()
+                        && v.max_plaintext_metadata.is_none()
+                        && v.download_mode != Some(arkret_sdk::AssetDownloadMode::ClientMirror)
+                        && (v.allowed_modes.is_empty()
+                            || (v.allowed_modes.len() == 1
+                                && v.download_mode == Some(v.allowed_modes[0]))
+                            || (v.direct_download_allowed == Some(true)
+                                && v.allowed_modes.len() == 2
+                                && v.allowed_modes
+                                    .contains(&arkret_sdk::AssetDownloadMode::Direct)
+                                && v.download_mode.is_some_and(|mode| {
+                                    mode != arkret_sdk::AssetDownloadMode::Direct
+                                        && v.allowed_modes.contains(&mode)
+                                })))
+                })
+        }
+        "search_policy" => serde_json::from_value::<arkret_sdk::SearchPolicy>(value.clone())
+            .is_ok_and(|v| {
                 v.allowed_service_ids.is_empty()
                     && v.index_retention_ms.is_none()
                     && v.revocation_behavior
@@ -62,11 +66,10 @@ fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSele
                                 | arkret_sdk::SearchDataClass::EncryptedIndex
                         )
                     })
-            })
-        }
-        CurrentSelector::RealmMediaService => serde_json::from_value::<
-            arkret_sdk::RealmMediaServiceValue,
-        >(value.clone())
+            }),
+        "media_service" => serde_json::from_value::<arkret_sdk::RealmMediaServiceValue>(
+            value.clone(),
+        )
         .is_ok_and(|v| {
             v.modes.is_none()
                 && v.ice_configuration_url.is_none()
@@ -85,25 +88,24 @@ fn editable_policy(value: &serde_json::Value, selector: &arkret_sdk::CurrentSele
     }
 }
 
-fn can_replace_policy(
-    context: &InksonContext,
-    realm: &str,
-    selector: arkret_sdk::CurrentSelector,
-) -> bool {
+fn can_replace_policy(context: &InksonContext, realm: &str, selector: &str) -> bool {
     context.state_store.read(|store| {
         let Some(view) = store.current_product_view() else {
             return false;
         };
+        let mut settings = view.entries.iter().filter_map(|entry| match entry {
+            arkret_sdk::CurrentState::Value {
+                selector: arkret_sdk::CurrentSelector::RealmSettings,
+                value,
+                ..
+            } => Some(value),
+            _ => None,
+        });
         view.complete_cut
             && view.realm_id == realm
-            && view.entries.iter().all(|entry| {
-                let arkret_sdk::CurrentState::Value {
-                    selector: current,
-                    value,
-                    ..
-                } = entry;
-                current != &selector || editable_policy(value, current)
-            })
+            && settings.next().and_then(|row| row.get(selector))
+                .is_some_and(|value| editable_policy(value, selector))
+            && settings.next().is_none()
     })
 }
 
@@ -121,10 +123,10 @@ fn read_preview_mode(store: &LocalStateStore, realm_id: &str) -> String {
         .and_then(|v| {
             v.entries.into_iter().find_map(|entry| match entry {
                 arkret_sdk::CurrentState::Value {
-                    selector: arkret_sdk::CurrentSelector::RealmPreviewPolicy,
+                    selector: arkret_sdk::CurrentSelector::RealmSettings,
                     value,
                     ..
-                } => parsed_preview_kind(value),
+                } => parsed_preview_kind(value["preview_policy"].clone()),
                 _ => None,
             })
         })
@@ -138,13 +140,15 @@ fn read_asset_privacy_defaults(store: &LocalStateStore, realm_id: &str) -> (Stri
         .and_then(|v| {
             v.entries.into_iter().find_map(|entry| match entry {
                 arkret_sdk::CurrentState::Value {
-                    selector: arkret_sdk::CurrentSelector::RealmAssetPrivacyPolicy,
+                    selector: arkret_sdk::CurrentSelector::RealmSettings,
                     value,
                     ..
                 } => {
                     let parsed =
-                        serde_json::from_value::<arkret_sdk::RealmAssetPrivacyPolicyValue>(value)
-                            .ok()?;
+                        serde_json::from_value::<arkret_sdk::RealmAssetPrivacyPolicyValue>(
+                            value["asset_privacy_policy"].clone(),
+                        )
+                        .ok()?;
                     let mode_str = match parsed
                         .download_mode
                         .unwrap_or(arkret_sdk::AssetDownloadMode::ProviderProxy)
@@ -172,11 +176,14 @@ fn read_search_defaults(store: &LocalStateStore, realm_id: &str) -> bool {
         .and_then(|v| {
             v.entries.into_iter().find_map(|entry| match entry {
                 arkret_sdk::CurrentState::Value {
-                    selector: arkret_sdk::CurrentSelector::RealmSearchPolicy,
+                    selector: arkret_sdk::CurrentSelector::RealmSettings,
                     value,
                     ..
                 } => {
-                    let parsed = serde_json::from_value::<arkret_sdk::SearchPolicy>(value).ok()?;
+                    let parsed = serde_json::from_value::<arkret_sdk::SearchPolicy>(
+                        value["search_policy"].clone(),
+                    )
+                    .ok()?;
                     Some(
                         parsed
                             .enabled_profile_refs
@@ -199,12 +206,14 @@ fn read_media_defaults(
         .and_then(|v| {
             v.entries.into_iter().find_map(|entry| match entry {
                 arkret_sdk::CurrentState::Value {
-                    selector: arkret_sdk::CurrentSelector::RealmMediaService,
+                    selector: arkret_sdk::CurrentSelector::RealmSettings,
                     value,
                     ..
                 } => {
-                    let parsed =
-                        serde_json::from_value::<arkret_sdk::RealmMediaServiceValue>(value).ok()?;
+                    let parsed = serde_json::from_value::<arkret_sdk::RealmMediaServiceValue>(
+                        value["media_service"].clone(),
+                    )
+                    .ok()?;
                     let focus = parsed.foci.first();
                     Some((
                         parsed.service_id.to_string(),
@@ -232,7 +241,7 @@ fn read_media_defaults(
         })
 }
 
-/// `Realm Settings -> Access`: Join Preview Policy (`ak.realm.preview_policy`).
+/// `Realm Settings -> Access`: Join Preview Policy (`settings.preview_policy`).
 pub(super) fn preview_policy_card(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -285,11 +294,7 @@ pub(super) fn preview_policy_card(
             let Some(owner) = weak.upgrade() else { return };
             let ctx = save_ctx.clone();
             let realm = save_realm.clone();
-            if !can_replace_policy(
-                &ctx,
-                &realm,
-                arkret_sdk::CurrentSelector::RealmPreviewPolicy,
-            ) {
+            if !can_replace_policy(&ctx, &realm, "preview_policy") {
                 status_msg.revise(|s| *s = crate::i18n::tr("realm_admin.policy.uneditable"));
                 return;
             }
@@ -347,7 +352,7 @@ pub(super) fn preview_policy_card(
     )
 }
 
-/// `Realm Settings -> Security`: Asset Privacy Policy (`ak.realm.asset_privacy_policy`).
+/// `Realm Settings -> Security`: Asset Privacy Policy (`settings.asset_privacy_policy`).
 pub(super) fn asset_privacy_policy_card(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -401,11 +406,7 @@ pub(super) fn asset_privacy_policy_card(
             let Some(owner) = weak.upgrade() else { return };
             let ctx = save_ctx.clone();
             let realm = realm_id.clone();
-            if !can_replace_policy(
-                &ctx,
-                &realm,
-                arkret_sdk::CurrentSelector::RealmAssetPrivacyPolicy,
-            ) {
+            if !can_replace_policy(&ctx, &realm, "asset_privacy_policy") {
                 status_msg.revise(|s| *s = crate::i18n::tr("realm_admin.policy.uneditable"));
                 return;
             }
@@ -480,7 +481,7 @@ pub(super) fn asset_privacy_policy_card(
     )
 }
 
-/// `Realm Settings -> Security`: Encrypted Search Policy (`ak.realm.search_policy`).
+/// `Realm Settings -> Security`: Encrypted Search Policy (`settings.search_policy`).
 pub(super) fn search_policy_card(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -506,7 +507,7 @@ pub(super) fn search_policy_card(
             let Some(owner) = weak.upgrade() else { return };
             let ctx = save_ctx.clone();
             let realm = realm_id.clone();
-            if !can_replace_policy(&ctx, &realm, arkret_sdk::CurrentSelector::RealmSearchPolicy) {
+            if !can_replace_policy(&ctx, &realm, "search_policy") {
                 status_msg.revise(|s| *s = crate::i18n::tr("realm_admin.policy.uneditable"));
                 return;
             }
@@ -568,7 +569,7 @@ pub(super) fn search_policy_card(
     )
 }
 
-/// `Realm Settings -> Security`: Media Service (`ak.realm.media_service`).
+/// `Realm Settings -> Security`: Media Service (`settings.media_service`).
 pub(super) fn media_service_card(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -612,7 +613,7 @@ pub(super) fn media_service_card(
                 };
             let ctx = save_ctx.clone();
             let realm = realm_id.clone();
-            if !can_replace_policy(&ctx, &realm, arkret_sdk::CurrentSelector::RealmMediaService) {
+            if !can_replace_policy(&ctx, &realm, "media_service") {
                 status_msg.revise(|s| *s = crate::i18n::tr("realm_admin.policy.uneditable"));
                 return;
             }
@@ -712,7 +713,7 @@ pub(super) fn media_service_card(
     )
 }
 
-/// `Realm Settings -> Chats`: Read Receipt Policy (`ak.scope.read_receipt_policy`).
+/// `Realm Settings -> Chats`: Read Receipt Policy (`settings.read_receipt_policy`).
 pub(super) fn read_receipt_policy_card(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -874,20 +875,11 @@ mod tests {
         let mut unknown = preview.clone();
         unknown["preview_kind"] = serde_json::json!("unknown");
         assert!(parsed_preview_kind(unknown).is_none());
-        assert!(editable_policy(
-            &preview,
-            &arkret_sdk::CurrentSelector::RealmPreviewPolicy
-        ));
+        assert!(editable_policy(&preview, &"preview_policy"));
         let mut custom = preview;
         custom["audiences"] = serde_json::json!(["realm_member"]);
-        assert!(!editable_policy(
-            &custom,
-            &arkret_sdk::CurrentSelector::RealmPreviewPolicy
-        ));
+        assert!(!editable_policy(&custom, &"preview_policy"));
         let asset = serde_json::json!({"download_mode": "provider_proxy", "allowed_modes": ["provider_proxy", "direct"]});
-        assert!(!editable_policy(
-            &asset,
-            &arkret_sdk::CurrentSelector::RealmAssetPrivacyPolicy
-        ));
+        assert!(!editable_policy(&asset, &"asset_privacy_policy"));
     }
 }

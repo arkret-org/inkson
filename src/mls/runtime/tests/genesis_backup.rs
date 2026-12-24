@@ -36,33 +36,12 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar.clone(),
     };
-    let desired = [arkret_sdk::SidecarParticipantAuthorityAgent {
-        agent_account_id: arkret_sdk::AccountId::new(
-            arkret_sdk::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
-            authority.station_id.clone(),
-        ),
-        admission_generation: 1,
-        agent_join_event_ref: arkret_sdk::EventId::from_digest(
-            arkret_sdk::DigestSuite::Sha256,
-            [19; 32],
-        ),
-    }];
-    let digest = arkret_sdk::sidecar_participant_authority_digest(
-        &sidecar,
-        &realm,
-        &authority,
-        &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-        &desired,
-    )
-    .unwrap();
-    let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar.clone(),
         None,
         0,
         0,
-        0,
-        digest.clone(),
-    )
+        0)
     .unwrap();
     let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
     let (checkpoint, original) =
@@ -86,25 +65,7 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
     assert_eq!(restored.group_id, original.group_id);
     assert_eq!(restored.group_info_bytes, original.group_info_bytes);
     assert_eq!(restored.ratchet_tree_bytes, original.ratchet_tree_bytes);
-    let mut changed_desired = desired;
-    changed_desired[0].agent_join_event_ref =
-        arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [18; 32]);
-    let changed_cut = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
-        sidecar.clone(),
-        None,
-        0,
-        0,
-        0,
-        arkret_sdk::sidecar_participant_authority_digest(
-            &sidecar,
-            &realm,
-            &authority,
-            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-            &changed_desired,
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let changed_cut=arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar.clone(),None,0,0,1).unwrap();
     assert!(
         restore(&changed_cut, &device).is_err(),
         "a retry cannot substitute another authority cut"
@@ -147,22 +108,12 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar.clone(),
     };
-    let digest = arkret_sdk::sidecar_participant_authority_digest(
-        &sidecar,
-        &realm,
-        &authority,
-        &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-        &[],
-    )
-    .unwrap();
-    let genesis = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let genesis = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar.clone(),
         None,
         0,
         0,
-        0,
-        digest.clone(),
-    )
+        0)
     .unwrap();
     let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
     let (checkpoint, _) =
@@ -196,14 +147,12 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         endpoint: key_package.endpoint.clone(),
         device_authorize_event_id: Some(create.clone()),
     };
-    let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar.clone(),
         Some(base.clone()),
         0,
         1,
-        7,
-        digest.clone(),
-    )
+        7)
     .unwrap();
     let build = |binding: &arkret_sdk::MlsGovernanceBindingPayload| {
         build_add_member_commit_with_binding(
@@ -231,14 +180,12 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         serde_json::from_value(serde_json::to_value(operation.intent().payload()).unwrap())
             .unwrap();
     assert_eq!(payload.governance_binding(), &binding);
-    let wrong_base = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let wrong_base = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar,
         Some(create.clone()),
         0,
         1,
-        7,
-        digest,
-    )
+        7)
     .unwrap();
     assert!(build(&wrong_base).is_err());
     let parent =
@@ -386,50 +333,20 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         "ak:did_core:web:second-agent.example",
     ]
     .map(|id| arkret_sdk::DidCoreId::new(id).unwrap());
-    let desired_agents = [
-        arkret_sdk::SidecarParticipantAuthorityAgent {
-            agent_account_id: arkret_sdk::AccountId::new(
-                agents[0].clone(),
-                authority.station_id.clone(),
-            ),
-            admission_generation: 1,
-            agent_join_event_ref: event(69),
-        },
-        arkret_sdk::SidecarParticipantAuthorityAgent {
-            agent_account_id: arkret_sdk::AccountId::new(
-                agents[1].clone(),
-                authority.station_id.clone(),
-            ),
-            admission_generation: 1,
-            agent_join_event_ref: event(70),
-        },
-    ];
-    let digest = |desired: &[arkret_sdk::SidecarParticipantAuthorityAgent]| {
-        arkret_sdk::sidecar_participant_authority_digest(
-            &sidecar,
-            &realm,
-            &authority,
-            &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-            desired,
-        )
-        .unwrap()
-    };
-    let binding = |base, epoch, desired: &[arkret_sdk::SidecarParticipantAuthorityAgent]| {
-        arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let binding=|base,epoch,genesis:bool| {
+        arkret_sdk::MlsGovernanceBindingPayload::realm(
             sidecar.clone(),
             base,
             epoch,
-            if epoch == 0 && desired.is_empty() {
+            if genesis {
                 0
             } else {
                 epoch + 1
             },
-            0,
-            digest(desired),
-        )
+            0)
         .unwrap()
     };
-    let genesis = binding(None, 0, &[]);
+    let genesis=binding(None,0,true);
     let (checkpoint, _) =
         generate_creator_epoch_zero(&scope, &authority, &device, &genesis, &secret, None).unwrap();
     let mut group = crate::mls::persistence::restore_envelope(&checkpoint, &secret, 0).unwrap();
@@ -477,7 +394,7 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
             device_authorize_event_id: None,
         };
         let previous = group.verified_leaf_bindings().unwrap();
-        let transition = binding(Some(base.clone()), group.epoch(), &desired_agents);
+        let transition = binding(Some(base.clone()), group.epoch(), false);
         let add = group
             .add_member_with_governance_binding(&key_package, &transition)
             .unwrap();
@@ -523,8 +440,8 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         )
         .unwrap();
     let before = state.mls_checkpoint_for_scope(&scope).unwrap();
-    let transition = binding(Some(base.clone()), 2, &desired_agents[1..]);
-    let wrong_base = binding(Some(event(79)), 2, &desired_agents[1..]);
+    let transition = binding(Some(base.clone()), 2, false);
+    let wrong_base = binding(Some(event(79)), 2, false);
     assert!(
         build_sidecar_access_commit(
             &state,
@@ -608,14 +525,12 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
             accepted.event.event_id.clone(),
         )
         .unwrap();
-    let rotation = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+    let rotation = arkret_sdk::MlsGovernanceBindingPayload::realm(
         sidecar.clone(),
         Some(accepted.event.event_id.clone()),
         3,
         4,
-        0,
-        digest(&desired_agents[1..]),
-    )
+        0)
     .unwrap();
     let before = state.mls_checkpoint_for_scope(&scope).unwrap();
     let staged =

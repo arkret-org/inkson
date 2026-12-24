@@ -1372,8 +1372,6 @@ pub(crate) async fn setup() -> (
         stream_position: create.commit.stream_position,
     };
     let mut snapshot = arkret_sdk::RealmStateSnapshot {
-        purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
-        history_basis: None,
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
         realm_id: bundle.realm_id.clone(),
         governance_generation: 0,
@@ -1437,8 +1435,8 @@ pub(crate) async fn setup() -> (
             json!(arkret_sdk::RealmProfile::new("Search").unwrap()),
         ),
         (
-            CurrentSelector::RealmPolicyBundle,
-            json!(arkret_sdk::RealmPolicyBundlePayload::new(1)),
+            CurrentSelector::RealmSettings,
+            crate::test_support::realm_settings(),
         ),
     ] {
         snapshot.current_state_entries.push(CurrentState::Value {

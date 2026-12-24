@@ -92,19 +92,64 @@ def render(document):
     coverage = (REPO / "tests/contract/mockOperationCoverage.ts").read_text(encoding="utf-8")
     response_only = coverage.split("NATIVE_AUTHORITY_OPERATIONS_WITH_MOCK_RESPONSES = new Set([", 1)[1].split("]);", 1)[0]
     implemented.update(re.findall(r'"(ak\.[^"\n]+)"', response_only))
-    lines = ["# Remaining mock operation contract review", "", "Generated from mock-operation-review.json. Classification is not executed coverage.", f"{len(native)} reads have a mandatory native PostgreSQL/registered-route fixture producer and exact archival replay. The replay is not live authorization; StandardGrant introspection uses the trusted native test channel. The inventory covers current MLS claim finality and owner disposal. Withdrawn operations earn no native coverage. The remaining {uncovered} native contracts remain independently tracked. Source references alone never certify execution.", "", "| Operation | Mock implementation | Verification need | Reason / scope |", "| --- | --- | --- | --- |"]
+    lines = ["# Remaining mock operation contract review", "", "Generated from mock-operation-review.json. Classification is not executed coverage.", f"{len(native)} reads have a mandatory native PostgreSQL/registered-route fixture producer and exact archival replay. The replay is not live authorization; StandardGrant introspection uses the trusted native test channel. The inventory covers current MLS claim finality and owner disposal. Withdrawn operations earn no native coverage. The remaining {uncovered} native contracts remain independently tracked. Source references alone never certify execution.", "",
+             "To verify a complete run, supply `--evidence-dir <run>/observations --execution <run>/native-result.json` to `tools/check_mock_operation_review.py`. The command checks the current source digests, original exchanges, registered schemas and authority effects before crediting each operation.", "",
+             "| Operation | Mock implementation | Verification need | Test source | Reason / scope |",
+             "| --- | --- | --- | --- | --- |"]
     for row in document["operations"]:
         implementation = "implemented" if row["operation_id"] in implemented else "archival_fixture" if row["operation_id"] in native else "missing"
-        lines.append(f"| `{row['operation_id']}` | {implementation} | {labels[row['verification_need']]} | {row['reason'].replace('|', '/')} |")
+        sources = [ref for ref in row["source_references"] if ref.startswith("cotest/src/scenarios/native_operation_contracts")]
+        test_source = sources[-1] if sources else (row.get("mock_test") or {}).get("file", "")
+        lines.append(f"| `{row['operation_id']}` | {implementation} | {labels[row['verification_need']]} | `{test_source}` | {row['reason'].replace('|', '/')} |")
     return "\n".join(lines) + "\n"
 
-if __name__ == "__main__":
+
+def verify_execution(document, directory, execution):
+    execution = execution.resolve(strict=True)
+    directory = directory.resolve(strict=True)
+    run = read(execution)
+    if (execution.name != "native-result.json" or not execution.is_relative_to((ROOT / "cotest/artifacts").resolve())
+            or directory != execution.parent / "observations"
+            or directory != Path(run["evidence_directory"]).resolve()
+            or any(token.split("=")[0] in {"--skip", "--exact", "--ignored", "--list", "--no-run"}
+                   for token in run["command"])):
+        raise ValueError("full owned native execution required")
     import sys
+    sys.path.insert(0, str(ROOT / "cotest/scripts"))
+    import audit_native_operation_schemas as schemas
+    import check_native_operation_contracts as contracts
+
+    bindings = contracts.declarations()
+    required = {row["operation_id"] for row in document["operations"]
+                if row["verification_need"] in {"native_authority", "native_evidence_fixture"}}
+    covered = contracts.evidence_coverage(bindings, directory, execution)
+    if covered != required:
+        raise ValueError("native operation execution omitted required authority proofs")
+    audit = schemas.audit(bindings, directory)
+    if not audit["schema_valid"] or audit["checked_bodies"] < 2 * len(required):
+        raise ValueError("native execution did not validate all registered bodies")
+    return {row["operation_id"]: row["native_case"] for row in bindings["operations"]}
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--evidence-dir", type=Path)
+    parser.add_argument("--execution", type=Path)
+    args = parser.parse_args()
+    if bool(args.evidence_dir) != bool(args.execution) or (args.write and args.execution):
+        parser.error("supply --evidence-dir with --execution separately from --write")
     document = read(REVIEW)
     result = validate(document)
     table = REVIEW.with_suffix(".md")
-    if "--write" in sys.argv:
+    if args.write:
         table.write_text(render(document), encoding="utf-8", newline="\n")
     else:
         assert table.read_text(encoding="utf-8") == render(document), "stale human-readable operation review"
+    if args.execution:
+        accepted = verify_execution(document, args.evidence_dir, args.execution)
+        result["native_cases"] = accepted
+        result["native_covered"] = len(accepted)
+        result["uncovered"] -= len(accepted)
     print(json.dumps(result, sort_keys=True))

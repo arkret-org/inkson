@@ -222,12 +222,6 @@ pub(crate) async fn pending_fresh_device_recovery(
 
 fn audit_public_transaction_state(state: &DurableSecurityTransaction) -> garth::Result<()> {
     audit_canonical_public_json("canonical_create_request", &state.canonical_create_request)?;
-    if let Some(pending) = &state.pending_continue {
-        audit_canonical_public_json(
-            "pending_continue.canonical_request",
-            &pending.canonical_request,
-        )?;
-    }
     if let Some(bytes) = &state.pending_recovery_completion {
         audit_canonical_public_json("pending_recovery_completion", bytes)?;
     }
@@ -404,16 +398,6 @@ impl garth::SecurityTransactionTransport for InksonSecurityTransactionTransport 
             .map_err(|error| garth::Error::Protocol(error.to_string()))
     }
 
-    async fn continue_transaction(
-        &self,
-        transaction_id: &arkret_sdk::TransactionId,
-        request: &arkret_models_crypto::SecurityTransactionContinueRequestBody,
-    ) -> garth::Result<arkret_models_crypto::SecurityTransaction> {
-        self.client
-            .continue_security_transaction(transaction_id, request)
-            .await
-            .map_err(|error| garth::Error::Protocol(error.to_string()))
-    }
 }
 
 pub type InksonSecurityTransactionEngine = garth::SecurityTransactionEngine<
@@ -556,7 +540,6 @@ mod tests {
             transaction_id: transaction_id.clone(),
             canonical_create_request: br#"{"prepared_plan":"public"}"#.to_vec(),
             staged_secret_ref: Some("secure-store://recovery/staged-1".to_owned()),
-            pending_continue: None,
             pending_recovery_completion: None,
             completed_recovery_receipt: None,
             last_observed_resource: None,
@@ -602,7 +585,6 @@ mod tests {
                 &serde_json::json!({"kind": "recovery"}),
             ).unwrap(),
             "staged_secret_ref": null,
-            "pending_continue": null,
             "pending_recovery_completion": null,
             "completed_recovery_receipt": {
                 "canonical_receipt": canonical_receipt,
@@ -687,7 +669,6 @@ mod tests {
             canonical_create_request:
                 br#"{"binding":{"plaintext_keybag":"synthetic-sensitive-material"}}"#.to_vec(),
             staged_secret_ref: Some("secure-store://recovery/staged-2".to_owned()),
-            pending_continue: None,
             pending_recovery_completion: None,
             completed_recovery_receipt: None,
             last_observed_resource: None,
@@ -720,7 +701,6 @@ mod tests {
             transaction_id: id.clone(),
             canonical_create_request: b"{}".to_vec(),
             staged_secret_ref: None,
-            pending_continue: None,
             pending_recovery_completion: None,
             completed_recovery_receipt: None,
             last_observed_resource: None,
@@ -760,7 +740,6 @@ mod tests {
             )
             .unwrap(),
             staged_secret_ref: Some("secure-store://recovery/staged-3".to_owned()),
-            pending_continue: None,
             pending_recovery_completion: None,
             completed_recovery_receipt: None,
             last_observed_resource: None,
@@ -798,7 +777,6 @@ mod tests {
             )
             .unwrap(),
             staged_secret_ref: Some("secure-store://recovery/staged-4".to_owned()),
-            pending_continue: None,
             pending_recovery_completion: None,
             completed_recovery_receipt: None,
             last_observed_resource: None,

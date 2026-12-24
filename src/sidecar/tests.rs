@@ -31,11 +31,6 @@ fn session(pending: bool) -> HostedSidecarState {
         },
 
         mls_context: Some(arkret_sdk::SidecarMlsContext {
-            participant_authority_digest: arkret_sdk::Hash::new(format!(
-                "sha256:{}",
-                "1".repeat(64)
-            ))
-            .unwrap(),
             mls_group_id: arkret_sdk::ScopeRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(
                     "ak:realm:Abbk-ALq9nZszIh8qJC26XasNIx9TYjU5-BzXWyqwDVx".to_owned(),
@@ -52,10 +47,6 @@ fn session(pending: bool) -> HostedSidecarState {
             current_controller_device_ready: false,
         }),
         native_mls_ready: true,
-        plaintext_ready: false,
-        audience_revision_floor: 0,
-        reviewed_audience_revision: None,
-        reviewed_audience: None,
         effective_endpoints: vec![],
         migrated_draft: String::new(),
         opened_at: arkret_canonical::Timestamp::now(),
@@ -96,19 +87,13 @@ fn merge_decision(
 }
 
 #[test]
-fn retiring_audience_closes_old_sends_and_rejects_late_views() {
+fn retiring_private_access_closes_old_sends(){
     let mut open = session(false);
     let old_trace = open.trace_id.clone();
-    open.reviewed_audience_revision = Some(5);
-    open.retire_audience(6);
+    open.retire_access();
     assert_ne!(open.trace_id, old_trace);
     assert!(!open.membership_ready());
-    assert!(open.reviewed_audience_revision.is_none());
     assert!(open.addressed_agent_ids.is_empty());
-    assert!(!open.accepts_audience_revision(5));
-    assert!(open.accepts_audience_revision(6));
-    open.retire_audience(4);
-    assert!(!open.accepts_audience_revision(5));
 }
 
 #[test]

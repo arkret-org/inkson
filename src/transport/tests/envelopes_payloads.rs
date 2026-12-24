@@ -62,11 +62,7 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         vec![
             "ak.realm.create",
             "ak.realm.profile",
-            "ak.realm.policy_bundle",
-            "ak.realm.join_rule",
-            "ak.realm.history_access",
-            "ak.realm.discovery",
-            "ak.realm.plaintext_visible_services",
+"ak.realm.settings.update",
             "ak.member.state",
         ]
     );
@@ -97,22 +93,21 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         crate::test_support::STATION_ID
     );
     // The typed builder leaves the envelope unsigned — the active
-    // signer attaches the detached JWS proof at submit time.
+// signer attaches the producer proof at submit time.
     assert!(create.producer_proof.is_none());
 
-    // Bootstrap order: create, profile, policy bundle, join_rule,
-    // history_access, discovery, plaintext_visible, creator member join.
-    assert_eq!(events[2].payload["policy_revision"], 1);
-    assert_eq!(events[3].payload["value"], "invite");
-    assert_eq!(events[4].payload["from"], serde_json::Value::Null);
-    assert_eq!(events[4].payload["to"], "all_history_for_current_members");
-    assert_eq!(events[5].payload["value"]["discoverability"], "listed");
+let settings=&events[2].payload["settings"];
+assert_eq!(events[2].payload.get("expected_commit_id"),Some(&serde_json::Value::Null));
+assert_eq!(settings["policy_components"]["policy_revision"],1);
+assert_eq!(settings["join_rule"],"invite");
+assert_eq!(settings["history_access"],"all_history_for_current_members");
+assert_eq!(settings["discoverability"]["discoverability"],"listed");
     assert_eq!(
-        events[6].payload["services"][0]["service_id"],
+        settings["plaintext_visible_services"][0]["service_id"],
         "ak:did_core:web:server.example"
     );
     assert_eq!(
-        events[6].payload["services"][0]["data_classes"],
+        settings["plaintext_visible_services"][0]["data_classes"],
         json!([
             "message_content",
             "full_text_index",
@@ -120,7 +115,7 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
             "inbox_preview",
         ])
     );
-    assert_eq!(events[7].payload["membership"], "join");
+    assert_eq!(events[3].payload["membership"], "join");
     assert!(events.iter().all(|event| {
         event
             .payload
@@ -390,20 +385,15 @@ fn realm_join_and_discovery_authoring_rejects_values_outside_spec_enums() {
     assert!(
         serde_json::from_value::<arkret_sdk::RealmDiscoveryValue>(json!("discoverable")).is_err()
     );
-    build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmJoinRule>(
+    build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmSettingsUpdate>(
         crate::test_support::core_id(crate::test_support::STATION_ID),
         realm_id,
         actor_id,
         arkret_sdk::DigestSuite::Sha256,
-        arkret_sdk::RealmJoinRulePayload::new(arkret_sdk::RealmJoinRuleValue::KnockRestricted),
-    )
-    .unwrap();
-    build_realm_state_event_for_station::<arkret_sdk::event_spec::RealmDiscovery>(
-        crate::test_support::core_id(crate::test_support::STATION_ID),
-        realm_id,
-        actor_id,
-        arkret_sdk::DigestSuite::Sha256,
-        arkret_sdk::RealmDiscoveryPayload::new(arkret_sdk::RealmDiscoverability::InviteOnly),
+        serde_json::from_value(
+            json!({"expected_commit_id":null,"settings":crate::test_support::realm_settings()}),
+        )
+        .unwrap(),
     )
     .unwrap();
 }

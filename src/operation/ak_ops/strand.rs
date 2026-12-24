@@ -62,29 +62,23 @@ pub fn is_valid_strand_stage(stage: &str) -> bool {
     STANDARD_STRAND_STAGES.contains(&stage)
 }
 
-/// Build an `ak.strand.stage.set` operation (`G-20`). Never fabricates a
-/// default stage: `expected_stage` is `None` when initializing an unset stage.
+/// Bind stage writes to the accepted Strand revision, including initialization.
+
 pub fn strand_stage_set(
     realm_id: &str,
     actor: &str,
     strand_id: &str,
     stage: &str,
-    expected_stage: Option<&str>,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     anyhow::ensure!(
         is_valid_strand_stage(stage),
         "unknown Strand stage: {stage}"
     );
-    if let Some(expected) = expected_stage {
-        anyhow::ensure!(
-            is_valid_strand_stage(expected),
-            "unknown expected Strand stage: {expected}"
-        );
-    }
     let payload = arkret_sdk::StrandStageSetPayload {
         strand_id: strand_id_value(strand_id)?,
         stage: stage.to_owned(),
-        expected_stage: expected_stage.map(str::to_owned),
+        expected_commit_id,
     };
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandStageSet>(
@@ -310,21 +304,20 @@ mod tests {
     const ACTOR: &str = "ak:did_core:web:alice.example";
 
     #[test]
-    fn strand_stage_set_validates_closed_stages_and_preserves_unset_expected() {
-        let init = strand_stage_set(REALM, ACTOR, STRAND, "in_progress", None)
+    fn strand_stage_set_validates_closed_stages_and_revision() {
+        let init = strand_stage_set(REALM,ACTOR,STRAND,"in_progress",arkret_sdk::StreamCommitId::from_digest([1;32]))
             .unwrap()
             .build_sdk_event("inkson")
             .unwrap();
         assert_eq!(init.kind(), &arkret_sdk::EventKind::StrandStageSet);
 
-        let transition = strand_stage_set(REALM, ACTOR, STRAND, "blocked", Some("in_progress"))
+        let transition = strand_stage_set(REALM,ACTOR,STRAND,"blocked",arkret_sdk::StreamCommitId::from_digest([2;32]))
             .unwrap()
             .build_sdk_event("inkson")
             .unwrap();
         assert_eq!(transition.kind(), &arkret_sdk::EventKind::StrandStageSet);
 
-        assert!(strand_stage_set(REALM, ACTOR, STRAND, "invented_stage", None).is_err());
-        assert!(strand_stage_set(REALM, ACTOR, STRAND, "done", Some("invalid")).is_err());
+        assert!(strand_stage_set(REALM,ACTOR,STRAND,"invalid",arkret_sdk::StreamCommitId::from_digest([3;32])).is_err());
     }
 
     #[test]

@@ -184,14 +184,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.source_recovery", "账户恢复");
     dict.set("settings.devices.state_title", "设备验证状态:{state}");
     dict.set("settings.devices.revoke_title", "吊销设备");
-    dict.set(
-        "settings.devices.revoke_recovery_label",
-        "恢复密钥(24 个词)",
-    );
-    dict.set(
-        "settings.devices.revoke_recovery_placeholder",
-        "你的 24 词恢复密钥 —— 轮换加密历史备份时必须提供",
-    );
     dict.set("settings.devices.revoke_confirm", "确认吊销");
     dict.set("settings.devices.accept_title", "用链接批准");
     dict.set(
@@ -208,8 +200,7 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.reconfirm", "批准此设备重新加入");
     dict.set("settings.devices.revoke_self_blocked", "不能吊销当前设备");
     dict.set("settings.devices.revoke", "吊销");
-    dict.set("settings.devices.revoke_body_before", "这会写入 ");
-    dict.set("settings.devices.revoke_body_after", " 到你的主控 Realm,把该设备移出它参与的每个端到端加密 Realm,并轮换账户 MLS 历史密钥。此操作无法撤销。");
+    dict.set("settings.devices.revoke_body_before", "确认后，账号权威将批准本次吊销。提交成功后，该设备无法再建立会话或领取新密钥。");
     dict.set("settings.devices.accept_resolving", "正在解析…");
     dict.set("settings.devices.accept_resolve", "解析链接");
     dict.set(
@@ -343,10 +334,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("app.account.switch", "切换账号");
     dict.set("app.account.unnamed", "未命名账号");
     dict.set("login.cancel_previous", "取消并返回上一个账号");
-    dict.set(
-        "login.device_revocation_pending",
-        "此设备的撤销操作正在处理中。请先在已授权设备上检查状态，再重试登录。",
-    );
     dict.set(
         "login.device_revoked",
         "此设备已被撤销。请使用已授权设备或账号恢复材料设置新设备。",

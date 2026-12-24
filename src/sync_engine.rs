@@ -734,6 +734,9 @@ impl NativeAccountHost {
         let device = &self.projector.ctx.account.device_id;
         let actor = arkret_sdk::ActorId::account(account.clone()).to_string();
         let plan = self.state_store_handle().read(|store| {
+            if store.isolated_heads().iter().any(|head| head.stream_ref.realm_id().is_some_and(|id| id.as_str() == realm)) {
+                return None;
+            }
             let messages =
                 crate::views::chat::model::chat_messages_from_local_state_for_realm_with_sidecar(
                     &store.load(),
@@ -803,6 +806,9 @@ impl NativeAccountHost {
         request: AccountSubscribeParameters,
         transport: &T,
     ) -> garth::Result<()> {
+        // Retry only previously isolated heads. A new failure remains observable
+        // until the next poll, even if this window advances the Account cursor.
+        run_loop::recover_pending(&self.projector, || self.projector.fence()).await;
         struct OneWindow<'a> {
             projector: &'a InksonAccountProjector,
             control: SubscriptionControl,
@@ -878,10 +884,10 @@ impl NativeAccountHost {
         realm_id: &arkret_sdk::RealmId,
     ) -> garth::Result<()> {
         self.install_selected_realm(realm_id, true).await?;
-        // A tightened readable floor can leave the Account window preview-only
+        // A tightened readable floor can leave a gap in the Account window
         // even though its signed current snapshot is complete. Follow the
         // independent Realm stream from its own verified checkpoint, as the
-        // browser does. Never install preview rows as searchable originals.
+        // browser does. Never install unverified rows as searchable originals.
         let stream = arkret_sdk::StreamRef::Realm {
             realm_id: realm_id.clone(),
         };
@@ -926,7 +932,7 @@ impl NativeAccountHost {
             let mut request = self.request.clone();
             if refresh_detail || window > 0 {
                 // The saved detail cursor may already name the head while
-                // its preview-only cut remains unverified. Registered demand
+                // the stream cut remains unverified. Registered demand
                 // replacement clears detail_positions and refreezes a window.
                 request.replace_filter = Some(true);
             }
@@ -1044,7 +1050,7 @@ impl AccountBatchProjector for InksonAccountProjector {
         {
             self.ctx
                 .state_store
-                .write(|store| store.suspend_sidecar_audience(Some(id.as_str())));
+                .write(|store| store.suspend_private_stream(Some(id.as_str())));
         }
         Ok(())
     }
@@ -1178,19 +1184,12 @@ impl InksonAccountProjector {
             let private = self.selected_private_stream();
             let last_private = batch.frames.iter().rposition(|frame| {
                 frame.sidecar_windows.iter().flatten().next().is_some()
-                    || frame.sidecar_admissions.iter().flatten().next().is_some()
                     || frame.kind == AccountSubscribeFrameKind::ResyncRequired
             });
             if last_private.is_some() {
                 self.invalidate_sidecar_access().await?;
             }
-            let mut previous = private.and_then(|stream| stream.realm_id()).and_then(|id| {
-                self.ctx
-                    .state_store
-                    .read(|store| store.observed_sidecar_audience(id.as_str()))
-            });
             for frame in &batch.frames {
-                let mut incoming = None;
                 for (index, entry) in frame.sidecar_windows.iter().flatten().enumerate() {
                     let stream = &entry.window.stream_ref;
                     if Some(stream) != private || index != 0 {
@@ -1198,30 +1197,8 @@ impl InksonAccountProjector {
                             "unexpected private stream in account window".to_owned(),
                         ));
                     }
-                    // History-only access may survive loss of project authority.
-                    // Keep the high-water mark but publish no sending capability.
-                    let Some(state) = entry.audience_state.as_ref() else {
-                        continue;
-                    };
-                    incoming = Some(
-                        crate::sidecar::VerifiedAudience::window(
-                            http,
-                            &self.ctx.account.authority,
-                            stream,
-                            state,
-                            previous.as_ref(),
-                        )
-                        .await
-                        .map_err(|error| match error {
-                            // Do not advance the cursor or keep collaborating on
-                            // unverified data. Rejoin from the durable cursor.
-                            garth::Error::Protocol(_) => garth::Error::AuthorityCutBehind,
-                            other => other,
-                        })?,
-                    );
-                    previous = Some(state.clone());
                 }
-                let mut proof = crate::runtime::boxed_future_from(|| {
+                let proof=crate::runtime::boxed_future_from(|| {
                     crate::realm_events_engine::verify_account_frame_recovering(
                         http,
                         frame,
@@ -1229,7 +1206,6 @@ impl InksonAccountProjector {
                     )
                 })
                 .await?;
-                proof.private_audience = incoming;
                 verified.push(proof);
             }
             if self
@@ -1241,99 +1217,11 @@ impl InksonAccountProjector {
                 return Err(garth::Error::AuthorityCutBehind);
             }
             self.validate_station_cas_batch(batch).await?;
-            let interruption = verified
-                .iter_mut()
-                .find_map(|proof| proof.take_stream_interruption());
-            if let Some(error) = interruption {
-                // Each independent verified prefix can advance its history without
-                // claiming a complete Account cut. Keep current, Account cursor,
-                // Station CAS and recipient ACK untouched until refetch succeeds.
-                if !self.fence() {
-                    return Err(garth::Error::AuthorityCutBehind);
-                }
-                self.ctx
-                    .state_store
-                    .write(|store| -> anyhow::Result<()> {
-                        for proof in &verified {
-                            proof.require_current_own_checkpoints(store, true)?;
-                        }
-                        Ok(())
-                    })
-                    .map_err(crate::state::current_index::current_stage_error)?;
-                self.ctx
-                    .state_store
-                    .write(|store| {
-                        verified[0].project_transaction(store, |store| {
-                            if store.current_generation() != generation {
-                                return Err(
-                                    "current generation changed during stream recovery".into()
-                                );
-                            }
-                            for proof in &verified {
-                                proof.stage_independent_public_history(store)?;
-                            }
-                            Ok(())
-                        })
-                    })
-                    .map_err(garth::Error::Storage)?;
-                await_account_state_durable(&self.ctx, "independent stream history")
-                    .await
-                    .map_err(|error| garth::Error::Storage(error.to_string()))?;
-                if !self.fence()
-                    || self
-                        .ctx
-                        .state_store
-                        .read(LocalStateStore::current_generation)
-                        != generation
-                {
-                    return Err(garth::Error::AuthorityCutBehind);
-                }
-                let mut history = crate::realm_events_engine::AccountRecoveryHistory::default();
-                let historical_content = self
-                    .ctx
-                    .state_store
-                    .read(|store| store.historical_content_rosters.clone());
-                let historical_revision = historical_content.revision();
-                for proof in &verified {
-                    for page in proof.own_pages() {
-                        crate::mls::historical_content::prepare_accepted_page_for_http(
-                            self.transport.http().http(),
-                            &self.ctx.state_store,
-                            page,
-                        )
-                        .await;
-                    }
-                }
-                self.ctx
-                    .state_store
-                    .read(|store| {
-                        for proof in &verified {
-                            for page in proof.own_pages() {
-                                crate::identity::metadata::retain_accepted_page_encrypted_originals(
-                                    store, page,
-                                )?;
-                            }
-                        }
-                        Ok::<_, String>(())
-                    })
-                    .map_err(garth::Error::Storage)?;
-                for proof in &mut verified {
-                    history.retain(proof)?;
-                }
-                *self.recovery_history.lock().await = Some((generation, history));
-                if historical_content.revision() != historical_revision
-                    && self.fence()
-                    && self
-                        .ctx
-                        .state_store
-                        .read(LocalStateStore::current_generation)
-                        == generation
-                {
-                    self.ctx
-                        .realm_live_epoch
-                        .update(|epoch| *epoch = epoch.wrapping_add(1));
-                }
-                return Err(error);
+            let mut blocked = self.ctx.state_store.read(|store| store.isolated_heads())
+                .into_iter().map(|head| (head.stream_ref.clone(), head)).collect();
+            for proof in &mut verified {
+                self.ctx.state_store.read(|store| proof.check_verified_forks(store))?;
+                proof.reconcile_isolation(&mut blocked)?;
             }
             for (index, (frame, proof)) in batch.frames.iter().zip(verified.iter()).enumerate() {
                 let final_checkpoint = (index + 1 == batch.frames.len())
@@ -1351,7 +1239,11 @@ impl InksonAccountProjector {
                     .checked_add(1)
                     .ok_or_else(|| garth::Error::Protocol("current generation exhausted".into()))?;
             }
-            recovery.retain_complete_cuts();
+            if blocked.is_empty() {
+                recovery.retain_complete_cuts();
+            } else {
+                recovery = Default::default();
+            }
             *self.recovery_history.lock().await = Some((generation, recovery));
             Ok(())
         })

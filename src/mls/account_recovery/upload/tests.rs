@@ -51,6 +51,7 @@ pub(super) fn sealed_chain() -> (Vec<arkret_sdk::KeyBackup>, arkret_sdk::KeysBac
             ),
             authority_commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
             secret_storage: arkret_sdk::BackupActiveSeriesPointer::Active {
+                current_commit_id: arkret_wire::StreamCommitId::from_digest([12; 32]),
                 active_series_id: bodies[0].series_id.clone(),
                 series_pointer_revision: 1,
                 series_tail_mutation_revision: 0,

@@ -289,7 +289,6 @@ struct DevicePage {
     load_status: Cage<String>,
     revoke_target: Cage<Option<String>>,
     revoke_status: Cage<String>,
-    revoke_passphrase: Cage<crate::fresh_device_recovery::RecoveryWordsInput>,
     auto_loaded: Cage<bool>,
     accept_input: Cage<String>,
     accept_code_input: Cage<String>,
@@ -837,11 +836,9 @@ impl DevicePage {
         let load_status = self.load_status;
         let revoke_target = self.revoke_target;
         let revoke_status = self.revoke_status;
-        let revoke_passphrase = self.revoke_passphrase;
         let base_url = context.base_url;
         let token = context.token;
         let device_id = context.device_id;
-        let state_store = context.state_store.clone();
         let Some(account) = context.active_account.get() else {
             return;
         };
@@ -853,12 +850,6 @@ impl DevicePage {
         let target_id = confirm_target.clone();
         let target_for_status = target_id.clone();
         let target_label = short_protocol_id(&target_for_status);
-        let Some(recovery_words) = revoke_passphrase.get().normalized() else {
-            revoke_status.revise(|value| { *value = "Enter your 24-word Recovery Key before revoking — it is required to rotate the MLS history secret.".to_owned(); });
-            return;
-        };
-        let snapshots = state_store.read(|store| store.mls_local_checkpoints());
-        let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
         let authority = authority.clone();
         revoke_status.revise(|value| {
             *value = format!("Revoking {target_label}…");
@@ -868,30 +859,25 @@ impl DevicePage {
             if let Some(scope) = current_owner.upgrade() {
                 super::widgets::spawn(&scope, async move {
                     let target_label = short_protocol_id(&target_for_status);
-                    let rotation_result =
+                    let backup_account = authority.clone();
+                    let backup_device = current_device.clone();
+                    let revoke_result =
                         with_authed_api(&base, api_token.clone(), move |api| async move {
-                            crate::mls::account_recovery::execute_device_revoke_security_rotation(
+                            crate::mls::account_recovery::revoke_device(
                                 &api,
-                                secure_store,
-                                &state_store.handle(),
                                 &authority,
                                 &current_device,
                                 &target_id,
-                                recovery_words.as_str(),
-                                &snapshots,
                             )
                             .await
                         })
                         .await;
-                    match rotation_result {
-                        Ok(rotation) => {
-                            revoke_status.revise(|value| { *value = format!(
-                                            "Revoked {target_label} through transaction {}. Rotated MLS history secret to v{} with {} replacement backup object(s); old backup material was durably erased.",
-                                            rotation.transaction_id,
-                                            rotation.new_secret_version,
-                                            rotation.replacement_backup_count,
-                                        ); });
-                            revoke_passphrase.revise(|value| value.clear());
+                    match revoke_result {
+                        Ok(()) => {
+                            revoke_status.revise(|value| {
+                                *value =
+                                    format!("Revoked {target_label}. Checking backup coverage…");
+                            });
                             revoke_target.revise(|value| {
                                 *value = None;
                             });
@@ -928,10 +914,30 @@ impl DevicePage {
                                     });
                                 }
                             };
+                            let public = context
+                                .state_store
+                                .read(crate::views::recovery::local_recovery_public_key);
+                            let refreshed =
+                                with_authed_api(&base, api_token, move |api| async move {
+                                    crate::runtime_helpers::boxed_future(|| {
+                                        crate::mls::account_recovery::refresh_after_revoke(
+                                            &api,
+                                            &backup_account,
+                                            &backup_device,
+                                            public.as_deref(),
+                                        )
+                                    })
+                                    .await
+                                })
+                                .await;
+                            revoke_status.revise(|value|{*value=match refreshed{
+                                Ok(())=>format!("Revoked {target_label}. Backup cleanup complete."),
+                                Err(_)=>format!("Revoked {target_label}. Backup cleanup pending. Retry from recovery settings."),
+                            }});
                         }
                         Err(err) => {
                             revoke_status.revise(|value| { *value = format!(
-                                            "Revoke transaction for {target_label} failed safely and can be resumed: {}",
+                                            "Could not confirm revocation of {target_label}. Check the device list before retrying. {}",
                                             err.display()
                                         ); });
                         }
@@ -950,7 +956,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
         load_status: scope.cage(String::new()),
         revoke_target: scope.cage(None),
         revoke_status: scope.cage(String::new()),
-        revoke_passphrase: scope.cage(crate::fresh_device_recovery::RecoveryWordsInput::default()),
         auto_loaded: scope.cage(false),
         accept_input: scope.cage(String::new()),
         accept_code_input: scope.cage(String::new()),
@@ -1163,22 +1168,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
         };
         let context = dialog_context.clone();
         let state = dialog_state.clone();
-        let words = state.revoke_passphrase;
-        let word_text = scope.bond(move || words.get().as_str().to_owned());
-        let word_input: View = Box::new(
-            sapid::field("device-revoke-passphrase")
-                .unstyled()
-                .class("field")
-                .label(context.translated(scope, "settings.devices.revoke_recovery_label"))
-                .control(move |field| {
-                    sapid::password_input()
-                        .unstyled()
-                        .field(field)
-                        .value(word_text)
-                        .on_value_change(move |next| words.revise(|value| value.replace(next)))
-                }),
-        );
-        let enabled = scope.bond(move || !words.get().is_empty());
         let cancel = state.revoke_target;
         let submit = state.clone();
         let body = stack(
@@ -1193,7 +1182,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                     "muted",
                     context.translated(scope, "settings.devices.revoke_threat_note"),
                 ),
-                word_input,
                 line(
                     "modal-foot actions",
                     vec![
@@ -1216,7 +1204,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, pair_mode: bool) -
                             "device-revoke-confirm-button",
                             "settings.devices.revoke_confirm",
                             "primary",
-                            enabled,
+                            true,
                             move || submit.revoke(),
                         ),
                     ],

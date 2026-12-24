@@ -739,7 +739,7 @@ pub(crate) async fn bootstrap_mls_welcome_for_realm(
 /// discovery endpoint: the governance Station commits MlsWelcomeDelivery
 /// objects in the same transaction as the ak.mls.commit they name and delivers
 /// them through the ordinary to-device queue. So the whole bootstrap is: drain
-/// the queue into the durable inbox, acknowledge its durable prefix, and let
+/// the queue into the durable inbox, acknowledge independently durable items, and let
 /// the artifact consumer install each accepted Commit independently.
 ///
 /// `scope` only selects which scope this activation reports on. The drain
@@ -787,12 +787,12 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
     if !context.session_matches(generation, &owner) {
         return Err("Account or device changed. Open this Realm again.".into());
     }
-    let mut window = garth::device_delivery::DurableWindow::default();
+    messages.validate().map_err(|e| e.to_string())?;
     let delivered = messages.deliveries.len();
 
     // The durable inbox is the only source the Welcome installer reads, so the
     // batch is journalled before anything is installed or acknowledged.
-    let journalled =
+    let (journalled, selected) =
         crate::mls::welcome_delivery::journal_recipient_batch(state_store, &messages.deliveries)
             .await
             .map_err(|e| e.to_string())?;
@@ -800,11 +800,15 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
     if !context.session_matches(generation, &owner) {
         return Err("Account or device changed. Open this Realm again.".into());
     }
-    // The journal barrier covers new entries and exact duplicates. A conflict
-    // returns before this point. Installation and consumption retry separately.
-    if window.record(None, &messages).is_ok()
-        && let Some(token) = window.token()
-        && let Err(error) = keys.ack_device_messages(token).await
+    if !selected.is_empty()
+        && messages.lost != Some(true)
+        && let Err(error) = keys
+            .ack_device_messages(
+                &messages
+                    .acknowledgement(selected)
+                    .map_err(|e| e.to_string())?,
+            )
+            .await
     {
         tracing::debug!(?error, "failed to acknowledge durable Welcome deliveries");
     }

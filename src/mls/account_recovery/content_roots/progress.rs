@@ -22,7 +22,7 @@ pub(crate) async fn personal_history_progress(
 ) -> Result<Option<PersonalHistoryProgress>> {
     let http = api.sdk_http_client()?;
     let source = crate::transport::own_station_results::client_for_http(&http).await?;
-    let trust = super::super::rotation_transaction::current_controller_backup_trust_anchor(
+    let trust = super::super::device_revoke::current_controller_backup_trust_anchor(
         &http,
         account,
         device.as_str(),

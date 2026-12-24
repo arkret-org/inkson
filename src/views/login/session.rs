@@ -1089,7 +1089,6 @@ pub(super) async fn exchange_bound_handoff_session(
 
 pub(super) fn returning_device_block_code(reason: ReturningDeviceBlockReason) -> &'static str {
     match reason {
-        ReturningDeviceBlockReason::RevocationPending => "device_revocation_pending",
         ReturningDeviceBlockReason::Revoked => "device_revoked",
         ReturningDeviceBlockReason::GenerationFenced => "device_generation_fenced",
     }

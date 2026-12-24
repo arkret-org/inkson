@@ -54,7 +54,7 @@ pub(super) fn capability_field_access(
 pub(super) struct VerifiedGovernanceRoot {
     pub(super) authority_generation: u64,
     pub(super) authority_event_ref: arkret_sdk::EventId,
-    pub(super) expected_state_digest: arkret_sdk::Hash,
+    pub(super) expected_commit_id: Option<arkret_sdk::StreamCommitId>,
 }
 
 /// Resolve the verified authority root for owner transfer / authority reset /
@@ -70,11 +70,11 @@ pub(super) fn verified_governance_root(
         .map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     let mut roots = entries.iter().filter_map(|entry| {
         let arkret_wire::CurrentState::Value {
-            selector, value, ..
+            selector,value,revision,..
         } = entry;
-        matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot).then_some(value)
+        matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot).then_some((value,revision))
     });
-    let value = roots.next().ok_or(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    let (value,revision) = roots.next().ok_or(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     if roots.next().is_some() {
         return Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE);
     }
@@ -85,14 +85,10 @@ pub(super) fn verified_governance_root(
     {
         return Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE);
     }
-    let digest_str = arkret_sdk::canonical::canonical_sha256(&root)
-        .map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
-    let expected_state_digest =
-        arkret_sdk::Hash::new(digest_str).map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     Ok(VerifiedGovernanceRoot {
         authority_generation: root.authority_generation,
         authority_event_ref: root.authority_event_ref,
-        expected_state_digest,
+        expected_commit_id: Some(revision.commit_id.clone()),
     })
 }
 
@@ -132,7 +128,7 @@ pub(super) fn build_verified_owner_transfer_payload(
     Ok((
         realm,
         arkret_sdk::RealmOwnerTransferPayload {
-            expected_state_digest: root.expected_state_digest.clone(),
+            expected_commit_id: root.expected_commit_id.clone(),
             patch: arkret_sdk::RealmOwnerTransferPatch {
                 controller_actor_id: successor,
             },

@@ -238,19 +238,6 @@ impl ExchangeEvidence for LocalEvidence<'_> {
         .map_err(|error| garth::Error::Protocol(error.to_string()))
     }
 
-    fn verify_plaintext_reply(&mut self, event: &Event) -> garth::Result<()> {
-        use crate::identity::agent_signer_evidence::{
-            CachedAgentEventVerdict, verify_cached_event,
-        };
-        if verify_cached_event(&serde_json::to_value(event)?, self.store, None)
-            != CachedAgentEventVerdict::Verified
-        {
-            return Err(garth::Error::Protocol(
-                "Private reply awaits authenticated historical Agent signer evidence".into(),
-            ));
-        }
-        Ok(())
-    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

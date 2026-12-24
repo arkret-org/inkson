@@ -45,7 +45,6 @@ pub(super) enum OidcCallbackOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReturningDeviceBlockReason {
-    RevocationPending,
     Revoked,
     GenerationFenced,
 }
@@ -83,12 +82,10 @@ pub(super) fn classify_returning_session_exchange_error(
         garth::Error::Http(_) => ReturningSessionExchangeError::Retryable(message),
         garth::Error::Api { error, .. }
             if matches!(
-                error.error_code(),
-                Some(
-                    arkret_sdk::error_codes::ErrorCode::SessionGrantReplayIndeterminate
-                        | arkret_sdk::error_codes::ErrorCode::SessionGrantReplayExpired
-                        | arkret_sdk::error_codes::ErrorCode::SessionGrantReplayTerminal
-                )
+                error.diagnostic_code(),
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE
+                | arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED
+                | arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL
             ) =>
         {
             ReturningSessionExchangeError::Fatal(format!(
@@ -99,27 +96,20 @@ pub(super) fn classify_returning_session_exchange_error(
             ReturningSessionExchangeError::Retryable(message)
         }
         garth::Error::Api { error, .. }
-            if error.error_code()
-                == Some(arkret_sdk::error_codes::ErrorCode::DeviceUnauthorized) =>
+            if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED =>
         {
             ReturningSessionExchangeError::DeviceSetupRequired(message)
         }
         garth::Error::Api { error, .. } => match error.error_code() {
-            Some(arkret_sdk::error_codes::ErrorCode::PrincipalUnknown) => {
+            Some(arkret_sdk::error_codes::ErrorCode::NotFound) => {
                 ReturningSessionExchangeError::Fatal(format!(
                     "{message}. No new identity was created. Use recovery or diagnostics to inspect this bound account."
                 ))
             }
-            Some(arkret_sdk::error_codes::ErrorCode::DeviceRevocationPending) => {
-                ReturningSessionExchangeError::Blocked(
-                    ReturningDeviceBlockReason::RevocationPending,
-                    message,
-                )
-            }
-            Some(arkret_sdk::error_codes::ErrorCode::DeviceRevoked) => {
+            Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced) if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_REVOKED => {
                 ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::Revoked, message)
             }
-            Some(arkret_sdk::error_codes::ErrorCode::DeviceGenerationFenced) => {
+            Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced) if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED => {
                 ReturningSessionExchangeError::Blocked(
                     ReturningDeviceBlockReason::GenerationFenced,
                     message,
@@ -163,7 +153,6 @@ pub(super) fn classify_returning_verification_error(
 
 pub(super) fn returning_device_block_message(reason: ReturningDeviceBlockReason) -> String {
     crate::i18n::tr(match reason {
-        ReturningDeviceBlockReason::RevocationPending => "login.device_revocation_pending",
         ReturningDeviceBlockReason::Revoked => "login.device_revoked",
         ReturningDeviceBlockReason::GenerationFenced => "login.device_generation_fenced",
     })

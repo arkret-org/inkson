@@ -473,43 +473,68 @@ fn local_state_store_ingests_read_cursor_update_to_device() {
     let path = temp_state_path("read-cursor-update");
     let mut store = LocalStateStore::with_path(path.clone());
     bind_cursor_session(&mut store);
-    journal_message(
-        &mut store,
-        serde_json::from_value(serde_json::json!({
-            "device_message_id": "ak:device_message:01904100-0000-7000-8000-000000000005",
-            "kind": "ak.read_cursor.update",
-            "sender_station_id": "ak:did_core:web:test-server.example",
-            "recipient_account_id": {
-                "principal_id": "ak:did_core:web:alice.example",
-                "station_id": "ak:did_core:web:test-server.example"
+    let stream = arkret_sdk::StreamRef::Realm {
+        realm_id: "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1"
+            .parse()
+            .unwrap(),
+    };
+    let head = arkret_sdk::CommitStreamHead {
+        stream_ref: stream.clone(),
+        stream_position: 6,
+        commit_id: arkret_wire::StreamCommitId::from_digest([6; 32]),
+    };
+    store
+        .stage_stream_isolation(&[(stream, head.clone())].into())
+        .unwrap();
+    let message: arkret_sdk::DeviceMessageEnvelope = serde_json::from_value(serde_json::json!({
+        "device_message_id": "ak:device_message:01904100-0000-7000-8000-000000000005",
+        "kind": "ak.read_cursor.update",
+        "sender_station_id": "ak:did_core:web:test-server.example",
+        "recipient_account_id": {
+            "principal_id": "ak:did_core:web:alice.example",
+            "station_id": "ak:did_core:web:test-server.example"
+        },
+        "recipient_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+        "sent_at": "2026-06-24T00:00:00.000Z",
+        "expires_at": "2099-06-25T00:00:00.000Z",
+        "content": {
+            "schema": "ak.schema.read_cursor_update.v1",
+            "actor_id": {"kind":"account","account_id":{
+                "principal_id":"ak:did_core:web:alice.example",
+                "station_id":"ak:did_core:web:test-server.example"
+            }},
+            "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+            "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+            "read_scope": {
+                "kind": "strand",
+                "container_ref": "ak:strand:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
+                "track_name": "discussion"
             },
-            "recipient_device_id": "ak:device:01904100-0000-7000-8000-000000000001",
-            "sent_at": "2026-06-24T00:00:00.000Z",
-            "expires_at": "2099-06-25T00:00:00.000Z",
-            "content": {
-                "schema": "ak.schema.read_cursor_update.v1",
-                "actor_id": {"kind":"account","account_id":{
-                    "principal_id":"ak:did_core:web:alice.example",
-                    "station_id":"ak:did_core:web:test-server.example"
-                }},
-                "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
-                "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
-                "read_scope": {
-                    "kind": "strand",
-                    "container_ref": "ak:strand:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
-                    "track_name": "discussion"
-                },
-                "position": {
-                    "event_id": "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM",
-                    "hlc": "019041000000-0001-deadbeef"
-                },
-                "winner_sequence": "1",
-                "updated_at": "2026-06-24T00:00:00.000Z"
-            }
-        }))
-        .unwrap(),
-    )
+            "position": {
+                "event_id": "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM",
+                "hlc": "019041000000-0001-deadbeef"
+            },
+            "winner_sequence": "1",
+            "updated_at": "2026-06-24T00:00:00.000Z"
+        }
+    }))
     .unwrap();
+    let page = [arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage {
+        device_message: message.clone(),
+    }];
+    assert_eq!(store.ingest_recipient_page(&page).unwrap(), (0, vec![]));
+    assert!(store.has_quarantined_deliveries());
+    assert!(store.to_device_inbox().is_empty());
+    let mut reopened = LocalStateStore::with_path(path.clone());
+    reopened.ensure_cached_loaded();
+    assert!(reopened.has_quarantined_deliveries());
+    assert_eq!(reopened.ingest_recipient_page(&page).unwrap(), (0, vec![]));
+    reopened.resolve_stream_isolation(&head).unwrap();
+    assert!(!reopened.has_quarantined_deliveries());
+    assert_eq!(reopened.ingest_recipient_page(&page).unwrap(), (0, vec![0]));
+    assert_eq!(journal_message(&mut reopened, message).unwrap(), 0);
+    assert_eq!(reopened.to_device_inbox().len(), 1);
+    reopened.flush().unwrap();
 
     let reader = LocalStateStore::with_path(path);
     let marker = read_cursor_for(

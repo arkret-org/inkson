@@ -1,8 +1,7 @@
 use std::rc::Rc;
 
-mod project_resume;
-mod solo_notes;
 
+mod solo_notes;
 use super::*;
 use crate::presentation::widgets::{empty, paragraph, plain, reactive_distinct};
 use crate::presentation::{InksonContext, View};
@@ -296,10 +295,7 @@ pub(super) fn users_panel(
                                             && ctx.session_matches(generation, &active)
                                             && ctx.hosted_sidecar.get_untracked().as_ref()
                                                 == Some(&session)
-                                            && session.reviewed_audience.as_ref()
-                                                == Some(&view.participant_authority)
-                                            && session.reviewed_audience_revision
-                                                == Some(view.audience_state.audience_revision),
+                                            && session.mls_context.as_ref()==Some(&view.mls_context) && session.effective_endpoints==view.effective_endpoints,
                                         "Private audience changed before attaching this discussion"
                                     );
                                     let source =
@@ -398,15 +394,11 @@ pub(super) fn users_panel(
                 paragraph("muted sidecar-action-status", msg)
             }
         });
-        let project = session
-            .reviewed_audience
-            .as_ref()
-            .is_some_and(|cut| cut.mode == arkret_sdk::SidecarAudienceMode::Project);
+        let project=!session.effective_endpoints.is_empty();
         let mut children = vec![
             if project { controls } else { empty() },
+            solo_notes::panel(scope,access_context.clone(),session.clone(),action_busy),
             status_line,
-            project_resume::panel(scope, access_context.clone(), session.clone(), action_busy),
-            solo_notes::panel(scope, access_context.clone(), session.clone(), action_busy),
             subhead("Sidecar members"),
             Box::new(view().class("sidecar-access-row").fill((
                 view().fill((

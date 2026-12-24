@@ -202,7 +202,6 @@ type MockAccountDevice = {
   device_id: string;
   status?:
     | "active"
-    | "revocation_pending"
     | "revoked"
     | "expired"
     | "generation_fenced"
@@ -1367,39 +1366,30 @@ export async function mockArkretApi(
   function sidecarView() {
     const joinRef = (member: typeof accountId) =>
       mockCommitId(["ak.member.state", DEMO_REALM, member, "join"]).replace("ak:stream_commit:", "ak:event:");
-    const authority = {
-      domain: "ak.sidecar.participant_authority.v1", realm_id: sidecarId,
-      sidecar_kind: "project",
-      source_realm_id: DEMO_REALM, controller_account_id: accountId,
-      controller_join_event_id: joinRef(accountId),
-      desired_agents: [{
-        agent_account_id: CURRENT_ASSISTANT_ACCOUNT_ID,
-        agent_join_event_id: joinRef(CURRENT_ASSISTANT_ACCOUNT_ID),
-        admission_generation: "1",
-      }],
-    };
     return {
       sidecar: {
         id: sidecarId,
         schema: "ak.schema.sidecar.v1",
-        encryption_mode: "mls_required",
         source_realm_id: DEMO_REALM,
         controller_account_id: accountId,
         state: "active",
         created_at: "2026-07-20T00:00:00.000Z",
       },
-      participant_authority: authority,
       effective_endpoints: [],
-      audience_state: {
-        realm_id: sidecarId,
-        participant_authority_digest: canonicalSha256(authority),
-        audience_revision: "1",
-        encryption_mode: "mls_required",
-        confirmation_pending: true,
-      },
+      current_permissions: [{
+        agent_account_id: CURRENT_ASSISTANT_ACCOUNT_ID,
+        controller_join_event_id: joinRef(accountId),
+        agent_join_event_id: joinRef(CURRENT_ASSISTANT_ACCOUNT_ID),
+        admission_generation: "1",
+        permission_commit_id: null,
+        reply_allowed: false,
+        call_initiate_allowed: false,
+        allowed_call_media: { audio: false, video: false, screen: false },
+        recording_allowed: false,
+        transcription_allowed: false,
+      }],
       main_strand_id: mockCommitId(["ak.strand.create", sidecarId, "discussion"]).replace("ak:stream_commit:", "ak:strand:"),
       mls_context: {
-        participant_authority_digest: canonicalSha256(authority),
         mls_group_id: mockMlsGroupId(sidecarId), epoch: "1",
         genesis_event_id: "ak:event:ASxjW4aTY3IHG1S2ppEjlCLLjAWhegQuSyKadYw7T3oh",
         current_controller_device_ready: true,
@@ -2224,7 +2214,7 @@ export async function mockArkretApi(
           summary: object.metadata?.summary,
           state: object.state ?? "active",
           default_strand: accepted.fixture.snapshot.current_state_entries.some(
-            (row: Record<string, any>) => row.selector.kind === "realm_set_default_strand"
+            (row: Record<string, any>) => row.selector.kind === "realm_settings"
               && row.value?.default_strand_id === strandId,
           ),
           board_space_id: position?.selector.board_space_id,
@@ -3496,9 +3486,8 @@ export async function mockArkretApi(
       route.request().method() === "POST"
     ) {
       const body = await route.request().postDataJSON();
-      const deviceId =
-        body.new_device_public_key?.device_id ??
-        "ak:device:01964137-0000-7000-8000-0000000000b2";
+      validateMockSchema("schemas/device-pairing.schema.json#/$defs/account_device_pair_request_body", body);
+      const deviceId = body.authorize_event.event.payload.device_id;
       return json(route, {
         device_id: deviceId,
         authorized_event_id:
@@ -3513,10 +3502,9 @@ export async function mockArkretApi(
     ) {
       const request = route.request().postDataJSON();
       validateMockSchema("schemas/device-pairing.schema.json#/$defs/device_pairing_create_request_body", request);
-      expect(request.target_proof.device_id).toBe(request.device_id);
-      expect(request.target_proof.client_nonce).toBe(request.client_nonce);
+      expect(request.target_proof.device_id).toBe(request.candidate_pop.endpoint_subject.device_id);
+      expect(request.target_proof.account_id).toEqual(request.candidate_pop.account_id);
       return json(route, {
-        state: "ready_for_claim",
         device_pairing_request_id:
           "device_pairing_request:01964137-0000-7000-8000-0000000000c1",
         pairing_code: "7H2K9M4Q",
@@ -3539,7 +3527,7 @@ export async function mockArkretApi(
           kty: "OKP",
           device_id: "ak:device:01964137-0000-7000-8000-0000000000b2",
           algorithm: "Ed25519",
-          key: "z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+          key: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
         },
         client_nonce: "Y290ZXN0LWRldmljZS1wYWlyaW5nLW5vbmNl",
         gate_audience_uri: url.origin,
@@ -3568,7 +3556,6 @@ export async function mockArkretApi(
     ) {
       return json(route, {
         deliveries: [],
-        acknowledgement_token: "mock-device-messages-ack",
         has_more: false,
       });
     }
@@ -3595,7 +3582,16 @@ export async function mockArkretApi(
       url.pathname === "/_arkret/self/device-messages/ack" &&
       route.request().method() === "POST"
     ) {
-      return json(route, { pruned_count: 0 });
+      const body = route.request().postDataJSON();
+      const indices: unknown = body?.acknowledged_indices;
+      if (typeof body?.acknowledgement_token !== "string" ||
+          body.acknowledgement_token.length === 0 || Array.from(body.acknowledgement_token).length > 1024 ||
+          Object.keys(body).length !== 2 || !Array.isArray(indices) || indices.length === 0 ||
+          indices.length > 100 || indices.some((i, n) =>
+            !Number.isInteger(i) || i < 0 || i >= 100 || (n > 0 && i <= indices[n - 1]))) {
+        return mockProblem(route, "schema_violation", "Invalid recipient selection");
+      }
+      return mockProblem(route, "invalid_request", "No page issued", "invalid_ack_token");
     }
 
     if (
@@ -3759,6 +3755,7 @@ export async function mockArkretApi(
             ? {
                 state: "active",
                 active_series_id: "ak:backup_series:019a6aa0-0000-7000-8000-000000000003",
+                current_commit_id: mockCommitId({ account_id: accountId, backup_kind: "secret_storage" }),
                 series_pointer_revision: "1",
                 series_tail_mutation_revision: "0",
               }

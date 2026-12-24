@@ -3,6 +3,8 @@
 use arkret_event_draft::EventContentEnvelopesExt as _;
 use arkret_sdk::EventPayloadExt as _;
 
+pub(crate) static DEPOSIT_READY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 #[derive(Debug, thiserror::Error)]
 #[error("content current changed while making its roots durable")]
 struct ContentCurrentChanged;
@@ -87,22 +89,9 @@ async fn prepare_material_at_current(
     let retained = vault
         .root_for_group_state(intent.scope_ref(), &current.current_mls_commit_event_ref)
         .await?;
-    let ensure_backup = async |root: &arkret_models_crypto::ContentRootBackupEntry| {
-        crate::runtime::boxed_future_from(|| {
-            crate::mls::account_recovery::ensure_content_root_backup(
-                api,
-                secure.as_ref(),
-                &active.authority,
-                &active.device_id,
-                root,
-            )
-        })
-        .await
-    };
-    let (entry, backups) = if let Some(entry) = retained {
+    let entry = if let Some(entry) = retained {
         validate_retained_authoring_root(&group, &current, &entry)?;
-        let refs = ensure_backup(&entry).await?;
-        (entry, refs)
+        entry
     } else {
         let context = resolve_root_context(
             &api.sdk_http_client()?,
@@ -112,8 +101,9 @@ async fn prepare_material_at_current(
         )
         .await?;
         let entry = export_epoch_root(&group, &context)?;
-        let refs = ensure_backup(&entry).await?;
-        (entry, refs)
+        vault.retain_for_deposit(&entry).await?;
+        crate::mls::content_roots::DEPOSIT_READY.notify_one();
+        entry
     };
     let context = entry.root_context;
     let root = entry.root_base64url;
@@ -128,27 +118,13 @@ async fn prepare_material_at_current(
     if !unchanged {
         return Err(ContentCurrentChanged.into());
     }
-    let blob_refs: Vec<arkret_sdk::BlobRef> = intent
-        .payload()
-        .get("blob_refs")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()?
-        .unwrap_or_default();
-    let mut protection = arkret_models_crypto::ContentProtection {
-        root_refs: vec![root_ref.clone()],
-        blob_refs,
-        backup_refs: backups,
-    };
     if let Some(content) =
         arkret_event_draft::content_block_plaintext(intent.kind(), path, plaintext)?
     {
         let source =
             crate::transport::own_station_results::client_for_http(&api.sdk_http_client()?).await?;
         for reference in content.referenced_blobs()? {
-            protection
-                .blob_refs
-                .push(arkret_sdk::BlobRef::new(reference)?);
+            arkret_sdk::BlobRef::new(reference)?;
         }
         for descriptor in content.encrypted_attachments()? {
             let reference = descriptor.key_ref().group_state_ref.event_id()?;
@@ -174,20 +150,10 @@ async fn prepare_material_at_current(
                 )
                 .map_err(anyhow::Error::msg)?;
             validate_attachment_root(&root, &descriptor)?;
-            let references = ensure_backup(&root).await?;
-            protection.root_refs.push(root.root_ref);
-            protection.backup_refs.extend(references);
             fence.check()?;
         }
         source.check_session()?;
     }
-    protection.root_refs.sort();
-    protection.root_refs.dedup();
-    protection.blob_refs.sort();
-    protection.blob_refs.dedup();
-    protection.backup_refs.sort();
-    protection.backup_refs.dedup();
-    protection.validate()?;
     if !state.read(|state| {
         state
             .current_mls_group_for_scope(intent.scope_ref())
@@ -207,7 +173,6 @@ async fn prepare_material_at_current(
                 root_ref: &root_ref,
                 producer: &producer,
                 content_type,
-                protection: &protection,
                 plaintext,
             },
         )
@@ -230,7 +195,6 @@ async fn prepare_material_at_current(
         )?,
         content_context,
         outer_event: intent.pre_encryption_outer_event()?,
-        protection,
     })
 }
 
@@ -327,8 +291,9 @@ pub(crate) async fn retain_received_epoch_root(
     );
     let root = export_epoch_root(group, context)?;
     garth::mls::content_roots::ContentRootVault::new(secure, &actor, &endpoint)
-        .retain_root(&root)
+        .retain_for_deposit(&root)
         .await?;
+    DEPOSIT_READY.notify_one();
     Ok(())
 }
 
@@ -505,23 +470,7 @@ pub(crate) async fn resolve_public_root_context(
         let original =
             garth::own_station_results::read_sidecar_history_create(source, &snapshot, &create)
                 .await?;
-        let (mode, strategy, creation_ref) =
-            sidecar_creation_strategy(realm, &original.full()?.event)?;
-        if mode == arkret_sdk::SidecarEncryptionMode::PlaintextAllowed {
-            // An upgrade proves MLS is now active, but it cannot choose a
-            // replacement policy or replace the signed Realm creation ID.
-            let activation =
-                garth::own_station_results::read_window_dependency_by_event_id(source, genesis)
-                    .await?;
-            let row = activation.full()?;
-            anyhow::ensure!(
-                row.commit.stream_ref == stream
-                    && &row.event.event_id == genesis
-                    && &row.event.scope_ref == scope,
-                "wrong private activation"
-            );
-            row.event.as_mls_genesis()?;
-        }
+        let (strategy, creation_ref) = sidecar_creation_strategy(realm, &original.full()?.event)?;
         (strategy, creation_ref)
     } else {
         let principal_request = source.session()?.account_id().clone();
@@ -581,20 +530,13 @@ pub(crate) async fn resolve_public_root_context(
 pub(crate) fn sidecar_creation_strategy(
     realm: &arkret_sdk::RealmId,
     creation: &arkret_sdk::Event,
-) -> anyhow::Result<(
-    arkret_sdk::SidecarEncryptionMode,
-    arkret_sdk::EncryptionBackupStrategy,
-    arkret_sdk::EventId,
-)> {
+) -> anyhow::Result<(arkret_sdk::EncryptionBackupStrategy, arkret_sdk::EventId)> {
     anyhow::ensure!(
         creation.is_sidecar_genesis() && creation.event_id == realm.event_id(),
         "backup strategy must belong to the Sidecar's own Realm creation"
     );
     let object = creation.as_realm_create()?.object;
     Ok((
-        object
-            .encryption_mode
-            .ok_or_else(|| anyhow::anyhow!("missing private protection"))?,
         object.initial_encryption_backup_strategy,
         creation.event_id.clone(),
     ))

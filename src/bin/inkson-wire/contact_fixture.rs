@@ -274,8 +274,6 @@ fn verify_material(material: &Material) -> Result<Value> {
     else {
         anyhow::bail!("response carrier")
     };
-    f.outgoing_slot_absence
-        .verify_digest(&response_receipt.outgoing_slot_absence_digest)?;
     ensure!(
         f.response_lineage.event_ref == response_receipt.response_event_ref
             && f.response_lineage.contact_round_id.as_ref() == Some(&f.round.contact_round_id)

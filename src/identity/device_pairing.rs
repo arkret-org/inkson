@@ -164,19 +164,7 @@ fn validate_pair_request_against_target_proof(
     let event = &request.authorize_event.event;
     let payload = arkret_sdk::DeviceAuthorizePayload::try_from(event)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let requested_key = arkret_sdk::base64url_decode(request.new_device_public_key.key.as_bytes())
-        .map_err(|error| anyhow::anyhow!("decode requested pairing key: {error}"))?;
-    let proof_key = arkret_sdk::decode_ed25519_multibase(
-        proof
-            .device_public_key_did
-            .as_str()
-            .strip_prefix("did:key:")
-            .ok_or_else(|| anyhow::anyhow!("pairing proof key is not a did:key"))?,
-    )
-    .map_err(|error| anyhow::anyhow!("decode pairing proof key: {error}"))?;
     if event.actor_id.as_account_id() != Some(&proof.account_id)
-        || request.new_device_public_key.device_id.as_str() != proof.device_id.as_str()
-        || requested_key.as_slice() != proof_key.as_slice()
         || payload.device_id != proof.device_id
         || payload.device_public_key_did.as_str() != proof.device_public_key_did.as_str()
         || payload.hpke_key != proof.hpke_key
@@ -573,14 +561,7 @@ pub async fn author_pairing_request_body(
 
     let request = arkret_sdk::AccountDevicePairRequestBody {
         pairing_code: payload.bootstrap.pairing_code.clone(),
-        new_device_public_key,
         authorize_event,
-        display_name: payload
-            .bootstrap
-            .display_name
-            .as_ref()
-            .map(|value| value.as_str().to_owned()),
-        device_metadata: payload.bootstrap.device_metadata.clone(),
         device_pairing_request_id: payload.bootstrap.device_pairing_request_id.clone(),
         claim_request_id: payload.claim_request_id.clone(),
     };

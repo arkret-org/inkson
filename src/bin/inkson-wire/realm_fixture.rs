@@ -38,7 +38,7 @@ struct BuildInput {
     #[serde(default)]
     directed_invite: bool,
     #[serde(default)]
-    plaintext_visible_services: Option<PlaintextVisibleServicesPayload>,
+    plaintext_visible_services: Option<Vec<PlaintextVisibleService>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -176,7 +176,7 @@ struct Builder {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("watch expected_value differs from the complete current value")]
+#[error("cas_conflict: watch revision changed")]
 struct FixtureWatchConflict;
 
 // WebVH records whole seconds. Keep identity versions and Realm commits on one ordered clock.
@@ -326,7 +326,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
         .to_owned(),
         federation_policy: "open".to_owned(),
         alias: None,
-        plaintext_visible_services: vec![],
+        plaintext_visible_services: input.plaintext_visible_services.clone().unwrap_or_default(),
     };
     for intent in inkson::event_builders::build_realm_bootstrap_facet_intents(
         &facets,
@@ -339,9 +339,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 .author_with_digest_suite(DigestSuite::Sha256)?,
         )?;
     }
-    if let Some(services) = input.plaintext_visible_services.clone() {
-        builder.author::<event_spec::RealmPlaintextVisibleServices>(&realm, services)?;
-    }
+
     let member =
         inkson::event_builders::build_realm_bootstrap_membership_intent(&facets, realm.as_str())?;
     builder.append(
@@ -435,8 +433,6 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 StrandCreatePayload {
                     initial_placement: None,
                     object: strand,
-                    participant_authority_digest: None,
-                    audience_revision: None,
                 },
             )?;
             let id = StrandId::from_event_id(&event.event_id);
@@ -470,17 +466,16 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 StrandCreatePayload {
                     initial_placement: None,
                     object: strand,
-                    participant_authority_digest: None,
-                    audience_revision: None,
                 },
             )?;
             let id = StrandId::from_event_id(&event.event_id);
             builder.ids.insert(key.to_owned(), id.to_string());
             if index == 0 {
-                builder.author::<event_spec::RealmDefaultStrandSet>(
-                    &realm,
-                    RealmSetDefaultStrandPayload::new(id),
-                )?;
+                let prior=builder.events.iter().rev().find(|e|e.event.kind==EventKind::RealmSettingsUpdate).ok_or_else(||anyhow::anyhow!("missing Realm settings"))?;
+                let mut body=prior.event.typed_payload::<event_spec::RealmSettingsUpdate>()?;
+                body.expected_commit_id=Some(prior.commit.commit_id.clone());
+                body.settings.default_strand_id=Some(id);
+                builder.author::<event_spec::RealmSettingsUpdate>(&realm,body)?;
             }
         }
     }
@@ -588,8 +583,6 @@ pub(super) fn build(input: Value) -> Result<Value> {
                     StrandCreatePayload {
                         initial_placement: None,
                         object: strand,
-                        participant_authority_digest: None,
-                        audience_revision: None,
                     },
                 )?;
                 StrandId::from_event_id(&source.event_id)
@@ -648,8 +641,6 @@ pub(super) fn build(input: Value) -> Result<Value> {
                 StrandCreatePayload {
                     initial_placement: None,
                     object: strand,
-                    participant_authority_digest: None,
-                    audience_revision: None,
                 },
             )?;
             builder.author::<event_spec::MessageCreate>(
@@ -1534,7 +1525,7 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
         1,
         arkret_wire::EndpointSubject::HumanDevice {
             device_id: device.clone(),
-            signing_key: signing_key_b64.clone(),
+            signing_key: signing_key_b64,
             hpke_key: hpke_key_b64,
             algorithms: raw_algorithms,
         },
@@ -1543,19 +1534,8 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
     )?;
     Ok(serde_json::to_value(
         arkret_sdk::DevicePairingCreateRequestBody {
-            device_id: device.clone(),
-            hpke_key: proof.hpke_key.clone(),
-            algorithms: proof.algorithms.clone(),
             target_proof: proof,
             candidate_pop,
-            new_device_public_key: arkret_sdk::PublicKey {
-                kty: NonEmptyString::new("OKP".to_owned()).map_err(anyhow::Error::msg)?,
-                device_id: device,
-                algorithm: NonEmptyString::new("Ed25519".to_owned()).map_err(anyhow::Error::msg)?,
-                key: signing_key_b64,
-                key_digest: None,
-            },
-            client_nonce: nonce,
             display_name: None,
             device_metadata: None,
         },

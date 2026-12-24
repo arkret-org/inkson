@@ -287,6 +287,131 @@ impl LocalStateStore {
     /// Refuse an in-flight read overtaken by a separately verified checkpoint.
     /// The caller checks this immediately before its synchronous transaction,
     /// preserving the typed retry without changing any retained coordinate.
+    pub(crate) fn isolated_heads(&self) -> Vec<arkret_sdk::CommitStreamHead> {
+        self.load()
+            .degraded_streams
+            .values()
+            .map(|row| row.pending_target_head.clone())
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_quarantined_deliveries(&self) -> bool {
+        self.load()
+            .degraded_streams
+            .values()
+            .any(|row| !row.pending_deliveries.is_empty())
+    }
+
+    pub(crate) fn stream_frozen(&self, stream: &arkret_sdk::StreamRef) -> bool {
+        self.load().degraded_streams.values().any(|row| {
+            row.reason == "equivocation" && &row.pending_target_head.stream_ref == stream
+        })
+    }
+
+    pub(crate) fn freeze_verified_fork(
+        &mut self,
+        fork: &arkret_sdk::CommitStreamHead,
+    ) -> Result<(), String> {
+        self.ensure_cached_loaded();
+        let key = serde_json::to_string(&fork.stream_ref).map_err(|e| e.to_string())?;
+        let old = self
+            .cached
+            .verified_commit_stream_cursors
+            .get(&key)
+            .filter(|old| {
+                old.stream_position == fork.stream_position && old.commit_id != fork.commit_id
+            })
+            .cloned()
+            .ok_or("fork requires two verified commits at the same position")?;
+        tracing::error!(stream = ?fork.stream_ref, position = fork.stream_position, "Conflicting verified commits, stream writes frozen");
+        let pending_deliveries = self
+            .cached
+            .degraded_streams
+            .get(&key)
+            .map(|row| row.pending_deliveries.clone())
+            .unwrap_or_default();
+        self.cached.degraded_streams.insert(
+            key,
+            super::types::DegradedStream {
+                pending_deliveries,
+                reason: "equivocation".into(),
+                last_valid_head: Some(old),
+                pending_target_head: fork.clone(),
+            },
+        );
+        Ok(())
+    }
+
+    pub(crate) fn stage_stream_isolation(
+        &mut self,
+        blocked: &std::collections::BTreeMap<arkret_sdk::StreamRef, arkret_sdk::CommitStreamHead>,
+    ) -> Result<(), String> {
+        self.ensure_cached_loaded();
+        for (stream, target) in blocked {
+            let key = serde_json::to_string(stream).map_err(|e| e.to_string())?;
+            if let Some(old) = self.cached.degraded_streams.get(&key) {
+                if old.reason == "equivocation"
+                    || old.pending_target_head.stream_position >= target.stream_position
+                {
+                    continue;
+                }
+            }
+            let last_valid_head = self
+                .cached
+                .verified_commit_stream_cursors
+                .get(&key)
+                .cloned();
+            let pending_deliveries = self
+                .cached
+                .degraded_streams
+                .get(&key)
+                .map(|row| row.pending_deliveries.clone())
+                .unwrap_or_default();
+            self.cached.degraded_streams.insert(
+                key,
+                super::types::DegradedStream {
+                    pending_deliveries,
+                    reason: "stream_resync_required".into(),
+                    last_valid_head,
+                    pending_target_head: target.clone(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_stream_isolation(
+        &mut self,
+        head: &arkret_sdk::CommitStreamHead,
+    ) -> Result<(), String> {
+        self.ensure_cached_loaded();
+        let key = serde_json::to_string(&head.stream_ref).map_err(|e| e.to_string())?;
+        if self
+            .cached
+            .degraded_streams
+            .get(&key)
+            .is_some_and(|row| row.reason != "equivocation" && row.pending_target_head == *head)
+        {
+            let row = self
+                .cached
+                .degraded_streams
+                .remove(&key)
+                .ok_or("missing isolated stream")?;
+            // The enclosing projection transaction rolls this removal back if
+            // the restored journal conflicts, overflows or cannot be persisted.
+            let deliveries = row
+                .pending_deliveries
+                .into_values()
+                .map(serde_json::from_value)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            self.ingest_recipient_deliveries(&deliveries)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn require_own_station_checkpoint_current(
         &mut self,
         client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
@@ -395,6 +520,9 @@ impl LocalStateStore {
         let head = replica
             .head(stream_ref)
             .ok_or("own-Station replay has no accepted head")?;
+        if self.stream_frozen(stream_ref) {
+            return Err("verified stream fork".into());
+        }
         let mut anchor = None;
         let mut originals = BTreeMap::new();
         for page in pages {

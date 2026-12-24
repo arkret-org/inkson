@@ -172,6 +172,15 @@ impl EventSubmitter {
                 "invalid Realm projection requires verified current governance genesis and schema"
             );
         }
+        if intent.realm_id_opt().is_some()
+            && let Some(store) = &self.state_store
+        {
+            let stream = event.event().stream_ref()?;
+            anyhow::ensure!(
+                !store.read(|state| state.stream_frozen(&stream)),
+                "verified stream fork, signing frozen"
+            );
+        }
         sign_finalized_event(event, |unsigned| {
             crate::event_signer::sign_sdk_event_with_active_context(unsigned, proof_context)
                 .map_err(|error| anyhow::anyhow!("sign SDK Event: {error}"))
@@ -251,7 +260,9 @@ impl EventSubmitter {
             validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
             submissions.push(arkret_wire::EventAdmissionSubmission {
                 request_attestation: None,
+                request_descriptor: None,
                 recovery_policy_approval: None,
+                device_revoke_approval: None,
                 mls_group_state_material: None,
                 mls_join_keypackage_grant: None,
                 event: event.event().clone(),
@@ -282,7 +293,9 @@ impl EventSubmitter {
         validate_signed_sdk_event_for_submit(event.event(), event.digest_suite())?;
         Ok(arkret_wire::EventAdmissionSubmission {
             request_attestation: None,
+            request_descriptor: None,
             recovery_policy_approval: None,
+            device_revoke_approval: None,
             mls_group_state_material: None,
             mls_join_keypackage_grant: None,
             event: event.event().clone(),
@@ -329,6 +342,47 @@ impl EventSubmitter {
                 QueuedWrite {
                     lane: OutboundLane::Standard,
                     submission: event_submission(&event)?,
+                    local_operation_id: operation.local_operation_id().to_string(),
+                    post_accept: PostAccept::None,
+                    retry_scope: InteractiveRetryScope::Ordinary,
+                },
+            )
+            .await?;
+        settled_outbound_result(&item)
+    }
+
+    pub(crate) async fn submit_device_revoke(
+        &self,
+        operation: &LocalOperation,
+        gate: &arkret_sdk::http_client::Client,
+        authorizing_device_id: arkret_wire::DeviceId,
+        device_generation: u64,
+    ) -> anyhow::Result<EventSubmissionProgress> {
+        let intent = operation.intent();
+        self.verify_actor_authority(intent).await?;
+        let event = self.author_prepared_intent(intent).await?;
+        let mut request = arkret_wire::EventAdmissionSubmission::new(event.event().clone());
+        let target = arkret_wire::DeviceRevokeApprovalRequestBody {
+            account_id: self.authority()?.clone(),
+            authorizing_device_id,
+            device_generation,
+            revoke_event_id: request.event.event_id.clone(),
+        };
+        let approval = gate.issue_device_revoke_approval(&target).await?;
+        anyhow::ensure!(
+            self.authority()? == &target.account_id,
+            "account changed during approval"
+        );
+        request.device_revoke_approval = Some(Box::new(approval));
+        let submission =
+            QueuedSubmission::new(arkret_wire::AuthoritySubmitRequestBody::Event(request))?;
+        let mut writer = OutboundWriter::acquire().await;
+        let item = self
+            .enqueue_and_drive(
+                &mut writer,
+                QueuedWrite {
+                    lane: OutboundLane::Standard,
+                    submission,
                     local_operation_id: operation.local_operation_id().to_string(),
                     post_accept: PostAccept::None,
                     retry_scope: InteractiveRetryScope::Ordinary,
@@ -428,14 +482,6 @@ impl EventSubmitter {
         self.refresh_direct_message_authority(&intent, None).await?;
         let local_operation_id = operation.local_operation_id().to_string();
         let mut writer = OutboundWriter::acquire().await;
-        if garth::sidecar_solo::is_audience_transition(intent.kind()) {
-            let snapshot = self.outbound(OutboundLane::Standard)?.snapshot().await?;
-            if let Some(retained) =
-                garth::sidecar_solo::retained_transition(&intent, &snapshot.items)
-            {
-                return settled_outbound_result(retained);
-            }
-        }
         if intent.kind() == &arkret_sdk::EventKind::ConsentReplace {
             let replacement = intent.typed_payload::<arkret_sdk::event_spec::ConsentReplace>()?;
             ensure_consent_replacement_settled(self.authority()?, &replacement.peer).await?;

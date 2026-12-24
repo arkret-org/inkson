@@ -62,7 +62,7 @@ fn actor_fields(actor: &ActorId) -> (&'static str, &str, &str) {
         ActorId::Service { service_id } => ("service", service_id.as_str(), ""),
         ActorId::Realm { realm_actor_id } => (
             "realm",
-            realm_actor_id.principal_id.as_str(),
+            realm_actor_id.bot_id.as_str(),
             realm_actor_id.realm_id.as_str(),
         ),
         ActorId::Ghost { realm_ghost_id } => (
@@ -91,6 +91,12 @@ fn form_target(
         });
         return Some((BlocklistUiTargetKind::Actor, actor.to_string()));
     }
+    if kind == "realm" {
+        let actor = ActorId::realm(
+            arkret_wire::RealmActorId::new(location.parse().ok()?, identity.parse().ok()?).ok()?,
+        );
+        return Some((BlocklistUiTargetKind::Actor, actor.to_string()));
+    }
     let principal = crate::mls_api_helpers::principal_core_id(identity).ok()?;
     let actor = match kind {
         "actor" => ActorId::account(arkret_sdk::AccountId::new(
@@ -98,9 +104,6 @@ fn form_target(
             crate::mls_api_helpers::principal_core_id(location).ok()?,
         )),
         "service" => ActorId::service(principal),
-        "realm" => {
-            ActorId::realm(arkret_wire::RealmActorId::new(location.parse().ok()?, principal).ok()?)
-        }
         _ => return None,
     };
     actor.validate().ok()?;
@@ -510,6 +513,22 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bot_blocklist_uses_creation_identity_and_realm() {
+        let event_id = arkret_wire::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [11; 32]);
+        let realm = arkret_wire::RealmId::from_event_id(&event_id);
+        let bot = arkret_wire::RealmActorId::from_creation(realm.clone(), &event_id);
+        let actor = arkret_wire::ActorId::realm(bot.clone());
+        let (kind, identity, location) = super::actor_fields(&actor);
+        assert_eq!(identity, bot.bot_id.as_str());
+        assert_eq!(location, realm.as_str());
+        assert_eq!(
+            super::form_target(kind, identity, location).unwrap().1,
+            actor.to_string()
+        );
+        assert!(super::form_target(kind, "ak:did_core:web:bot.example", location).is_none());
+    }
+
     #[test]
     fn account_fields_require_the_home_station() {
         let identity = "ak:did_core:web:bob.example";

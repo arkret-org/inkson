@@ -96,7 +96,7 @@ async fn drive_replacement_pcr(
 
     let http = api.sdk_http_client()?;
     let source = crate::transport::own_station_results::client_for_http(&http).await?;
-    let trust = super::rotation_transaction::current_controller_backup_trust_anchor(
+    let trust = super::device_revoke::current_controller_backup_trust_anchor(
         &http,
         account,
         device.as_str(),
@@ -192,7 +192,7 @@ async fn drive_replacement_pcr(
         .ok_or_else(|| anyhow::anyhow!("invalid verified PCR position"))?;
     anyhow::ensure!(
         trust
-            == super::rotation_transaction::current_controller_backup_trust_anchor(
+            == super::device_revoke::current_controller_backup_trust_anchor(
                 &http,
                 account,
                 device.as_str()
@@ -544,11 +544,9 @@ async fn restore_history(
             for realm in store.sync_joined_realm_ids() {
                 for event in store.encrypted_originals_for(&realm) {
                     for slot in event.event_content_envelopes()? {
-                        let arkret_models_crypto::EncryptedEnvelopeEncryptionContext::EpochContent { protection, .. } =
-                            slot.envelope.encryption_context;
-                        for root in protection.root_refs {
-                            required.entry(root).or_insert_with(|| event.event_id.clone());
-                        }
+                        let arkret_models_crypto::EncryptedEnvelopeEncryptionContext::EpochContent { root_ref, .. } =
+                            &slot.envelope.encryption_context;
+                        required.entry(root_ref.clone()).or_insert_with(|| event.event_id.clone());
                     }
                 }
             }
@@ -673,7 +671,7 @@ pub(crate) async fn ensure_content_root_backup(
     let stream_ref = arkret_sdk::StreamRef::Realm {
         realm_id: principal.value()?.principal_control_realm_id.clone(),
     };
-    let trust = super::rotation_transaction::current_controller_backup_trust_anchor(
+    let trust = super::device_revoke::current_controller_backup_trust_anchor(
         &http,
         account,
         device.as_str(),
@@ -703,7 +701,7 @@ pub(crate) async fn ensure_content_root_backup(
             && auth.device_id == *device
             && auth.device_authorize_event_id == trust.authorize_event_id
             && trust
-                == super::rotation_transaction::current_controller_backup_trust_anchor(
+                == super::device_revoke::current_controller_backup_trust_anchor(
                     &http,
                     account,
                     device.as_str(),

@@ -456,14 +456,16 @@ impl AttachmentObject {
             .await?;
             let entry = crate::mls::content_roots::export_epoch_root(&group, &root)?;
             let secure = crate::secure_key_store::default_secure_key_store("inkson");
-            crate::mls::account_recovery::ensure_content_root_backup(
-                api,
+            garth::mls::content_roots::ContentRootVault::new(
                 secure.as_ref(),
-                &self.authority,
-                &self.device_id,
-                &entry,
+                &arkret_sdk::ActorId::account(self.authority.clone()),
+                &arkret_sdk::EndpointId::Device {
+                    device_id: self.device_id.clone(),
+                },
             )
+            .retain_for_deposit(&entry)
             .await?;
+            crate::mls::content_roots::DEPOSIT_READY.notify_one();
             let key = arkret_sdk::mls::derive_attachment_content_key(&group, &root, context)?;
             let parameters = arkret_crypto::blob_aead::StreamEncryptParams {
                 key_ref: EncryptedAttachmentKeyRef {

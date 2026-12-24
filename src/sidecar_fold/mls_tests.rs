@@ -94,25 +94,12 @@ impl MlsFixture {
         else {
             unreachable!()
         };
-        let binding = arkret_sdk::MlsGovernanceBindingPayload::sidecar(
+        let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
             sidecar_id.clone(),
             Some(base.clone()),
             0,
             1,
-            0,
-            arkret_sdk::sidecar_participant_authority_digest(
-                sidecar_id,
-                &realm,
-                &controller,
-                &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [81; 32]),
-                &[arkret_sdk::SidecarParticipantAuthorityAgent {
-                    agent_account_id: agent.as_account_id().unwrap().clone(),
-                    admission_generation: 1,
-                    agent_join_event_ref: id(9),
-                }],
-            )
-            .unwrap(),
-        )
+            0)
         .unwrap();
         let add = sender
             .add_member_with_governance_binding(&package, &binding)

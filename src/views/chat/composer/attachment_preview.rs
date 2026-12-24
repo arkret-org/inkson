@@ -34,18 +34,7 @@ pub(super) fn preview(
             .get()
             .iter()
             .any(|channel| channel.strand_id == controller.selected_channel.get());
-    let sidecar_blocked = if private
-        && context
-            .active_sidecar_session
-            .as_ref()
-            .is_some_and(|h| h.plaintext_ready)
-    {
-        context.sidecar_send_block_reason.is_some()
-            || !matches!(
-                probe.gate.as_ref(),
-                Some(crate::mls::send_gate::MlsSendGate::Plaintext)
-            )
-    } else {
+    let sidecar_blocked={
         installed_sidecar_send_blocked(
             private,
             context.active_sidecar_session.is_some(),

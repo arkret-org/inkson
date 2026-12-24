@@ -5,6 +5,30 @@ pub(super) async fn process_to_device_delivery(
     response: Option<&AccountFrameStep>,
     projector: &InksonAccountProjector,
 ) -> anyhow::Result<()> {
+    let mut first = true;
+    loop {
+        let result =
+            process_recipient_window(api, if first { response } else { None }, projector).await;
+        let expired = result
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<arkret_sdk::http_client::Error>())
+            .and_then(|error| error.reason_code())
+            == Some(arkret_wire::ReasonCode::InvalidAckToken);
+        if !first || !expired {
+            return result;
+        }
+        // Discard both the token and its page indices. Re-read once and
+        // compare each original with durable custody under the active session.
+        first = false;
+    }
+}
+
+async fn process_recipient_window(
+    api: &TransportClient,
+    response: Option<&AccountFrameStep>,
+    projector: &InksonAccountProjector,
+) -> anyhow::Result<()> {
     let ctx = &projector.ctx;
     let key_clients = crate::transport::EndpointClients::from_http(api.sdk_http_client()?);
     let keys = key_clients.keys();
@@ -23,13 +47,17 @@ pub(super) async fn process_to_device_delivery(
         // A lost frame cannot seed an ACK. Start a fresh list at the queue head.
         if !frame.lost.unwrap_or(false) {
             check_session()?;
-            window.record_frame(
-                !frame.deliveries.is_empty(),
-                false,
-                frame.has_more,
-                frame.acknowledgement_token.as_deref(),
-                frame.next_cursor.as_deref(),
-            )?;
+            window.record(None, frame)?;
+            let (_, selected) = crate::mls::welcome_delivery::journal_recipient_batch(
+                &ctx.state_store,
+                &frame.deliveries,
+            )
+            .await?;
+            if !selected.is_empty() {
+                check_session()?;
+                keys.ack_device_messages(&frame.acknowledgement(selected)?)
+                    .await?;
+            }
         }
     }
     garth::device_delivery::drain_device_pages(
@@ -41,13 +69,14 @@ pub(super) async fn process_to_device_delivery(
         },
         async |deliveries| {
             check_session()?;
-            crate::mls::welcome_delivery::journal_recipient_batch(&ctx.state_store, deliveries)
-                .await?;
-            Ok(())
+            let (_, selected) =
+                crate::mls::welcome_delivery::journal_recipient_batch(&ctx.state_store, deliveries)
+                    .await?;
+            Ok(selected)
         },
-        async |token| {
+        async |body| {
             check_session()?;
-            keys.ack_device_messages(token).await?;
+            keys.ack_device_messages(body).await?;
             Ok(())
         },
     )
@@ -264,9 +293,7 @@ pub(super) fn device_summary_revokes_local_device(
     };
     let exact_committed_revocation = device.revocation_states.as_ref().is_some_and(|states| {
         states.iter().any(|state| {
-            let arkret_wire::AccountDeviceRevocationGateRecord::Revoked(revoked) = state else {
-                return false;
-            };
+            let arkret_wire::AccountDeviceRevocationGateRecord::Revoked(revoked) = state;
             revoked.account_id == *account_id
                 && revoked.device_id == device.device_id
                 && device.authorized_event_ref.as_ref()

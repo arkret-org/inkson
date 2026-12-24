@@ -13,9 +13,9 @@ pub(crate) use content_roots::{
     has_recovery_resume_intent, personal_history_progress, restore_capture_segment,
     restore_content_root_backups, restore_replacement_pcr, resume_replacement_pcr,
 };
+mod device_revoke;
 mod recovery_transaction;
 mod restore;
-mod rotation_transaction;
 mod upload;
 
 // Which stored envelope a restoring client may open is host runtime logic on
@@ -36,6 +36,7 @@ pub use backup_body::{
     build_mls_account_secret_backup_body_with_kek_and_version, decrypt_mls_account_secret_backup,
     open_mls_account_secret_recovery_public_key_backup,
 };
+pub(crate) use device_revoke::revoke_device;
 pub(crate) use recovery_transaction::{
     CompletedFreshDeviceRecovery, execute_pcr_policy_recovery,
     load_completed_pending_pcr_policy_recovery, load_signed_pending_pcr_policy_recovery,
@@ -49,7 +50,7 @@ pub use restore::{
     mls_restore_prompt_required, restore_mls_account_secret_with_passphrase_from_payload,
     restore_mls_account_secret_with_recovery_key_from_payload,
 };
-pub(crate) use rotation_transaction::execute_device_revoke_security_rotation;
+pub(crate) use upload::refresh_after_revoke;
 pub use upload::{
     upload_mls_account_secret_backup_with_passphrase,
     upload_mls_account_secret_backup_with_recovery_key,

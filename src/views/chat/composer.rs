@@ -1049,31 +1049,11 @@ pub(super) fn chat_composer(
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        let all = pending
-            .audience
-            .participant_authority
-            .agents()
-            .iter()
+        let all=pending.permissions.iter()
             .map(|a| format!("{} (#{})", a.agent_account_id, a.admission_generation))
             .collect::<Vec<_>>()
             .join(", ");
-        let key = match (
-            pending.draft_versions.is_some(),
-            pending.audience.encryption_mode,
-        ) {
-            (true, arkret_sdk::SidecarEncryptionMode::MlsRequired) => {
-                "chat.sidecar.approve_and_send"
-            }
-            (true, arkret_sdk::SidecarEncryptionMode::PlaintextAllowed) => {
-                "chat.sidecar.approve_and_send_plaintext"
-            }
-            (false, arkret_sdk::SidecarEncryptionMode::MlsRequired) => {
-                "chat.sidecar.enable_private_reply"
-            }
-            (false, arkret_sdk::SidecarEncryptionMode::PlaintextAllowed) => {
-                "chat.sidecar.enable_private_reply_plaintext"
-            }
-        };
+        let key=if pending.draft_versions.is_some(){"chat.sidecar.approve_and_send"}else{"chat.sidecar.enable_private_reply"};
         let client_app = enrollment_app.clone();
         let resume_send = resume_send.clone();
         let label = enrollment_app.translated_args(scope, key, move || {
@@ -1106,8 +1086,7 @@ pub(super) fn chat_composer(
                 );
                 let resume_requested = selection.draft_versions.is_some()
                     && selection.draft_versions == draft.versions;
-                let encrypted = selection.audience.encryption_mode
-                    == arkret_sdk::SidecarEncryptionMode::MlsRequired;
+                let encrypted=true;
                 let owner = selection.owner.clone();
                 let device = current.device_id.clone();
                 let project = selection.project.clone();

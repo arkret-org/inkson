@@ -1,6 +1,84 @@
 use super::*;
 
 impl EventSubmitter {
+    async fn configuration_row(
+        &self,
+        realm_id: &str,
+        selector: arkret_wire::CurrentSelector,
+    ) -> anyhow::Result<Option<(arkret_wire::StreamCommitId, serde_json::Value)>> {
+        self.ensure_realm_detail_current(realm_id).await?;
+        let account = self.authority()?;
+        let state = self
+            .state_store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing verified account state"))?;
+        state.read(|store| {
+            anyhow::ensure!(
+                store.active_authority().as_ref() == Some(account)
+                    && !store.current_reset_required()
+                    && store.current_product_view_ready(realm_id),
+                "Realm configuration cut unavailable"
+            );
+            let entries = store
+                .realm_current_view_entries(realm_id)
+                .ok_or_else(|| anyhow::anyhow!("missing Realm current"))?;
+            let mut rows = entries.into_iter().filter_map(|entry| match entry {
+                arkret_wire::CurrentState::Value {
+                    selector: found,
+                    revision,
+                    value,
+                } if found == selector => Some((revision.commit_id, value)),
+                _ => None,
+            });
+            let row = rows.next();
+            anyhow::ensure!(rows.next().is_none(), "duplicate Realm configuration");
+            Ok(row)
+        })
+    }
+
+    pub(crate) async fn current_settings(
+        &self,
+        realm_id: &str,
+    ) -> anyhow::Result<arkret_models_collaboration::events_payloads::RealmSettingsUpdatePayload>
+    {
+        let (id, value) = self
+            .configuration_row(realm_id, arkret_wire::CurrentSelector::RealmSettings)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("missing Realm settings"))?;
+        Ok(
+            arkret_models_collaboration::events_payloads::RealmSettingsUpdatePayload {
+                expected_commit_id: Some(id),
+                settings: serde_json::from_value(value)?,
+            },
+        )
+    }
+
+    pub(crate) async fn current_lifecycle(
+        &self,
+        realm_id: &str,
+    ) -> anyhow::Result<arkret_models_kernel::governance::realm_lifecycle::RealmLifecycleSetPayload>
+    {
+        let row = self
+            .configuration_row(realm_id, arkret_wire::CurrentSelector::RealmLifecycle)
+            .await?;
+        let (expected_commit_id, archived, frozen) = match row {
+            Some((id, value)) => (
+                Some(id),
+                serde_json::from_value(value["archived"].clone())?,
+                serde_json::from_value(value["frozen"].clone())?,
+            ),
+            None => (None, false, false),
+        };
+        Ok(
+            arkret_models_kernel::governance::realm_lifecycle::RealmLifecycleSetPayload {
+                expected_commit_id,
+                archived,
+                frozen,
+                reason: None,
+            },
+        )
+    }
+
     pub fn new(http: arkret_sdk::http_client::Client) -> Self {
         Self {
             http,

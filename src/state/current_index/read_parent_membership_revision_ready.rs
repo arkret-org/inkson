@@ -410,8 +410,8 @@ impl CurrentIndex {
             )))
             .map(|row| row.oldest_position)
             .filter(|position| *position > 0 && entries.iter().any(|entry| matches!(
-                entry, CurrentState::Value { selector: CurrentSelector::RealmHistoryAccess, value, .. }
-                    if value.as_str() == Some(arkret_sdk::HistoryAccess::SinceJoin.as_str())
+                entry, CurrentState::Value { selector: CurrentSelector::RealmSettings, value, .. }
+                    if value["history_access"].as_str() == Some(arkret_sdk::HistoryAccess::SinceJoin.as_str())
             )));
         let realm_stream_position = progress.signed_snapshot.as_ref()
             .map(|cut| &cut.stream_heads)

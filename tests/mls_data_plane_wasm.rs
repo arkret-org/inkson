@@ -70,8 +70,8 @@ fn content_material(
     state: &AcceptedGroupState,
 ) -> arkret_models_crypto::EventContentMaterial {
     use arkret_models_crypto::{
-        ContentEncryptionAlgorithm, ContentKdfContext, ContentProtection, ContentPurpose,
-        ContentRootContext, EventContentMaterial,
+        ContentEncryptionAlgorithm, ContentKdfContext, ContentPurpose, ContentRootContext,
+        EventContentMaterial,
     };
     let root_context = ContentRootContext {
         effective_scope: group.scope().clone(),
@@ -118,11 +118,6 @@ fn content_material(
         .unwrap(),
         content_context,
         outer_event: draft.intent().pre_encryption_outer_event().unwrap(),
-        protection: ContentProtection {
-            root_refs: vec![root_ref],
-            blob_refs: vec![],
-            backup_refs: vec![garth::mls::backup_series::fresh_backup_id().unwrap()],
-        },
     }
 }
 

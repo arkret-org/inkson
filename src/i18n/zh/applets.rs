@@ -84,10 +84,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "此账号在此精确范围暂无本地安装或撤销请求记录。",
     );
     dict.set(
-        "applets.audit.manager",
-        "已验证私有材料中的 Bot／Ghost 管理绑定",
+        "applets.audit.bot_service",
+        "已验证的 Bot 服务及注册记录",
     );
-    dict.set("applets.audit.actor_registration", "主体注册依据");
+    dict.set("applets.audit.actor_registration", "Bot 名称和控制代数");
     dict.set("applets.audit.actor_gate", "主体状态门");
     dict.set("applets.pick_realm", "请选择 Realm");
     dict.set("applets.admin_required", "仅 Realm 管理员可访问");
@@ -106,7 +106,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.revoke_all", "整个安装");
     dict.set("applets.prepare", "预览撤销");
     dict.set("applets.existing", "配置已有主体");
-    dict.set("applets.actor_did", "主体 DID");
+    dict.set("applets.bot_id", "Bot ID");
     dict.set("applets.configure_actor", "配置主体");
     dict.set("applets.configuration_request_id", "配置请求");
     dict.set("applets.signatures", "审批签名（JSON）");

@@ -56,7 +56,6 @@ fn review(
     app: Rc<crate::presentation::InksonContext>,
     controller: ChatController,
     context: Bond<ChatComposerContext>,
-    upgrade: bool,
 ) {
     let current = context.get_untracked();
     let Some(session) = current.active_sidecar_session else {
@@ -82,24 +81,6 @@ fn review(
                 garth::sidecar_query::get(&http, &owner, &session.sidecar_id, Some(&project))
                     .await?;
             fence.check()?;
-            if upgrade || (view.mls_context.is_none() && !crate::sidecar::is_plaintext(&view)) {
-                if upgrade {
-                    anyhow::ensure!(
-                        crate::sidecar::is_plaintext(&view)
-                            && session.reviewed_audience.as_ref()
-                                == Some(&view.participant_authority),
-                        "Review the current audience before upgrading"
-                    );
-                }
-                view = crate::mls::sidecar_bootstrap::activate_private_group(
-                    &api,
-                    &app.state_store.handle(),
-                    &owner,
-                    &device,
-                    &view,
-                )
-                .await?;
-            }
             crate::realm_events_engine::refresh_sidecar_history(
                 &http,
                 &owner,
@@ -111,9 +92,7 @@ fn review(
             .await?;
             fence.check()?;
             let agents = view
-                .participant_authority
-                .agents()
-                .iter()
+                .current_permissions.iter().flatten()
                 .map(|agent| agent.agent_account_id.clone())
                 .collect();
             let mut buffer = app
@@ -142,7 +121,7 @@ fn readers(
     scope: &Scope,
     app: &crate::presentation::InksonContext,
     endpoints: &[arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint],
-    audience: Option<&arkret_models_collaboration::sidecar::SidecarParticipantAuthorityPreimage>,
+    permissions:&[SidecarPermissionSetPayload],
 ) -> View {
     let current = endpoints
         .iter()
@@ -159,9 +138,7 @@ fn readers(
         })
     };
     let effective = crate::presentation::widgets::paragraph("sidecar-actual-readers", text);
-    let pending = audience
-        .into_iter()
-        .flat_map(|targets| targets.agents().iter())
+    let pending=permissions.iter()
         .filter(|agent| {
             !endpoints.iter().any(|endpoint| {
                 endpoint.agent_account_id == agent.agent_account_id
@@ -196,23 +173,14 @@ pub(super) fn controls(
     reactive_distinct(
         scope.bond(move || {
             let current = context.get();
-            let source = (
-                current.authority,
-                current.selected_realm_id,
-                controller.selected_channel.get(),
-            );
-            let selected = controller.sidecar_plaintext.get().as_ref() == Some(&source);
             let private = preview.get().route == arkret_sdk::AgentMentionRoute::Sidecar;
             (
-                source,
-                selected,
                 private,
                 current.active_sidecar_session,
-                current.selected_channel_security_encrypted,
                 controller.sidecar_enrollment.get().is_some(),
             )
         }),
-        move |scope, (source, selected, private, session, encrypted, editing)| {
+        move |scope,(private,session,editing)|{
             if editing {
                 return empty();
             }
@@ -222,45 +190,19 @@ pub(super) fn controls(
                     app.translated(scope, "chat.sidecar.access"),
                     "secondary sidecar-review",
                     true,
-                    move || review(client.clone(), controller, context, false),
+                    move||review(client.clone(),controller,context),
                 )];
                 if private {
                     buttons.push(readers(
                         scope,
                         &app,
                         &host.effective_endpoints,
-                        host.reviewed_audience.as_ref(),
-                    ));
-                }
-                if host.plaintext_ready {
-                    let client = app.clone();
-                    buttons.push(button(
-                        app.translated(scope, "chat.sidecar.upgrade"),
-                        "secondary sidecar-upgrade",
-                        true,
-                        move || review(client.clone(), controller, context, true),
+                        &[],
                     ));
                 }
                 return line("composer-tools", buttons);
             }
-            if !private || encrypted {
-                return empty();
-            }
-            let label = if selected {
-                "chat.sidecar.undo_plaintext"
-            } else {
-                "chat.sidecar.choose_plaintext"
-            };
-            button(
-                app.translated(scope, label),
-                "secondary sidecar-plaintext-choice",
-                true,
-                move || {
-                    controller
-                        .sidecar_plaintext
-                        .revise(|entry| *entry = (!selected).then(|| source.clone()));
-                },
-            )
+            empty()
         },
     )
 }
@@ -287,7 +229,7 @@ pub(super) fn editor(
         scope,
         &app,
         &pending.effective_endpoints,
-        Some(&pending.audience.participant_authority),
+        &pending.permissions,
     )];
     for (agent, reason) in &pending.restrictions {
         let key = restriction_label(*reason);

@@ -37,8 +37,6 @@ impl Input {
         let bytes = arkret_sdk::canonical::canonical_json_bytes(&(
             &current.realm_id,
             current.governance_generation,
-            &current.purpose,
-            &current.history_basis,
             &current.visible_stream_heads,
             &current.current_state_entries,
             &current.retention_and_history_floor,

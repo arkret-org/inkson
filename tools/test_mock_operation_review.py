@@ -64,6 +64,19 @@ class ReviewGateTests(unittest.TestCase):
         self.assertIn("remaining 2 native contracts", rendered)
         self.assertNotIn("remaining 92 native contracts", rendered)
 
+    def test_partial_run_never_certifies_native_authority(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as root, patch.object(gate, "ROOT", Path(root)):
+            directory = Path(root) / "cotest/artifacts/test/observations"
+            directory.mkdir(parents=True)
+            result = directory.parent / "native-result.json"
+            result.touch()
+            with patch.object(gate, "read", return_value={
+                "evidence_directory": str(directory), "command": ["cargo", "test", "--skip", "other"]
+            }), self.assertRaisesRegex(ValueError, "full owned"):
+                gate.verify_execution(self.document, directory, result)
+
     def test_missing_operation(self):
         self.document["operations"].pop()
         with self.assertRaisesRegex(AssertionError, "operation set drift"):

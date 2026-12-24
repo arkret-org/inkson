@@ -80,9 +80,6 @@ pub(super) async fn stage_device_setup_pairing(
     )?;
     let signer = crate::event_signer::bind_active_signer_device_id(target_device.as_str())?
         .ok_or_else(|| anyhow::anyhow!("the target device signer is unavailable"))?;
-    let public_key = signer
-        .public_key_base64url()
-        .ok_or_else(|| anyhow::anyhow!("the target device key cannot be exported"))?;
     let mut client_nonce_bytes = [0_u8; 16];
     getrandom::fill(&mut client_nonce_bytes)
         .map_err(|error| anyhow::anyhow!("generate device-pairing nonce: {error}"))?;
@@ -120,21 +117,8 @@ pub(super) async fn stage_device_setup_pairing(
         issued_at,
     )?;
     let stage_body = arkret_sdk::DevicePairingCreateRequestBody {
-        device_id: target_device.clone(),
-        hpke_key: target_proof.hpke_key.clone(),
-        algorithms: target_proof.algorithms.clone(),
         target_proof: target_proof.clone(),
         candidate_pop: candidate_pop.clone(),
-        new_device_public_key: arkret_sdk::PublicKey {
-            kty: arkret_sdk::NonEmptyString::new("OKP".to_owned()).map_err(anyhow::Error::msg)?,
-            device_id: target_device.clone(),
-            algorithm: arkret_sdk::NonEmptyString::new("Ed25519".to_owned())
-                .map_err(anyhow::Error::msg)?,
-            key: arkret_sdk::Base64UrlString::new(public_key.to_owned())
-                .map_err(anyhow::Error::msg)?,
-            key_digest: None,
-        },
-        client_nonce: client_nonce.clone(),
         display_name: Some(
             arkret_sdk::NonEmptyString::new("New browser".to_owned())
                 .map_err(anyhow::Error::msg)?,
@@ -153,10 +137,9 @@ pub(super) async fn stage_device_setup_pairing(
             &crate::identity::device_pairing::exchange_key(&stage_body)?,
         )
         .await?;
-    anyhow::ensure!(
-        stage.state == arkret_sdk::DevicePairingState::ReadyForClaim,
-        "pairing is not ready for claim"
-    );
+    let pairing_key = arkret_sdk::signatures::device_pairing::verify_device_pairing_create(
+        &stage_body, &authority, &http.base_url().origin().ascii_serialization(), issued_at,
+    )?;
     let challenge =
         arkret_sdk::signatures::device_pairing::ServerDevicePairingChallenge::from_create(
             &stage_body,
@@ -164,11 +147,11 @@ pub(super) async fn stage_device_setup_pairing(
         );
     let (_, transcript_digest) =
         arkret_sdk::signatures::device_pairing::server_device_pairing_transcript(
-            &stage_body.new_device_public_key,
+            &pairing_key,
             &challenge,
         )?;
     arkret_sdk::signatures::device_pairing::verify_server_device_pairing_target_proof(
-        &stage_body.new_device_public_key,
+        &pairing_key,
         &challenge,
         &authority,
         &target_proof,

@@ -83,7 +83,7 @@ pub fn space_update_patch(
     let payload = arkret_sdk::SpacePatchPayload {
         space_id: space_id_value(space_id)?,
         patch,
-        expected_state_digest: None,
+        expected_commit_id: None,
     };
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::SpaceUpdate>(realm_id, actor, payload)

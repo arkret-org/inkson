@@ -34,7 +34,7 @@ fn test_delivery(page: usize) -> arkret_models_kernel::device_messages::Recipien
 }
 
 #[tokio::test]
-async fn device_backfill_drains_a_full_station_page_before_final_ack() {
+async fn device_backfill_acknowledges_each_station_page_independently() {
     let saved = std::cell::Cell::new(0);
     let ack = RefCell::new(Vec::new());
     garth::device_delivery::drain_device_pages::<anyhow::Error>(
@@ -60,17 +60,20 @@ async fn device_backfill_drains_a_full_station_page_before_final_ack() {
         },
         async |deliveries| {
             saved.set(saved.get() + deliveries.len());
-            Ok(())
+            Ok((0..deliveries.len() as u8).collect())
         },
         async |token| {
-            assert_eq!(saved.get(), 101);
-            ack.borrow_mut().push(token.to_owned());
+            assert_eq!(
+                token.acknowledged_indices.len(),
+                if saved.get() == 100 { 100 } else { 1 }
+            );
+            ack.borrow_mut().push(token.acknowledgement_token.clone());
             Ok(())
         },
     )
     .await
     .unwrap();
-    assert_eq!(ack.into_inner(), ["ack-101"]);
+    assert_eq!(ack.into_inner(), ["ack-100", "ack-101"]);
 }
 
 #[tokio::test]
@@ -100,10 +103,10 @@ async fn device_backfill_never_acks_across_a_broken_chain() {
             },
             async |_| {
                 saved.set(saved.get() + 1);
-                Ok(())
+                Ok(vec![0])
             },
             async |t| {
-                confirmed.borrow_mut().push(t.to_owned());
+                confirmed.borrow_mut().push(t.acknowledgement_token.clone());
                 Ok(())
             },
         )
@@ -189,10 +192,12 @@ async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates()
                         store.begin_durable_flush()?
                     };
                     barrier.wait().await?;
-                    Ok(())
+                    Ok(vec![0])
                 },
-                async |token: &str| {
-                    acknowledged.borrow_mut().push(token.to_owned());
+                async |token| {
+                    acknowledged
+                        .borrow_mut()
+                        .push(token.acknowledgement_token.clone());
                     Ok(())
                 },
             )
@@ -204,7 +209,7 @@ async fn device_backfill_stops_at_first_failure_and_replays_without_duplicates()
                 assert_eq!(store.borrow().to_device_inbox().len(), 1);
             } else {
                 result.unwrap();
-                assert_eq!(*acknowledged.borrow(), ["ack-1", "ack-3"]);
+                assert_eq!(*acknowledged.borrow(), ["ack-1", "ack-1", "ack-2", "ack-3"]);
                 assert_eq!(store.borrow().to_device_inbox().len(), 3);
             }
         }
@@ -235,11 +240,13 @@ async fn device_backfill_caps_the_ack_and_rechecks_the_session_after_the_last_wr
             },
             async |_| {
                 live.set(!switch);
-                Ok(())
+                Ok(vec![0])
             },
-            async |token: &str| {
+            async |token| {
                 anyhow::ensure!(live.get(), "session replaced");
-                acknowledged.borrow_mut().push(token.to_owned());
+                acknowledged
+                    .borrow_mut()
+                    .push(token.acknowledgement_token.clone());
                 Ok(())
             },
         )
@@ -251,7 +258,7 @@ async fn device_backfill_caps_the_ack_and_rechecks_the_session_after_the_last_wr
         } else {
             assert!(error.contains("32 pages"));
             assert_eq!(count.get(), 32);
-            assert_eq!(*acknowledged.borrow(), ["ack-32"]);
+            assert_eq!(acknowledged.borrow().len(), 32);
         }
     }
 }
@@ -286,10 +293,12 @@ async fn exact_durable_duplicate_is_acknowledged_but_conflicting_replay_is_not()
                     store.begin_durable_flush()?
                 };
                 barrier.wait().await?;
-                Ok(())
+                Ok(vec![0])
             },
-            async |value: &str| {
-                acknowledged.borrow_mut().push(value.to_owned());
+            async |value| {
+                acknowledged
+                    .borrow_mut()
+                    .push(value.acknowledgement_token.clone());
                 Ok(())
             },
         )
@@ -305,6 +314,69 @@ async fn exact_durable_duplicate_is_acknowledged_but_conflicting_replay_is_not()
     }
     assert_eq!(*acknowledged.borrow(), ["first", "duplicate"]);
     assert_eq!(store.borrow().to_device_inbox().len(), 1);
+}
+
+#[tokio::test]
+async fn device_backfill_recomputes_indices_after_an_isolated_original_moves() {
+    let store = RefCell::new(temp_store("isolated-delivery"));
+    let original = test_delivery(1);
+    store
+        .borrow_mut()
+        .ingest_recipient_deliveries(std::slice::from_ref(&original))
+        .unwrap();
+    let mut changed = serde_json::to_value(&original).unwrap();
+    changed["device_message"]["expires_at"] = json!("2099-07-17T00:11:00.000Z");
+    let conflict: arkret_models_kernel::device_messages::RecipientDelivery =
+        serde_json::from_value(changed).unwrap();
+    let acknowledgements = RefCell::new(Vec::new());
+    for retry in [false, true] {
+        garth::device_delivery::drain_device_pages::<anyhow::Error>(
+            Default::default(),
+            async |cursor| {
+                let page = match (retry, cursor) {
+                    (false, None) => (
+                        "first",
+                        vec![conflict.clone(), test_delivery(2)],
+                        Some("ak:cursor:tail"),
+                    ),
+                    (false, Some("ak:cursor:tail")) => ("second", vec![test_delivery(3)], None),
+                    (true, None) => ("reordered", vec![test_delivery(2), conflict.clone()], None),
+                    _ => panic!("unexpected continuation"),
+                };
+                Ok(crate::models::DeviceMessagesGetResponseBody {
+                    deliveries: page.1,
+                    acknowledgement_token: Some(page.0.into()),
+                    next_cursor: page.2.map(str::to_owned),
+                    has_more: page.2.is_some(),
+                    lost: None,
+                })
+            },
+            async |items| {
+                let (_, indices) = store.borrow_mut().ingest_recipient_page(items)?;
+                let barrier = store.borrow().begin_durable_flush()?;
+                barrier.wait().await?;
+                Ok(indices)
+            },
+            async |body| {
+                acknowledgements.borrow_mut().push((
+                    body.acknowledgement_token.clone(),
+                    body.acknowledged_indices.clone(),
+                ));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        acknowledgements.into_inner(),
+        vec![
+            ("first".to_string(), vec![1]),
+            ("second".to_string(), vec![0]),
+            ("reordered".to_string(), vec![0])
+        ]
+    );
+    assert_eq!(store.borrow().to_device_inbox().len(), 3);
 }
 
 #[test]
@@ -645,7 +717,7 @@ async fn empty_checkpoint_publishes_connection_only_after_durable_save_under_ori
 
 fn terminal_refresh_refusal() -> anyhow::Error {
     let mut problem = arkret_sdk::Problem::from_code(
-        arkret_sdk::error_codes::ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
         "refresh refused",
     );
     problem.extensions.insert(
@@ -1695,7 +1767,7 @@ fn local_device_wipe_requires_an_explicit_current_revoked_summary() {
     // authority acknowledgment is manufactured by this client test.
     let authorization_event =
         arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [2; 32]);
-    let proposal_event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [3; 32]);
+    let revoke_event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [3; 32]);
     let mut viewer: arkret_sdk::AccountView = serde_json::from_value(json!({
         "principal_id":principal,"state":"active","devices":[{
             "device_id":device,"status":"revoked","verification_state":"verified",
@@ -1705,7 +1777,7 @@ fn local_device_wipe_requires_an_explicit_current_revoked_summary() {
                 "schema":"ak.schema.device_revocation_state.v1",
                 "account_id":account,
                 "device_id":device,"target_device_authorize_event_id":authorization_event,
-                "target_device_generation":1,"proposal_event_id":proposal_event,
+                "target_device_generation":1,"revoke_event_id":revoke_event,
                 "accepted_at":"2026-09-22T00:00:00.000Z",
                 "acceptance_sequence":1,"status":"revoked",
                 "committed_at":"2026-09-22T00:00:01.000Z"
@@ -1737,11 +1809,8 @@ fn local_device_wipe_requires_an_explicit_current_revoked_summary() {
     ));
     let mut wrong_binding = viewer.clone();
     let arkret_wire::AccountDeviceRevocationGateRecord::Revoked(state) =
-        &mut wrong_binding.devices[0].revocation_states.as_mut().unwrap()[0]
-    else {
-        panic!("fixture must contain a committed revoked record");
-    };
-    state.target_device_authorize_event_id = proposal_event;
+        &mut wrong_binding.devices[0].revocation_states.as_mut().unwrap()[0];
+    state.target_device_authorize_event_id = revoke_event;
     assert!(!device_summary_revokes_local_device(
         &wrong_binding,
         &account,
@@ -1752,10 +1821,7 @@ fn local_device_wipe_requires_an_explicit_current_revoked_summary() {
         .devices[0]
         .revocation_states
         .as_mut()
-        .unwrap()[0]
-    else {
-        panic!("fixture must contain a committed revoked record");
-    };
+        .unwrap()[0];
     state.account_id.station_id = wrong_station.station_id;
     assert!(!device_summary_revokes_local_device(
         &wrong_record_station,
@@ -1767,10 +1833,7 @@ fn local_device_wipe_requires_an_explicit_current_revoked_summary() {
         .devices[0]
         .revocation_states
         .as_mut()
-        .unwrap()[0]
-    else {
-        panic!("fixture must contain a committed revoked record");
-    };
+        .unwrap()[0];
     state.device_id =
         arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000002").unwrap();
     assert!(!device_summary_revokes_local_device(

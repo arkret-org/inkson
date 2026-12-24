@@ -294,61 +294,22 @@ fn build_space_lifecycle_event_tombstone_matches_event_schema() {
 }
 
 #[test]
-fn build_realm_state_event_join_rule_matches_event_schema() {
+fn complete_realm_settings_match_event_schema() {
     select_authoring_station();
     let envelope = event_builders::build_realm_state_event_for_station::<
-        arkret_sdk::event_spec::RealmJoinRule,
+        arkret_sdk::event_spec::RealmSettingsUpdate,
     >(
         arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),
         TEST_REALM_ID,
         TEST_ACTOR_ID,
         arkret_sdk::DigestSuite::Sha256,
-        arkret_sdk::RealmJoinRulePayload::new(arkret_sdk::RealmJoinRuleValue::Invite),
-    )
-    .expect("build_realm_state_event(join_rule) succeeds");
-    let envelope = wire_envelope(envelope);
-    assert_envelope_matches_schema("build_realm_state_event[join_rule]", &envelope);
-}
+        serde_json::from_value(serde_json::json!({"expected_commit_id":null,"settings":{"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
+    "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
+    "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
+    "read_receipt_policy":{"disclosure":"disabled"},
+    "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
+    "plaintext_visible_services":[],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"closed"}}}))
 
-#[test]
-fn build_realm_state_event_history_access_matches_event_schema() {
-    select_authoring_station();
-    let envelope = event_builders::build_realm_state_event_for_station::<
-        arkret_sdk::event_spec::RealmHistoryAccess,
-    >(
-        arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),
-        TEST_REALM_ID,
-        TEST_ACTOR_ID,
-        arkret_sdk::DigestSuite::Sha256,
-        arkret_sdk::HistoryAccessPayload::tighten(),
-    )
-    .expect("build_realm_state_event(history_access) succeeds");
-    let envelope = wire_envelope(envelope);
-    assert_envelope_matches_schema("build_realm_state_event[history_access]", &envelope);
-}
-
-#[test]
-fn build_realm_preview_policy_event_matches_event_schema() {
-    select_authoring_station();
-    let envelope = event_builders::build_realm_state_event_for_station::<
-        arkret_sdk::event_spec::RealmPreviewPolicy,
-    >(
-        arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),
-        TEST_REALM_ID,
-        TEST_ACTOR_ID,
-        arkret_sdk::DigestSuite::Sha256,
-        serde_json::from_value(serde_json::json!({
-            "value": {
-                "preview_kind": "stripped_state",
-                "audiences": ["link_token_holder"],
-                "fields": ["title", "summary", "join_rule", "history_access"],
-                "token": {
-                    "token_required": true,
-                    "ttl_ms": 600_000,
-                    "target_digest_binding_required": true
-                }
-            }
-        }))
         .expect("preview policy fixture is typed"),
     )
     .expect("build_realm_state_event(preview_policy) succeeds");
@@ -376,20 +337,6 @@ fn build_member_state_transition_event_matches_event_schema() {
     assert_envelope_matches_schema("build_member_state_transition_event", &envelope);
 }
 
-#[test]
-fn build_plaintext_visible_services_event_matches_event_schema() {
-    select_authoring_station();
-    let envelope = event_builders::build_plaintext_visible_services_event(
-        TEST_REALM_ID,
-        TEST_ACTOR_ID,
-        &[TEST_SERVICE_ID.to_owned()],
-    )
-    .expect("build_plaintext_visible_services_event succeeds")
-    .expect("non-empty service list yields Some(envelope)");
-    let envelope = wire_envelope(envelope);
-    assert_envelope_matches_schema("build_plaintext_visible_services_event", &envelope);
-}
-
 /// A blank or sigil-only alias does not produce a Realm alias Event.
 #[test]
 fn blank_alias_is_absence_and_emits_no_alias_event() {
@@ -407,7 +354,7 @@ fn blank_alias_is_absence_and_emits_no_alias_event() {
 /// R94 regression. `realm.schema.json` is closed (46 properties,
 /// `unevaluatedProperties: false`) and has no `plaintext_visible_services`
 /// property; the fact's only carrier is the dedicated
-/// `ak.realm.plaintext_visible_services` Event. The earlier
+/// `settings.plaintext_visible_services` Event. The earlier
 /// `build_realm_create_event` gate only ever passed an empty service list, so a
 /// second declaration on the Realm object survived every schema gate.
 ///
@@ -437,12 +384,17 @@ fn realm_bootstrap_keeps_plaintext_services_off_the_closed_realm_object() {
 
     let facets = events
         .iter()
-        .filter(|event| event.kind == EventKind::RealmPlaintextVisibleServices)
-        .count();
-    assert_eq!(
-        facets, 1,
-        "the caller's plaintext service list must materialize exactly one \
-         ak.realm.plaintext_visible_services Event"
+        .filter(|event| event.kind == EventKind::RealmSettingsUpdate)
+        .collect::<Vec<_>>();
+    assert_eq!(facets.len(), 1);
+    let mut settings = facets[0].clone();
+    sign_authored(&mut settings);
+    assert_envelope_matches_schema("Realm settings with plaintext services", &settings);
+    assert!(
+        !facets[0].payload["settings"]["plaintext_visible_services"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
 }
 

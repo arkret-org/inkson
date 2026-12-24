@@ -2,14 +2,13 @@
 use arkret_sdk::http_client::own_station_results::OwnStationStateClient;
 use garth::current_ingest::closed_current_value as closed_value;
 pub(super) use garth::current_ingest::validate_current_product;
-use garth::history_recovery::snapshot_window_basis;
-pub(super) use garth::history_recovery::window_pages;
+use garth::history_recovery::window_pages_after;
 use garth::own_station_results::OwnStationReplica;
 
 use super::*;
 
 /// Establish the live checkpoint before publishing completion of a local join.
-/// Limited historical windows remain preview; subsequent live rows extend this
+/// Historical windows are verified independently. Live rows extend the
 /// genuine own-Station current head through the ordinary verified follower.
 pub(crate) async fn refresh_joined_realm(
     http: &arkret_sdk::http_client::Client,
@@ -186,6 +185,109 @@ fn require_accepted_sidecar_event(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod accepted_readback_tests;
 
+pub(crate) async fn recover_isolated_stream(
+    http: &arkret_sdk::http_client::Client,
+    store: &crate::runtime::input::StateStoreHandle,
+    target: &arkret_sdk::CommitStreamHead,
+    selected_private: Option<&StreamRef>,
+) -> garth::Result<()> {
+    let client = crate::transport::own_station_results::client_for_http(http).await?;
+    let stream = &target.stream_ref;
+    let realm = stream.require_realm_id().map_err(protocol)?;
+    let response = client
+        .snapshot_head(&StreamRef::Realm {
+            realm_id: realm.clone(),
+        })
+        .await?;
+    let snapshot = response.value()?;
+    let current = snapshot
+        .visible_stream_heads
+        .iter()
+        .find(|h| &h.stream_ref == stream)
+        .ok_or(garth::Error::AuthorityCutBehind)?;
+    if current.stream_position < target.stream_position {
+        return Err(garth::Error::AuthorityCutBehind);
+    }
+    let private = snapshot.sidecar_history_definition().is_ok();
+    if private || selected_private == Some(stream) {
+        if !private || selected_private != Some(stream) {
+            return Err(garth::Error::AuthorityCutBehind);
+        }
+        garth::own_station_results::consume_bound_snapshot(&response, stream)?;
+        let (reference, _) = snapshot.sidecar_history_definition()?;
+        garth::own_station_results::read_sidecar_history_create(&client, &response, &reference)
+            .await?;
+    }
+    let window = arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow {
+        stream_ref: stream.clone(),
+        head_commit_ref: current.commit_id.clone(),
+        next_position: current
+            .stream_position
+            .checked_add(1)
+            .ok_or_else(|| protocol("stream overflow"))?,
+        limited: true,
+        complete: true,
+        max_window_event_count: 200,
+        e2ee_epoch: None,
+    };
+    let checkpoint = store.read(|state| state.verified_commit_stream_cursor(stream))
+        .map_err(garth::Error::Storage)?
+        .filter(|head| head.stream_position < target.stream_position);
+    let mut proof = VerifiedAccountFrame::default();
+    admit_stream_window(
+        &client,
+        Some(&response),
+        &mut Default::default(),
+        &mut proof,
+        &window,
+        vec![],
+        private,
+        checkpoint.as_ref(),
+    )
+    .await?;
+    proof.own_client = Some(client);
+    store.read(|state| proof.check_verified_forks(state))?;
+    if !proof.verified_forks.is_empty() {
+        return store
+            .write(|state| {
+                proof.project_transaction(state, |state| {
+                    for fork in &proof.verified_forks {
+                        state.freeze_verified_fork(fork)?;
+                    }
+                    Ok(())
+                })
+            })
+            .map_err(garth::Error::Storage);
+    }
+    let mut blocked = [(stream.clone(), target.clone())].into();
+    proof.reconcile_isolation(&mut blocked)?;
+    if !blocked.is_empty() {
+        return Err(garth::Error::AuthorityCutBehind);
+    }
+    store
+        .write(|state| {
+            proof.project_transaction(state, |state| {
+                if !state.isolated_heads().contains(target) {
+                    return Ok(());
+                }
+                for page in proof.own_pages() {
+                    state.ingest_verified_message_history(page)?;
+                    crate::identity::agent_signer_evidence::index_verified_committed_page(
+                        state, page,
+                    )?;
+                }
+                proof.stage_own_checkpoints(state)?;
+                if private {
+                    state.install_verified_sidecar_current(&VerifiedCurrentSnapshot {
+                        snapshot: snapshot.clone(),
+                    })?;
+                }
+                Ok(())
+            })
+        })
+        .map_err(garth::Error::Storage)
+}
+
 async fn admit_account_delta(
     client: &OwnStationStateClient,
     realm_id: &arkret_sdk::RealmId,
@@ -215,12 +317,7 @@ async fn admit_account_delta(
                 .iter()
                 .any(|s| s.stream_ref == h.stream_ref)
         })
-        || windows.iter().any(|w| {
-            !w.complete
-                || w.limited
-                || w.preview_only == Some(true)
-                || snapshot_window_basis(w).is_some()
-        })
+        || windows.iter().any(|w| !w.complete || w.limited)
     {
         return Ok(false);
     }
@@ -267,7 +364,7 @@ async fn admit_account_delta(
             return Ok(false);
         }
         let Some(count) = head.stream_position.checked_sub(old.stream_position) else {
-            return Err(protocol("Account head rollback"));
+            return Ok(false);
         };
         if count > 200 || count < rows.len() as u64 || count > rows.len() as u64 + 1 {
             return Ok(false);
@@ -288,27 +385,31 @@ async fn admit_account_delta(
             }
         }
         if supplied.next().is_some() {
-            return Err(protocol("Account rows outside the continuous segment"));
+            return Ok(false);
         }
         if count == 0 && old != head {
-            return Err(protocol("Account head fork"));
+            return Ok(false);
         }
     }
     if let Some((stream, position, index)) = gap {
-        let reply = client
+        let reply = match client
             .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
                 stream_ref: stream.clone(),
                 direction: arkret_wire::StreamScanDirection::After(Some(position - 1)),
                 limit: 1,
             })
-            .await?;
+            .await
+            .map_err(garth::Error::from)
+        {
+            Ok(reply) => reply,
+            Err(error) if isolated_read_failure(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        };
         let [row @ CommittedEventView::Full(_)] = reply.value()?.committed_events.as_slice() else {
             return Ok(false);
         };
         if row.commit().stream_ref != stream || row.commit().stream_position != position {
-            return Err(protocol(
-                "Account missing original does not match its position",
-            ));
+            return Ok(false);
         }
         claimed
             .entry(stream)
@@ -336,14 +437,24 @@ async fn admit_account_delta(
         let (_, authority, keys) = authority
             .as_ref()
             .ok_or_else(|| protocol("missing Account authority"))?;
-        let page = replica
+        let page = match replica
             .apply_account_segment(client, &w.stream_ref, rows, authority, keys)
-            .await?;
+            .await
+        {
+            Ok(page) => page,
+            Err(error) if isolated_read_failure(&error) => {
+                client.check_session()?;
+                accepted.isolate(w)?;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if replica
             .head(&w.stream_ref)
             .is_none_or(|h| h.commit_id != w.head_commit_ref)
         {
-            return Err(protocol("Account segment tail mismatch"));
+            accepted.isolate(w)?;
+            continue;
         }
         recovery
             .prefixes
@@ -356,6 +467,31 @@ async fn admit_account_delta(
         return Err(protocol("Account originals outside stream windows"));
     }
     Ok(true)
+}
+
+// Classify failures only inside an already identified stream read. Account
+// authentication, local storage and session changes still abort the entire batch.
+fn isolated_read_failure(error: &garth::Error) -> bool {
+    use garth::Error;
+    match error {
+        Error::Api { status, .. } => matches!(status, 403 | 404 | 409 | 410 | 503),
+        Error::Client(error) => matches!(
+            error.as_ref(),
+            arkret_sdk::http_client::Error::Protocol(_)
+                | arkret_sdk::http_client::Error::Http(_)
+                | arkret_sdk::http_client::Error::Api {
+                    status: 403 | 404 | 409 | 410 | 503,
+                    ..
+                }
+        ),
+        Error::Http(_)
+        | Error::Wire(_)
+        | Error::Protocol(_)
+        | Error::ExactSnapshotRefused(_)
+        | Error::AuthorityCutBehind
+        | Error::CanonicalJson(_) => true,
+        other => other.is_stream_interruption(),
+    }
 }
 
 pub(super) async fn account_frame(
@@ -390,22 +526,29 @@ pub(super) async fn account_frame(
         recovery
             .prefixes
             .retain(|stream, _| stream.realm_id() != Some(&realm_id));
-        let historical_only = entry.current.is_none()
-            && entry
-                .streams
-                .iter()
-                .flatten()
-                .all(|w| snapshot_window_basis(w).is_some() || w.preview_only == Some(true));
+        let historical_only = entry.current.is_none();
         let response = if historical_only {
             None
         } else {
-            Some(
-                client
-                    .snapshot_head(&StreamRef::Realm {
-                        realm_id: realm_id.clone(),
-                    })
-                    .await?,
-            )
+            let stream_ref = StreamRef::Realm {
+                realm_id: realm_id.clone(),
+            };
+            match client.snapshot_head(&stream_ref).await {
+                Ok(response) => Some(response),
+                Err(error) => {
+                    let error = garth::Error::from(error);
+                    if entry.streams.as_ref().is_none_or(Vec::is_empty)
+                        || !isolated_read_failure(&error)
+                    {
+                        return Err(error);
+                    }
+                    client.session()?;
+                    for window in entry.streams.iter().flatten() {
+                        accepted.isolate(window)?;
+                    }
+                    continue;
+                }
+            }
         };
         let session = client.session()?;
         let mut current_replica = recovery
@@ -442,6 +585,14 @@ pub(super) async fn account_frame(
         }
         if !claimed.is_empty() {
             return Err(protocol("Account originals have no independent window"));
+        }
+        if entry
+            .streams
+            .iter()
+            .flatten()
+            .any(|window| accepted.degraded_streams.contains_key(&window.stream_ref))
+        {
+            continue;
         }
         if let Some(current) = &entry.current {
             let snapshot = snapshot
@@ -507,7 +658,7 @@ pub(super) async fn account_frame(
             recovery
                 .current_by_realm
                 .insert(realm_id.clone(), (session.clone(), current_replica));
-            if accepted.stream_interruption.is_none()
+            if accepted.degraded_streams.is_empty()
                 && snapshot.visible_stream_heads.iter().all(|head| {
                     accepted
                         .own_replicas
@@ -541,13 +692,10 @@ pub(super) async fn account_frame(
                 "Private subscription window does not select a Sidecar Realm",
             ));
         };
-        let response = if window.preview_only == Some(true) {
-            None
-        } else {
+        let read: garth::Result<_> = async {
             let response = client.snapshot_head(&window.stream_ref).await?;
             let snapshot = response.value()?;
-            // The historical anchor authenticates a prefix, never a later
-            // current. Only publish a current at this exact account cut.
+            // Publish current state only at the exact account cut.
             if !matches!(snapshot.visible_stream_heads.as_slice(), [head]
                 if head.stream_ref==window.stream_ref
                 && head.stream_position.checked_add(1)==Some(window.next_position)
@@ -555,7 +703,7 @@ pub(super) async fn account_frame(
             {
                 return Err(garth::Error::AuthorityCutBehind);
             }
-            if snapshot_window_basis(window).is_some() {
+            {
                 garth::own_station_results::consume_bound_snapshot(&response, &window.stream_ref)?;
                 let (reference, _) = snapshot.sidecar_history_definition()?;
                 garth::own_station_results::read_sidecar_history_create(
@@ -563,7 +711,17 @@ pub(super) async fn account_frame(
                 )
                 .await?;
             }
-            Some(response)
+            Ok(response)
+        }
+        .await;
+        let response = match read {
+            Ok(response) => Some(response),
+            Err(error) if isolated_read_failure(&error) => {
+                client.session()?;
+                accepted.isolate(window)?;
+                continue;
+            }
+            Err(error) => return Err(error),
         };
         admit_window(
             &client,
@@ -575,6 +733,9 @@ pub(super) async fn account_frame(
             true,
         )
         .await?;
+        if accepted.degraded_streams.contains_key(&window.stream_ref) {
+            continue;
+        }
         if let Some(snapshot) = response {
             accepted.private_snapshots.insert(
                 sidecar_id.clone(),
@@ -598,14 +759,33 @@ async fn admit_window(
     rows: Vec<&CommittedEventView>,
     is_sidecar: bool,
 ) -> garth::Result<()> {
+    let result = admit_stream_window(
+        client, response, recovery, accepted, window, rows, is_sidecar, None,
+    )
+    .await;
+    match result {
+        Err(error) if isolated_read_failure(&error) => {
+            client.session()?;
+            accepted.isolate(window)
+        }
+        other => other,
+    }
+}
+
+async fn admit_stream_window(
+    client: &OwnStationStateClient,
+    response: Option<&super::OwnRealmSnapshot>,
+    recovery: &mut super::AccountRecoveryHistory,
+    accepted: &mut VerifiedAccountFrame,
+    window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
+    rows: Vec<&CommittedEventView>,
+    is_sidecar: bool,
+    checkpoint: Option<&arkret_sdk::CommitStreamHead>,
+) -> garth::Result<()> {
     let session = client.session()?;
     let snapshot = response.map(|r| r.value()).transpose()?;
     // Exact frozen windows may reuse their already admitted capabilities.
     // A different local provider/grant or window requires fresh self reads.
-    if response.is_none() && window.preview_only == Some(true) {
-        accepted.preview_streams.insert(window.stream_ref.clone());
-        return Ok(());
-    }
     let cached = recovery.windows.remove(&window.stream_ref).filter(|saved| {
         // Retrying private history must recheck the exact basis at H even when a
         // later current cut or local session happens to look identical.
@@ -640,12 +820,12 @@ async fn admit_window(
         Some(pages) => Some(pages),
         None => {
             match crate::runtime::boxed_future_from(|| {
-                window_pages(client, response, &mut replica, &mut recovery.bases, window)
+                window_pages_after(client, response, &mut replica, window, checkpoint)
             })
             .await
             {
                 Err(error) if error.is_stream_interruption() => {
-                    accepted.stream_interruption.get_or_insert(error);
+                    accepted.isolate(window)?;
                     return Ok(());
                 }
                 other => other?,
@@ -653,7 +833,7 @@ async fn admit_window(
         }
     };
     let Some(pages) = pages else {
-        accepted.preview_streams.insert(window.stream_ref.clone());
+        accepted.isolate(window)?;
         return Ok(());
     };
     let mut scanned = Vec::new();
@@ -689,11 +869,7 @@ async fn admit_window(
                         })
                     }))
         }) {
-            accepted
-                .stream_interruption
-                .get_or_insert(garth::Error::StreamTailIncomplete {
-                    stream_ref: window.stream_ref.clone(),
-                });
+            accepted.isolate(window)?;
             return Ok(());
         }
         return Err(protocol(
@@ -701,16 +877,6 @@ async fn admit_window(
         ));
     }
     require_exact_claimed_rows(&rows, &scanned)?;
-    if snapshot_window_basis(window).is_some() && rows.len() != scanned.len() {
-        return Err(protocol(
-            "Account snapshot tail differs from its original disclosed rows",
-        ));
-    }
-    if window.preview_only == Some(true) {
-        accepted
-            .resolved_preview_streams
-            .insert(window.stream_ref.clone());
-    }
     accepted
         .own_replicas
         .insert(window.stream_ref.clone(), replica);

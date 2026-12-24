@@ -670,7 +670,6 @@ mod invite_addressing_tests {
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: None,
             signature: None,
         };
         let signature = service

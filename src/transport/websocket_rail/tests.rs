@@ -224,7 +224,7 @@ fn invalid_resume_preserves_api_semantics_and_only_reopens_its_selector() {
         .publish(WebSocketServerFrame::ChannelError {
             channel_id: stream.id.clone(),
             error: arkret_wire::WebSocketTransportError::new(
-                arkret_wire::ErrorCode::CursorInvalid,
+                arkret_wire::ErrorCode::InvalidRequest,
                 "invalid committed stream cursor",
             ),
         })

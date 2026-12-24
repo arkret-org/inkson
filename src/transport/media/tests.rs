@@ -56,9 +56,9 @@ fn current() -> Vec<CurrentState> {
             }),
         ),
         entry(
-            CurrentSelector::RealmMediaService,
+            CurrentSelector::RealmSettings,
             5,
-            json!({
+            {let mut settings=crate::test_support::realm_settings(); settings["media_service"]=json!({
                 "service_id": "ak:did_core:web:media.example",
                 "foci": [{
                     "focus_id": "focus-a", "focus_kind": "arkret_native",
@@ -66,7 +66,7 @@ fn current() -> Vec<CurrentState> {
                     "connect_url": "wss://media.example/rtc"
                 }],
                 "recording_supported": true, "transcription_supported": true
-            }),
+            });settings},
         ),
         entry(
             CurrentSelector::MlsGroup {

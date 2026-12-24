@@ -526,27 +526,8 @@ pub(super) fn founding_view(
                 );
             }
             K::RealmProfile => row(S::RealmProfile, to_value(event.as_realm_profile()?)?),
-            K::RealmPolicyBundle => row(
-                S::RealmPolicyBundle,
-                to_value(event.as_realm_policy_bundle()?)?,
-            ),
-            K::RealmJoinRule => row(
-                S::RealmJoinRule,
-                to_value(event.as_realm_join_rule()?.value)?,
-            ),
-            K::RealmHistoryAccess => row(
-                S::RealmHistoryAccess,
-                to_value(event.as_realm_history_access()?.to)?,
-            ),
-            K::RealmDiscovery => row(
-                S::RealmDiscovery,
-                to_value(event.as_realm_discovery()?.value)?,
-            ),
+            K::RealmSettingsUpdate=>row(S::RealmSettings,to_value(event.as_realm_settings_update()?.settings)?),
             K::RealmAlias => row(S::RealmAlias, to_value(event.as_realm_alias()?)?),
-            K::RealmPlaintextVisibleServices => row(
-                S::RealmPlaintextVisibleServices,
-                to_value(event.as_realm_plaintext_visible_services()?)?,
-            ),
             K::MemberState => {
                 let member = event.as_member_state()?;
                 anyhow::ensure!(
@@ -569,13 +550,6 @@ pub(super) fn founding_view(
                 strand.id = Some(strand_id.clone());
                 strand.state = Some(arkret_sdk::ObjectState::Active);
                 row(S::Strand { strand_id }, to_value(strand)?);
-            }
-            K::RealmDefaultStrandSet => {
-                let selection = event.typed_payload::<event_spec::RealmDefaultStrandSet>()?;
-                row(
-                    S::RealmSetDefaultStrand,
-                    serde_json::json!({"default_strand_id":selection.strand_id}),
-                );
             }
             K::MlsGenesis => {
                 let genesis = event.typed_payload::<event_spec::MlsGenesis>()?;

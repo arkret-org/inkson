@@ -73,10 +73,9 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
         &realm_id,
         principal_did.as_str(),
         &account_id,
-        BackupRotationKind::SecretStorage,
+        BackupKind::SecretStorage,
         "ak:backup_series:01964137-1000-7000-8000-0000000000a1",
-        1,
-        &[],
+        &arkret_sdk::BackupActiveSeriesPointer::Absent {},
         &source_stream_commit_id,
         &trust_anchor,
     )
@@ -100,6 +99,33 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
     );
     assert!(operation.payload().get("source_ref").is_none());
 
+    assert!(operation.payload()["expected_commit_id"].is_null());
+    let before = arkret_sdk::StreamCommitId::from_digest([9; 32]);
+    let prior =
+        BackupSeriesId::new("ak:backup_series:01964137-1000-7000-8000-0000000000b2").unwrap();
+    let switch = build_active_series_event(
+        &realm_id,
+        principal_did.as_str(),
+        &account_id,
+        BackupKind::SecretStorage,
+        "ak:backup_series:01964137-1000-7000-8000-0000000000a1",
+        &arkret_sdk::BackupActiveSeriesPointer::Active {
+            current_commit_id: before.clone(),
+            active_series_id: prior.clone(),
+            series_pointer_revision: 1,
+            series_tail_mutation_revision: 0,
+        },
+        &source_stream_commit_id,
+        &trust_anchor,
+    )
+    .unwrap();
+    assert_eq!(switch.payload()["expected_commit_id"], before.as_str());
+    assert_eq!(
+        switch.payload()["source_commit_ref"]["stream_commit_id"],
+        source_stream_commit_id.as_str()
+    );
+    assert_eq!(switch.payload()["series_pointer_revision"], "2");
+    assert_eq!(switch.payload()["previous_series_ids"][0], prior.as_str());
     let other_account = arkret_sdk::AccountId::new(
         arkret_sdk::project_did_to_core_id(
             &Did::new("did:webvh:z6mkother:principal.example".to_owned()).unwrap(),
@@ -111,10 +137,9 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
         &realm_id,
         principal_did.as_str(),
         &other_account,
-        BackupRotationKind::SecretStorage,
+        BackupKind::SecretStorage,
         "ak:backup_series:01964137-1000-7000-8000-0000000000a1",
-        1,
-        &[],
+        &arkret_sdk::BackupActiveSeriesPointer::Absent {},
         &source_stream_commit_id,
         &trust_anchor,
     )
@@ -124,41 +149,4 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
             .to_string()
             .contains("does not match the supplied account")
     );
-}
-
-#[tokio::test]
-async fn pending_rotation_index_round_trips_and_clears() {
-    // pending_rotation_key resolves through the process-global
-    // device-seed scope installed by activate().
-    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
-    let store = garth::MemorySecureKeyStore::new();
-    let user_store = crate::secure_key_store::UserLocalStore::new(
-        arkret_sdk::AccountId::new(
-            arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example".to_owned()).unwrap(),
-            arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example".to_owned()).unwrap(),
-        ),
-        arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000011".to_owned())
-            .unwrap(),
-    )
-    .unwrap();
-    user_store.activate();
-    let target = "ak:device:01964137-0000-7000-8000-000000000022";
-    let pending = PendingRotation {
-        transaction_id: TransactionId::new("ak:transaction:01964137-0000-7000-8000-000000000033")
-            .unwrap(),
-        actor_id: "ak:did_core:webvh:z6mkfixture".to_owned(),
-        current_device_id: "ak:device:01964137-0000-7000-8000-000000000011".to_owned(),
-    };
-
-    save_pending_rotation(&store, target, &pending)
-        .await
-        .unwrap();
-    let restored = load_pending_rotation(&store, target).unwrap().unwrap();
-    assert_eq!(restored.transaction_id, pending.transaction_id);
-    assert_eq!(restored.actor_id, pending.actor_id);
-    assert_eq!(restored.current_device_id, pending.current_device_id);
-
-    clear_pending_rotation(&store, target).unwrap();
-    clear_pending_rotation(&store, target).unwrap();
-    assert!(load_pending_rotation(&store, target).unwrap().is_none());
 }

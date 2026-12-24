@@ -11,7 +11,7 @@
 // | dashboard          | desktop/home.html, mobile/home    | overview/architecture §3, sync/client-sync             | (read-only projection of frontier + spaces + notifications)        |
 // | kanban             | desktop/board.html, mobile/board  | overview/current-model §4, models/views §6             | ak.strand.move, ak.strand.reorder, ak.space.update (board/list container)|
 // | chat               | desktop/discussion.html           | models/object-model-standard §5, current-model §3      | ak.strand.tracks.update (unified), ak.message.*                      |
-// | directory          | desktop/directory.html            | discovery/discovery-directory                          | (read-only); writes via ak.realm.discovery state event              |
+// | directory          | desktop/directory.html            | discovery/discovery-directory                          | (read-only); writes via settings.discoverability state event              |
 // | realm_admin        | desktop/realm-admin.html          | authz/capabilities, governance/content-moderation, sync/federation | ak.policy.{rule,action,set}, ak.capability.{grant,revoke}, ak.realm.owner.transfer, ak.realm.authority.reset |
 // | settings           | desktop/settings.html             | identity/account-lifecycle, authz/capabilities §10.4                                   | ak.actor_profile.update, ak.account.status, ak.capability.relinquish (subject-only, settings/capabilities) |
 // | setup              | (Realm bootstrap helper page)     | overview/architecture                                  | (Realm bootstrap)                                                  |

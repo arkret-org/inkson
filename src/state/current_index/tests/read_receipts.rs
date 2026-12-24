@@ -9,12 +9,12 @@ fn scope() -> arkret_sdk::ScopeRef {
 
 fn policy_row(value: serde_json::Value) -> CurrentState {
     CurrentState::Value {
-        selector: CurrentSelector::ScopeReadReceiptPolicy,
+        selector: CurrentSelector::RealmSettings,
         revision: arkret_wire::CurrentRevision {
             commit_id: COMMIT.parse().unwrap(),
             stream_position: 1,
         },
-        value,
+        value:{let mut settings=crate::test_support::realm_settings();settings["read_receipt_policy"]=value;settings},
     }
 }
 

@@ -49,7 +49,6 @@ pub fn build_scheduled_send_value(
         dispatch_state:
             arkret_models_collaboration::objects::productivity::ScheduledSendDispatchState::Pending,
         candidate_event_id: None,
-        candidate_message_id: None,
         scheduled_send_id: arkret_identifiers::ScheduledSendId::new(scheduled_send_id.to_owned())
             .map_err(|error| anyhow::anyhow!(error.to_string()))?,
         send_at: send_at.to_owned(),

@@ -577,6 +577,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "This Realm is end-to-end encrypted, and this device does not have the key yet. If you just joined, the key arrives automatically — reload or wait for sync to finish; messages from before you joined cannot be opened on any device. To restore content from your own earlier devices, set up your recovery key in Settings → Recovery.",
     );
     dict.set("mls_recovery_missing.button_dismiss", "Dismiss");
+    dict.set("mls_backup.pending", "{scope} · Epoch {epoch} — Encrypted history backup is pending. You can keep chatting. Losing this device before backup finishes may make recent messages unrecoverable.");
+    dict.set("mls_backup.synced", "Encrypted history backup is up to date.");
     dict.set("mls_backup.aria_label", "Back up encrypted history");
     dict.set("mls_backup.title", "Protect your encrypted history");
     dict.set("mls_backup.subtitle", "24 recovery words");
@@ -874,35 +876,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("sidecar.action.attach_strand", "Attach thread");
     dict.set("sidecar.action.attached", "Thread attached");
     dict.set("sidecar.action.attach_failed", "Could not attach thread");
-    dict.set("sidecar.action.solo_begin", "Switch to solo");
-    dict.set(
-        "sidecar.action.solo_pending",
-        "Solo started (awaiting rekey)",
-    );
+    dict.set("sidecar.action.owner_only", "Switch to solo");
     dict.set("sidecar.action.solo_failed", "Could not switch to solo");
-    dict.set("sidecar.action.resume_review", "Review project access");
-    dict.set(
-        "sidecar.action.resume_confirm",
-        "Resume collaboration with this roster",
-    );
-    dict.set("sidecar.action.resume_cancel", "Cancel review");
-    dict.set("sidecar.action.resume_protection", "Private Realm {private} will resume collaboration with {project} under MLS encryption. Agent permissions start disabled. Solo history stays private.");
-    dict.set(
-        "sidecar.action.resume_empty",
-        "No Agents will be added. The group key will still rotate.",
-    );
-    dict.set(
-        "sidecar.action.resume_recipient",
-        "{agent} · {station} · Admission generation {generation}",
-    );
-    dict.set(
-        "sidecar.action.resume_pending",
-        "Confirmation submitted. Waiting for key rotation and device admission.",
-    );
-    dict.set(
-        "sidecar.action.resume_accepted",
-        "The Station confirmed the project audience. Checking this device’s keys.",
-    );
     dict.set(
         "sidecar.note.placeholder",
         "Private note · only your devices · MLS",

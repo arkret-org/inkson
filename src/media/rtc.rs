@@ -28,7 +28,7 @@ use arkret_sdk::{
     CallId, CallMediaDesiredMedia, CallMediaParticipantBinding, CallMediaTokenExchangeRequestBody,
     CallMediaTokenExchangeResponseBody, DeviceId, DidCoreId, MediaBackendKind, MediaBackendToken,
     MediaIceConfigurationRequestBody, MediaIceMode, MlsGovernanceBindingPayload,
-    PlaintextDataClassKind, PlaintextVisibleServicesPayload, ScopeRef,
+    PlaintextDataClassKind, PlaintextVisibleService, ScopeRef,
 };
 use arkret_signatures::media::{
     IceConfig, MediaServiceAnchors, call_media_token_exchange, verify_call_media_token_outcome,
@@ -57,12 +57,12 @@ pub enum RtcClientError {
     FocusUnavailableForClient,
     /// Server-reported focus disagrees with the call-state commit.
     FocusMismatch,
-    /// `ak.realm.media_service.foci[].type` not one of the five
+    /// `settings.media_service.foci[].type` not one of the five
     /// canonical enums (`livekit | mediasoup | janus | arkret_native
     /// | moq_relay`).
     UnknownFocusType,
     /// Token issuer kid does not resolve to the current
-    /// `ak.realm.media_service.service_id`.
+    /// `settings.media_service.service_id`.
     TokenIssuerUnauthorised,
     /// `participant_binding` failed signature / TTL / tuple validation.
     ParticipantBindingInvalid,
@@ -77,7 +77,7 @@ pub enum RtcClientError {
     RecordingArtifactPipelineBypassed,
     /// Transcription artifact was produced outside the Arkret blob pipeline.
     TranscriptionArtifactPipelineBypassed,
-    /// `ak.realm.media_service` is not covered by the current epoch's MLS
+    /// `settings.media_service` is not covered by the current epoch's MLS
     /// governance binding, so issuer anchoring must not proceed.
     MediaServiceBindingUncovered,
     /// The Realm policy did not authorize this media service to see
@@ -238,14 +238,14 @@ pub struct MediaJoinRequest {
     pub epoch_id: u64,
     pub desired_media: DesiredMedia,
     /// Stable media-service identities anchored by the realm's current
-    /// `ak.realm.media_service.service_id`. The SFU token issuer must
+    /// `settings.media_service.service_id`. The SFU token issuer must
     /// resolve to one of these; an empty set fails closed.
     pub media_service_ids: Vec<String>,
     /// Evaluator-produced route material for every accepted stable service
     /// identity. A DID, DID document, URL or generic principal
     /// resolution is intentionally not accepted at this boundary.
     pub verified_media_bindings: Vec<VerifiedMediaBinding>,
-    /// Local evidence that the selected `ak.realm.media_service` event is
+    /// Local evidence that the selected `settings.media_service` event is
     /// covered by the current MLS governance binding. SFU issuer anchors
     /// are not trusted until this verifies.
     pub governance_evidence: Option<MediaGovernanceEvidence>,
@@ -382,7 +382,7 @@ pub struct MediaGovernanceEvidence {
     pub governance_binding: MlsGovernanceBindingPayload,
     pub media_service_payload: Value,
     pub policy_bundle_payload: Option<Value>,
-    pub plaintext_visible_services_payload: Option<PlaintextVisibleServicesPayload>,
+    pub plaintext_visible_services: Option<Vec<PlaintextVisibleService>>,
     pub media_plaintext_ui_confirmed: bool,
 }
 
@@ -422,13 +422,13 @@ impl MediaGovernanceEvidence {
             return Err(RtcClientError::MediaPlaintextServiceNotAuthorised);
         }
         let plaintext_payload = self
-            .plaintext_visible_services_payload
+            .plaintext_visible_services
             .as_ref()
             .ok_or(RtcClientError::MediaPlaintextServiceNotAuthorised)?;
         let service_id = DidCoreId::new(service_id.to_owned())
             .map_err(|_| RtcClientError::MediaPlaintextServiceNotAuthorised)?;
         let now = arkret_canonical::Timestamp::now();
-        let authorized = plaintext_payload.services.iter().any(|service| {
+        let authorized = plaintext_payload.iter().any(|service| {
             service.service_id == service_id
                 && service.expires_at.is_none_or(|exp| exp > now)
                 && service
@@ -1154,14 +1154,14 @@ pub(crate) fn current_media_governance_evidence(
     let policy_bundle_payload = (!is_sidecar)
         .then(|| crate::current_projection::current_realm_policy_bundle_value(&view.entries))
         .flatten();
-    let plaintext_visible_services_payload = (!is_sidecar)
+    let plaintext_visible_services = (!is_sidecar)
         .then(|| {
             view.entries.iter().find_map(|row| {
                 let arkret_wire::CurrentState::Value {
                     selector, value, ..
                 } = row;
-                (*selector == arkret_wire::CurrentSelector::RealmPlaintextVisibleServices)
-                    .then(|| serde_json::from_value(value.clone()).ok())
+                (*selector == arkret_wire::CurrentSelector::RealmSettings)
+                    .then(|| serde_json::from_value(value["plaintext_visible_services"].clone()).ok())
                     .flatten()
             })
         })
@@ -1171,7 +1171,7 @@ pub(crate) fn current_media_governance_evidence(
         governance_binding,
         media_service_payload: serde_json::to_value(descriptor).ok()?,
         policy_bundle_payload,
-        plaintext_visible_services_payload,
+        plaintext_visible_services,
         media_plaintext_ui_confirmed,
     })
 }

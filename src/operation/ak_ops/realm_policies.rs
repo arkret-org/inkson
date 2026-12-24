@@ -1,19 +1,14 @@
-//! Typed builders for the five Realm/Scope policy events (`G-17`):
-//! - `ak.realm.preview_policy`
-//! - `ak.realm.asset_privacy_policy`
-//! - `ak.realm.search_policy`
-//! - `ak.realm.media_service`
-//! - `ak.scope.read_receipt_policy`
-
+//! Build complete Realm settings at an observed revision.
 use super::TypedOperationBuilder;
+use arkret_models_collaboration::events_payloads::RealmSettingsUpdatePayload;
 
 /// Closed preview policy modes (`G-17`).
 pub const PREVIEW_POLICY_MODES: &[&str] = &["none", "directory_card", "stripped_state"];
 
-/// Build `ak.realm.preview_policy` (`PreviewPolicyPayload`).
 pub fn realm_preview_policy_set(
     realm_id: &str,
     actor: &str,
+    mut update: RealmSettingsUpdatePayload,
     mode: &str,
     audiences: Vec<String>,
     fields: Vec<String>,
@@ -40,15 +35,17 @@ pub fn realm_preview_policy_set(
             (!trimmed.is_empty()).then_some(trimmed)
         }),
     };
+    update.settings.preview_policy = payload.value;
+    update.validate()?;
     Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::RealmPreviewPolicy,
-    >(realm_id, actor, payload))
+        arkret_sdk::event_spec::RealmSettingsUpdate,
+    >(realm_id, actor, update))
 }
 
-/// Build `ak.realm.asset_privacy_policy` (`RealmAssetPrivacyPolicyPayload`).
 pub fn realm_asset_privacy_policy_set(
     realm_id: &str,
     actor: &str,
+    mut update: RealmSettingsUpdatePayload,
     download_mode: arkret_sdk::AssetDownloadMode,
     direct_download_allowed: bool,
     client_digest_check_required: bool,
@@ -75,15 +72,17 @@ pub fn realm_asset_privacy_policy_set(
             client_digest_check_required: Some(client_digest_check_required),
         },
     };
+    update.settings.asset_privacy_policy = payload.value;
+    update.validate()?;
     Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::RealmAssetPrivacyPolicy,
-    >(realm_id, actor, payload))
+        arkret_sdk::event_spec::RealmSettingsUpdate,
+    >(realm_id, actor, update))
 }
 
-/// Build `ak.realm.search_policy` (`SearchPolicy`, validated).
 pub fn realm_search_policy_set(
     realm_id: &str,
     actor: &str,
+    mut update: RealmSettingsUpdatePayload,
     enabled_profile_refs: Vec<arkret_sdk::SearchProfileRef>,
     data_classes: Vec<arkret_sdk::SearchDataClass>,
 ) -> anyhow::Result<TypedOperationBuilder> {
@@ -95,15 +94,17 @@ pub fn realm_search_policy_set(
         revocation_behavior: Some(arkret_sdk::SearchRevocationBehavior::FailClosed),
     };
     payload.validate()?;
+    update.settings.search_policy = payload;
+    update.validate()?;
     Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::RealmSearchPolicy,
-    >(realm_id, actor, payload))
+        arkret_sdk::event_spec::RealmSettingsUpdate,
+    >(realm_id, actor, update))
 }
 
-/// Build `ak.realm.media_service` (`RealmMediaServicePayload`, validated).
 pub fn realm_media_service_set(
     realm_id: &str,
     actor: &str,
+    mut update: RealmSettingsUpdatePayload,
     service_id: arkret_sdk::DidCoreId,
     focus_id: &str,
     focus_kind: arkret_sdk::MediaBackendKind,
@@ -124,28 +125,28 @@ pub fn realm_media_service_set(
         health_url: None,
         cascade_group: None,
     };
-    let payload = arkret_sdk::RealmMediaServicePayload {
-        value: arkret_sdk::RealmMediaServiceValue {
-            service_id,
-            modes: None,
-            ice_configuration_url: None,
-            foci: vec![focus],
-            default_call_mode: None,
-            allowed_call_modes: None,
-            recording_supported: Some(recording_supported),
-            transcription_supported: Some(transcription_supported),
-        },
+    let payload = arkret_sdk::RealmMediaServiceValue {
+        service_id,
+        modes: None,
+        ice_configuration_url: None,
+        foci: vec![focus],
+        default_call_mode: None,
+        allowed_call_modes: None,
+        recording_supported: Some(recording_supported),
+        transcription_supported: Some(transcription_supported),
     };
     payload.validate()?;
+    update.settings.media_service = Some(payload);
+    update.validate()?;
     Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::RealmMediaService,
-    >(realm_id, actor, payload))
+        arkret_sdk::event_spec::RealmSettingsUpdate,
+    >(realm_id, actor, update))
 }
 
-/// Build `ak.scope.read_receipt_policy` (`ReadReceiptPolicyPayload`, validated).
 pub fn scope_read_receipt_policy_set(
     realm_id: &str,
     actor: &str,
+    mut update: RealmSettingsUpdatePayload,
     disclosure: arkret_sdk::ReadReceiptDisclosure,
     visibility: arkret_sdk::ReadReceiptVisibility,
 ) -> anyhow::Result<TypedOperationBuilder> {
@@ -154,9 +155,11 @@ pub fn scope_read_receipt_policy_set(
         visibility: Some(visibility),
     };
     payload.validate()?;
+    update.settings.read_receipt_policy = payload;
+    update.validate()?;
     Ok(TypedOperationBuilder::new::<
-        arkret_sdk::event_spec::ScopeReadReceiptPolicy,
-    >(realm_id, actor, payload))
+        arkret_sdk::event_spec::RealmSettingsUpdate,
+    >(realm_id, actor, update))
 }
 
 #[cfg(test)]
@@ -166,11 +169,20 @@ mod tests {
     const REALM: &str = "ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN";
     const ACTOR: &str = "ak:did_core:web:alice.example";
 
+    fn current() -> RealmSettingsUpdatePayload {
+        serde_json::from_value(serde_json::json!({"expected_commit_id":arkret_wire::StreamCommitId::from_digest([24;32]),"settings":{"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
+    "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
+    "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
+    "read_receipt_policy":{"disclosure":"disabled"},
+    "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
+    "plaintext_visible_services":[],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"closed"}}})).unwrap()
+    }
     #[test]
     fn five_realm_and_scope_policies_build_closed_typed_events() {
         let preview = realm_preview_policy_set(
             REALM,
             ACTOR,
+            current(),
             "directory_card",
             vec!["invited".into()],
             vec!["title".into()],
@@ -179,12 +191,16 @@ mod tests {
         .expect("preview policy")
         .build_sdk_event("inkson")
         .expect("preview sdk event");
-        assert_eq!(preview.kind(), "ak.realm.preview_policy");
-        assert!(realm_preview_policy_set(REALM, ACTOR, "invalid", vec![], vec![], None).is_err());
+        assert_eq!(preview.kind(), "ak.realm.settings.update");
+        assert!(
+            realm_preview_policy_set(REALM, ACTOR, current(), "invalid", vec![], vec![], None)
+                .is_err()
+        );
 
         let asset = realm_asset_privacy_policy_set(
             REALM,
             ACTOR,
+            current(),
             arkret_sdk::AssetDownloadMode::ProviderProxy,
             false,
             true,
@@ -192,24 +208,26 @@ mod tests {
         .expect("asset privacy policy")
         .build_sdk_event("inkson")
         .expect("asset sdk event");
-        assert_eq!(asset.kind(), "ak.realm.asset_privacy_policy");
+        assert_eq!(asset.kind(), "ak.realm.settings.update");
 
         let search = realm_search_policy_set(
             REALM,
             ACTOR,
+            current(),
             vec![arkret_sdk::SearchProfileRef::ClientIndex],
             vec![arkret_sdk::SearchDataClass::EncryptedIndex],
         )
         .expect("search policy")
         .build_sdk_event("inkson")
         .expect("search sdk event");
-        assert_eq!(search.kind(), "ak.realm.search_policy");
-        assert!(realm_search_policy_set(REALM, ACTOR, vec![], vec![]).is_err());
+        assert_eq!(search.kind(), "ak.realm.settings.update");
+        assert!(realm_search_policy_set(REALM, ACTOR, current(), vec![], vec![]).is_err());
 
         let service_id = arkret_sdk::DidCoreId::new("ak:did_core:web:media.example").unwrap();
         let media = realm_media_service_set(
             REALM,
             ACTOR,
+            current(),
             service_id.clone(),
             "focus-primary",
             arkret_sdk::MediaBackendKind::Livekit,
@@ -221,11 +239,12 @@ mod tests {
         .expect("media service policy")
         .build_sdk_event("inkson")
         .expect("media sdk event");
-        assert_eq!(media.kind(), "ak.realm.media_service");
+        assert_eq!(media.kind(), "ak.realm.settings.update");
         assert!(
             realm_media_service_set(
                 REALM,
                 ACTOR,
+                current(),
                 service_id,
                 "focus-bad",
                 arkret_sdk::MediaBackendKind::Livekit,
@@ -240,12 +259,13 @@ mod tests {
         let receipts = scope_read_receipt_policy_set(
             REALM,
             ACTOR,
+            current(),
             arkret_sdk::ReadReceiptDisclosure::Optional,
             arkret_sdk::ReadReceiptVisibility::Members,
         )
         .expect("read receipt policy")
         .build_sdk_event("inkson")
         .expect("receipts sdk event");
-        assert_eq!(receipts.kind(), "ak.scope.read_receipt_policy");
+        assert_eq!(receipts.kind(), "ak.realm.settings.update");
     }
 }

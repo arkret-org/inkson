@@ -6,11 +6,11 @@ use arkret_wire::MlsWelcomeDelivery;
 pub(crate) async fn journal_recipient_batch(
     state: &crate::runtime::input::StateStoreHandle,
     deliveries: &[arkret_models_kernel::device_messages::RecipientDelivery],
-) -> Result<usize, crate::state::RecipientJournalError> {
+) -> Result<(usize, Vec<u8>), crate::state::RecipientJournalError> {
     if deliveries.is_empty() {
-        return Ok(0);
+        return Ok((0, Vec::new()));
     }
-    let count = state.write(|store| store.ingest_recipient_deliveries(deliveries))?;
+    let count = state.write(|store| store.ingest_recipient_page(deliveries))?;
     let barrier = state
         .read(crate::state::LocalStateStore::begin_durable_flush)
         .map_err(|error| crate::state::RecipientJournalError::Storage(error.to_string()))?;

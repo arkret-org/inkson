@@ -106,7 +106,7 @@ fn requested_media_plaintext_requires_policy_authorization() {
 #[test]
 fn requested_media_plaintext_requires_service_allowlist_entry() {
     let mut evidence = media_governance_evidence(true, true);
-    evidence.plaintext_visible_services_payload = None;
+    evidence.plaintext_visible_services = None;
     let request = governed_join_request(Some(evidence));
     assert_eq!(
         authorize_media_join(&request).unwrap_err(),
@@ -155,7 +155,7 @@ fn rejected_plaintext_joins_cannot_publish_a_media_key() {
     assert!(authorize_media_join(&missing_policy).is_err());
 
     let mut missing_allowlist_evidence = media_governance_evidence(true, true);
-    missing_allowlist_evidence.plaintext_visible_services_payload = None;
+    missing_allowlist_evidence.plaintext_visible_services = None;
     let missing_allowlist = governed_join_request(Some(missing_allowlist_evidence));
     assert!(authorize_media_join(&missing_allowlist).is_err());
 
@@ -192,10 +192,9 @@ fn media_plaintext_authorization_ignores_free_text_purpose() {
         .governance_evidence
         .as_ref()
         .unwrap()
-        .plaintext_visible_services_payload
+        .plaintext_visible_services
         .as_ref()
-        .unwrap()
-        .services[0]
+        .unwrap()[0]
         .purposes;
     assert_eq!(purposes, &["video_transcoding"]);
     assert!(request.verify_governance_evidence().is_ok());
@@ -224,10 +223,10 @@ fn sidecar_leg_uses_the_native_parent_for_ice_and_the_separate_call_group() {
 fn expired_plaintext_service_entry_is_rejected() {
     let mut evidence = media_governance_evidence(true, true);
     let payload = evidence
-        .plaintext_visible_services_payload
+        .plaintext_visible_services
         .as_mut()
         .unwrap();
-    payload.services[0].expires_at =
+    payload[0].expires_at =
         Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(5));
     let request = governed_join_request(Some(evidence));
     assert_eq!(
@@ -300,14 +299,14 @@ fn media_governance_evidence(
             "media_service_decryption_allowed": true
         })
     });
-    let plaintext_visible_services_payload = media_service_decryption_allowed.then(|| {
-        PlaintextVisibleServicesPayload::new(vec![arkret_sdk::PlaintextVisibleService::new(
+    let plaintext_visible_services = media_service_decryption_allowed.then(|| {
+        vec![arkret_sdk::PlaintextVisibleService::new(
             crate::mls_api_helpers::principal_core_id("did:web:media.example").unwrap(),
             "media_service",
             vec![PlaintextDataClassKind::MediaPlaintext],
             vec!["video_transcoding".to_owned()],
             arkret_sdk::PlaintextServiceVisibility::PrivatePlaintext,
-        )])
+        )]
     });
     let governance_binding = MlsGovernanceBindingPayload::realm(
         RealmId::new("ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned()).unwrap(),
@@ -325,7 +324,7 @@ fn media_governance_evidence(
         governance_binding,
         media_service_payload,
         policy_bundle_payload,
-        plaintext_visible_services_payload,
+        plaintext_visible_services,
         media_plaintext_ui_confirmed,
     }
 }
@@ -1291,7 +1290,7 @@ fn controlled_capture_reconnect_closes_when_recording_stopped_authorization_revo
     .unwrap();
     c_revoked.on_sync_disconnect();
     let mut revoked_evidence = evidence;
-    revoked_evidence.plaintext_visible_services_payload = None;
+    revoked_evidence.plaintext_visible_services = None;
     assert_eq!(
         c_revoked
             .resume_after_sync_catchup(true, 2, Some(&binding.recording_id), &revoked_evidence)

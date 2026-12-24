@@ -30,6 +30,17 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
   }
 }
 
+test("archived Ghost mappings cannot be rebound to another external user", async () => {
+  const captured = captureRouteHandler();
+  await mockArkretApi(captured.page as never, { nativeReadEvidence: true });
+  const id = "ak.edge.applet.ghost.read.resolve.v1";
+  const request = nativeReadProbe(mockOperations().find(row => row.operation_id === id)!)!;
+  const url = new URL(request.url);
+  url.searchParams.set("external_id", "different-user");
+  expect((await driveOnce(captured.handler(), { ...request, url: url.toString() }))?.status).toBe(503);
+  expect((await driveOnce(captured.handler(), request))?.body).toEqual(nativeReadTranscripts().find(row => row.operation_id === id)!.response_body);
+});
+
 test("archival authority responses cannot be rebound to a fresh valid challenge", async () => {
   const captured = captureRouteHandler();
   await mockArkretApi(captured.page as never, { nativeReadEvidence: true });
