@@ -15,8 +15,6 @@ pub(super) struct DeviceSetupPairingRequest {
     pub(super) deep_link: String,
     pub(super) target_proof: arkret_sdk::DevicePairingTargetProof,
     pub(super) candidate_pop: arkret_sdk::DevicePairingCandidatePop,
-    #[allow(dead_code)]
-    pub(super) expires_at: arkret_canonical::Timestamp,
 }
 
 pub(super) fn device_pairing_handoff_token(
@@ -138,7 +136,10 @@ pub(super) async fn stage_device_setup_pairing(
         )
         .await?;
     let pairing_key = arkret_sdk::signatures::device_pairing::verify_device_pairing_create(
-        &stage_body, &authority, &http.base_url().origin().ascii_serialization(), issued_at,
+        &stage_body,
+        &authority,
+        &http.base_url().origin().ascii_serialization(),
+        issued_at,
     )?;
     let challenge =
         arkret_sdk::signatures::device_pairing::ServerDevicePairingChallenge::from_create(
@@ -183,7 +184,6 @@ pub(super) async fn stage_device_setup_pairing(
     .await?;
     Ok(DeviceSetupPairingRequest {
         request_id: stage.device_pairing_request_id,
-        expires_at: stage.expires_at,
         pairing_code: stage.pairing_code,
         device_id: target_device,
         deep_link,

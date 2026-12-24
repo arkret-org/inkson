@@ -53,6 +53,73 @@ async fn stage(
 }
 
 #[tokio::test]
+async fn uploaded_objects_bind_once_to_the_first_matching_scope_strand_and_blob() {
+    use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = InksonOutboundStore::for_test_path(dir.path().join("outbound.json"));
+    let chunks =
+        crate::state::current_index::AttachmentChunkStore::for_test(dir.path().join("parts.db"))
+            .await
+            .unwrap();
+    let mut uploaded = stage(&store, &chunks, &object(arkret_sdk::DigestSuite::Sha256)).await;
+    let prepared = uploaded.prepare(&chunks, None).await.unwrap();
+    let blob = prepared.blob_ref.to_string();
+    uploaded.prepared = Some(prepared);
+    uploaded.uploaded = true;
+
+    // Exercise matching in isolation, before any persistence or delivery.
+    let mut queue = garth::SendQueue::default();
+    crate::outbound_store::tests::enqueue_items(&mut queue, 3);
+    let mut items = queue.into_snapshot().items;
+    for item in &mut items[1..] {
+        let SelfAuthoritySubmitRequestBody::Event(request) = &mut item.submission.request else {
+            panic!("expected a message fixture");
+        };
+        request.event.scope_ref = uploaded.scope.clone();
+        request
+            .event
+            .payload
+            .insert("strand_id".into(), serde_json::json!(uploaded.strand_id));
+        request
+            .event
+            .payload
+            .insert("blob_refs".into(), serde_json::json!([blob]));
+    }
+    let mut attachments = vec![uploaded; 6];
+    attachments[2].scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(items[0].event_id()),
+    };
+    attachments[3].strand_id = arkret_sdk::StrandId::from_event_id(items[0].event_id());
+    attachments[4].uploaded = false;
+    attachments[5].submitted_operation = Some("earlier".to_owned());
+    let first = items[1].event_id().to_string();
+    let mut state = DurableOutboundState {
+        items,
+        attachments,
+        ..Default::default()
+    };
+    state.bind_uploaded_attachments().unwrap();
+    assert_eq!(
+        state.attachments[0].submitted_operation.as_ref(),
+        Some(&first)
+    );
+    assert_eq!(
+        state.attachments[1].submitted_operation.as_ref(),
+        Some(&first)
+    );
+    assert!(
+        state.attachments[2..5]
+            .iter()
+            .all(|object| object.submitted_operation.is_none())
+    );
+    assert_eq!(
+        state.attachments[5].submitted_operation.as_deref(),
+        Some("earlier")
+    );
+}
+
+#[tokio::test]
 async fn native_attachment_input_and_descriptor_are_protected_and_endpoint_bound() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("outbound.json");

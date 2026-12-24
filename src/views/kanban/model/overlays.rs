@@ -234,6 +234,72 @@ pub(crate) fn card_has_pending_update(
     })
 }
 
+// Patches may change content and state, never a card's ID or location.
+// Keep every occurrence for status updates, but apply a patch only to the
+// first match per column as before.
+#[derive(Default)]
+struct CardLocations {
+    positions: std::collections::HashMap<String, Vec<(usize, usize)>>,
+    complete: bool,
+}
+
+impl CardLocations {
+    fn matching(&mut self, columns: &[KanbanColumn], target: &str) -> &[(usize, usize)] {
+        if !self.complete && !self.positions.contains_key(target) {
+            // A single edit should not allocate keys for unrelated cards.
+            // At most two scans, even for repeated missing targets.
+            self.complete = !self.positions.is_empty();
+            self.positions.clear();
+            if !self.complete {
+                self.positions.insert(target.to_owned(), Vec::new());
+            }
+            for (column, list) in columns.iter().enumerate() {
+                for (index, card) in list.cards.iter().enumerate() {
+                    if self.complete || card.id == target {
+                        self.positions
+                            .entry(card.id.clone())
+                            .or_default()
+                            .push((column, index));
+                    }
+                }
+            }
+        }
+        self.positions
+            .get(target)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    fn apply(&mut self, columns: &mut [KanbanColumn], update: &LocalCardUpdate) {
+        let mut previous = None;
+        for &(column, card) in self.matching(columns, &update.strand_id) {
+            if previous != Some(column) {
+                apply_card_update_overlay(&mut columns[column].cards[card], update);
+                previous = Some(column);
+            }
+        }
+    }
+}
+
+fn strand_currents(
+    entries: &[arkret_wire::CurrentState],
+) -> std::collections::HashMap<&str, Option<&arkret_wire::CurrentState>> {
+    let mut currents = std::collections::HashMap::new();
+    for entry in entries {
+        if let arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::Strand { strand_id },
+            ..
+        } = entry
+        {
+            currents
+                .entry(strand_id.as_str())
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(entry));
+        }
+    }
+    currents
+}
+
 /// Re-apply locally-queued `ak.strand.update` patches on top of the
 /// server projection. Without this overlay, optimistic edits to a
 /// card's title / summary / body / fields would vanish on page reload
@@ -248,19 +314,12 @@ pub(crate) fn overlay_local_card_update_records(
     raw_operations: &[RawOperationRecord],
     decrypt_ctx: Option<&MlsDecryptCtx<'_>>,
 ) -> Vec<KanbanColumn> {
+    let mut locations = CardLocations::default();
     for update in raw_operations
         .iter()
         .filter_map(|record| local_card_update_from_raw_operation(record, decrypt_ctx))
     {
-        for column in columns.iter_mut() {
-            if let Some(card) = column
-                .cards
-                .iter_mut()
-                .find(|card| card.id == update.strand_id)
-            {
-                apply_card_update_overlay(card, &update);
-            }
-        }
+        locations.apply(&mut columns, &update);
     }
     columns
 }
@@ -273,6 +332,8 @@ pub(crate) fn overlay_pending_card_updates(
     entries: &[arkret_wire::CurrentState],
     decrypt_ctx: Option<&MlsDecryptCtx<'_>>,
 ) -> Vec<KanbanColumn> {
+    let mut currents = None;
+    let mut locations = CardLocations::default();
     for record in operations {
         let state = record.payload.get("write_state").and_then(Value::as_str);
         let waiting = match state {
@@ -300,27 +361,23 @@ pub(crate) fn overlay_pending_card_updates(
                 }) else {
                     continue;
                 };
-                let selector = arkret_wire::CurrentSelector::Strand {
-                    strand_id: strand.clone(),
-                };
-                let mut matching = entries.iter().filter(|entry| {
-                    let arkret_wire::CurrentState::Value {
-                        selector: found, ..
-                    } = entry;
-                    found == &selector
-                });
-                match matching.next() {
+                match currents
+                    .get_or_insert_with(|| strand_currents(entries))
+                    .get(strand.as_str())
+                {
                     None => true,
-                    Some(arkret_wire::CurrentState::Value {
+                    Some(None) => continue,
+                    Some(Some(arkret_wire::CurrentState::Value {
                         revision, value, ..
-                    }) => {
-                        if matching.next().is_some() || value.is_null() {
+                    })) => {
+                        if value.is_null() {
                             continue;
                         }
                         if revision.stream_position >= accepted.stream_position {
-                            for card in columns.iter_mut().flat_map(|column| &mut column.cards) {
-                                if card.id == strand.as_str()
-                                    && card.authoring_basis.is_some()
+                            for &(column, position) in locations.matching(&columns, strand.as_str())
+                            {
+                                let card = &mut columns[column].cards[position];
+                                if card.authoring_basis.is_some()
                                     && matches!(
                                         card.state,
                                         CardState::Accepted | CardState::Submitted
@@ -340,19 +397,16 @@ pub(crate) fn overlay_pending_card_updates(
         };
         if waiting {
             let awaiting_current = matches!(state, Some("accepted" | "effective" | "synced"));
-            columns = overlay_local_card_update_records(
-                columns,
-                std::slice::from_ref(record),
-                decrypt_ctx,
-            );
+            if let Some(update) = local_card_update_from_raw_operation(record, decrypt_ctx) {
+                locations.apply(&mut columns, &update);
+            }
             if awaiting_current
                 && let Some(target) = raw_operation_strand_update_target_id(&record.payload)
             {
-                for card in columns.iter_mut().flat_map(|column| &mut column.cards) {
-                    if card.id == target {
-                        card.state = CardState::Accepted;
-                        card.authoring_basis = None;
-                    }
+                for &(column, position) in locations.matching(&columns, &target) {
+                    let card = &mut columns[column].cards[position];
+                    card.state = CardState::Accepted;
+                    card.authoring_basis = None;
                 }
             }
         }

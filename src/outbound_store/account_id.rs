@@ -235,7 +235,21 @@ impl InksonOutboundStore {
             .await
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.mutate_state(|state| read(state)).await
+        {
+            let _write_guard = outbound_write_gate(self.lane).lock().await;
+            let (_lock, state) = open_file_state(&self.path, self.file_protection())?;
+            read(&state)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_protection(&self) -> FileProtection<'_> {
+        self.protection.as_ref().map(|(authority, store)| {
+            (
+                authority,
+                store.as_ref() as &dyn crate::secure_key_store::SecureKeyStore,
+            )
+        })
     }
 
     pub(crate) async fn terminal_item(
@@ -259,17 +273,7 @@ impl InksonOutboundStore {
         let _write_guard = outbound_write_gate(self.lane).lock().await;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            mutate_state_in_file(
-                &self.path,
-                self.protection.as_ref().map(|(authority, store)| {
-                    (
-                        authority,
-                        store.as_ref() as &dyn crate::secure_key_store::SecureKeyStore,
-                    )
-                }),
-                mutation,
-            )
-            .await
+            mutate_state_in_file(&self.path, self.file_protection(), mutation).await
         }
         #[cfg(target_arch = "wasm32")]
         {

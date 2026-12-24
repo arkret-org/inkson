@@ -248,6 +248,21 @@ async fn mls_retry_unit_and_pending_provider_survive_the_same_atomic_vault_cut()
         .await
         .unwrap();
     assert_eq!(queue.items[0].request(), &submission.request);
+    let mut duplicate = queue.items[0].clone();
+    duplicate.submission.request = fixture_submission(9).request;
+    let mut duplicate_state = DurableOutboundState {
+        items: vec![duplicate, queue.items[0].clone()],
+        ..Default::default()
+    };
+    duplicate_state
+        .mls_commit_checkpoints
+        .insert(submission.event_id.clone(), checkpoint.clone());
+    let expected = || std::iter::once((&submission.event_id, &submission.request));
+    verify_frozen_requests(&duplicate_state, expected()).unwrap();
+    duplicate_state.items.pop();
+    assert!(verify_frozen_requests(&duplicate_state, expected()).is_err());
+    duplicate_state.mls_commit_checkpoints.clear();
+    verify_frozen_requests(&duplicate_state, expected()).unwrap();
     let restored = crate::mls::persistence::restore_envelope(&held, "test secret", 0).unwrap();
     assert!(restored.has_pending_commit());
     assert_eq!(restored.epoch(), 0);
@@ -352,7 +367,7 @@ async fn mls_retry_unit_and_pending_provider_survive_the_same_atomic_vault_cut()
         .unwrap();
 }
 
-fn enqueue_items(queue: &mut garth::SendQueue, count: usize) {
+pub(super) fn enqueue_items(queue: &mut garth::SendQueue, count: usize) {
     let now = arkret_canonical::Timestamp::now();
     for index in 0..count {
         queue.enqueue(fixture_submission(index), now).unwrap();
@@ -439,6 +454,39 @@ async fn a_queue_round_trips_through_the_secure_store() {
         .await
         .unwrap();
     assert_eq!(reloaded, 3, "a persisted queue must reload with every item");
+}
+
+#[tokio::test]
+async fn shifting_a_page_reuses_only_unchanged_submissions_from_the_same_queue() {
+    let store = garth::MemorySecureKeyStore::new();
+    let key = "inkson.outbound.v1::shift.standard";
+    let original = mutate_queue_in_store(&store, key, |queue| {
+        enqueue_items(queue, 24);
+        Ok(queue.snapshot())
+    })
+    .await
+    .unwrap();
+    mutate_state_in_store(&store, key, |state| {
+        state.items.remove(0);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    clear_validated_queues();
+    let (_, shifted, _) = read_validated_queue(&store, key, None).await.unwrap();
+    assert_eq!(shifted.items, original.items[1..]);
+    let before = store.get_secret_bytes(key).unwrap().unwrap();
+    let changed = mutate_state_in_store(&store, key, |state| {
+        state.items.remove(0);
+        state.items[0].submission.request = original.items[0].submission.request.clone();
+        Ok(())
+    })
+    .await;
+    assert!(changed.is_err());
+    assert_eq!(
+        store.get_secret_bytes(key).unwrap().unwrap().as_slice(),
+        before.as_slice()
+    );
 }
 
 #[tokio::test]
@@ -571,6 +619,20 @@ async fn a_queue_past_the_localstorage_quota_round_trips_intact() {
 
     let (items, first, last) = mutate_queue_in_store(&store, key, |queue| {
         let items = queue.items();
+        for count in [10, 100, 1_000] {
+            let sample = &items[..count];
+            let index = by_event(sample);
+            for protected in [0, 1, count] {
+                let mut comparisons = 0;
+                for item in sample.iter().rev().take(protected) {
+                    assert!(index[item.event_id()].iter().any(|candidate| {
+                        comparisons += 1;
+                        candidate.request() == item.request()
+                    }));
+                }
+                assert_eq!(comparisons, protected);
+            }
+        }
         Ok((
             items.len(),
             items.first().unwrap().event_id().clone(),
@@ -718,8 +780,36 @@ async fn recovery_select_classifier_and_durable_queues_cover_timeout_rejection_a
             &push_req,
             0,
         ),
-        OutboundOperationFailureClass::AutomaticOnce("recheck_registration_target_and_resign")
+        OutboundOperationFailureClass::AutomaticOnce("resync_state_and_rebase")
     );
+    // Both operations rebase once, but the original target evidence differs.
+    let unregister = |evidence, attempts| {
+        classify_outbound_operation_error(
+            arkret_wire::ServiceOperationId::EdgePushDeviceRegistrationCommandUnregisterV1,
+            "session_grant",
+            Some((409, &cas_problem)),
+            evidence,
+            attempts,
+        )
+    };
+    let mut revoke_req = push_req.clone();
+    revoke_req.remove("request_id");
+    revoke_req.insert(
+        "registration_id".into(),
+        serde_json::json!("caOSi12F2U7vk9o1-SJPGw"),
+    );
+    assert_eq!(
+        unregister(&revoke_req, 0),
+        OutboundOperationFailureClass::AutomaticOnce("resync_state_and_rebase")
+    );
+    for result in [unregister(&push_req, 0), unregister(&revoke_req, 1)] {
+        assert_eq!(
+            result,
+            OutboundOperationFailureClass::TerminalStop {
+                manual_action: None,
+            }
+        );
+    }
     // Exhausted 1-retry budget (`prior_automatic_retries = 1`) -> TerminalStop (no infinite loop).
     assert_eq!(
         classify_outbound_operation_error(
@@ -857,4 +947,30 @@ async fn recovery_select_classifier_and_durable_queues_cover_timeout_rejection_a
         after_rejection.is_empty(),
         "explicit terminal rejection must remove ceremony from automatic retry loop across restart"
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn native_inspection_observes_other_handles_and_never_rewrites_or_accepts_corruption() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("ledger.json");
+    let reader = InksonOutboundStore::for_test_path(path.clone());
+    assert!(reader.outbound_snapshot().await.unwrap().items.is_empty());
+    assert!(!path.exists());
+    let writer = InksonOutboundStore::for_test_path(path.clone());
+    writer
+        .mutate_outbound(|queue| {
+            enqueue_items(queue, 2);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut marked = std::fs::read(&path).unwrap();
+    marked.push(b'\n');
+    std::fs::write(&path, &marked).unwrap();
+    assert_eq!(reader.outbound_snapshot().await.unwrap().items.len(), 2);
+    assert_eq!(std::fs::read(&path).unwrap(), marked);
+    std::fs::write(&path, b"{").unwrap();
+    assert!(reader.outbound_snapshot().await.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
 }

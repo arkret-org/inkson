@@ -521,25 +521,16 @@ impl PendingWrite {
             return false;
         };
         let mut evidence = std::collections::BTreeMap::new();
-        let (name, expected_action) = match (registration_id, self.route.request_id.as_deref()) {
+        let op = match (registration_id, self.route.request_id.as_deref()) {
             (Some(id), None) if !id.is_empty() => {
                 evidence.insert("registration_id".into(), serde_json::json!(id));
-                (
-                    Op::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_UNREGISTER_V1,
-                    "resign_original_registration_revocation",
-                )
+                Op::EdgePushDeviceRegistrationCommandUnregisterV1
             }
             (None, Some(id)) if !id.is_empty() => {
                 evidence.insert("request_id".into(), serde_json::json!(id));
-                (
-                    Op::EDGE_PUSH_DEVICE_REGISTRATION_COMMAND_REGISTER_V1,
-                    "recheck_registration_target_and_resign",
-                )
+                Op::EdgePushDeviceRegistrationCommandRegisterV1
             }
             _ => return false,
-        };
-        let Some(op) = Op::from_wire(name) else {
-            return false;
         };
         evidence.insert("event".into(), serde_json::json!(event));
         if select(
@@ -549,7 +540,7 @@ impl PendingWrite {
             problem,
             &evidence,
             u32::from(self.route.retry_from_revision.is_some()),
-        ) != Some(Recovery::Once(expected_action))
+        ) != Some(Recovery::Once("resync_state_and_rebase"))
         {
             return false;
         }

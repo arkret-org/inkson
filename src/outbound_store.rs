@@ -174,6 +174,56 @@ struct DurableOutboundState {
 }
 
 impl DurableOutboundState {
+    fn bind_uploaded_attachments(&mut self) -> garth::Result<()> {
+        let mut pending = 0;
+        let mut by_strand = std::collections::HashMap::new();
+        for attachment in &mut self.attachments {
+            if !attachment.uploaded || attachment.submitted_operation.is_some() {
+                continue;
+            }
+            pending += 1;
+            if let Some(prepared) = &attachment.prepared {
+                by_strand
+                    .entry(attachment.strand_id.as_str())
+                    .or_insert_with(std::collections::HashMap::new)
+                    .entry(prepared.blob_ref.as_str())
+                    .or_insert_with(Vec::new)
+                    .push((&attachment.scope, &mut attachment.submitted_operation));
+            }
+        }
+        for item in &self.items {
+            if pending == 0 {
+                break;
+            }
+            if let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+                submission,
+            ) = item.request()
+                && submission.event.kind == arkret_sdk::EventKind::MessageCreate
+            {
+                let payload: arkret_sdk::MessageCreatePayload = serde_json::from_value(
+                    serde_json::Value::Object(
+                        submission.event.payload.clone().into_iter().collect(),
+                    ),
+                )
+                .map_err(|e| garth::Error::Storage(format!("queued attachment payload: {e}")))?;
+                let Some(by_blob) = by_strand.get_mut(payload.strand_id.as_str()) else {
+                    continue;
+                };
+                for blob in payload.blob_refs.iter() {
+                    if let Some(candidates) = by_blob.get_mut(blob.as_str()) {
+                        for (scope, operation) in candidates {
+                            if *scope == &submission.event.scope_ref && operation.is_none() {
+                                **operation = Some(item.event_id().to_string());
+                                pending -= 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn settle_creator_rejections(&mut self) -> garth::Result<()> {
         for record in &mut self.creator_bootstrap_records {
             if record.request().is_none() {
@@ -534,6 +584,47 @@ async fn read_validated_queue(
     ))
 }
 
+// Enqueue rejects duplicate IDs, but a restored snapshot may contain them.
+// Keep every candidate. A key match never substitutes for request equality.
+fn by_event(
+    items: &[garth::SendQueueItem],
+) -> std::collections::HashMap<&arkret_sdk::EventId, Vec<&garth::SendQueueItem>> {
+    let mut index = std::collections::HashMap::with_capacity(items.len());
+    for item in items {
+        index
+            .entry(item.event_id())
+            .or_insert_with(Vec::new)
+            .push(item);
+    }
+    index
+}
+
+fn verify_frozen_requests<'a>(
+    state: &DurableOutboundState,
+    protected: impl Iterator<
+        Item = (
+            &'a arkret_sdk::EventId,
+            &'a arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
+        ),
+    >,
+) -> garth::Result<()> {
+    let mut index = None;
+    for (id, request) in protected {
+        if state.mls_commit_checkpoints.contains_key(id)
+            && !index
+                .get_or_insert_with(|| by_event(&state.items))
+                .get(id)
+                .is_some_and(|items| items.iter().any(|item| item.request() == request))
+        {
+            return Err(garth::Error::Storage(
+                "frozen MLS recovery material cannot be compacted or rewritten before retirement"
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn mutate_authenticated_state_in_store<R>(
     store: &dyn crate::secure_key_store::SecureKeyStore,
     storage_key: &str,
@@ -556,23 +647,19 @@ async fn mutate_authenticated_state_in_store<R>(
             "creator inconsistency quarantined durably; requested queue mutation stopped".into(),
         ))
     } else {
-        let protected = baseline
-            .items
-            .iter()
-            .filter(|item| state.mls_commit_checkpoints.contains_key(item.event_id()))
-            .map(|item| (item.event_id(), item.request()))
-            .collect::<Vec<_>>();
         let result = mutation(&mut state)?;
-        for (id, request) in protected {
-            if state.mls_commit_checkpoints.contains_key(id)
-                && !state
-                    .items
-                    .iter()
-                    .any(|item| item.event_id() == id && item.request() == request)
-            {
-                return Err(garth::Error::Storage("frozen MLS recovery material cannot be compacted or rewritten before retirement".into()));
-            }
-        }
+        verify_frozen_requests(
+            &state,
+            baseline
+                .items
+                .iter()
+                .filter(|item| {
+                    baseline
+                        .mls_commit_checkpoints
+                        .contains_key(item.event_id())
+                })
+                .map(|item| (item.event_id(), item.request())),
+        )?;
         Ok(result)
     };
     let metadata = pages::metadata(&mut state)?;
@@ -587,11 +674,23 @@ async fn mutate_authenticated_state_in_store<R>(
     creator_quarantine::check_owner(&state, authority)?;
     // The typed cache must not bypass the wire validators on a changed retry
     // unit. Unchanged units already passed that boundary in the baseline.
+    let mut previous = None;
     for (i, item) in state.items.iter().enumerate() {
-        if baseline.items.get(i).map(|old| &old.submission) != Some(&item.submission) {
-            let _: garth::QueuedSubmission =
-                serde_json::from_slice(&serde_json::to_vec(&item.submission)?)?;
+        if baseline.items.get(i).map(|old| &old.submission) == Some(&item.submission) {
+            continue;
         }
+        // A removal may shift an entire page. Reuse only exact submissions
+        // from this authenticated baseline, never a different holder or root.
+        if i < baseline.items.len()
+            && previous
+                .get_or_insert_with(|| by_event(&baseline.items))
+                .get(item.event_id())
+                .is_some_and(|items| items.iter().any(|old| old.submission == item.submission))
+        {
+            continue;
+        }
+        let _: garth::QueuedSubmission =
+            serde_json::from_slice(&serde_json::to_vec(&item.submission)?)?;
     }
     let replacement = pages::encode(
         store,
@@ -666,14 +765,16 @@ async fn mutate_dispatches_in_file<R>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn mutate_state_in_file<R>(
+type FileProtection<'a> = Option<(
+    &'a arkret_sdk::AccountId,
+    &'a dyn crate::secure_key_store::SecureKeyStore,
+)>;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn open_file_state(
     path: &std::path::Path,
-    protection: Option<(
-        &arkret_sdk::AccountId,
-        &dyn crate::secure_key_store::SecureKeyStore,
-    )>,
-    mutation: impl FnOnce(&mut DurableOutboundState) -> garth::Result<R>,
-) -> garth::Result<R> {
+    protection: FileProtection<'_>,
+) -> garth::Result<(std::fs::File, DurableOutboundState)> {
     // Reload and replace under one OS lock shared by independent processes.
     // Locking the data file itself would release protection after its rename.
     let mut lock_name = path.as_os_str().to_owned();
@@ -726,44 +827,54 @@ async fn mutate_state_in_file<R>(
         plaintext.as_deref(),
         protection.map(|(authority, _)| authority),
     )?;
-    // decode_for_recovery already validated this exact baseline. Validate the
-    // replacement once in encode_snapshot when a mutation actually changes it.
+    if quarantined {
+        persist_file_state(path, protection, &mut state, true)?;
+        return Err(garth::Error::Storage(
+            "creator inconsistency quarantined durably; requested queue mutation stopped".into(),
+        ));
+    }
+    Ok((lock, state))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn mutate_state_in_file<R>(
+    path: &std::path::Path,
+    protection: FileProtection<'_>,
+    mutation: impl FnOnce(&mut DurableOutboundState) -> garth::Result<R>,
+) -> garth::Result<R> {
+    let (_lock, mut state) = open_file_state(path, protection)?;
     let before = serde_json::to_string(&state)?;
     let creators_before = state.creator_bootstrap_records.clone();
-    let result = if quarantined {
-        Err(garth::Error::Storage(
-            "creator inconsistency quarantined durably; requested queue mutation stopped".into(),
-        ))
-    } else {
-        let protected = state
-            .items
-            .iter()
-            .filter(|item| state.mls_commit_checkpoints.contains_key(item.event_id()))
-            .map(|item| (item.event_id().clone(), item.request().clone()))
-            .collect::<Vec<_>>();
-        let result = mutation(&mut state)?;
-        for (id, request) in protected {
-            if state.mls_commit_checkpoints.contains_key(&id)
-                && !state
-                    .items
-                    .iter()
-                    .any(|item| item.event_id() == &id && item.request() == &request)
-            {
-                return Err(garth::Error::Storage("frozen MLS recovery material cannot be compacted or rewritten before retirement".into()));
-            }
-        }
-        Ok(result)
-    };
-    let changed =
-        serde_json::to_string(&state).map_err(|error| garth::Error::Storage(error.to_string()))?;
-    if !quarantined && changed == before {
-        return result;
+    let protected = state
+        .items
+        .iter()
+        .filter(|item| state.mls_commit_checkpoints.contains_key(item.event_id()))
+        .map(|item| (item.event_id().clone(), item.request().clone()))
+        .collect::<Vec<_>>();
+    let result = mutation(&mut state)?;
+    verify_frozen_requests(&state, protected.iter().map(|(id, request)| (id, request)))?;
+    if serde_json::to_string(&state).map_err(|error| garth::Error::Storage(error.to_string()))?
+        != before
+    {
+        let creators_changed = creators_before != state.creator_bootstrap_records;
+        persist_file_state(path, protection, &mut state, creators_changed)?;
     }
+    Ok(result)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persist_file_state(
+    path: &std::path::Path,
+    protection: FileProtection<'_>,
+    state: &mut DurableOutboundState,
+    creators_changed: bool,
+) -> garth::Result<()> {
     state.commit_position = state
         .commit_position
         .checked_add(1)
         .ok_or_else(|| garth::Error::Storage("outbound vault commit position exhausted".into()))?;
-    let encoded = encode_snapshot(&state)?;
+    creator_quarantine::check_owner(state, protection.map(|(authority, _)| authority))?;
+    let encoded = encode_snapshot(state)?;
     let encoded = match protection {
         Some((authority, store)) => creator_protection::protect_records(&encoded, authority, store)
             .map_err(|error| garth::Error::Storage(error.to_string()))?,
@@ -806,11 +917,11 @@ async fn mutate_state_in_file<R>(
                 garth::Error::Storage(format!("sync outbound queue directory: {error}"))
             })?;
     }
-    if quarantined || creators_before != state.creator_bootstrap_records {
+    if creators_changed {
         notify_creator_committed_change();
     }
     notify_committed_change();
-    result
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -888,26 +999,7 @@ impl OutboundQueueStore for InksonOutboundStore {
                 });
                 let result = mutation(&mut queue)?;
                 state.items = queue.into_snapshot().items;
-                for item in &state.items {
-                    if !state.attachments.iter().any(|attachment| attachment.uploaded && attachment.submitted_operation.is_none()) {
-                        break;
-                    }
-                    if let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(submission) = item.request()
-                        && submission.event.kind == arkret_sdk::EventKind::MessageCreate
-                    {
-                        let payload: arkret_sdk::MessageCreatePayload = serde_json::from_value(serde_json::Value::Object(submission.event.payload.clone().into_iter().collect()))
-                            .map_err(|e| garth::Error::Storage(format!("queued attachment payload: {e}")))?;
-                        for attachment in &mut state.attachments {
-                            if attachment.submitted_operation.is_none() && attachment.uploaded
-                                && attachment.scope == submission.event.scope_ref
-                                && attachment.strand_id == payload.strand_id
-                                && attachment.prepared.as_ref().is_some_and(|p| payload.blob_refs.iter().any(|r| r == p.blob_ref.as_str()))
-                            {
-                                attachment.submitted_operation = Some(item.event_id().to_string());
-                            }
-                        }
-                    }
-                }
+                state.bind_uploaded_attachments()?;
                 state.settle_creator_rejections()?;
                 Ok(result)
             })

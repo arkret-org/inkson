@@ -103,6 +103,49 @@ fn synthesis_history_preserves_explicit_source_and_does_not_restore_cleared_cont
 }
 
 #[test]
+fn sparse_and_dense_board_edits_preserve_untouched_cards_and_operation_order() {
+    for count in [100usize, 1_000] {
+        let mut columns = seed_columns();
+        columns[0].cards = (0..count)
+            .map(|i| {
+                let mut bytes = [0u8; 32];
+                bytes[..8].copy_from_slice(&(i as u64).to_be_bytes());
+                let id = arkret_sdk::StrandId::from_event_id(&arkret_sdk::EventId::from_digest(
+                    arkret_sdk::DigestSuite::Sha256,
+                    bytes,
+                ));
+                test_card(id.as_str(), "U")
+            })
+            .collect();
+        for pending in [1, 100] {
+            let edits = (0..pending)
+                .map(|i| RawOperationRecord {
+                    operation_id: format!("save-{i}"),
+                    realm_id: Some(TEST_REALM_ID.to_owned()),
+                    received_at: arkret_canonical::Timestamp::now(),
+                    payload: json!({
+                        "kind":"ak.strand.update", "write_state":"queued",
+                        "body":{"strand_id":columns[0].cards[count - 1 - (i / 2)].id,
+                            "patch":{"metadata.title":{"$op":"set","value":format!("edit-{i}")}}}
+                    }),
+                })
+                .collect::<Vec<_>>();
+            let displayed = overlay_pending_card_updates(columns.clone(), &edits, &[], None);
+            for (offset, card) in displayed[0].cards.iter().rev().enumerate() {
+                if offset * 2 < pending {
+                    assert_eq!(
+                        card.title,
+                        format!("edit-{}", (offset * 2 + 1).min(pending - 1))
+                    );
+                } else {
+                    assert_eq!(card.title, "test");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn saved_card_content_never_rolls_back_between_receipt_backfill_and_current() {
     let id = DEMO_STRAND_LEGAL_REVIEW_ID;
     let stream = arkret_wire::StreamRef::Realm {
@@ -167,6 +210,27 @@ fn saved_card_content_never_rolls_back_between_receipt_backfill_and_current() {
             assert!(card_detail_edit_ready(&displayed[0].cards[0]));
             assert!(!card_detail_write_ready(&displayed[0].cards[0]));
         }
+        let duplicates = [current(1, json!({"id": id})), current(2, json!({"id": id}))];
+        let ambiguous = overlay_pending_card_updates(
+            columns.clone(),
+            std::slice::from_ref(&record),
+            &duplicates,
+            None,
+        );
+        assert_eq!(ambiguous[0].cards[0].description_body, previous);
+
+        let mut repeated = columns.clone();
+        repeated[0].cards.push(card.clone());
+        repeated.push(repeated[0].clone());
+        let last = repeated.len() - 1;
+        let displayed =
+            overlay_pending_card_updates(repeated, std::slice::from_ref(&record), &old, None);
+        for column in [0, last] {
+            assert_eq!(displayed[column].cards[0].description_body, "after edit");
+            assert_eq!(displayed[column].cards[1].description_body, previous);
+            assert!(displayed[column].cards.iter().all(|card| card.state == CardState::Accepted && card.authoring_basis.is_none()));
+        }
+
         let missing = overlay_pending_card_updates(columns.clone(), &[record.clone()], &[], None);
         assert_eq!(missing[0].cards[0].description_body, "after edit");
 
