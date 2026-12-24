@@ -172,7 +172,7 @@ fn validate_pair_request_against_target_proof(
         || payload.device_key_algorithm.as_str() != "Ed25519"
         || payload.authorization_binding_kind
             != arkret_sdk::DeviceAuthorizationBindingKind::AcceptedDevice
-        || payload.device_signature != proof.device_signature
+        || payload.device_signature.as_ref() != Some(&proof.device_signature)
         || payload.pairing_challenge_transcript_digest.as_ref() != Some(digest)
         || payload.pairing_proof_context.as_ref() != Some(&proof.context())
     {
@@ -526,10 +526,10 @@ pub async fn author_pairing_request_body(
         not_before: created_at,
         authorization_binding_kind: arkret_sdk::DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation,
-        device_signature: arkret_sdk::SignatureMaterial::NonEmptyString(
+        device_signature: Some(arkret_sdk::SignatureMaterial::NonEmptyString(
             arkret_sdk::NonEmptyString::new(device_signature.into_string())
                 .map_err(anyhow::Error::msg)?,
-        ),
+        )),
         recovery_session_id: None,
         pairing_challenge_transcript_digest: Some(digest.clone()),
         pairing_proof_context: Some(attestation.context()),
@@ -850,7 +850,7 @@ pub(crate) async fn verify_authorized_pairing_event_for_authority(
         || payload.algorithms != attestation.algorithms
         || payload.authorization_binding_kind
             != arkret_sdk::DeviceAuthorizationBindingKind::AcceptedDevice
-        || payload.device_signature != attestation.device_signature
+        || payload.device_signature.as_ref() != Some(&attestation.device_signature)
         || payload.pairing_challenge_transcript_digest.as_ref() != Some(digest)
         || payload.pairing_proof_context.as_ref() != Some(&attestation.context())
         || !event

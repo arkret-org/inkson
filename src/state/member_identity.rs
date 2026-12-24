@@ -3,19 +3,14 @@ use arkret_wire::event_kind_str;
 use super::*;
 
 impl LocalStateStore {
-    /// MID-2 — record inlined `ak.member.identity.update` event
-    /// envelopes harvested off a `members[]` roster entry. Idempotent
-    /// on event id; events that already exist for this `(realm, actor)`
-    /// pair are skipped. The runtime
-    /// [`crate::identity::member_identity_store::MemberIdentityStore`] is rebuilt
-    /// from these envelopes on demand.
+    /// Replace the snapshot with the sole current identity Event for this actor.
     pub fn ingest_member_identity_events(
         &mut self,
         realm_id: impl Into<String>,
         actor_id: &arkret_sdk::ActorId,
         events: &[Value],
     ) {
-        if events.is_empty() {
+        if events.len() != 1 {
             return;
         }
         self.ensure_cached_loaded();
@@ -43,6 +38,7 @@ impl LocalStateStore {
                     .is_some_and(|existing_id| existing_id == event_id)
             });
             if !already {
+                bucket.clear();
                 bucket.push(event.clone());
             }
         }

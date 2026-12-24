@@ -235,10 +235,6 @@ enum AppletInstallFeedback {
     PreviewRequired,
     Installing,
     Installed(String),
-    PartiallyInstalled {
-        applet_id: String,
-        rejected: usize,
-    },
     InstallFailed(std::sync::Arc<crate::transport::auth::ApiCallError>),
     RevokeAccountUnavailable,
     Revoking,
@@ -285,16 +281,6 @@ impl AppletInstallFeedback {
             Installed(applet_id) => tr_args(
                 "applets.feedback.installed",
                 &[("applet_id", applet_id.clone())],
-            ),
-            PartiallyInstalled {
-                applet_id,
-                rejected,
-            } => tr_args(
-                "applets.feedback.partially_installed",
-                &[
-                    ("rejected", rejected.to_string()),
-                    ("applet_id", applet_id.clone()),
-                ],
             ),
             InstallFailed(error) => tr_args(
                 "applets.feedback.install_failed",
@@ -663,28 +649,13 @@ impl AppletPage {
                                                audit::changed(&audit_context);
                                                match result {
                                                    Ok(outcome) => {
-                                                       use arkret_models_applet::AppletInstallEffectiveStatus as Status;
-                                                       let aid = short_protocol_id(&outcome.applet_id);
-                                                       let feedback = match outcome.effective_status {
-                                                           Status::Installed => {
-                                                               AppletInstallFeedback::Installed(aid)
-                                                           }
-                                                           Status::PartiallyInstalled => AppletInstallFeedback::PartiallyInstalled {
-                                                               applet_id: aid,
-                                                               rejected: outcome.rejections.len(),
-                                                           },
-                                                       };
-                                                       let installed = matches!(outcome.effective_status, Status::Installed);
+                                                       let feedback = AppletInstallFeedback::Installed(short_protocol_id(&outcome.applet_id));
                                                        install_status.revise(|value|{*value=Some(feedback);});
-                                                       // Keep the form open on a partial outcome so the
-                                                       // admin can adjust and retry denied scopes.
-                                                       if installed {
                                                            install_open.revise(|value|{*value=false;});
                                                            install_manifest.revise(|value|{*value=String::new();});
                                                            install_approve_actions.revise(|value|{*value=String::new();});
                                                            ghost_mode.revise(|value| *value = "off".into());
                                                            install_preview.revise(|value|{*value=None;});
-                                                       }
                                                    }
                                                    Err(err) => install_status.revise(|value|{*value=Some(AppletInstallFeedback::InstallFailed(std::sync::Arc::new(err)));}),
                                                }
@@ -950,11 +921,6 @@ mod tests {
                 Feedback::PlanReady { scopes: 2, actions: 3, digest: original.to_owned() },
                 format!("plan ready (2 scope(s), 3 action(s)); digest {original}"),
                 format!("计划已就绪（2 个范围，3 项操作）；摘要 {original}"),
-            ),
-            (
-                Feedback::PartiallyInstalled { applet_id: original.to_owned(), rejected: 4 },
-                format!("⚠ partially installed: applet_id {original} — 4 scope(s) rejected"),
-                format!("⚠ 部分安装成功：applet_id {original} — 4 个范围被拒绝"),
             ),
             (
                 Feedback::Installed(String::new()),

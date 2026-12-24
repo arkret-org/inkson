@@ -394,7 +394,8 @@ pub(crate) async fn retained_sidecar_control_request(
         let payload: arkret_sdk::SidecarExchangeControlPayload =
             serde_json::from_value(serde_json::to_value(&event.payload)?)?;
         payload.validate()?;
-            let control:arkret_sdk::SidecarExchangeControl={let digest=payload.encrypted_payload.payload_digest()?;
+        let control: arkret_sdk::SidecarExchangeControl = {
+            let digest = payload.encrypted_payload.payload_digest()?;
             let plaintext = store
                 .read(|store| store.mls_decrypted_plaintext_for(sidecar.as_str(), digest.as_str()))
                 .ok_or_else(|| {
@@ -1010,7 +1011,7 @@ impl VerifiedRelationCurrent {
 pub(crate) struct VerifiedModerationCurrent {
     target_ref: arkret_models_applet::exact_current_state::ExactModerationTargetRef,
     revision: arkret_wire::CurrentRevision,
-    assertions: Vec<arkret_models_applet::exact_current_state::ModerationDecisionEntry>,
+    active_decisions: Vec<arkret_models_applet::exact_current_state::ModerationDecisionEntry>,
 }
 
 impl VerifiedModerationCurrent {
@@ -1018,7 +1019,7 @@ impl VerifiedModerationCurrent {
     pub(crate) fn for_test(
         target_ref: &str,
         revision: arkret_wire::CurrentRevision,
-        assertions: Vec<arkret_models_applet::exact_current_state::ModerationDecisionEntry>,
+        active_decisions: Vec<arkret_models_applet::exact_current_state::ModerationDecisionEntry>,
     ) -> Self {
         Self {
             target_ref: arkret_models_applet::exact_current_state::ExactModerationTargetRef::new(
@@ -1026,7 +1027,7 @@ impl VerifiedModerationCurrent {
             )
             .unwrap(),
             revision,
-            assertions,
+            active_decisions,
         }
     }
 
@@ -1040,35 +1041,25 @@ impl VerifiedModerationCurrent {
         arkret_sdk::Hash,
         Vec<arkret_sdk::EventId>,
     )> {
-        use arkret_models_applet::exact_current_state::{
-            ModerationAssertionValue, ModerationStateValue,
-        };
+        use arkret_models_applet::exact_current_state::ModerationStateValue;
         anyhow::ensure!(
             self.target_ref.as_str() == target,
             "moderation target changed"
         );
         let state = ModerationStateValue {
-            assertions: self.assertions,
+            active_decisions: self.active_decisions,
         };
         let now = crate::clock::now_utc_millis();
         let digest = state
-            .assertions
+            .active_decisions
             .iter()
-            .find_map(|row| match &row.value {
-                ModerationAssertionValue::Decision(d)
-                    if row.tag_id.event_id() == selected && d.target_ref == target =>
-                {
-                    Some(d.request_canonical_digest.clone())
-                }
-                _ => None,
-            })
+            .find(|d| &d.decision_event_id == selected)
+            .map(|d| d.request_canonical_digest.clone())
             .ok_or_else(|| anyhow::anyhow!("review decision is absent"))?;
         let mut refs = Vec::new();
-        for row in &state.assertions {
-            let id = row.tag_id.event_id();
-            if let ModerationAssertionValue::Decision(d) = &row.value
-                && d.target_ref == target
-                && d.request_canonical_digest == digest
+        for d in &state.active_decisions {
+            let id = &d.decision_event_id;
+            if d.request_canonical_digest == digest
                 && state.active_decision_at(id, now) == Some("require_review")
             {
                 refs.push(id.clone());
@@ -1090,7 +1081,7 @@ impl VerifiedModerationCurrent {
             "verified moderation current basis belongs to another target"
         );
         let state = arkret_models_applet::exact_current_state::ModerationStateValue {
-            assertions: self.assertions.clone(),
+            active_decisions: self.active_decisions.clone(),
         };
         let decision_is_current = matches!(
             state.active_decision_at(decision_ref, crate::clock::now_utc_millis()),

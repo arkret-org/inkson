@@ -1024,23 +1024,6 @@ function assertJsonTransportable(value: unknown, path: string): void {
   }
 }
 
-function isDid(value: unknown): value is string {
-  return typeof value === "string" && /^did:[a-z0-9]+:[^\s#?]+$/.test(value);
-}
-
-function isDeviceId(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^ak:device:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-      value,
-    )
-  );
-}
-
-function isDeviceOrDid(value: unknown): value is string {
-  return isDeviceId(value) || isDid(value);
-}
-
 function didCoreId(value: string): string {
   if (value.startsWith("did:webvh:")) return `ak:did_core:webvh:${value.split(":")[2]}`;
   return value.startsWith("ak:did_core:")
@@ -2048,29 +2031,17 @@ export async function mockArkretApi(
           continue;
         }
         if (event.kind === "ak.device.authorize") {
-          const payload = event.payload ?? event.content ?? {};
-          if (
-            !isDid(payload.principal_id) ||
-            !isDeviceId(payload.device_id) ||
-            typeof payload.device_public_key !== "string" ||
-            payload.device_public_key.trim() === "" ||
-            !isDeviceOrDid(payload.authorized_by) ||
-            !["root_anchored", "accepted_device"].includes(
-              payload.authorization_binding_kind,
-            ) ||
-            typeof payload.device_signature !== "string" ||
-            payload.device_signature.trim() === ""
-          ) {
-            return mockProblem(route, "schema_violation", "ak.device.authorize payload violates mock SDK artifact schema");
+          // Project only the original accepted by the native SDK. Pairing and
+          // generation anchors deliberately have different proof carriers.
+          const original = accepted.fixture.committed_events.find(
+            full => full.event.event_id === event.event_id,
+          )?.event;
+          if (original?.kind !== "ak.device.authorize") {
+            throw new Error("missing accepted device authorization");
           }
-          const authorizedDeviceId = payload.device_id ?? event.device_id;
-          if (typeof authorizedDeviceId === "string") {
-            markDeviceAuthorized(authorizedDeviceId);
-            deviceSigningKeys.set(
-              authorizedDeviceId,
-              payload.device_public_key,
-            );
-          }
+          const { device_id, device_public_key_did } = original.payload;
+          markDeviceAuthorized(device_id);
+          deviceSigningKeys.set(device_id, device_public_key_did);
           continue;
         }
         if (event.kind !== "ak.realm.create") continue;

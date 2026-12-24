@@ -1,32 +1,10 @@
-//! Realm-scoped `ak.member.identity.update` event store.
-//!
-//! Spec source: `identity/identity-handles.md` (`ak.member.identity.update`)
-//! + `artifacts/schemas/member-identity.schema.json`.
-//!
-//! Sync ingest pipeline (MID-2): when a `members[]` roster entry on an
-//! `account.subscribe` frame inlines `identity_events[]` (or references
-//! events that already arrived via `state.events`), the renderer copies
-//! the raw envelopes into [`MemberIdentityStore`] keyed by
-//! `(realm_id, actor_id, segment)`. The effective set is computed via
-//! the SDK's [`arkret_sdk::effective_identity_events`] helper (MID-3).
-//!
-//! MID-4 (MLS decryption) is still a carrier-level concern (an encrypted
-//! carrier surfaces as `decryption_pending`). MID-5 (proof signature
-//! verification) is implemented: [`MemberIdentityStore::current_identity`]
-//! fail-closed verifies each plaintext candidate's `proof` before it can
-//! become the effective identity. The raw signature MUST verify the canonical
-//! original bytes under the asserter's authoritative device signing key resolved
-//! through [`crate::identity::device_directory`] (never taken from the envelope). A
-//! candidate that fails verification is dropped from the effective plaintext
-//! set. Handle now comes from the
-//! `ak.schema.handle_claim.v1` set via §3.2.1 primary handle selection —
-//! `MemberIdentity` no longer carries `primary_handle` / `handles[]`.
+//! Current complete identity segment per Realm and actor. Verify display proofs before use.
 
 use std::collections::BTreeMap;
 
 use arkret_sdk::{
     EventId, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof, MemberIdentitySegment,
-    MemberIdentityUpdatePayload, RealmId, effective_identity_events,
+    MemberIdentityUpdatePayload, RealmId,
 };
 use arkret_wire::event_kind_str;
 use serde_json::Value;
@@ -39,10 +17,7 @@ pub struct ActorKey {
     pub actor_id: arkret_sdk::ActorId,
 }
 
-/// Stored `ak.member.identity.update` event record. Carries the parsed
-/// SDK payload + the raw envelope (so we can re-hash it for replacement
-/// edge verification). `decryption_pending` is set when the carrier was
-/// an `encrypted_payload` envelope whose authorized content root is unavailable.
+/// Original accepted segment, pending decryption if necessary.
 #[derive(Clone, Debug)]
 pub struct StoredIdentityEvent {
     pub event_id: String,
@@ -50,11 +25,10 @@ pub struct StoredIdentityEvent {
     pub decryption_pending: bool,
 }
 
-/// Per-(realm, actor) collection of `ak.member.identity.update` event
-/// records. Keyed by event id; insertion is idempotent.
+/// Exactly one current segment per subject.
 #[derive(Clone, Debug, Default)]
 pub struct MemberIdentityStore {
-    inner: BTreeMap<ActorKey, BTreeMap<String, StoredIdentityEvent>>,
+    inner: BTreeMap<ActorKey, StoredIdentityEvent>,
 }
 
 impl MemberIdentityStore {
@@ -71,38 +45,18 @@ impl MemberIdentityStore {
         let Some(stored) = self.inner.get(&key) else {
             return Vec::new();
         };
-        let candidates = stored
-            .values()
-            .filter(|event| &event.payload.member_id == actor_id)
-            .collect::<Vec<_>>();
-        let mut issues = Vec::new();
-        for event in &candidates {
-            if let IdentityPayloadCarrier::MemberIdentity { member_identity } =
-                &event.payload.identity_payload
-                && (member_identity.realm_id.as_str() != realm_id
-                    || member_identity.actor_id != event.payload.member_id
-                    || !verify_member_identity_proof(member_identity))
-            {
-                issues.push((
-                    event.event_id.clone(),
-                    arkret_sdk::ReasonCode::MEMBER_IDENTITY_PROOF_INVALID,
-                ));
-            }
-            for edge in &event.payload.replaces {
-                let valid = candidates
-                    .iter()
-                    .find(|target| target.event_id == edge.event_id.as_str())
-                    .and_then(|target| target.payload.identity_payload.carrier_sha256().ok())
-                    .is_some_and(|digest| digest == edge.payload_digest.as_str());
-                if !valid {
-                    issues.push((
-                        event.event_id.clone(),
-                        arkret_sdk::ReasonCode::MEMBER_IDENTITY_REPLACEMENT_DIGEST_MISMATCH,
-                    ));
-                }
-            }
+        if let IdentityPayloadCarrier::MemberIdentity { member_identity } =
+            &stored.payload.identity_payload
+            && (member_identity.realm_id.as_str() != realm_id
+                || member_identity.actor_id != stored.payload.member_id
+                || !verify_member_identity_proof(member_identity))
+        {
+            return vec![(
+                stored.event_id.clone(),
+                arkret_sdk::ReasonCode::MEMBER_IDENTITY_PROOF_INVALID,
+            )];
         }
-        issues
+        Vec::new()
     }
 
     pub fn new() -> Self {
@@ -112,10 +66,7 @@ impl MemberIdentityStore {
     /// MID-2 — record a `ak.member.identity.update` event for a given
     /// actor. Idempotent on `event_id`.
     pub fn insert(&mut self, key: ActorKey, event: StoredIdentityEvent) {
-        self.inner
-            .entry(key)
-            .or_default()
-            .insert(event.event_id.clone(), event);
+        self.inner.insert(key, event);
     }
 
     /// Bulk-ingest a roster-inlined `identity_events[]` array. Each
@@ -133,6 +84,9 @@ impl MemberIdentityStore {
         actor_id: &arkret_sdk::ActorId,
         identity_events: &[Value],
     ) {
+        if identity_events.len() != 1 {
+            return;
+        }
         for event in identity_events {
             let Some(event_id) = event
                 .get("event_id")
@@ -198,87 +152,30 @@ impl MemberIdentityStore {
         let stored = self.inner.get(&key)?;
         let sdk_realm_id = RealmId::new(realm_id).ok()?;
 
-        // Build the (EventId, &Payload) candidate list the SDK helper
-        // expects. Drop entries whose event_id won't parse.
-        let mut owned: Vec<(EventId, &MemberIdentityUpdatePayload, bool)> = Vec::new();
-        for (event_id_str, stored_event) in stored.iter() {
-            if let Ok(event_id) = EventId::new(event_id_str.to_owned()) {
-                // Filter by (realm, actor, segment) per the helper's
-                // contract.
-                if &stored_event.payload.member_id != actor_id
-                    || !matches!(
-                        stored_event.payload.segment,
-                        MemberIdentitySegment::MemberIdentity
-                    )
-                {
-                    continue;
-                }
-                owned.push((
-                    event_id,
-                    &stored_event.payload,
-                    stored_event.decryption_pending,
-                ));
-            }
-        }
-        if owned.is_empty() {
+        EventId::new(stored.event_id.as_str()).ok()?;
+        if stored.decryption_pending
+            || stored
+                .payload
+                .validate_for_tuple(
+                    &sdk_realm_id,
+                    actor_id,
+                    MemberIdentitySegment::MemberIdentity,
+                )
+                .is_err()
+        {
             return None;
         }
-        let candidates: Vec<(&EventId, &MemberIdentityUpdatePayload)> = owned
-            .iter()
-            .map(|(event_id, payload, _)| (event_id, *payload))
-            .collect();
-        let effective = effective_identity_events(candidates).ok()?;
-
-        // Map effective events back to their original index so we can
-        // look up the `decryption_pending` flag.
-        let effective_ids: Vec<String> = effective
-            .iter()
-            .map(|(id, _)| id.as_str().to_owned())
-            .collect();
-        // Pick the latest `asserted_at` plaintext identity among the
-        // effective set. If all are pending, return None.
-        let mut best: Option<MemberIdentity> = None;
-        for (event_id, payload, pending) in owned.iter() {
-            if *pending {
-                continue;
-            }
-            if !effective_ids.contains(&event_id.as_str().to_owned()) {
-                continue;
-            }
-            if let IdentityPayloadCarrier::MemberIdentity { member_identity } =
-                &payload.identity_payload
-            {
-                if member_identity.actor_id != payload.member_id
-                    || member_identity.realm_id != sdk_realm_id
-                {
-                    continue;
-                }
-                // MID-5: fail-closed proof verification. A candidate whose proof
-                // does not verify the canonical bytes under the asserter's
-                // authoritative directory key is dropped — it MUST NOT become the effective
-                // plaintext identity. This prevents a malicious / compromised
-                // sync peer from forging any actor's `subject_id` /
-                // `display_profile`.
-                if !verify_member_identity_proof(member_identity) {
-                    continue;
-                }
-                match &best {
-                    None => best = Some(member_identity.clone()),
-                    Some(current) => {
-                        if member_identity.asserted_at > current.asserted_at {
-                            best = Some(member_identity.clone());
-                        }
-                    }
-                }
-            }
-        }
-        best
+        let IdentityPayloadCarrier::MemberIdentity { member_identity } =
+            &stored.payload.identity_payload
+        else {
+            return None;
+        };
+        (member_identity.actor_id == *actor_id
+            && member_identity.realm_id == sdk_realm_id
+            && verify_member_identity_proof(member_identity))
+        .then(|| member_identity.clone())
     }
 
-    /// Returns `true` when the actor has at least one
-    /// `ak.member.identity.update` event but every effective event is
-    /// still `decryption_pending`. Drives the "muted placeholder" UI
-    /// state per MID-6.
     #[cfg(test)]
     pub fn is_decryption_pending(&self, realm_id: &str, actor_id: &arkret_sdk::ActorId) -> bool {
         let key = ActorKey {
@@ -288,7 +185,7 @@ impl MemberIdentityStore {
         let Some(stored) = self.inner.get(&key) else {
             return false;
         };
-        !stored.is_empty() && stored.values().all(|event| event.decryption_pending)
+        stored.decryption_pending
     }
 }
 
@@ -721,12 +618,12 @@ mod tests {
                 arkret_sdk::ReasonCode::MEMBER_IDENTITY_PROOF_INVALID
             )]
         );
-        assert_eq!(store.inner.values().next().unwrap().len(), 1);
+        assert_eq!(store.inner.len(), 1);
         crate::identity::device_directory::invalidate_actor(&actor.to_string());
     }
 
     #[test]
-    fn invalid_replacement_digest_keeps_the_prior_verified_identity() {
+    fn invalid_latest_display_proof_does_not_revive_the_previous_segment() {
         // Directory writes and negative reads share the session tests' cache fence.
         let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
         let principal = "did:web:identity-bad-edge.example";
@@ -739,30 +636,18 @@ mod tests {
         let mut second_payload =
             signed_payload(principal, TEST_DEVICE, "tampered replacement", &signer);
         second_payload["identity_payload"]["member_identity"]["proof"]["signature"] = json!("AAAA");
-        second_payload["replaces"] =
-            json!([{"event_id":first_id,"payload_digest":format!("sha256:{}","1".repeat(64))}]);
+        second_payload["expected_commit_id"] =
+            json!(arkret_wire::StreamCommitId::from_digest([1; 32]));
         let mut store = MemberIdentityStore::new();
-        store.ingest_inline(TEST_REALM,&actor,&[
-            json!({"event_id":first_id,"kind":"ak.member.identity.update","payload":first_payload}),
-            json!({"event_id":second_id,"kind":"ak.member.identity.update","payload":second_payload})]);
-        assert_eq!(
-            store
-                .current_identity(TEST_REALM, &actor)
-                .unwrap()
-                .display_profile
-                .display_name,
-            "Verified original"
-        );
-        let issues = store.verification_issues(TEST_REALM, &actor);
-        assert!(issues.contains(&(
-            second_id.to_owned(),
-            arkret_sdk::ReasonCode::MEMBER_IDENTITY_PROOF_INVALID
-        )));
-        assert!(issues.contains(&(
-            second_id.to_owned(),
-            arkret_sdk::ReasonCode::MEMBER_IDENTITY_REPLACEMENT_DIGEST_MISMATCH
-        )));
-        assert_eq!(store.inner.values().next().unwrap().len(), 2);
+        for (id, payload) in [(first_id, first_payload), (second_id, second_payload)] {
+            store.ingest_inline(
+                TEST_REALM,
+                &actor,
+                &[json!({"event_id":id,"kind":"ak.member.identity.update","payload":payload})],
+            );
+        }
+        assert!(store.current_identity(TEST_REALM, &actor).is_none());
+        assert_eq!(store.inner.len(), 1);
         crate::identity::device_directory::invalidate_actor(&actor.to_string());
     }
 }

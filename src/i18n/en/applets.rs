@@ -247,10 +247,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "applets.feedback.installed",
         "✅ Service installed: applet_id {applet_id}. Bots are created separately by the Applet.",
     );
-    dict.set(
-        "applets.feedback.partially_installed",
-        "⚠ partially installed: applet_id {applet_id} — {rejected} scope(s) rejected",
-    );
     dict.set("applets.feedback.install_failed", "install failed: {error}");
     dict.set(
         "applets.feedback.revoke_account_unavailable",

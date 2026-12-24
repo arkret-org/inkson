@@ -301,7 +301,7 @@ pub(crate) async fn reconfirm_device(
 ) -> Result<()> {
     use arkret_sdk::{
         DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-        NonEmptyString, SignatureMaterial,
+        NonEmptyString,
     };
     let http = api.sdk_http_client()?;
     let (subject, old_generation) = prior_authorization(&http, account, device, expected).await?;
@@ -350,10 +350,7 @@ pub(crate) async fn reconfirm_device(
         expires_at: Some(cert.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::Reconfirmation,
         authorized_device_generation: cert.device_generation,
-        device_signature: SignatureMaterial::NonEmptyString(
-            NonEmptyString::new(cert.candidate_pop_signature.to_string())
-                .map_err(anyhow::Error::msg)?,
-        ),
+        device_signature: None,
         endpoint_capability_certificate: Some(cert),
         account_generation_certificate: None,
         recovery_session_id: None,

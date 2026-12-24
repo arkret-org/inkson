@@ -218,7 +218,7 @@ impl EventSubmitter {
             } => Ok(VerifiedModerationCurrent {
                 target_ref,
                 revision: entry.revision,
-                assertions: entry.value.assertions,
+                active_decisions: entry.value.active_decisions,
             }),
             ExactCurrentStateReadResponseBody::Present { .. } => {
                 anyhow::bail!("exact moderation current read returned another result family")

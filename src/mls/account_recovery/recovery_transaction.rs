@@ -11,7 +11,6 @@ use arkret_models_kernel::events_payloads::device_identity::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     DeviceReanchorPayload, device_authorize_payload_digest,
 };
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_sdk::{
     RecoveryTransactionCreateRequestBody, SecurityTransaction, SecurityTransactionCreateRequestBody,
 };
@@ -321,7 +320,7 @@ async fn prepare_verified_pcr_policy_recovery(
                 .map_err(|error| garth::Error::Protocol(error.to_string()))
         },
     )?;
-    let mut authorize_payload = DeviceAuthorizePayload {
+    let authorize_payload = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert.clone()),
         endpoint_capability_certificate: None,
         device_id: verified_session.requesting_device_id.clone(),
@@ -338,7 +337,7 @@ async fn prepare_verified_pcr_policy_recovery(
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::PcrRecovery,
         authorized_device_generation: result_device_generation,
-        device_signature: SignatureMaterial::NonEmptyString(non_empty("AA".to_owned())?),
+        device_signature: None,
         recovery_session_id: Some(verified_session.recovery_session_id.clone()),
         pairing_challenge_transcript_digest: None,
         pairing_proof_context: None,
@@ -346,11 +345,6 @@ async fn prepare_verified_pcr_policy_recovery(
     authorize_payload
         .validate_wire_constraints()
         .map_err(anyhow::Error::msg)?;
-    authorize_payload.device_signature = SignatureMaterial::NonEmptyString(non_empty(
-        arkret_sdk::base64url_encode(device_signer.sign_raw(
-            &authorize_payload.device_possession_signature_input(&verified_session.account_id)?,
-        )?),
-    )?);
     let digest_suite = arkret_sdk::canonical::DigestSuite::Sha256;
     let reanchor_payload = exact_device_reanchor_payload(
         cert,

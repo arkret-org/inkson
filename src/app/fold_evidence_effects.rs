@@ -153,7 +153,6 @@ fn install_test_hooks(scope: &Scope, context: Rc<InksonContext>) {
                                 "session replaced"
                             );
                             Ok(serde_json::json!({"accepted": outcome.accepted,
-                                "dispatched_recipient_count": outcome.dispatched_recipient_count,
                                 "envelope_digest": outcome.envelope_digest,
                                 "group_id": group_id, "epoch": epoch,
                                 "sender_actor_id": arkret_sdk::ActorId::account(account.authority.clone()),

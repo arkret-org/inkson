@@ -41,10 +41,7 @@ pub fn device_revoke(
 }
 
 /// `ak.mls.commit` event carrying the current wire-schema MLS
-/// governance binding. The event carries the complete Commit bytes plus the
-/// schema-closed epoch and governance binding fields; an optional
-/// content-addressed `commit_message_ref` is the only independent wire digest
-/// carrier.
+/// governance binding and complete inline Commit bytes.
 pub fn mls_commit_with_governance(
     realm_id: &str,
     actor: &str,

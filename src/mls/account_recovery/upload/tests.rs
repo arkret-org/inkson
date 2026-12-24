@@ -79,11 +79,6 @@ fn backup_signature_uses_original_authorization_without_current_device_freshness
     // bound GET/scan consumer qualifies an actual accepted PCR original.
     let original = |seed: u8| {
         let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
-        let signer = crate::event_signer::build_ed25519_signer_with_verification_method(
-            [seed; 32],
-            "did:web:alice.example",
-            "did:web:alice.example#device",
-        );
         let root = arkret_sdk::ed25519_pubkey_to_did_key_multibase(
             &ed25519_dalek::SigningKey::from_bytes(&[11; 32])
                 .verifying_key()
@@ -109,18 +104,9 @@ fn backup_signature_uses_original_authorization_without_current_device_freshness
             ),
             crate::identity::did_key::encode_x25519_multibase(&[12; 32]),
             bodies[0].created_at - jiff::SignedDuration::from_hours(1),
-            &signer,
         )
         .unwrap();
         payload.expires_at = Some(bodies[0].created_at + jiff::SignedDuration::from_secs(1));
-        let input = payload.device_possession_signature_input(account).unwrap();
-        payload.device_signature = arkret_sdk::SignatureMaterial::NonEmptyString(
-            arkret_sdk::NonEmptyString::new(
-                base64::engine::general_purpose::URL_SAFE_NO_PAD
-                    .encode(key.sign(&input).to_bytes()),
-            )
-            .unwrap(),
-        );
         payload
     };
     let authorization = original(42);
@@ -160,16 +146,6 @@ fn backup_signature_uses_original_authorization_without_current_device_freshness
 
     let mut wrong = authorization.clone();
     wrong.not_before = bodies[0].created_at + jiff::SignedDuration::from_millis(1);
-    let key = ed25519_dalek::SigningKey::from_bytes(&[42; 32]);
-    wrong.device_signature = arkret_sdk::SignatureMaterial::NonEmptyString(
-        arkret_sdk::NonEmptyString::new(
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-                key.sign(&wrong.device_possession_signature_input(account).unwrap())
-                    .to_bytes(),
-            ),
-        )
-        .unwrap(),
-    );
     assert!(
         verify(&bodies[0], &wrong)
             .unwrap_err()

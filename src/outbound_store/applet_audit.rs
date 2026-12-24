@@ -2,7 +2,7 @@
 //! They are locators for verified reads, never local authorization facts.
 use arkret_models_applet::{
     AppletInstallRequestBody, AppletInstallResponseBody, AppletRevokePlan, AppletRevokeRequestBody,
-    AppletRevokeResponseBody, AppletRevokeSagaStatus,
+    AppletRevokeResponseBody,
 };
 use arkret_sdk::{AccountId, AppletId, DidCoreId, ScopeRef};
 
@@ -52,9 +52,7 @@ impl AuditRecord {
         match &self.attempt {
             AuditAttempt::Observed { .. } => false,
             AuditAttempt::Install { outcome, .. } => outcome.is_none(),
-            AuditAttempt::Revoke { outcome, .. } => outcome
-                .as_ref()
-                .is_none_or(|outcome| outcome.status != AppletRevokeSagaStatus::Complete),
+            AuditAttempt::Revoke { outcome, .. } => outcome.is_none(),
         }
     }
 
@@ -246,24 +244,6 @@ impl InksonOutboundStore {
             if !saved.pending() {
                 return Ok(saved.clone());
             }
-            if let (
-                AuditAttempt::Revoke {
-                    outcome: Some(old), ..
-                },
-                AuditAttempt::Revoke {
-                    outcome: Some(new), ..
-                },
-            ) = (&saved.attempt, &next.attempt)
-                && (old.revoke_plan_digest != new.revoke_plan_digest
-                    || old
-                        .revoked_refs
-                        .iter()
-                        .any(|reference| !new.revoked_refs.contains(reference)))
-            {
-                return Err(garth::Error::Storage(
-                    "Applet revoke receipt regressed".into(),
-                ));
-            }
             *saved = next.clone();
             Ok(next)
         })
@@ -357,10 +337,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn partial_receipts_remain_recoverable_and_completion_cannot_regress() {
+    async fn missing_receipts_are_recoverable_and_completion_cannot_regress() {
         let directory = tempfile::tempdir().unwrap();
         let store = InksonOutboundStore::for_test_path(directory.path().join("outbound.json"));
         let mut record = store.freeze_applet_audit(revoke(71)).await.unwrap();
+        let pending = record.clone();
+        assert!(pending.pending());
         let AuditAttempt::Revoke {
             request, outcome, ..
         } = &mut record.attempt
@@ -369,38 +351,17 @@ mod tests {
         };
         *outcome = Some(AppletRevokeResponseBody {
             revoke_plan_digest: request.revoke_plan_digest.clone(),
-            status: AppletRevokeSagaStatus::PartiallyCompleted,
-            steps: vec![arkret_models_applet::AppletRevokeStep::LocalEffect(
-                arkret_models_applet::AppletRevokeLocalEffectStep {
-                    effect_kind:
-                        arkret_models_applet::AppletRevokeLocalEffectKind::LocalAppletFence,
-                    effect_ref: record.applet_id.to_string().try_into().unwrap(),
-                    status: arkret_models_applet::AppletRevokeLocalEffectStatus::Pending,
-                    reason_code: None,
-                },
-            )],
-            revoked_refs: Default::default(),
-            rejections: Default::default(),
+            effective_stream_head: arkret_wire::CommitStreamHead {
+                stream_ref: arkret_wire::StreamRef::from_scope(&request.effective_scope, None)
+                    .unwrap(),
+                stream_position: 42,
+                commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
+            },
+            capability_revoke_commit_refs: vec![],
+            membership_state_commit_refs: vec![],
+            local_effect_refs: vec![record.applet_id.to_string().try_into().unwrap()],
         });
-        let partial = store.retain_applet_audit(record.clone()).await.unwrap();
-        assert!(partial.pending());
-        if let AuditAttempt::Revoke {
-            outcome: Some(outcome),
-            ..
-        } = &mut record.attempt
-        {
-            outcome.status = AppletRevokeSagaStatus::Complete;
-            if let arkret_models_applet::AppletRevokeStep::LocalEffect(step) = &mut outcome.steps[0]
-            {
-                step.status = arkret_models_applet::AppletRevokeLocalEffectStatus::Accepted;
-                outcome.revoked_refs.make_present().push(
-                    arkret_models_applet::AppletRevokeEffectRef::TypedResource(
-                        step.effect_ref.clone(),
-                    ),
-                );
-            }
-        }
         assert!(!store.retain_applet_audit(record).await.unwrap().pending());
-        assert!(!store.retain_applet_audit(partial).await.unwrap().pending());
+        assert!(!store.retain_applet_audit(pending).await.unwrap().pending());
     }
 }

@@ -92,10 +92,7 @@ pub(crate) fn moderation_decision_lift(
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_applet::exact_current_state::{
-        ModerationAssertionValue, ModerationDecisionEntry,
-    };
-    use arkret_models_kernel::exact_current_state::CanonicalEventDot;
+    use arkret_models_applet::exact_current_state::ModerationDecisionEntry;
 
     use super::*;
 
@@ -112,35 +109,27 @@ mod tests {
 
     fn decision_entry() -> ModerationDecisionEntry {
         let decision_ref = arkret_sdk::EventId::new(DECISION).unwrap();
-        let value = arkret_sdk::ModerationDecisionPayload {
-            target_ref: TARGET.to_owned(),
+        ModerationDecisionEntry {
+            decision_event_id: decision_ref,
             decision: "quarantine".to_owned(),
             issuer_id: arkret_sdk::DidCoreId::new("ak:did_core:web:moderator.example").unwrap(),
             request_canonical_digest: arkret_sdk::Hash::new(format!("sha256:{}", "11".repeat(32)))
                 .unwrap(),
             action: None,
             reason_code: Some("policy_violation".to_owned()),
-            reason: None,
-            effective_at: None,
             expires_at: None,
-        };
-        ModerationDecisionEntry {
-            tag_id: CanonicalEventDot::new(decision_ref, 0).unwrap(),
-            value: ModerationAssertionValue::Decision(value),
         }
     }
 
     #[test]
     fn review_basis_keeps_original_digest_and_orders_all_pending_references() {
         let mut first = decision_entry();
-        let ModerationAssertionValue::Decision(d) = &mut first.value else {
-            unreachable!()
-        };
+        let d = &mut first;
         d.decision = "require_review".into();
         let digest = d.request_canonical_digest.clone();
         let mut second = first.clone();
         let earlier = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0; 32]);
-        second.tag_id = CanonicalEventDot::new(earlier.clone(), 0).unwrap();
+        second.decision_event_id = earlier.clone();
         let current = crate::event_submit::VerifiedModerationCurrent::for_test(
             TARGET,
             revision(),

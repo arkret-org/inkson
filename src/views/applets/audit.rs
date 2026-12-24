@@ -2,7 +2,6 @@
 use std::collections::BTreeMap;
 
 use anyhow::Context as _;
-use arkret_models_applet::{AppletRevokeEffectRef, AppletRevokeStep};
 use arkret_sdk::exact_current_state::*;
 use arkret_sdk::{AccountId, CommittedEventView, EventId, GrantId};
 
@@ -152,24 +151,6 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
                         ));
                     }
                 }
-                for rejection in &outcome.rejections {
-                    rows.push(row(
-                        "applets.audit.rejection",
-                        format!(
-                            "{} · {}",
-                            rejection.requested_scope.as_deref().unwrap_or("—"),
-                            rejection.reason_code.as_str()
-                        ),
-                    ));
-                }
-                rows.push(row(
-                    "applets.audit.widget",
-                    outcome
-                        .widget_policy_ref
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| tr("applets.audit.no_policy")),
-                ));
             } else {
                 rows.push(row(
                     "applets.audit.receipt",
@@ -209,53 +190,30 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
                 rows.push(row("applets.audit.widget_ref", reference));
             }
             if let Some(outcome) = outcome {
-                rows.push(row("applets.audit.receipt", text(&outcome.status)));
+                rows.push(row(
+                    "applets.audit.receipt",
+                    text(&outcome.effective_stream_head),
+                ));
                 rows.push(row(
                     "applets.audit.revoke_plan_digest",
                     outcome.revoke_plan_digest.to_string(),
                 ));
-                for step in &outcome.steps {
-                    let value = match step {
-                        AppletRevokeStep::SubmittedEvent(step) => format!(
-                            "{} · {} · {} · {} · {}",
-                            text(&step.effect_kind),
-                            effect_target(request, &step.submitted_event_id),
-                            step.submitted_event_id,
-                            text(&step.status),
-                            step.reason_code
-                                .as_ref()
-                                .map(|reason| reason.as_str().to_owned())
-                                .unwrap_or_default()
-                        ),
-                        AppletRevokeStep::CommittedEvent(step) => format!(
-                            "{} · {} · {} · {}",
-                            text(&step.effect_kind),
-                            effect_target(request, &step.committed_event_ref.event_id),
-                            text(&step.committed_event_ref),
-                            text(&step.status)
-                        ),
-                        AppletRevokeStep::LocalEffect(step) => format!(
-                            "{} · {} · {} · {}",
-                            step.effect_ref.as_str(),
-                            text(&step.effect_kind),
-                            text(&step.status),
-                            step.reason_code
-                                .as_ref()
-                                .map(|reason| reason.as_str().to_owned())
-                                .unwrap_or_default()
-                        ),
-                    };
-                    rows.push(row("applets.audit.step", value));
-                }
-                for rejection in &outcome.rejections {
+                for reference in outcome
+                    .capability_revoke_commit_refs
+                    .iter()
+                    .chain(&outcome.membership_state_commit_refs)
+                {
                     rows.push(row(
-                        "applets.audit.rejection",
+                        "applets.audit.step",
                         format!(
                             "{} · {}",
-                            rejection.requested_scope.as_deref().unwrap_or("—"),
-                            rejection.reason_code.as_str()
+                            effect_target(request, &reference.event_id),
+                            text(reference)
                         ),
                     ));
+                }
+                for reference in &outcome.local_effect_refs {
+                    rows.push(row("applets.audit.step", reference.as_str()));
                 }
             } else {
                 rows.push(row(
@@ -643,32 +601,34 @@ async fn verified_lines(
         ..
     } = &record.attempt
     {
-        for reference in &outcome.revoked_refs {
-            if let AppletRevokeEffectRef::CommittedEvent(reference) = reference {
-                let result = original(&client, record, &reference.event_id).await;
-                let proved = result.ok().is_some_and(|full| {
-                    full.commit.commit_id == reference.commit_id
-                        && full.commit.stream_ref == reference.stream_ref
-                        && full.commit.stream_position == reference.stream_position
-                        && request
-                            .capability_revoke_events
-                            .iter()
-                            .chain(&request.membership_state_events)
-                            .any(|submission| submission.event == full.event)
-                });
-                rows.push(row(
-                    "applets.audit.original_revoke",
-                    format!(
-                        "{} · {}",
-                        text(reference),
-                        tr(if proved {
-                            "applets.audit.disclosed"
-                        } else {
-                            "applets.audit.unknown"
-                        })
-                    ),
-                ));
-            }
+        for reference in outcome
+            .capability_revoke_commit_refs
+            .iter()
+            .chain(&outcome.membership_state_commit_refs)
+        {
+            let result = original(&client, record, &reference.event_id).await;
+            let proved = result.ok().is_some_and(|full| {
+                full.commit.commit_id == reference.commit_id
+                    && full.commit.stream_ref == reference.stream_ref
+                    && full.commit.stream_position == reference.stream_position
+                    && request
+                        .capability_revoke_events
+                        .iter()
+                        .chain(&request.membership_state_events)
+                        .any(|submission| submission.event == full.event)
+            });
+            rows.push(row(
+                "applets.audit.original_revoke",
+                format!(
+                    "{} · {}",
+                    text(reference),
+                    tr(if proved {
+                        "applets.audit.disclosed"
+                    } else {
+                        "applets.audit.unknown"
+                    })
+                ),
+            ));
         }
     }
     // Explicit audit grants are target locators, never local read permission.

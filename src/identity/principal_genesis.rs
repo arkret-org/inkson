@@ -33,14 +33,10 @@ pub fn build_founding_authorize_payload(
     device_public_key: String,
     hpke_key: String,
     created_at: Timestamp,
-    signer: &crate::event_signer::InksonEventSigner,
 ) -> anyhow::Result<arkret_sdk::DeviceAuthorizePayload> {
     let principal_id = arkret_sdk::project_did_to_core_id(&principal_did)?;
     let account_id = arkret_sdk::AccountId::new(principal_id.clone(), station_id);
-    // `device_signature` is excluded from its own possession transcript. Keep
-    // the temporary material private to this function, replace it immediately,
-    // and only return the fully signed canonical payload.
-    let mut payload = arkret_sdk::DeviceAuthorizePayload {
+    let payload = arkret_sdk::DeviceAuthorizePayload {
         account_generation_certificate: Some(certificate),
         endpoint_capability_certificate: None,
         device_id,
@@ -55,9 +51,7 @@ pub fn build_founding_authorize_payload(
         expires_at: None,
         authorization_binding_kind: arkret_sdk::DeviceAuthorizationBindingKind::RegistrationAnchor,
         authorized_device_generation: 1,
-        device_signature: arkret_sdk::SignatureMaterial::NonEmptyString(non_empty(
-            "pending".to_owned(),
-        )?),
+        device_signature: None,
         recovery_session_id: None,
         pairing_challenge_transcript_digest: None,
         pairing_proof_context: None,
@@ -65,16 +59,7 @@ pub fn build_founding_authorize_payload(
     payload
         .validate_wire_constraints()
         .map_err(anyhow::Error::msg)?;
-    let signature = signer
-        .sign_raw(&payload.device_possession_signature_input(&account_id)?)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let signature = arkret_sdk::Base64UrlString::new(URL_SAFE_NO_PAD.encode(signature))
-        .map_err(anyhow::Error::msg)?;
-    payload.device_signature =
-        arkret_sdk::SignatureMaterial::NonEmptyString(non_empty(signature.into_string())?);
-    payload
-        .validate_wire_constraints()
-        .map_err(anyhow::Error::msg)?;
+    arkret_signatures::verify_device_authorize_possession(&payload, &account_id)?;
     Ok(payload)
 }
 
@@ -162,7 +147,6 @@ pub fn build_genesis_unit(
         device_public_key,
         hpke_key,
         created_at,
-        device_signer,
     )?;
     let descriptor = arkret_sdk::FoundingDeviceDescriptor {
         descriptor_version: 1,
@@ -306,7 +290,6 @@ mod tests {
             format!("did:key:{}", signer.public_key_multibase().unwrap()),
             hpke,
             certificate.issued_at,
-            &signer,
         )
         .unwrap();
         assert_eq!(

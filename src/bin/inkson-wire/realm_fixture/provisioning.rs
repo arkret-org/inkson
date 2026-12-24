@@ -115,7 +115,7 @@ impl Builder {
             endpoint_bundle_id: bundle.content_id()?,
             bundle,
         };
-        let mut authorize = DeviceAuthorizePayload {
+        let authorize = DeviceAuthorizePayload {
             account_generation_certificate: Some(cert),
             endpoint_capability_certificate: None,
             device_id: device_id.clone(),
@@ -136,19 +136,11 @@ impl Builder {
             expires_at: None,
             authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
             authorized_device_generation: 1,
-            device_signature: SignatureMaterial::NonEmptyString(
-                NonEmptyString::new("pending").map_err(anyhow::Error::msg)?,
-            ),
+            device_signature: None,
             recovery_session_id: None,
             pairing_challenge_transcript_digest: None,
             pairing_proof_context: None,
         };
-        let possession = device_signer
-            .sign_raw(&authorize.device_possession_signature_input(actor.as_account_id().unwrap())?)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        authorize.device_signature = SignatureMaterial::NonEmptyString(
-            NonEmptyString::new(base64url_encode(possession)).map_err(anyhow::Error::msg)?,
-        );
         let descriptor = FoundingDeviceDescriptor {
             descriptor_version: 1,
             device_id,

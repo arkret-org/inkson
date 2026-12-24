@@ -199,10 +199,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "applets.feedback.installed",
         "✅ Service 已安装：applet_id {applet_id}。Bot 由小程序另行创建。",
     );
-    dict.set(
-        "applets.feedback.partially_installed",
-        "⚠ 部分安装成功：applet_id {applet_id} — {rejected} 个范围被拒绝",
-    );
     dict.set("applets.feedback.install_failed", "安装失败：{error}");
     dict.set(
         "applets.feedback.revoke_account_unavailable",
