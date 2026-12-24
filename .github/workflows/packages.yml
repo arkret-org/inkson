@@ -158,7 +158,7 @@ jobs:
 
       - name: Build release binary
         working-directory: inkson
-        run: python scripts/build_desktop.py --release
+        run: cargo xtask build desktop --release
 
       - name: Exercise the Linux native persistence and management regression families
         if: runner.os == 'Linux'
@@ -245,7 +245,7 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: inkson
         shell: pwsh
-        run: ./scripts/linux-package-local.ps1 -BinaryPath $env:INKSON_DESKTOP_RELEASE_BINARY
+        run: cargo xtask package linux -BinaryPath $env:INKSON_DESKTOP_RELEASE_BINARY
 
       - name: Upload local Linux package
         if: runner.os == 'Linux'

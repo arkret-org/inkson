@@ -12,6 +12,8 @@ on:
       - ".ci/install-wasm-bindgen.py"
       - "android/**"
       - "windows/**"
+      - ".cargo/config.toml"
+      - "xtask/**"
       - "scripts/build_android.py"
       - "scripts/build_desktop.py"
       - "scripts/build_web.py"
@@ -128,7 +130,7 @@ jobs:
           python .ci/install-wasm-bindgen.py
       - name: Compile bundled Android frontend
         if: matrix.platform == 'android'
-        run: python scripts/build_web.py --release --out-dir "$RUNNER_TEMP/android-web"
+        run: cargo xtask build web --release --out-dir "$RUNNER_TEMP/android-web"
       - name: Select Android signing mode for tags
         id: signing
         if: matrix.platform == 'android' && github.event_name == 'push'
@@ -141,7 +143,7 @@ jobs:
           fi
       - name: Build Android preview
         if: matrix.platform == 'android' && steps.signing.outputs.configured != 'true'
-        run: python scripts/build_android.py --web-dir "$RUNNER_TEMP/android-web"
+        run: cargo xtask build android --web-dir "$RUNNER_TEMP/android-web"
       - name: Build signed Android release
         if: matrix.platform == 'android' && steps.signing.outputs.configured == 'true'
         env:
@@ -149,7 +151,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: python scripts/build_android.py --web-dir "$RUNNER_TEMP/android-web" --release-key
+        run: cargo xtask build android --web-dir "$RUNNER_TEMP/android-web" --release-key
       - uses: actions/setup-node@v7
         if: matrix.platform == 'android'
         with:
@@ -169,7 +171,7 @@ jobs:
           }
       - name: Build desktop application and assets
         if: matrix.platform == 'linux' || matrix.platform == 'windows'
-        run: python scripts/build_desktop.py --release --target ${{ matrix.target }}
+        run: cargo xtask build desktop --release --target ${{ matrix.target }}
       - name: Bound LLVM memory use for the universal build
         if: matrix.platform == 'macos'
         run: |
@@ -182,10 +184,10 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Compile macOS for Apple silicon
         if: matrix.platform == 'macos'
-        run: python scripts/build_desktop.py --release --target aarch64-apple-darwin
+        run: cargo xtask build desktop --release --target aarch64-apple-darwin
       - name: Compile macOS for Intel
         if: matrix.platform == 'macos'
-        run: python scripts/build_desktop.py --release --target x86_64-apple-darwin
+        run: cargo xtask build desktop --release --target x86_64-apple-darwin
       - name: Package desktop application
         if: matrix.platform != 'android'
         run: python .ci/package-release.py --target ${{ matrix.target }} --desktop-platform ${{ matrix.platform }} --app inkson --installer

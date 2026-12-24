@@ -1,4 +1,5 @@
 /target
+/xtask/target/
 /target-*/
 /docker-context
 /artifacts

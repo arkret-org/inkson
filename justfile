@@ -19,40 +19,40 @@ desktop:
 
 # Build the Glory/Sapid web artifact.
 web-build:
-    python scripts/build_web.py --release
+    cargo xtask build web --release
 
 # Build the native desktop binary for the current host.
 desktop-build:
-    python scripts/build_desktop.py --release
+    cargo xtask build desktop --release
 
 # Best-effort cross-target desktop checks. Install the listed Rust target first.
 check-linux:
-    cargo check --locked --target x86_64-unknown-linux-gnu
+    cargo xtask check platforms linux
 
 check-windows:
-    cargo check --locked --target x86_64-pc-windows-gnu
+    cargo xtask check platforms windows
 
 check-macos:
-    cargo check --locked --target aarch64-apple-darwin
+    cargo xtask check platforms macos
 
 # Best-effort mobile host-bridge checks. These validate the Rust-side stubs only.
 check-ios:
-    cargo check --locked --target aarch64-apple-ios --features mobile-ios
+    cargo xtask check platforms ios
 
 check-android:
-    cargo check --locked --target aarch64-linux-android --features mobile-android
+    cargo xtask check platforms android
 
 check-mobile-stubs: check-ios check-android
 
 # Local unsigned packaging helpers.
-package-linux: desktop-build
-    powershell -ExecutionPolicy Bypass -File scripts/linux-package-local.ps1
+package-linux:
+    cargo xtask package linux
 
-package-macos: desktop-build
-    powershell -ExecutionPolicy Bypass -File scripts/macos-bundle-local.ps1
+package-macos:
+    cargo xtask package macos
 
-package-windows: desktop-build
-    powershell -ExecutionPolicy Bypass -File scripts/windows-msi-local.ps1
+package-windows:
+    cargo xtask package windows
 
 package-web-image:
     powershell -ExecutionPolicy Bypass -File scripts/web-image-evidence.ps1
@@ -90,4 +90,4 @@ e2e:
 
 # Run the local release gate.
 release-check:
-    npm run release:check
+    cargo xtask release-check

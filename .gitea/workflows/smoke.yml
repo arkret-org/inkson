@@ -179,31 +179,31 @@ jobs:
 
       - name: Glory/Sapid web build
         working-directory: inkson
-        run: python scripts/build_web.py --release
+        run: cargo xtask build web --release
 
       - name: Linux target check
         working-directory: inkson
-        run: cargo check --locked --target x86_64-unknown-linux-gnu
+        run: cargo xtask check platforms linux
 
       - name: Windows target check
         working-directory: inkson
         continue-on-error: true
-        run: cargo check --locked --target x86_64-pc-windows-gnu
+        run: cargo xtask check platforms windows
 
       - name: macOS target check
         working-directory: inkson
         continue-on-error: true
-        run: cargo check --locked --target aarch64-apple-darwin
+        run: cargo xtask check platforms macos
 
       - name: iOS host-bridge stub check
         working-directory: inkson
         continue-on-error: true
-        run: cargo check --locked --target aarch64-apple-ios --features mobile-ios
+        run: cargo xtask check platforms ios
 
       - name: Android host-bridge stub check
         working-directory: inkson
         continue-on-error: true
-        run: cargo check --locked --target aarch64-linux-android --features mobile-android
+        run: cargo xtask check platforms android
 
   responsive-e2e:
     name: Responsive viewport e2e

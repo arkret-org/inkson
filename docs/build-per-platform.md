@@ -44,7 +44,7 @@ The `justfile` mirrors the same build plan for local use:
 ## 1. macOS desktop
 
 ```bash
-python scripts/build_desktop.py --release
+cargo xtask build desktop --release
 ./scripts/codesign-dryrun.sh
 ```
 
@@ -65,7 +65,7 @@ certificate; the dry-run script is **NOT for production use**.
 ## 2. Windows desktop
 
 ```powershell
-python scripts/build_desktop.py --release
+cargo xtask build desktop --release
 powershell -ExecutionPolicy Bypass -File scripts/codesign-dryrun.ps1
 ```
 
@@ -89,7 +89,7 @@ The MSI build uses WiX 4 and lands at `dist/inkson-windows.msi`. It is
 
 ```bash
 cargo deny --locked --features desktop check advisories
-python scripts/build_desktop.py --release
+cargo xtask build desktop --release
 pwsh -NoProfile -File scripts/signing-dry-run.ps1 -NoBuild
 ```
 
@@ -125,7 +125,7 @@ Successful macOS native or Web tests do not replace these Linux checks.
 ## 4. Web build (Glory → WebAssembly)
 
 ```bash
-python scripts/build_web.py --release --out-dir dist/web
+cargo xtask build web --release --out-dir dist/web
 ```
 
 Outputs land in the requested `dist/web/` directory, including `ui-build-info.json`.
@@ -233,7 +233,7 @@ npx playwright test
 The release-gate wrapper bundles all of the above:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/release-gate.ps1
+cargo xtask release-check
 ```
 
 Optional Lighthouse reports can be generated with `scripts/lighthouse-local.ps1`.

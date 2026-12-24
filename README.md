@@ -7,6 +7,15 @@ Cross-platform Arkret client built with Glory and Sapid.
 See [installer builds and release instructions](RELEASING.md) for Android
 (WebView), macOS, Linux and Windows.
 
+## Build tasks
+
+Just and CI use `cargo xtask` from the repository root. Run
+`cargo xtask --help` for build, platform check, packaging and release commands.
+Use `cargo xtask --dry-run check platforms ios android` to inspect targets and
+features before installing them. Packaging uses PowerShell 7 on the matching
+host and builds the release binary unless you supply `-BinaryPath`.
+Test the standalone tool with `cargo test --locked --manifest-path xtask/Cargo.toml`.
+
 ## Pre-commit hook setup
 
 After cloning, enable the project's pre-commit hooks:
