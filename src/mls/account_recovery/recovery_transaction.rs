@@ -32,6 +32,28 @@ pub(crate) struct CompletedFreshDeviceRecovery {
     pub pending: crate::security_transaction::PendingFreshDeviceRecovery,
 }
 
+/// A pre-upgrade saved receipt may predate the local checkpoint. Its two
+/// event scopes must still agree with the independent AA pin.
+pub(crate) struct RecoveryPcr<'a> {
+    pub realm: &'a arkret_sdk::RealmId,
+    pub head: Option<&'a arkret_wire::CommitStreamHead>,
+}
+
+impl RecoveryPcr<'_> {
+    fn check_receipt(&self, receipt: &RecoveryReceipt) -> anyhow::Result<()> {
+        let unit = &receipt.recovery_unit;
+        anyhow::ensure!(
+            unit.events.iter().all(|e| e.event.realm_id().as_ref() == Some(self.realm))
+            && self.head.is_none_or(|head| {
+                matches!(&head.stream_ref, StreamRef::Realm { realm_id } if realm_id == self.realm)
+                && unit.predecessor_ref == head.commit_id
+            }),
+            "pending recovery receipt conflicts with the bound Account PCR or frozen predecessor"
+        );
+        Ok(())
+    }
+}
+
 fn completed_recovery(
     transaction: &SecurityTransaction,
 ) -> anyhow::Result<CompletedFreshDeviceRecovery> {
@@ -62,6 +84,7 @@ fn completed_recovery(
 pub(crate) async fn load_completed_pending_pcr_policy_recovery(
     account_id: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
+    pcr: &RecoveryPcr<'_>,
 ) -> anyhow::Result<Option<CompletedFreshDeviceRecovery>> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let Some(transaction_id) =
@@ -83,6 +106,7 @@ pub(crate) async fn load_completed_pending_pcr_policy_recovery(
     let SecurityTransactionCreateRequestBody::Recovery(request) = request;
     let SecurityTransaction::Recovery(completed) = resource;
     completed.validate_for_request(&request)?;
+    pcr.check_receipt(&completed.recovery_receipt)?;
     anyhow::ensure!(
         resource.account_id() == account_id
             && resource.transaction_id() == &transaction_id
@@ -97,6 +121,7 @@ pub(crate) async fn load_completed_pending_pcr_policy_recovery(
 pub(crate) async fn load_signed_pending_pcr_policy_recovery(
     account_id: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
+    pcr: &RecoveryPcr<'_>,
 ) -> anyhow::Result<Option<RecoveryReceipt>> {
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let Some(id) =
@@ -123,6 +148,7 @@ pub(crate) async fn load_signed_pending_pcr_policy_recovery(
             && receipt.new_device_id == *device_id,
         "pending R belongs to another full Account/candidate"
     );
+    pcr.check_receipt(&receipt)?;
     Ok(Some(receipt))
 }
 
@@ -538,6 +564,7 @@ pub(crate) async fn resume_pending_pcr_policy_recovery(
     api: &crate::transport::TransportClient,
     expected_account: &arkret_sdk::AccountId,
     expected_device: &arkret_sdk::DeviceId,
+    pcr: &RecoveryPcr<'_>,
 ) -> anyhow::Result<Option<CompletedFreshDeviceRecovery>> {
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     let Some(transaction_id) =
@@ -564,6 +591,7 @@ pub(crate) async fn resume_pending_pcr_policy_recovery(
             && create.recovery_receipt.new_device_id == *expected_device,
         "pending recovery create belongs to another account or device"
     );
+    pcr.check_receipt(&create.recovery_receipt)?;
     let engine = crate::security_transaction::security_transaction_engine(
         api.sdk_http_client()?,
         secure_store.clone(),
@@ -581,6 +609,8 @@ pub(crate) async fn resume_pending_pcr_policy_recovery(
     let transaction = workflow
         .create_or_resume(create, local.staged_secret_ref, &context)
         .await?;
+    let SecurityTransaction::Recovery(completed) = &transaction;
+    pcr.check_receipt(&completed.recovery_receipt)?;
     completed_recovery(&transaction).map(Some)
 }
 
@@ -682,6 +712,26 @@ mod tests {
         )
         .unwrap();
         let receipt = &create.recovery_receipt;
+        let head = &session.realm_stream_head;
+        let realm = head.stream_ref.realm_id().unwrap();
+        let pcr = RecoveryPcr {
+            realm,
+            head: Some(head),
+        };
+        pcr.check_receipt(receipt).unwrap();
+        let mut fork = receipt.clone();
+        fork.recovery_unit.predecessor_ref = arkret_sdk::StreamCommitId::from_digest([17; 32]);
+        assert!(pcr.check_receipt(&fork).is_err());
+        let wrong =
+            crate::test_support::realm_id("ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1");
+        assert!(
+            RecoveryPcr {
+                realm: &wrong,
+                head: None
+            }
+            .check_receipt(receipt)
+            .is_err()
+        );
         assert!(receipt.unlocked_backups.is_empty());
         assert_eq!(receipt.welcome_count, 0);
         assert_eq!(

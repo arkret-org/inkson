@@ -373,3 +373,43 @@ fn validate_server_url_allows_https_and_loopback_http() {
     assert!(validate_server_url("https://arkret.example/#frag").is_err());
     assert!(validate_server_url("ftp://localhost").is_err());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn recovery_pcr_pin_requires_readable_unambiguous_metadata() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("artifacts/tests/recovery");
+    fs::create_dir_all(&root).unwrap();
+    let directory = tempfile::tempdir_in(&root).unwrap();
+    let store = LocalConfigStore::with_path(directory.path().join("config.json"));
+    let account = crate::test_support::AccountFixture::new("ak:did_core:web:pin.example").build();
+    let verify =
+        || store.verify_recovery_pin(&account.authority, &account.principal_control_realm_id);
+    verify().unwrap();
+    let path = store.profiles_path();
+    fs::create_dir(&path).unwrap();
+    assert!(verify().is_err());
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, b"{").unwrap();
+    assert!(verify().is_err());
+    let row = serde_json::to_value(&account).unwrap();
+    let install = |rows| {
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"profiles":rows})).unwrap(),
+        )
+        .unwrap()
+    };
+    install(vec![row.clone()]);
+    verify().unwrap();
+    let other =
+        crate::test_support::realm_id("ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1");
+    assert!(
+        store
+            .verify_recovery_pin(&account.authority, &other)
+            .is_err()
+    );
+    install(vec![row.clone(), row.clone()]);
+    assert!(verify().is_err());
+    install(vec![serde_json::json!({"authority": account.authority})]);
+    assert!(verify().is_err());
+}

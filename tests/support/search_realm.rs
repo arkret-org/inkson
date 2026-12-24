@@ -140,6 +140,19 @@ pub fn redaction_value(
             "state":"redacted","state_changed_at":full.commit.committed_at,
             "redaction_event_id":full.event.event_id
         });
+        if let Some(fields) = full.event.payload.get("preserve").and_then(Value::as_array) {
+            for field in fields {
+                match field.as_str() {
+                    Some("created_by") => {
+                        value["redacted_message"]["created_by"] = json!(original.event.actor_id)
+                    }
+                    Some("created_at") => {
+                        value["redacted_message"]["created_at"] = json!(original.event.created_at)
+                    }
+                    _ => {}
+                }
+            }
+        }
     } else {
         let mut stub = json!({"event_id":target,"kind":original.event.kind,"scope_ref":original.event.scope_ref,
             "redaction_revision":{"commit_id":full.commit.commit_id,"stream_position":full.commit.stream_position}});

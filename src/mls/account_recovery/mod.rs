@@ -38,7 +38,7 @@ pub use backup_body::{
 };
 pub(crate) use device_revoke::revoke_device;
 pub(crate) use recovery_transaction::{
-    CompletedFreshDeviceRecovery, RecoveryAuthorization, execute_pcr_policy_recovery,
+    CompletedFreshDeviceRecovery, RecoveryAuthorization, RecoveryPcr, execute_pcr_policy_recovery,
     load_completed_pending_pcr_policy_recovery, load_signed_pending_pcr_policy_recovery,
     resume_pending_pcr_policy_recovery,
 };

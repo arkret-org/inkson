@@ -35,12 +35,17 @@ pub(super) async fn recover_bound_principal_device(
         .clone();
     anyhow::ensure!(
         arkret_sdk::project_did_to_core_id(principal_did)? == account_id.principal_id
-            && handoff.bound_principal_did.as_ref() == Some(principal_did)
-            && crate::config::LocalConfigStore::default()
-                .known_account_context(&account_id)
-                .is_none_or(|known| known.principal_control_realm_id == pcr),
-        "authenticated handoff conflicts with pinned Account PCR or DID"
+            && handoff.bound_principal_did.as_ref() == Some(principal_did),
+        "authenticated handoff conflicts with principal DID"
     );
+    crate::config::LocalConfigStore::default().verify_recovery_pin(&account_id, &pcr)?;
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let checkpoint_slot = recovery_checkpoint_slot(handoff)?;
+    let checkpoint = read_recovery_head(secure.as_ref(), &checkpoint_slot)?;
+    let expected_pcr = crate::mls::account_recovery::RecoveryPcr {
+        realm: &pcr,
+        head: checkpoint.as_ref(),
+    };
     activate_recovery_replacement_signer(handoff).await?;
     crate::event_signer::bind_active_signer_principal_device_id(
         principal_did,
@@ -51,6 +56,7 @@ pub(super) async fn recover_bound_principal_device(
         crate::mls::account_recovery::load_completed_pending_pcr_policy_recovery(
             &account_id,
             &expected_device,
+            &expected_pcr,
         )
         .await?
     {
@@ -66,17 +72,10 @@ pub(super) async fn recover_bound_principal_device(
     if let Some(receipt) = crate::mls::account_recovery::load_signed_pending_pcr_policy_recovery(
         &account_id,
         &expected_device,
+        &expected_pcr,
     )
     .await?
     {
-        anyhow::ensure!(
-            receipt
-                .recovery_unit
-                .events
-                .iter()
-                .all(|e| e.event.realm_id().as_ref() == Some(&pcr)),
-            "signed recovery receipt changed the Account PCR"
-        );
         let pending = crate::security_transaction::PendingFreshDeviceRecovery::capture(
             &receipt.transaction_id,
         )?;
@@ -118,6 +117,7 @@ pub(super) async fn recover_bound_principal_device(
         &api,
         &account_id,
         &expected_device,
+        &expected_pcr,
     )
     .await?
     {
@@ -133,6 +133,15 @@ pub(super) async fn recover_bound_principal_device(
     let mut view = api.get_recovery_policy().await?;
     view.validate_for_pcr(&account_id, &pcr)?;
     crate::recovery_flow::verify_discovered_policy(&view, &authority_bundle, principal_did).await?;
+    record_recovery_head(
+        secure.as_ref(),
+        &checkpoint_slot,
+        view.authority_stream_head
+            .as_ref()
+            .context("missing PCR head")?,
+        false,
+    )
+    .await?;
     let mut policy = crate::recovery_flow::active_recovery_policy(&view)
         .ok_or_else(|| anyhow::anyhow!("the identity has no active Recovery Key policy"))?;
     let signer =
@@ -171,7 +180,6 @@ pub(super) async fn recover_bound_principal_device(
     };
     let signature = signer.sign_raw(&possession.signing_bytes()?)?;
     // A lost create reply must replay the very same signed nonce and time window.
-    let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let mut slot = format!(
         "recovery-create-{}",
         arkret_canonical::canonical_sha256(&possession)?
@@ -233,6 +241,16 @@ pub(super) async fn recover_bound_principal_device(
                 principal_did,
             )
             .await?;
+            record_recovery_head(
+                secure.as_ref(),
+                &checkpoint_slot,
+                refreshed
+                    .authority_stream_head
+                    .as_ref()
+                    .context("missing refreshed PCR head")?,
+                true,
+            )
+            .await?;
             view = refreshed;
             policy = crate::recovery_flow::active_recovery_policy(&view)
                 .context("the identity no longer has an active recovery policy")?;
@@ -269,6 +287,13 @@ pub(super) async fn recover_bound_principal_device(
         "recovery session changed its create identity or replacement device public key"
     );
     view.check_successor(&session.realm_stream_head)?;
+    record_recovery_head(
+        secure.as_ref(),
+        &checkpoint_slot,
+        &session.realm_stream_head,
+        false,
+    )
+    .await?;
     use crate::mls::account_recovery::RecoveryAuthorization;
     let (transcript, request, proof_outcome);
     let authorization = if let Some(inline) = &create.recovery_proof {
@@ -321,6 +346,55 @@ pub(super) async fn recover_bound_principal_device(
     completed.standard_grant_installed = true;
     Ok((completed, account))
 }
+fn recovery_checkpoint_slot(
+    handoff: &crate::state::PendingAccountHandoff,
+) -> anyhow::Result<String> {
+    Ok(format!("head-{}", recovery_onboarding_slot(handoff)?))
+}
+
+fn read_recovery_head(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    slot: &str,
+) -> anyhow::Result<Option<arkret_wire::CommitStreamHead>> {
+    Ok(store
+        .get_secret_bytes(slot)?
+        .map(|bytes| serde_json::from_slice(bytes.as_ref()))
+        .transpose()?)
+}
+
+async fn record_recovery_head(
+    store: &dyn crate::secure_key_store::SecureKeyStore,
+    slot: &str,
+    next: &arkret_wire::CommitStreamHead,
+    require_advance: bool,
+) -> anyhow::Result<()> {
+    let raw = store.get_secret_bytes(slot)?;
+    if let Some(bytes) = &raw {
+        let prior: arkret_wire::CommitStreamHead = serde_json::from_slice(bytes.as_ref())?;
+        anyhow::ensure!(
+            next.stream_ref == prior.stream_ref
+                && (next.stream_position > prior.stream_position
+                    || (!require_advance
+                        && next.stream_position == prior.stream_position
+                        && next.commit_id == prior.commit_id)),
+            "recovery PCR checkpoint did not advance consistently"
+        );
+    } else {
+        anyhow::ensure!(!require_advance, "missing previous recovery checkpoint");
+    }
+    anyhow::ensure!(
+        store
+            .compare_exchange_secret_bytes_durable(
+                slot,
+                raw.as_ref().map(|v| v.as_ref()),
+                &serde_json::to_vec(next)?
+            )
+            .await?,
+        "recovery PCR checkpoint changed concurrently"
+    );
+    Ok(())
+}
+
 fn recovery_onboarding_slot(
     handoff: &crate::state::PendingAccountHandoff,
 ) -> anyhow::Result<String> {
@@ -699,6 +773,9 @@ pub(super) async fn issue_recovery_completion_grant(
     }
     crate::secure_key_store::default_secure_key_store("inkson")
         .delete_secret_durable(&recovery_onboarding_slot(handoff)?)
+        .await?;
+    crate::secure_key_store::default_secure_key_store("inkson")
+        .delete_secret_durable(&recovery_checkpoint_slot(handoff)?)
         .await?;
     Ok(CompletedIdentityCreation {
         account,
@@ -1256,4 +1333,64 @@ pub(super) fn restore_accepted_account_runtime_with_secure_store(
         persisted_grant: grant,
         dpop_device_key,
     })
+}
+
+#[cfg(test)]
+mod recovery_checkpoint_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn recovery_pcr_checkpoint_survives_retry_and_requires_progress_on_refresh() {
+        let store = crate::secure_key_store::MemorySecureKeyStore::default();
+        let slot = "recovery-checkpoint";
+        let head = arkret_wire::CommitStreamHead {
+            stream_ref: arkret_wire::StreamRef::Realm {
+                realm_id: crate::test_support::realm_id(
+                    "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+                ),
+            },
+            stream_position: 7,
+            commit_id: arkret_sdk::StreamCommitId::from_digest([21; 32]),
+        };
+        record_recovery_head(&store, slot, &head, false)
+            .await
+            .unwrap();
+        let mut loaded = read_recovery_head(&store, slot).unwrap().unwrap();
+        record_recovery_head(&store, slot, &loaded, false)
+            .await
+            .unwrap();
+        assert!(
+            record_recovery_head(&store, slot, &loaded, true)
+                .await
+                .is_err()
+        );
+        loaded.commit_id = arkret_sdk::StreamCommitId::from_digest([22; 32]);
+        assert!(
+            record_recovery_head(&store, slot, &loaded, false)
+                .await
+                .is_err()
+        );
+        loaded.stream_position += 1;
+        record_recovery_head(&store, slot, &loaded, true)
+            .await
+            .unwrap();
+        assert!(
+            record_recovery_head(&store, slot, &head, false)
+                .await
+                .is_err()
+        );
+        let mut other = loaded.clone();
+        other.stream_position += 1;
+        other.stream_ref = arkret_wire::StreamRef::Realm {
+            realm_id: crate::test_support::realm_id(
+                "ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD",
+            ),
+        };
+        assert!(
+            record_recovery_head(&store, slot, &other, false)
+                .await
+                .is_err()
+        );
+        assert_eq!(read_recovery_head(&store, slot).unwrap().unwrap(), loaded);
+    }
 }

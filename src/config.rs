@@ -801,8 +801,7 @@ impl LocalConfigStore {
         MultiProfileConfig::default()
     }
 
-    /// Metadata only. Reading an account chooser must not hydrate other users' secrets.
-    pub fn load_profile_metadata(&self) -> anyhow::Result<MultiProfileConfig> {
+    fn profile_metadata_json(&self) -> anyhow::Result<Option<String>> {
         #[cfg(not(target_arch = "wasm32"))]
         let raw = match fs::read_to_string(self.profiles_path()) {
             Ok(raw) => Some(raw),
@@ -814,6 +813,42 @@ impl LocalConfigStore {
             .ok_or_else(|| anyhow::anyhow!("profile storage is unavailable"))?
             .get_item(PROFILES_STORAGE_KEY)
             .map_err(|error| anyhow::anyhow!("read profile metadata: {error:?}"))?;
+        Ok(raw)
+    }
+
+    /// The account chooser can skip incompatible rows. Recovery cannot treat
+    /// unreadable pins as first use, even when the rest of a row is obsolete.
+    pub(crate) fn verify_recovery_pin(
+        &self,
+        account: &arkret_sdk::AccountId,
+        pcr: &arkret_sdk::RealmId,
+    ) -> anyhow::Result<()> {
+        #[derive(Deserialize)]
+        struct Pins {
+            profiles: Vec<Pin>,
+        }
+        #[derive(Deserialize)]
+        struct Pin {
+            authority: arkret_sdk::AccountId,
+            principal_control_realm_id: Option<arkret_sdk::RealmId>,
+        }
+        let Some(raw) = self.profile_metadata_json()? else {
+            return Ok(());
+        };
+        let pins: Pins = serde_json::from_str(&raw)?;
+        let mut matching = pins.profiles.iter().filter(|pin| &pin.authority == account);
+        if let Some(pin) = matching.next() {
+            anyhow::ensure!(
+                matching.next().is_none() && pin.principal_control_realm_id.as_ref() == Some(pcr),
+                "ambiguous or conflicting recovery PCR pin"
+            );
+        }
+        Ok(())
+    }
+
+    /// Metadata only. Reading an account chooser must not hydrate other users' secrets.
+    pub fn load_profile_metadata(&self) -> anyhow::Result<MultiProfileConfig> {
+        let raw = self.profile_metadata_json()?;
         let mut profiles = raw
             .map(|raw| serde_json::from_str::<MultiProfileConfig>(&raw))
             .transpose()?
