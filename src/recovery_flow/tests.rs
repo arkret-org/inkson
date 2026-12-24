@@ -102,7 +102,7 @@ pub(crate) fn verified_recovery_fixture() -> (
         expires_at: policy.expires_at,
         accepted_at: Some(policy.issued_at),
         methods: policy.methods.clone(),
-        policy: Some(policy.clone()),
+        policy: policy.clone(),
     };
     let realm_id = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
         arkret_sdk::DigestSuite::Sha256,
@@ -195,8 +195,6 @@ fn recovery_unlock_proof_uses_frozen_policy_method_and_single_signature() {
     };
     let policy_method = policy
         .policy
-        .as_ref()
-        .unwrap()
         .methods
         .iter()
         .find_map(|method| match method {

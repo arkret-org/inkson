@@ -51,20 +51,8 @@ pub(super) fn active_recovery_backup_recipient(
             "active recovery policy belongs to a different account"
         ));
     }
-    let body = policy
-        .policy
-        .as_ref()
-        .ok_or_else(|| anyhow!("active recovery policy omitted its signed key configuration"))?;
     policy.validate_shape()?;
-    body.validate_shape()?;
-    if body.policy_id != policy.policy_id
-        || body.account_id != policy.account_id
-        || body.policy_revision != policy.policy_revision
-    {
-        return Err(anyhow!(
-            "active recovery policy summary does not match its signed policy body"
-        ));
-    }
+    let body = &policy.policy;
     let raw: &[u8; 32] = recovery_public_key
         .try_into()
         .map_err(|_| anyhow!("recovery public key must contain exactly 32 bytes"))?;

@@ -40,9 +40,9 @@ test("Contact request preserves the signed command and frozen receipt digest acr
   expect(signed.payload.granted_to_peer_scopes).toEqual(intent.granted_to_peer_scopes);
   expect(signed.payload.message).toBe(intent.message.trim());
   const accepted = await send();
-  expect(accepted).toEqual({status:"accepted",operation_kind:"request",acceptance_receipt_digest:expect.stringMatching(/^sha256:[a-f0-9]{64}$/)});
+  expect(accepted).toEqual({status:"accepted",acceptance_receipt_digest:expect.stringMatching(/^sha256:[a-f0-9]{64}$/)});
   expect(await send()).toEqual(accepted);
-  expect(await prestate()).toMatchObject({state:"written_pending",own_direction_head:{version:1,head_event_id:signed.event_id}});
+  expect(await prestate()).toMatchObject({state:"written_pending",own_direction_head:{revision:1,head_event_id:signed.event_id}});
   const rows = await contacts();
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({peer:intent.peer,state:"pending_outgoing",request_event_id:signed.event_id,granted_by_peer_scopes:[],bidirectional_scopes:[]});
@@ -74,7 +74,7 @@ test("Contact receipt is verified separately from the compact network result", a
   expect(inksonWire("contact-request-verify",original)).toEqual({verified:true});
   for (const mutation of ["core","event","signature","digest"]) {
     const copy=structuredClone(original);
-    if (mutation==="core") copy.receipt.core.version=2;
+    if (mutation==="core") copy.receipt.core.revision=2;
     if (mutation==="event") copy.event.payload.message="changed";
     if (mutation==="signature") copy.receipt.signature.signature = Buffer.alloc(64, 0x5a).toString("base64url");
     if (mutation==="digest") copy.outcome.acceptance_receipt_digest="sha256:"+"0".repeat(64);
@@ -85,7 +85,7 @@ test("Contact receipt is verified separately from the compact network result", a
 test("Contact terminal failure remains typed and replayable without creating a contact", async () => {
   const {send,contacts}=await fixture({contactRequestOutcome:"failed"});
   const rejected=await send();
-  expect(rejected).toEqual({status:"failed",operation_kind:"request",reason_code:"contact_round_conflict"});
+  expect(rejected).toEqual({status:"failed",reason_code:"contact_round_conflict"});
   expect(await send()).toEqual(rejected);
   expect(await contacts()).toEqual([]);
 });

@@ -200,11 +200,8 @@ fn scope_replacements_are_canonical_and_may_be_empty() {
 fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
     let request = event(arkret_wire::event_kind_str::CONTACT_REQUESTED);
     assert!(successful_contact_request(accepted(&request)).is_ok());
-    let failed = ContactOperationResponseBody::Failed {
-        outcome: ContactFailedResponseBody {
-            operation_kind: ContactOperationKind::Request,
-            reason_code: ContactOperationRejectReason::ContactRoundConflict,
-        },
+    let failed = ContactCommandResult::Failed {
+        reason_code: ContactOperationRejectReason::ContactRoundConflict,
     };
     assert!(
         successful_contact_request(failed)
@@ -213,13 +210,12 @@ fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
             .contains("ContactRoundConflict")
     );
     assert!(
-        serde_json::from_value::<ContactOperationResponseBody>(json!({"status":"prepared"}))
-            .is_err()
+        serde_json::from_value::<ContactRequestResponseBody>(json!({"status":"prepared"})).is_err()
     );
 }
 
-fn accepted(event: &arkret_sdk::Event) -> ContactOperationResponseBody {
-    use ContactAcceptedResponseBody as Accepted;
+fn accepted(event: &arkret_sdk::Event) -> ContactCommandResult {
+    use ContactAcceptedProjection as Accepted;
     let head_event_id = event.event_id.clone();
     let revision = event.payload["revision"].as_u64().unwrap();
     let acceptance_receipt_digest = round_id();
@@ -245,7 +241,7 @@ fn accepted(event: &arkret_sdk::Event) -> ContactOperationResponseBody {
         },
         _ => panic!("invalid test event"),
     };
-    ContactOperationResponseBody::Accepted { outcome }
+    ContactCommandResult::Accepted { outcome }
 }
 
 fn problem(status: u16, code: &str) -> arkret_sdk::http_client::Error {
@@ -288,11 +284,8 @@ async fn all_five_contacts_retry_only_the_exact_commit() {
 #[tokio::test]
 async fn terminal_success_failure_and_permission_denial_are_not_retried() {
     let event = event(arkret_wire::event_kind_str::CONTACT_REQUESTED);
-    let failed = ContactOperationResponseBody::Failed {
-        outcome: ContactFailedResponseBody {
-            operation_kind: ContactOperationKind::Request,
-            reason_code: ContactOperationRejectReason::ContactTerminal,
-        },
+    let failed = ContactCommandResult::Failed {
+        reason_code: ContactOperationRejectReason::ContactTerminal,
     };
     for response in [
         Ok(accepted(&event)),
@@ -381,25 +374,33 @@ fn compact_contact_result_requires_matching_branch_head_revision_and_local_signa
         assert!(validate_contact_commit_outcome(&accepted(&other), &original, &signer).is_err());
         let mut wire = serde_json::to_value(&result).unwrap();
         if wire.get("head_event_id").is_some() {
+            let decode = |wire| -> ContactCommandResult {
+                match kind {
+                    arkret_wire::event_kind_str::CONTACT_ACCEPTED => {
+                        serde_json::from_value::<ContactRespondResponseBody>(wire)
+                            .unwrap()
+                            .into()
+                    }
+                    arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE => {
+                        serde_json::from_value::<ContactScopeUpdateResponseBody>(wire)
+                            .unwrap()
+                            .into()
+                    }
+                    arkret_wire::event_kind_str::CONTACT_TOMBSTONE => {
+                        serde_json::from_value::<ContactTombstoneResponseBody>(wire)
+                            .unwrap()
+                            .into()
+                    }
+                    _ => unreachable!(),
+                }
+            };
             wire["revision"] = json!(777);
             assert!(
-                validate_contact_commit_outcome(
-                    &serde_json::from_value(wire.clone()).unwrap(),
-                    &original,
-                    &signer
-                )
-                .is_err()
+                validate_contact_commit_outcome(&decode(wire.clone()), &original, &signer).is_err()
             );
             wire["revision"] = original.payload["revision"].clone();
             wire["head_event_id"] = json!(other.event_id);
-            assert!(
-                validate_contact_commit_outcome(
-                    &serde_json::from_value(wire).unwrap(),
-                    &original,
-                    &signer
-                )
-                .is_err()
-            );
+            assert!(validate_contact_commit_outcome(&decode(wire), &original, &signer).is_err());
         }
     }
 }

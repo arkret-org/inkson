@@ -475,7 +475,7 @@ pub fn operation(input: Value) -> Result<Value> {
     let outcome = match signed_carrier {
         PeerContactSubmitRequestBody::Response {
             response_receipt, ..
-        } => ContactAcceptedResponseBody::Response {
+        } => ContactAcceptedProjection::Response {
             revision: response_receipt.revision,
             head_event_id: event_id,
             acceptance_receipt_digest: arkret_sdk::Hash::new(
@@ -483,27 +483,27 @@ pub fn operation(input: Value) -> Result<Value> {
             )?,
         },
         PeerContactSubmitRequestBody::Reject { reject_receipt, .. } => {
-            ContactAcceptedResponseBody::Reject {
+            ContactAcceptedProjection::Reject {
                 acceptance_receipt_digest: arkret_sdk::Hash::new(
                     arkret_sdk::canonical::canonical_sha256(&reject_receipt)?,
                 )?,
             }
         }
         PeerContactSubmitRequestBody::ScopeUpdate { lineage, .. } => {
-            ContactAcceptedResponseBody::ScopeUpdate {
+            ContactAcceptedProjection::ScopeUpdate {
                 revision: lineage.revision,
                 head_event_id: event_id,
             }
         }
         PeerContactSubmitRequestBody::Tombstone { lineage, .. } => {
-            ContactAcceptedResponseBody::Tombstone {
+            ContactAcceptedProjection::Tombstone {
                 revision: lineage.revision,
                 head_event_id: event_id,
             }
         }
         _ => unreachable!(),
     };
-    Ok(serde_json::to_value(
-        ContactOperationResponseBody::Accepted { outcome },
-    )?)
+    Ok(serde_json::to_value(ContactCommandResult::Accepted {
+        outcome,
+    })?)
 }

@@ -381,10 +381,8 @@ fn contact_request_commit(input: Value) -> Result<Value> {
         peer_endpoint: None,
     };
     contact_view.validate_shape()?;
-    let outcome = ContactOperationResponseBody::Accepted {
-        outcome: ContactAcceptedResponseBody::Request {
-            acceptance_receipt_digest: receipt.computed_receipt_digest()?,
-        },
+    let outcome = ContactRequestResponseBody::Accepted {
+        acceptance_receipt_digest: receipt.computed_receipt_digest()?,
     };
     Ok(json!({"outcome": outcome, "contact_view": contact_view, "receipt":receipt}))
 }
@@ -392,21 +390,14 @@ fn contact_request_commit(input: Value) -> Result<Value> {
 #[derive(Deserialize)]
 struct ContactRequestVerifyInput {
     receipt: arkret_sdk::contact_operations::RequestAcceptanceReceipt,
-    outcome: arkret_sdk::contact_operations::ContactOperationResponseBody,
+    outcome: arkret_sdk::contact_operations::ContactRequestResponseBody,
     event: arkret_sdk::Event,
 }
 
 fn contact_request_verify(input: Value) -> Result<Value> {
-    use arkret_sdk::contact_operations::{
-        ContactAcceptedResponseBody, ContactOperationResponseBody,
-    };
+    use arkret_sdk::contact_operations::ContactRequestResponseBody;
     let input: ContactRequestVerifyInput = serde_json::from_value(input)?;
-    let ContactOperationResponseBody::Accepted {
-        outcome:
-            ContactAcceptedResponseBody::Request {
-                acceptance_receipt_digest,
-            },
-    } = input.outcome
+    let ContactRequestResponseBody::Accepted { acceptance_receipt_digest } = input.outcome
     else {
         bail!("Contact verifier requires accepted request")
     };

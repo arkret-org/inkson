@@ -1161,7 +1161,7 @@ export async function mockArkretApi(
       ...(accepted || ceremonyState === "terminal" ? { response_event_id: response.signed_event.event_id } : {}),
       ...(ceremonyState === "terminal" ? { tombstone_event_id: acceptedCommands.tombstone.signed_event.event_id } : {}),
       ...(accepted ? { next_prepare_input: { contact_round_id: f.round.contact_round_id,
-        version: ceremonyState === "updated" ? 3 : 2, predecessor_event_id: last.signed_event.event_id } } : {}),
+        revision: ceremonyState === "updated" ? 3 : 2, predecessor_event_id: last.signed_event.event_id } } : {}),
       granted_to_peer_scopes: scopes, granted_by_peer_scopes: byPeer,
       bidirectional_scopes: scopes.filter((scope: string) => byPeer.includes(scope)),
     }];
@@ -1172,7 +1172,7 @@ export async function mockArkretApi(
     const initial = { ...query, state: "never_written" };
     const matches = (row: any) => canonicalJson(row.peer) === canonicalJson(query.peer);
     const sent = outgoingContactRows.find(matches);
-    if (sent) return { ...query, state: "written_pending", own_direction_head: { version: 1, head_event_id: sent.request_event_id } };
+    if (sent) return { ...query, state: "written_pending", own_direction_head: { revision: 1, head_event_id: sent.request_event_id } };
     if (!ceremony || !matches({ peer: ceremony.requester })) return initial;
     const f = ceremony.ceremony;
     if (ceremonyState === "incoming") return { ...initial, inbound_pending_request: {
@@ -1181,11 +1181,11 @@ export async function mockArkretApi(
     }};
     const last = (acceptedCommands.tombstone ?? acceptedCommands.scope_update ?? acceptedCommands.response ?? acceptedCommands.reject).signed_event;
     const round = f.round.contact_round_id;
-    const head = { version: last.payload.version, head_event_id: last.event_id };
+    const head = { revision: last.payload.revision, head_event_id: last.event_id };
     if (ceremonyState === "rejected" || ceremonyState === "terminal") {
       const first = ceremonyState === "terminal" ? { first_round_id: round } : {};
       return { ...query, state: "closed", own_direction_head: { ...head, ...first },
-        closed_fact: { closed_at_version: head.version, closed_event_id: head.head_event_id, ...first } };
+        closed_fact: { closed_at_revision: head.revision, closed_event_id: head.head_event_id, ...first } };
     }
     const ids = { first_round_id: round, current_round_id: round };
     return { ...query, state: "active", own_direction_head: { ...head, ...ids },
@@ -1198,7 +1198,7 @@ export async function mockArkretApi(
     key: string,
   ) => {
     const failed = (reason_code = "contact_round_conflict") => ({
-      status: "failed", operation_kind: resultKind, reason_code,
+      status: "failed", reason_code,
     });
     if (!key || key !== body.signed_event?.event_id) return failed("contact_idempotency_conflict");
     const bytes = canonicalJson({ resultKind, body });

@@ -36,6 +36,7 @@ pub fn build_call_recording_start(
     capture_kind: arkret_sdk::RecordingCaptureKind,
     mode: arkret_sdk::RecordingMode,
     visible_notice: bool,
+    consent_confirmed: bool,
 ) -> anyhow::Result<TypedOperationBuilder> {
     if !visible_notice {
         anyhow::bail!("call recording start requires visible_notice=true");
@@ -52,6 +53,8 @@ pub fn build_call_recording_start(
         key_ref,
         capture_kind,
         mode,
+        visible_notice,
+        consent_confirmed,
     )
 }
 
@@ -69,25 +72,20 @@ pub(crate) fn build_capture_start(
     key_ref: Option<&arkret_sdk::EncryptedAttachmentKeyRef>,
     capture_kind: arkret_sdk::RecordingCaptureKind,
     mode: arkret_sdk::RecordingMode,
+    visible_notice: bool,
+    consent_confirmed: bool,
 ) -> anyhow::Result<TypedOperationBuilder> {
-    let payload = arkret_sdk::CallRecordingStartPayload {
-        call_id: call_id.clone(),
-        recording_id: recording_id.clone(),
+    let payload = arkret_sdk::CallRecordingStartPayload::new(
+        call_id.clone(),
+        recording_id.clone(),
         capture_producer,
         capture_kind,
         mode,
-        visible_notice: arkret_sdk::VisibleCaptureNotice,
-        capture_metadata: arkret_sdk::RecordingStartMetadata {
-            key_ref: key_ref.cloned(),
-            retention: arkret_sdk::CallRecordingRetention {
-                retention_expires_at: None,
-                deletion_trigger: None,
-                audit_lock: None,
-                consent_confirmed: Some(true),
-            },
-        },
-    };
-    payload.validate().map_err(anyhow::Error::msg)?;
+        key_ref.cloned(),
+        visible_notice,
+        consent_confirmed,
+    )
+    .map_err(anyhow::Error::msg)?;
     let builder =
         TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::CallRecordingStart>(
             scope.clone(),
@@ -181,6 +179,7 @@ mod tests {
             Some(&key_ref),
             kind,
             mode,
+            true,
             true,
         )
         .unwrap()

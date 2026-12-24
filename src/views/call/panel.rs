@@ -1186,6 +1186,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 &call,
                                 &submitted_id,
                                 mode,
+                                true, // visible notice on the confirmation surface
+                                true, // explicit confirmation bound to this Call and Account
                             )
                             .await
                         }
@@ -1198,6 +1200,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 &call,
                                 &submitted_id,
                                 mode,
+                                true, // visible notice on the confirmation surface
+                                true, // explicit confirmation bound to this Call and Account
                             )
                             .await
                         }

@@ -517,10 +517,7 @@ pub async fn publish_recovery_policy_successor(
         let current = fetch_active_recovery_policy(api)
             .await?
             .ok_or_else(|| anyhow::anyhow!("no accepted preceding recovery policy"))?;
-        let previous = current
-            .policy
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("preceding accepted policy body unavailable"))?;
+        let previous = &current.policy;
         // The directory independently verifies the signed endpoint chain against
         // Garth's durable account pins before any new authority is exercised.
         let (_, entry) = crate::transport::keys::query_verified_device(
@@ -656,7 +653,7 @@ pub async fn publish_recovery_policy_successor(
         .await?
         .ok_or_else(|| anyhow::anyhow!("accepted successor policy unavailable"))?;
     anyhow::ensure!(
-        accepted.policy.as_ref() == Some(&policy),
+        accepted.policy == policy,
         "accepted successor differs from the locally signed policy"
     );
     Ok(accepted)
@@ -682,10 +679,7 @@ pub async fn republish_recovery_unlock_policy(
     let current = fetch_active_recovery_policy(api)
         .await?
         .ok_or_else(|| anyhow::anyhow!("no accepted recovery policy"))?;
-    let previous = current
-        .policy
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("accepted recovery policy body missing"))?;
+    let previous = &current.policy;
     anyhow::ensure!(
         current.account_id == account.authority && previous.account_id == account.authority,
         "recovery policy belongs to a different account"
@@ -755,24 +749,7 @@ fn validate_policy_key_material_at(
         anyhow::bail!("active recovery policy account does not match requested account");
     }
     summary.validate_shape()?;
-    let policy = summary.policy.as_ref().ok_or_else(|| {
-        anyhow::anyhow!(
-            "active recovery policy omitted its signed key configuration; refusing to pair it with supplied recovery material"
-        )
-    })?;
-    policy.validate_shape()?;
-    if policy.policy_id != summary.policy_id
-        || policy.account_id != summary.account_id
-        || policy.policy_revision != summary.policy_revision
-        || policy.trust_domain != summary.trust_domain
-        || policy.supersedes_id != summary.supersedes_id
-        || policy.issued_at != summary.issued_at
-        || policy.expires_at != summary.expires_at
-        || policy.methods != summary.methods
-    {
-        anyhow::bail!("active recovery policy summary does not match its signed policy body");
-    }
-    validate_recovery_key_pair(policy, key_material, valid_at)
+    validate_recovery_key_pair(&summary.policy, key_material, valid_at)
 }
 
 fn validate_recovery_key_pair(
@@ -922,7 +899,7 @@ pub(crate) fn build_inline_unlock(
         .active_policy
         .as_ref()
         .context("missing recovery policy")?;
-    let policy = summary.policy.as_ref().context("signed policy missing")?;
+    let policy = &summary.policy;
     if policy.cooldown_ms.unwrap_or_default() != 0 {
         return Ok(None);
     }

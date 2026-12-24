@@ -366,7 +366,7 @@ fn policy_summary(
             issued_at: not_before,
             expires_at: Some(expires_at),
             accepted_at: Some(not_before),
-            policy: Some(policy),
+            policy,
             methods,
         },
         account_id,

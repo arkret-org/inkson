@@ -55,10 +55,9 @@ fn current() -> Vec<CurrentState> {
                 "call_topology_kind": "sfu", "session_focus": "focus-a"
             }),
         ),
-        entry(
-            CurrentSelector::RealmSettings,
-            5,
-            {let mut settings=crate::test_support::realm_settings(); settings["media_service"]=json!({
+        entry(CurrentSelector::RealmSettings, 5, {
+            let mut settings = crate::test_support::realm_settings();
+            settings["media_service"] = json!({
                 "service_id": "ak:did_core:web:media.example",
                 "foci": [{
                     "focus_id": "focus-a", "focus_kind": "arkret_native",
@@ -66,8 +65,9 @@ fn current() -> Vec<CurrentState> {
                     "connect_url": "wss://media.example/rtc"
                 }],
                 "recording_supported": true, "transcription_supported": true
-            });settings},
-        ),
+            });
+            settings
+        }),
         entry(
             CurrentSelector::MlsGroup {
                 scope_ref: ScopeRef::call(ScopeRef::Realm { realm_id: realm() }, call()).unwrap(),
@@ -169,21 +169,24 @@ fn start_uses_exact_actor_grant_media_and_signed_ingress() {
         let rows = grant_snapshot(actor.clone(), capture_action(kind));
         let grant = select_capture_grant(&rows, &actor, &source.scope, kind).unwrap();
         assert_eq!(grant, rows.grants[0].grant.id);
-        assert!(
-            crate::webrtc::build_call_recording_start(
-                &source.scope,
-                &actor,
-                &call(),
-                &CallRecordingId::new("segment-1").unwrap(),
-                &grant,
-                &source.recorder,
-                Some(&source.key_ref),
-                kind,
-                arkret_sdk::RecordingMode::AudioOnly,
-                false,
-            )
-            .is_err()
-        );
+        for (notice, consent) in [(false, true), (true, false), (false, false)] {
+            assert!(
+                crate::webrtc::build_call_recording_start(
+                    &source.scope,
+                    &actor,
+                    &call(),
+                    &CallRecordingId::new("segment-1").unwrap(),
+                    &grant,
+                    &source.recorder,
+                    Some(&source.key_ref),
+                    kind,
+                    arkret_sdk::RecordingMode::AudioOnly,
+                    notice,
+                    consent,
+                )
+                .is_err()
+            );
+        }
         let operation = crate::webrtc::build_call_recording_start(
             &source.scope,
             &actor,
@@ -194,6 +197,7 @@ fn start_uses_exact_actor_grant_media_and_signed_ingress() {
             Some(&source.key_ref),
             kind,
             arkret_sdk::RecordingMode::AudioOnly,
+            true,
             true,
         )
         .unwrap()
@@ -668,6 +672,8 @@ fn private_capture_uses_the_installed_call_key_and_signing_device() {
             Some(&key),
             kind,
             arkret_sdk::RecordingMode::AudioOnly,
+            true,
+            true,
         )
         .unwrap()
         .build_sdk_event("inkson")

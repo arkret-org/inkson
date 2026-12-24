@@ -187,12 +187,7 @@ async fn prepare_pcr_policy_recovery(
     let device_signer = crate::event_signer::active_signer()
         .ok_or_else(|| anyhow::anyhow!("replacement device signer is unavailable"))?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-    let core = crate::recovery_flow::endpoint_policy_core(
-        policy
-            .policy
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("signed recovery policy required"))?,
-    )?;
+    let core = crate::recovery_flow::endpoint_policy_core(&policy.policy)?;
     let prior = garth::endpoint_auth::recovery_generation(
         secure_store.as_ref(),
         &session.account_id,
@@ -664,8 +659,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        let core =
-            crate::recovery_flow::endpoint_policy_core(policy.policy.as_ref().unwrap()).unwrap();
+        let core = crate::recovery_flow::endpoint_policy_core(&policy.policy).unwrap();
         let prior = garth::endpoint_auth::recovery_generation(
             &store,
             &session.account_id,

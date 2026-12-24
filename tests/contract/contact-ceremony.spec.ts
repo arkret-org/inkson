@@ -28,7 +28,7 @@ for (const target of ["receipt", "producer", "source", "round", "predecessor", "
   test(`bilateral Contact rejects tampered ${target}`, () => {
     const m = build();
     const f = m.ceremony;
-    if (target === "receipt") f.response.response_receipt.request_receipt.core.version = 2;
+    if (target === "receipt") f.response.response_receipt.request_receipt.core.revision = 2;
     if (target === "producer") f.response.signed_event.producer_proof.signature = Buffer.alloc(64, 0x5a).toString("base64url");
     if (target === "source") f.scope_update.lineage.signature.signature = Buffer.alloc(64, 0x5a).toString("base64url");
     if (target === "round") f.round.contact_round.sorted_pair_member_ids.reverse();
@@ -61,11 +61,12 @@ async function install() {
     } else {
       expect(state.state).toBe("active");
       expect(state.own_direction_head.head_event_id).toBe(body.signed_event.payload.predecessor_event_id);
-      expect(state.own_direction_head.version+1).toBe(body.signed_event.payload.version);
+      expect(state.own_direction_head.revision+1).toBe(body.signed_event.payload.revision);
     }
     const accepted = (await invoke(kind,body))?.body as Record<string, any>;
-    expect(accepted).toMatchObject({ status: "accepted", operation_kind: kind });
-    if (kind !== "reject") expect(accepted).toMatchObject({head_event_id:body.signed_event.event_id,version:body.signed_event.payload.version});
+    expect(accepted.status).toBe("accepted");
+    expect(accepted).not.toHaveProperty("operation_kind");
+    if (kind !== "reject") expect(accepted).toMatchObject({head_event_id:body.signed_event.event_id,revision:body.signed_event.payload.revision});
     expect((await invoke(kind,body))?.body).toEqual(accepted);
     expect((await invoke(kind,body,"different"))?.body).toMatchObject({ status: "failed", reason_code: "contact_idempotency_conflict" });
     return accepted;

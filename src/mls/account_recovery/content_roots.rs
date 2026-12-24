@@ -368,9 +368,7 @@ async fn restore_history(
         account.principal_id.as_str(),
         &public,
     )?;
-    let policy = policy.policy.as_ref().ok_or_else(|| {
-        anyhow::anyhow!("root recovery policy omitted its recipient configuration")
-    })?;
+    let policy = &policy.policy;
     policy.validate_shape()?;
     let basis = super::current_basis::ConfirmedBackupBasis::read(
         api,
@@ -607,10 +605,7 @@ pub(crate) async fn ensure_content_root_backup(
         policy.account_id == *account,
         "content backup policy belongs to another Account"
     );
-    let body = policy
-        .policy
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("recovery policy omitted its key configuration"))?;
+    let body = &policy.policy;
     body.validate_shape()?;
     let now = crate::clock::now_utc();
     let mut recipients = std::collections::BTreeMap::new();

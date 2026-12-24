@@ -306,7 +306,7 @@ pub(super) async fn recover_bound_principal_device(
             recovery_words,
         )?;
         if session.state == arkret_sdk::RecoverySessionState::Pending
-            && let Some(ms) = policy.policy.as_ref().and_then(|frozen| frozen.cooldown_ms)
+            && let Some(ms) = policy.policy.cooldown_ms
         {
             let earliest = session
                 .created_at

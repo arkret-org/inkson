@@ -130,6 +130,8 @@ pub async fn submit_call_recording_start(
     call_id: &str,
     recording_id: &CallRecordingId,
     mode: arkret_sdk::RecordingMode,
+    visible_notice: bool,
+    consent_confirmed: bool,
 ) -> anyhow::Result<EventSubmissionProgress> {
     submit_call_capture_start(
         submitter,
@@ -140,6 +142,8 @@ pub async fn submit_call_recording_start(
         recording_id,
         arkret_sdk::RecordingCaptureKind::Recording,
         mode,
+        visible_notice,
+        consent_confirmed,
     )
     .await
 }
@@ -152,6 +156,8 @@ pub async fn submit_call_transcription_start(
     call_id: &str,
     transcript_id: &CallRecordingId,
     mode: arkret_sdk::RecordingMode,
+    visible_notice: bool,
+    consent_confirmed: bool,
 ) -> anyhow::Result<EventSubmissionProgress> {
     submit_call_capture_start(
         submitter,
@@ -162,6 +168,8 @@ pub async fn submit_call_transcription_start(
         transcript_id,
         arkret_sdk::RecordingCaptureKind::Transcript,
         mode,
+        visible_notice,
+        consent_confirmed,
     )
     .await
 }
@@ -175,6 +183,8 @@ async fn submit_call_capture_start(
     recording_id: &CallRecordingId,
     capture_kind: arkret_sdk::RecordingCaptureKind,
     mode: arkret_sdk::RecordingMode,
+    visible_notice: bool,
+    consent_confirmed: bool,
 ) -> anyhow::Result<EventSubmissionProgress> {
     let scope = call_scope::parent_scope(realm_id)?;
     let stream = arkret_sdk::StreamRef::from_scope(&scope, None)?;
@@ -252,7 +262,8 @@ async fn submit_call_capture_start(
             Some(&key),
             capture_kind,
             mode,
-            true,
+            visible_notice,
+            consent_confirmed,
         )?
     } else {
         let device_id = store.read(|local| -> anyhow::Result<_> {
@@ -277,7 +288,7 @@ async fn submit_call_capture_start(
         crate::webrtc::build_capture_start(&scope,actor_id,&call,recording_id,grant.as_ref(),
             arkret_models_collaboration::events_payloads::call::CaptureProducer::ParticipantEndpoint {
                 actor_id:actor_id.clone(), endpoint:arkret_sdk::EndpointId::Device{device_id}
-            },Some(&key),capture_kind,mode)?
+            },Some(&key),capture_kind,mode,visible_notice,consent_confirmed)?
     };
     let event = builder.build_sdk_event("inkson")?;
     before.value()?;
