@@ -224,6 +224,19 @@ async fn search_event_redaction_never_releases_cached_full_or_creates_a_message_
                 !record.as_ref().is_some_and(|record| record.redacted),
                 "Event crop is not Message terminal state"
             );
+            if generation > 0
+                && scenario != "other_event"
+                && let Some(record) = record
+            {
+                if scenario == "revision" {
+                    assert!(
+                        record.revision.is_none(),
+                        "cropped revision remained in search"
+                    );
+                } else {
+                    assert!(record.create.is_none(), "cropped create remained in search");
+                }
+            }
             drop(index);
             let reopened = super::super::tests::index(&path, generation as u64 + 1).await;
             assert_eq!(
@@ -1636,6 +1649,15 @@ async fn search_current_index_revocation_floor_and_withheld_suppress_originals()
             vec![]
         };
         stage(&index, &snapshot, rows, 1).await.finish();
+        if scenario == "withheld" {
+            let message = MessageId::from_event_id(&originals[0].event.event_id);
+            let record: SearchRecord = index
+                .latest(&format!("{}search/{message}/", index.prefix), 2)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(record.create.is_none() && !record.redacted);
+        }
         assert!(
             index
                 .read_search_page(&actor, None, fixture_time(20))

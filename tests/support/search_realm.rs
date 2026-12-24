@@ -293,7 +293,7 @@ pub fn event_redaction_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         let preserve = match scenario {
             "create_empty_preserve" => Some(vec![]),
             "create_metadata_preserve" => {
-                Some(vec!["kind".into(), "actor_id".into(), "created_at".into()])
+                Some(vec!["actor_id".into(), "created_at".into()])
             }
             _ => None,
         };

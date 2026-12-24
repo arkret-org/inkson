@@ -299,6 +299,21 @@ pub(super) fn apply_account_frame_payload(
             object.remove("baseline");
         }
         let existing = store.realm_tree_projection(id);
+        // Explicit removals override pagination. A member omitted from a
+        // partial page for any other reason retains its last verified card.
+        if let Some(changes) = body
+            .get(garth::projection::MEMBER_ROSTER_CURRENT_CHANGES)
+            .and_then(serde_json::Value::as_array)
+        {
+            for change in changes {
+                if matches!(change["membership"].as_str(), Some("leave" | "ban"))
+                    && let Ok(actor) =
+                        serde_json::from_value::<arkret_sdk::ActorId>(change["actor_id"].clone())
+                {
+                    store.remove_member_identity(id, &actor);
+                }
+            }
+        }
         garth::projection::merge_member_roster_current_changes(existing.as_ref(), &mut body)?;
         let frame = RealmProjectionFrame::Incremental(&body);
         let projection = reconcile_realm_projection(existing.as_ref(), frame);
@@ -309,10 +324,7 @@ pub(super) fn apply_account_frame_payload(
         // Fold the discussion timeline into `raw_operations` too so the
         // card-detail Discussion tab renders local-first instead of
         // refetching + redecrypting the realm on every open.
-        // MID-2 — harvest inlined `ak.member.identity.update`
-        // event envelopes off the `members[]` roster entries. The
-        // SDK's effective-set filter is applied lazily when a UI
-        // surface needs to resolve a display identity.
+        // Reconcile disclosure and invalidate stale plaintext before rendering.
         ingest_member_identity_events_from_projection(store, id, &projection);
     }
     let synced_theme = apply_account_data(store, response, &ctx.account.authority)?;
@@ -329,5 +341,15 @@ pub(super) fn apply_account_frame_payload(
         &arkret_sdk::ActorId::account(ctx.account.authority.clone()),
     )?;
 
+    for (realm, entry) in &response.step.realm_entries {
+        store.evict_redacted_material(
+            realm.as_str(),
+            entry.committed_events.iter().flatten(),
+            entry
+                .current
+                .as_ref()
+                .map_or(&[], |current| current.entries.as_slice()),
+        )?;
+    }
     Ok((synced_theme, realm_projection_changed))
 }

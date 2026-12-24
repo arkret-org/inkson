@@ -3,45 +3,99 @@ use arkret_wire::event_kind_str;
 use super::*;
 
 impl LocalStateStore {
-    /// Replace the snapshot with the sole current identity Event for this actor.
-    pub fn ingest_member_identity_events(
-        &mut self,
-        realm_id: impl Into<String>,
-        actor_id: &arkret_sdk::ActorId,
-        events: &[Value],
-    ) {
-        if events.len() != 1 {
+    pub(crate) fn remove_member_identity(&mut self, realm: &str, actor: &arkret_sdk::ActorId) {
+        self.ensure_cached_loaded();
+        if let Some(old) = self
+            .cached
+            .member_identity_events
+            .get_mut(realm)
+            .and_then(|cache| cache.remove(&actor.to_string()))
+        {
+            if let Some(subject) = old.first().and_then(|row| {
+                serde_json::from_value::<arkret_sdk::AccountId>(row["subject_account_id"].clone())
+                    .ok()
+            }) {
+                self.cached
+                    .member_handle_cache
+                    .remove(&member_handle_cache_key(&subject, Some(realm)));
+            }
+            let _ = self.flush();
+        }
+    }
+
+    /// Reconcile only roster-bearing projections. Partial pages never imply removals.
+    pub(crate) fn reconcile_member_identities(&mut self, realm: &str, projection: &Value) {
+        if projection.get("member_roster_entries").is_none() {
             return;
         }
         self.ensure_cached_loaded();
-        let realm_id = realm_id.into();
-        let actor_key = actor_id.to_string();
-        let bucket = self
+        let entries =
+            crate::state::realm_membership::validated_realm_roster_entries(Some(projection));
+        let mut cache = self
             .cached
             .member_identity_events
-            .entry(realm_id)
-            .or_default()
-            .entry(actor_key)
-            .or_default();
-        for event in events {
-            let Some(event_id) = event.get("event_id").and_then(Value::as_str) else {
+            .get(realm)
+            .cloned()
+            .unwrap_or_default();
+        let previous = cache.clone();
+        if projection
+            .get("member_roster_entries_limited")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            cache.clear();
+        }
+        for entry in entries {
+            let key = entry.actor_id.to_string();
+            cache.remove(&key);
+            let (Some(subject), Some(digest)) = (
+                &entry.subject_account_id,
+                &entry.member_display_state_digest,
+            ) else {
                 continue;
             };
-            let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
-            if kind != event_kind_str::MEMBER_IDENTITY_UPDATE {
+            let original = if let Some(events) = entry.identity_events.as_deref() {
+                events.first().cloned()
+            } else {
+                let Some(id) = entry.identity_event_ids.first() else {
+                    continue;
+                };
+                previous
+                    .get(&key)
+                    .and_then(|rows| rows.first())
+                    .filter(|row| {
+                        row["subject_account_id"] == serde_json::json!(subject)
+                            && row["member_display_state_digest"] == digest.as_str()
+                            && row["event"]["event_id"] == id.as_str()
+                    })
+                    .and_then(|row| serde_json::from_value(row["event"].clone()).ok())
+            };
+            let Some(event) = original else { continue };
+            if !verified_identity_event(realm, &entry.actor_id, subject, &event) {
                 continue;
             }
-            let already = bucket.iter().any(|existing| {
-                existing
-                    .get("event_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|existing_id| existing_id == event_id)
-            });
-            if !already {
-                bucket.clear();
-                bucket.push(event.clone());
+            let bucket = cache.entry(key).or_default();
+            bucket.push(serde_json::json!({
+                "subject_account_id": subject, "member_display_state_digest": digest, "event": event
+            }));
+        }
+        for (key, old) in &previous {
+            if cache.get(key) != Some(old) {
+                if let Some(subject) = old.first().and_then(|row| {
+                    serde_json::from_value::<arkret_sdk::AccountId>(
+                        row["subject_account_id"].clone(),
+                    )
+                    .ok()
+                }) {
+                    self.cached
+                        .member_handle_cache
+                        .remove(&member_handle_cache_key(&subject, Some(realm)));
+                }
             }
         }
+        self.cached
+            .member_identity_events
+            .insert(realm.to_owned(), cache);
         let _ = self.flush();
     }
 
@@ -165,5 +219,92 @@ impl LocalStateStore {
             .cloned()
             .unwrap_or_default()
             .into_inner()
+            .into_iter()
+            .filter_map(|row| row.get("event").cloned())
+            .collect()
+    }
+}
+
+fn verified_identity_event(
+    realm: &str,
+    actor: &arkret_sdk::ActorId,
+    subject: &arkret_sdk::AccountId,
+    event: &arkret_wire::Event,
+) -> bool {
+    if &event.actor_id != actor
+        || event.kind.as_str() != event_kind_str::MEMBER_IDENTITY_UPDATE
+        || !event.realm_id().is_some_and(|id| id.as_str() == realm)
+    {
+        return false;
+    }
+    let Ok(suite) = event.event_id.event_digest().digest_suite() else {
+        return false;
+    };
+    let Ok(Some(producer)) = event.verify_producer_proof_self_consistency(suite) else {
+        return false;
+    };
+    if &producer.account_id != subject
+        || event
+            .verify_event_id_matches_content_with_digest_suite(suite)
+            .is_err()
+    {
+        return false;
+    }
+    let crate::identity::device_directory::CacheLookup::Hit(key) =
+        crate::identity::device_directory::cached_device_signing_key(
+            &actor.to_string(),
+            producer.device_id.as_str(),
+        )
+    else {
+        return false;
+    };
+    if arkret_signatures::verify_event_producer_proof(event, &key, suite).is_err() {
+        return false;
+    }
+    let mut verified = crate::identity::member_identity_store::MemberIdentityStore::new();
+    verified.ingest_inline(realm, actor, &[serde_json::json!(event)]);
+    verified
+        .current_identity(realm, actor)
+        .is_some_and(|identity| identity.subject_actor_id.as_account_id() == Some(subject))
+}
+
+#[cfg(test)]
+mod roster_tests {
+    use super::*;
+
+    #[test]
+    fn withdrawal_invalid_original_and_changed_reference_evict_old_plaintext() {
+        let actor =
+            crate::mls_api_helpers::local_account_actor_id("did:web:withdrawal.example").unwrap();
+        let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+        let subject = actor.as_account_id().unwrap();
+        let old = serde_json::json!({
+            "subject_account_id":subject, "member_display_state_digest":format!("sha256:{}", "a".repeat(64)),
+            "event":{"event_id":"ak:event:Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","payload":{"display_name":"old"}}
+        });
+        for members in [
+            serde_json::json!([]),
+            serde_json::json!([{"actor_id":actor,"membership":"join"}]),
+            serde_json::json!([{"actor_id":actor,"membership":"join","subject_account_id":subject,
+                "member_display_state_digest":format!("sha256:{}", "b".repeat(64)),
+                "identity_event_ids":["ak:event:Abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]}]),
+            serde_json::json!([{"actor_id":actor,"membership":"join","subject_account_id":subject,
+                "member_display_state_digest":format!("sha256:{}", "b".repeat(64)),
+                "identity_events":[{"payload":{"encrypted_payload":{}}}]}]),
+        ] {
+            let mut store = LocalStateStore::default();
+            store.ensure_cached_loaded();
+            store
+                .cached
+                .member_identity_events
+                .entry(realm.to_owned())
+                .or_default()
+                .insert(actor.to_string(), vec![old.clone()].into());
+            store.reconcile_member_identities(
+                realm,
+                &serde_json::json!({"member_roster_entries":members}),
+            );
+            assert!(store.cached.member_identity_events[realm].is_empty());
+        }
     }
 }

@@ -103,6 +103,8 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
     let before = arkret_sdk::StreamCommitId::from_digest([9; 32]);
     let prior =
         BackupSeriesId::new("ak:backup_series:01964137-1000-7000-8000-0000000000b2").unwrap();
+    let retained =
+        BackupSeriesId::new("ak:backup_series:01964137-1000-7000-8000-0000000000a0").unwrap();
     let switch = build_active_series_event(
         &realm_id,
         principal_did.as_str(),
@@ -114,6 +116,8 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
             active_series_id: prior.clone(),
             series_pointer_revision: 1,
             series_tail_mutation_revision: 0,
+            retained_superseded_series_ids: vec![retained.clone()],
+            superseded_retention_revision: 1,
         },
         &source_stream_commit_id,
         &trust_anchor,
@@ -125,7 +129,10 @@ fn active_series_event_uses_the_explicit_account_station_before_app_connect() {
         source_stream_commit_id.as_str()
     );
     assert_eq!(switch.payload()["series_pointer_revision"], "2");
-    assert_eq!(switch.payload()["previous_series_ids"][0], prior.as_str());
+    assert_eq!(
+        switch.payload()["previous_series_ids"],
+        serde_json::json!([retained, prior])
+    );
     let other_account = arkret_sdk::AccountId::new(
         arkret_sdk::project_did_to_core_id(
             &Did::new("did:webvh:z6mkother:principal.example".to_owned()).unwrap(),

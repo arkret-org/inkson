@@ -102,6 +102,9 @@ struct SearchSuffix {
 #[serde(untagged)]
 enum SearchDisclosure {
     Withheld(bool),
+    Disclosed {
+        message: MessageId,
+    },
     Redacted {
         source_stream_ref: arkret_sdk::StreamRef,
     },

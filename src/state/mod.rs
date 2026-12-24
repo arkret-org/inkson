@@ -167,6 +167,7 @@ pub(crate) mod invite_credentials;
 mod member_identity;
 mod notifications_cursors;
 mod realm_tree_snapshot;
+mod redaction;
 mod remarks_blocklist;
 pub(crate) use remarks_blocklist::BlocklistCatchup;
 use remarks_blocklist::BlocklistSyncState;

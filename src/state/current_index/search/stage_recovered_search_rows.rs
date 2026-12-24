@@ -122,7 +122,7 @@ impl CurrentIndex {
         committed: u64,
         suffix: &str,
         writes: &mut BTreeMap<String, Vec<u8>>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let prefix = format!("{}search-withheld/{event}/", self.prefix);
         let key = format!("{prefix}{suffix}");
         let staged: Option<SearchDisclosure> = writes
@@ -133,6 +133,7 @@ impl CurrentIndex {
             Some(value) => Some(value.clone()),
             None => self.latest(&prefix, committed).await?,
         };
+        let prior = previous.clone();
         let disclosure = match (previous, disclosure) {
             (
                 Some(SearchDisclosure::Redacted { source_stream_ref }),
@@ -148,11 +149,86 @@ impl CurrentIndex {
             }
             (Some(terminal @ SearchDisclosure::Redacted { .. }), _) => terminal,
             (_, terminal @ SearchDisclosure::Redacted { .. }) => terminal,
+            (_, incoming @ SearchDisclosure::Disclosed { .. }) => {
+                if matches!(staged, Some(SearchDisclosure::Withheld(true))) {
+                    SearchDisclosure::Withheld(true)
+                } else {
+                    incoming
+                }
+            }
             (_, SearchDisclosure::Withheld(withheld)) => SearchDisclosure::Withheld(
                 withheld || matches!(staged, Some(SearchDisclosure::Withheld(true))),
             ),
         };
         writes.insert(key, serde_json::to_vec(&disclosure)?);
+        if matches!(disclosure, SearchDisclosure::Disclosed { .. }) {
+            return Ok(true);
+        }
+        match prior {
+            Some(SearchDisclosure::Disclosed { message }) => {
+                self.scrub_search_source(&message, event, committed, suffix, writes)
+                    .await?
+            }
+            Some(SearchDisclosure::Withheld(false)) => {
+                // Old disclosure rows stored only a boolean. Resolve those
+                // once, in bounded pages. New rows carry their own locator.
+                let prefix = format!("{}search-target/", self.prefix);
+                let mut after = None;
+                loop {
+                    let page = self
+                        .backend
+                        .scan(&prefix, None, after.as_deref(), 32)
+                        .await?;
+                    for (_, row) in &page {
+                        let message: MessageId = serde_json::from_slice(row)?;
+                        self.scrub_search_source(&message, event, committed, suffix, writes)
+                            .await?;
+                    }
+                    if page.len() < 32 {
+                        break;
+                    }
+                    after = page.last().map(|(key, _)| key.clone());
+                }
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    async fn scrub_search_source(
+        &self,
+        message: &MessageId,
+        event: &arkret_sdk::EventId,
+        committed: u64,
+        suffix: &str,
+        writes: &mut BTreeMap<String, Vec<u8>>,
+    ) -> anyhow::Result<()> {
+        let prefix = format!("{}search/{message}/", self.prefix);
+        let key = format!("{prefix}{suffix}");
+        let Some(mut record): Option<SearchRecord> = (match writes.get(&key) {
+            Some(row) => Some(serde_json::from_slice(row)?),
+            None => self.latest(&prefix, committed).await?,
+        }) else {
+            return Ok(());
+        };
+        if record
+            .revision
+            .as_ref()
+            .is_some_and(|row| &row.event.event_id == event)
+        {
+            record.revision = None;
+            record.suffix_start = None;
+            record.recovered = None;
+        } else if record
+            .create
+            .as_ref()
+            .is_some_and(|row| &row.event.event_id == event)
+        {
+            record.create = None;
+        } else {
+            return Ok(());
+        }
+        writes.insert(key, serde_json::to_vec(&record)?);
         Ok(())
     }
 
@@ -190,14 +266,21 @@ impl CurrentIndex {
             // this exact Event. Within one installation, withheld wins in
             // either input order. Publication shares the candidate transaction;
             // the current authorization and revision gates still apply below.
-            self.stage_search_disclosure(
-                &full.event.event_id,
-                SearchDisclosure::Withheld(false),
-                committed,
-                suffix,
-                writes,
-            )
-            .await?;
+            if !self
+                .stage_search_disclosure(
+                    &full.event.event_id,
+                    SearchDisclosure::Disclosed {
+                        message: message.clone(),
+                    },
+                    committed,
+                    suffix,
+                    writes,
+                )
+                .await?
+                && full.event.kind != EventKind::MessageRedact
+            {
+                continue;
+            }
             let prefix = format!("{}search/{}/", self.prefix, message);
             let key = format!("{prefix}{suffix}");
             let mut record: SearchRecord = match writes.get(&key) {
@@ -287,23 +370,29 @@ impl CurrentIndex {
             });
         for row in rows {
             let CurrentState::Value {
-                selector: CurrentSelector::ObjectRedaction { target_ref },
-                value,
-                ..
-            } = row
-            else {
-                continue;
+                selector, value, ..
+            } = row;
+            let target_ref = match selector {
+                CurrentSelector::ObjectRedaction { target_ref } => target_ref.as_str(),
+                CurrentSelector::MessageRevision { message_id }
+                    if matches!(value["state"].as_str(), Some("redacted" | "tombstoned")) =>
+                {
+                    message_id.as_str()
+                }
+                _ => continue,
             };
             let Some(source_stream_ref) = realm_stream.as_ref() else {
                 continue;
             };
             let event = target_ref.parse::<arkret_sdk::EventId>().ok();
-            let message = MessageId::new(target_ref.as_str()).ok();
+            let message = MessageId::new(target_ref).ok();
             if event.is_none() && message.is_none() {
                 continue;
             }
-            let redaction: arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue = serde_json::from_value(value.clone())?;
-            redaction.validate_for_subject(target_ref)?;
+            if matches!(selector, CurrentSelector::ObjectRedaction { .. }) {
+                let redaction: arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue = serde_json::from_value(value.clone())?;
+                redaction.validate_for_subject(target_ref)?;
+            }
             if let Some(event) = event {
                 self.stage_search_disclosure(
                     &event,

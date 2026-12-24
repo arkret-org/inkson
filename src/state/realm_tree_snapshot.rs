@@ -94,46 +94,7 @@ impl LocalStateStore {
         self.ensure_cached_loaded();
         let account_key = self.cached_account_key.clone();
         let required_ready = view.ready();
-        let redacted: BTreeSet<&str> = view
-            .entries
-            .iter()
-            .filter_map(|row| match row {
-                arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::ObjectRedaction { target_ref },
-                    ..
-                } => Some(target_ref.as_str()),
-                _ => None,
-            })
-            .collect();
-        if !redacted.is_empty() {
-            let removed: Vec<_> = self
-                .cached
-                .notification_projection
-                .iter()
-                .filter(|item| {
-                    item.realm_id() == Some(view.realm_id.as_str())
-                        && (item
-                            .source_event_id()
-                            .is_some_and(|event| redacted.contains(event))
-                            || crate::navigation_notifications::message_target(item)
-                                .is_some_and(|message| redacted.contains(message.as_str())))
-                })
-                .map(|item| item.notification_id())
-                .collect();
-            if !removed.is_empty() {
-                for id in &removed {
-                    self.cached
-                        .notification_client_state
-                        .entry(id.clone())
-                        .or_default()
-                        .archived = true;
-                }
-                self.cached
-                    .notification_projection
-                    .retain(|item| !removed.contains(&item.notification_id()));
-                self.flush()?;
-            }
-        }
+        self.evict_redacted_material(&view.realm_id, std::iter::empty(), &view.entries)?;
         if let Some(projection) = self.cached.realm_tree_projections.get(&view.realm_id) {
             let mut updated = projection.clone();
             crate::current_projection::apply_profile_summary(&mut updated, &view.entries)?;

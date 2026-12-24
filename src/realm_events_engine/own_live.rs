@@ -1047,6 +1047,16 @@ async fn install_live_cut<F: Fn() -> bool>(
                 crate::identity::agent_signer_evidence::index_verified_committed_page(store, page)?;
             }
             changed += ingest_realm_batch(store, &projector.realm_id, batch);
+            store
+                .evict_redacted_material(
+                    &projector.realm_id,
+                    batch.iter().filter_map(|item| match item {
+                        ClientEvent::Committed(delta) => Some(&delta.view),
+                        _ => None,
+                    }),
+                    &[],
+                )
+                .map_err(|err| err.to_string())?;
             if complete_sidecars {
                 store
                     .sidecar_history_at_snapshot(

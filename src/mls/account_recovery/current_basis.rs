@@ -473,6 +473,8 @@ mod tests {
             active_series_id: series,
             series_pointer_revision: 2,
             series_tail_mutation_revision: 0,
+            retained_superseded_series_ids: vec![],
+            superseded_retention_revision: 0,
         };
         for (field, value) in [
             ("series_pointer_revision",serde_json::json!("0")),

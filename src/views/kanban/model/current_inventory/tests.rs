@@ -653,8 +653,8 @@ fn current_assignments_preserve_station_identity_and_exclude_tombstones_and_old_
                 arkret_sdk::RelationState::Active
             }),
             state_changed_at: (index == 2).then(|| "2026-10-22T00:00:00.000Z".parse().unwrap()),
-            created_by: actor(),
-            created_at: "2026-10-22T00:00:00.000Z".parse().unwrap(),
+            created_by: (index != 2).then(actor),
+            created_at: (index != 2).then(|| "2026-10-22T00:00:00.000Z".parse().unwrap()),
             updated_by: None,
             updated_at: None,
         };

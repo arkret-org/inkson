@@ -1468,8 +1468,7 @@ pub(super) fn verify_agent_provision(input: Value) -> Result<Value> {
 
 pub(super) fn pairing_create(input: Value) -> Result<Value> {
     use arkret_sdk::{
-        DevicePairingNonce, NonEmptyString, PairingProofContext, SignatureMaterial,
-        UnsignedDevicePairingTargetProof,
+        DevicePairingNonce, NonEmptyString, PairingProofContext, UnsignedDevicePairingTargetProof,
     };
     use ed25519_dalek::Signer as _;
     let account: arkret_sdk::AccountId = serde_json::from_value(input)?;
@@ -1511,10 +1510,9 @@ pub(super) fn pairing_create(input: Value) -> Result<Value> {
         },
     )?;
     let signature = key.sign(&unsigned.signing_input()?);
-    let proof = unsigned.attach_signature(SignatureMaterial::NonEmptyString(
-        NonEmptyString::new(arkret_sdk::base64url_encode(signature.to_bytes()))
-            .map_err(anyhow::Error::msg)?,
-    ));
+    let proof = unsigned.attach_signature(arkret_sdk::Ed25519Signature::new(
+        arkret_sdk::base64url_encode(signature.to_bytes()),
+    )?);
     arkret_signatures::device_pairing::verify_device_pairing_target_proof(&proof)?;
     let signing_key_b64 = arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(public))
         .map_err(anyhow::Error::msg)?;

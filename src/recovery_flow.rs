@@ -9,6 +9,7 @@
 //! Recovery completion is a durable protocol operation and is deliberately not
 //! exposed here as a direct HTTP side effect.
 
+use anyhow::Context as _;
 use arkret_models_crypto::{
     GenericRecoveryTranscript, RecoveryBackupHpkeSuite, RecoveryPolicy, RecoveryPolicyStatusView,
     RecoveryPolicySummary, RecoveryProofKind, RecoverySignatureAlgorithm,
@@ -888,6 +889,90 @@ pub(crate) fn recovery_unlock_transcript(
     };
     transcript.validate_shape()?;
     Ok(transcript)
+}
+
+/// Sign only after verifying the authenticated discovery snapshot. No challenge
+/// or server-issued session identifier exists until the create reply.
+pub(crate) fn build_inline_unlock(
+    view: &RecoveryPolicyStatusView,
+    possession: &arkret_models_crypto::RecoveryDevicePossessionTranscript,
+    words: &str,
+    grant_expiry: arkret_canonical::Timestamp,
+) -> anyhow::Result<Option<arkret_models_crypto::InlineRecoveryProof>> {
+    view.validate_shape()?;
+    let summary = view
+        .active_policy
+        .as_ref()
+        .context("missing recovery policy")?;
+    let policy = summary.policy.as_ref().context("signed policy missing")?;
+    if policy.cooldown_ms.unwrap_or_default() != 0 {
+        return Ok(None);
+    }
+    let context = view
+        .publication_authority_context
+        .as_ref()
+        .context("no executable recovery authority")?;
+    let digest = context.checked_recovery_digest(&summary.acceptance_basis_ref)?;
+    anyhow::ensure!(
+        Some(&digest) == view.publication_authority_context_digest.as_ref(),
+        "recovery context digest mismatch"
+    );
+    let at = crate::clock::now_utc_canonical();
+    let expires_at = (at + jiff::SignedDuration::from_secs(300)).min(grant_expiry);
+    let normalized = crate::recovery_crypto::normalize_recovery_key_input(words)
+        .context("invalid Recovery Key")?;
+    let key = arkret_sdk::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &normalized,
+        "",
+        0,
+    )?;
+    let method = validate_policy_key_material_at(summary, &possession.account_id, &key, at)?;
+    anyhow::ensure!(
+        context
+            .authority_set_policy
+            .authorization_rules
+            .iter()
+            .any(|r| r.rule_id == "recovery_unlock"
+                && r.issuers.iter().any(|i| i.verification_method == method)),
+        "recovery unlock key absent from current authority"
+    );
+    let mut nonce = [0u8; 32];
+    getrandom::fill(&mut nonce).map_err(|e| anyhow::anyhow!("inline recovery nonce: {e}"))?;
+    let transcript = arkret_models_crypto::InlineRecoveryTranscript {
+        possession: possession.clone(),
+        kind: RecoveryProofKind::RecoveryUnlock,
+        client_nonce: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(nonce))
+            .map_err(anyhow::Error::msg)?,
+        audience_id: possession.account_id.station_id.clone(),
+        device_generation: view
+            .current_device_generation
+            .and_then(|n| n.checked_add(1))
+            .context("invalid recovery generation")?,
+        publication_authority_context_digest: digest,
+        verification_method: method,
+        expires_at,
+        created_at: at,
+    };
+    anyhow::ensure!(
+        transcript.authorized_at_creation(policy, at),
+        "inline authority does not match policy"
+    );
+    let signature = ed25519_dalek::SigningKey::from_bytes(&key.recovery_proof_seed)
+        .sign(&transcript.signing_bytes()?);
+    Ok(Some(arkret_models_crypto::InlineRecoveryProof {
+        kind: transcript.kind,
+        client_nonce: transcript.client_nonce,
+        audience_id: transcript.audience_id,
+        device_generation: transcript.device_generation,
+        publication_authority_context_digest: transcript.publication_authority_context_digest,
+        verification_method: transcript.verification_method,
+        expires_at,
+        created_at: at,
+        signature: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
+            signature.to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?,
+    }))
 }
 
 pub fn build_recovery_unlock_proof_from_words(

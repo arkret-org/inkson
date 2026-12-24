@@ -214,11 +214,11 @@ fn assignment_mutations_preserve_same_principal_accounts_at_different_stations()
                 encrypted_fields: None,
                 state: Some(arkret_sdk::RelationState::Active),
                 state_changed_at: None,
-                created_by: crate::mls_api_helpers::local_account_actor_id(
-                    "did:web:author.example",
-                )
-                .unwrap(),
-                created_at: arkret_canonical::Timestamp::now(),
+                created_by: Some(
+                    crate::mls_api_helpers::local_account_actor_id("did:web:author.example")
+                        .unwrap(),
+                ),
+                created_at: Some(arkret_canonical::Timestamp::now()),
                 updated_by: None,
                 updated_at: None,
             },

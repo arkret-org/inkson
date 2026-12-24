@@ -101,26 +101,9 @@ pub(crate) fn local_redaction_tombstone_for_message(
     redacted_at: arkret_canonical::Timestamp,
     redaction_ref: Option<&str>,
 ) -> Value {
-    let actor_id = message.actor_id.clone();
-    let mut event = json!({
-        "kind": event_kind_str::MESSAGE_CREATE,
-        "event_id": message.id.clone(),
-        "realm_id": message.realm_id.clone(),
-        "strand_id": message.strand_id.clone(),
-        "actor_id": actor_id,
-        "created_at": arkret_sdk::canonical::format_timestamp_canonical(redacted_at),
-    });
-    if let Some(message_id) = message
-        .protocol_message_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        && let Some(object) = event.as_object_mut()
-    {
-        object.insert(
-            "message_id".to_owned(),
-            Value::String(message_id.to_owned()),
-        );
+    let mut event = json!({"strand_id": message.strand_id});
+    if let Some(id) = message.protocol_message_id.as_deref() {
+        event["id"] = json!(id);
     }
     arkret_sdk::events::redaction_tombstone_message_value(&mut event, redacted_at, redaction_ref);
     event
@@ -146,22 +129,15 @@ fn message_redaction_marker_from_event(event: &Value) -> Option<MessageRedaction
     let kind = candidates
         .iter()
         .find_map(|candidate| value_string_at(candidate, &["kind", "event_kind", "type"]))?;
-    if kind != event_kind_str::MESSAGE_REDACT && kind != event_kind_str::REDACTION {
+    if kind != event_kind_str::MESSAGE_REDACT {
         return None;
     }
     let payload = redaction_payload_candidate(event);
-    // Each redaction payload class registers exactly one target carrier:
-    // `message_redact_payload.message_id` and
-    // `cross_object_redaction_payload.target_ref`. The two member names are
-    // disjoint, so this is a per-kind lookup, not a fallback chain.
-    let target_ref = ["message_id", "target_ref"]
-        .into_iter()
-        .find_map(|key| payload.get(key).and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|value| {
-            !value.is_empty()
-                && (value.starts_with("ak:event:") || value.starts_with("ak:message:"))
-        })?
+    // Event trimming must never mark a derived Message as retracted.
+    let target_ref = payload
+        .get("message_id")?
+        .as_str()
+        .filter(|value| value.starts_with("ak:message:"))?
         .to_owned();
     let redaction_ref = value_string_at(event, &["event_id", "id"])
         .or_else(|| value_string_at(payload, &["event_id", "id"]))
@@ -197,6 +173,16 @@ fn apply_redaction_marker_to_message(message: &mut ChatMessage, marker: &Message
         *message = redacted;
     } else {
         message.body.clear();
+        message.actor_id = None;
+        message.sender.clear();
+        message.timestamp.clear();
+        message.created_at = None;
+        message.executed_by = None;
+        message.content_format = None;
+        message.reply_to = None;
+        message.revisions.clear();
+        message.revision_source = None;
+        message.edited = false;
         message.protocol_content = None;
         message.redacted = true;
         message.reactions.clear();

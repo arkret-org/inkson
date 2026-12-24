@@ -1425,28 +1425,27 @@ fn local_redaction_tombstone_without_signed_scope_cannot_render_row() {
         redacted_at,
         Some("ak:event:AeRSupDyayuw4R7tIwZPpZWnF36wsoZuXYPDzQJ-jmhk"),
     );
-    assert_eq!(tombstone["event_id"], message.id);
     assert_eq!(
-        tombstone["actor_id"],
-        serde_json::to_value(remote_actor).unwrap()
+        tombstone["id"],
+        message.protocol_message_id.as_deref().unwrap()
     );
-    assert_eq!(
-        tombstone["message_id"],
-        "ak:message:Acg8IZtPYZi06QwoJAIWUIU5xUWxDRtHCQPTUuSSipb8"
-    );
-    assert_eq!(tombstone["redacted"], true);
     assert_eq!(tombstone["state"], "redacted");
     assert_eq!(
         tombstone["redaction_event_id"],
         "ak:event:AeRSupDyayuw4R7tIwZPpZWnF36wsoZuXYPDzQJ-jmhk"
     );
-    assert_eq!(
-        tombstone["content"]["body"],
-        arkret_sdk::events::REDACTED_MESSAGE_PLACEHOLDER
-    );
-    assert!(tombstone.get("body").is_none());
+    for field in [
+        "event_id",
+        "actor_id",
+        "created_at",
+        "content",
+        "body",
+        "producer_proof",
+    ] {
+        assert!(tombstone.get(field).is_none());
+    }
 
-    let mut state = ClientLocalState {
+    let state = ClientLocalState {
         raw_operations: vec![crate::state::RawOperationRecord {
             operation_id: message.id.clone(),
             realm_id: Some(message.realm_id.clone()),
@@ -1458,7 +1457,6 @@ fn local_redaction_tombstone_without_signed_scope_cannot_render_row() {
     };
     // This local replacement has no signed scope; it can only suppress an
     // exact existing target, not become a new attributed timeline row.
-    super::sign_chat_fixture(&mut state.raw_operations[0].payload);
     let restored = chat_messages_from_local_state_with_sidecar(&state, None, None);
     assert!(restored.is_empty());
 }

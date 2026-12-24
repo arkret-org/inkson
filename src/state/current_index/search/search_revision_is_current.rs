@@ -92,7 +92,12 @@ impl CurrentIndex {
                 generation,
             )
             .await?
-            .is_some_and(|disclosure| !matches!(disclosure, SearchDisclosure::Withheld(false)))
+            .is_some_and(|disclosure| {
+                !matches!(
+                    disclosure,
+                    SearchDisclosure::Withheld(false) | SearchDisclosure::Disclosed { .. }
+                )
+            })
         {
             reject_search_candidate!(1);
         }

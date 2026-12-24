@@ -135,19 +135,29 @@ fn next_recovery_device_generation(current: u64) -> anyhow::Result<u64> {
         .ok_or_else(|| anyhow::anyhow!("device generation exhausted"))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum RecoveryAuthorization<'a> {
+    Submitted(
+        &'a arkret_sdk::RecoverySessionProof,
+        &'a arkret_sdk::RecoverySessionProofSubmitResponseBody,
+    ),
+    Inline(&'a arkret_models_crypto::InlineRecoveryTranscript),
+}
+
 async fn prepare_pcr_policy_recovery(
     principal_did: &arkret_sdk::Did,
     session: &arkret_sdk::RecoverySession,
-    proof: &arkret_sdk::RecoverySessionProof,
-    proof_outcome: &arkret_sdk::RecoverySessionProofSubmitResponseBody,
+    authorization: RecoveryAuthorization<'_>,
     policy: &arkret_models_crypto::RecoveryPolicySummary,
     words: &str,
 ) -> anyhow::Result<PreparedPcrPolicyRecovery> {
     // The successful reply authenticates the original frozen Session. A GET is
     // needed only when the outcome was lost.
     let mut verified_session = session.clone();
-    verified_session.state = arkret_sdk::RecoverySessionState::Verified;
-    verified_session.proof_summary = Some(proof_outcome.proof_summary.clone());
+    if let RecoveryAuthorization::Submitted(_, outcome) = authorization {
+        verified_session.state = arkret_sdk::RecoverySessionState::Verified;
+        verified_session.proof_summary = Some(outcome.proof_summary.clone());
+    }
     let device_signer = crate::event_signer::active_signer()
         .ok_or_else(|| anyhow::anyhow!("replacement device signer is unavailable"))?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
@@ -178,8 +188,7 @@ async fn prepare_pcr_policy_recovery(
         &material,
         principal_did,
         session,
-        proof,
-        proof_outcome,
+        authorization,
         verified_session,
         device_signer.as_ref(),
         secure_store.as_ref(),
@@ -192,8 +201,7 @@ async fn prepare_verified_pcr_policy_recovery(
     material: &arkret_sdk::identity_root::IdentityRecoveryKeyMaterial,
     principal_did: &arkret_sdk::Did,
     session: &arkret_sdk::RecoverySession,
-    proof: &arkret_sdk::RecoverySessionProof,
-    proof_outcome: &arkret_sdk::RecoverySessionProofSubmitResponseBody,
+    authorization: RecoveryAuthorization<'_>,
     verified_session: arkret_sdk::RecoverySession,
     device_signer: &crate::event_signer::InksonEventSigner,
     secure_store: &(dyn crate::secure_key_store::SecureKeyStore + Send + Sync),
@@ -206,13 +214,11 @@ async fn prepare_verified_pcr_policy_recovery(
     }
     if verified_session.state != arkret_sdk::RecoverySessionState::Verified
         || verified_session.identity_model != arkret_sdk::RecoveryIdentityModel::PcrPolicy
-        || proof_outcome.recovery_session_id != session.recovery_session_id
         || verified_session.recovery_session_id != session.recovery_session_id
         || verified_session.account_id != session.account_id
         || verified_session.requesting_device_id != session.requesting_device_id
         || verified_session.requesting_device_public_key_did
             != session.requesting_device_public_key_did
-        || verified_session.proof_summary.as_ref() != Some(&proof_outcome.proof_summary)
     {
         anyhow::bail!("recovery session is not the verified PCR-policy snapshot");
     }
@@ -231,19 +237,52 @@ async fn prepare_verified_pcr_policy_recovery(
     if proof_summary.kind != RecoveryProofKind::RecoveryUnlock {
         anyhow::bail!("recovery-word flow requires a recovery_unlock proof");
     }
-    let arkret_sdk::RecoverySessionProof::RecoveryUnlock(unlock) = proof else {
-        anyhow::bail!("recovery-word flow requires the submitted recovery_unlock proof");
+    let recovery_verification_method = match authorization {
+        RecoveryAuthorization::Submitted(
+            arkret_sdk::RecoverySessionProof::RecoveryUnlock(unlock),
+            outcome,
+        ) => {
+            let transcript = crate::recovery_flow::recovery_unlock_transcript(
+                session,
+                unlock.verification_method.clone(),
+            )?;
+            anyhow::ensure!(
+                outcome.recovery_session_id == session.recovery_session_id
+                    && proof_summary == outcome.proof_summary
+                    && proof_summary.proof_digest.as_str()
+                        == arkret_sdk::canonical::canonical_sha256(&transcript)?,
+                "verified recovery proof digest differs from the submitted transcript"
+            );
+            unlock.verification_method.clone()
+        }
+        RecoveryAuthorization::Submitted(..) => anyhow::bail!("expected recovery_unlock proof"),
+        RecoveryAuthorization::Inline(transcript) => {
+            let possession = &transcript.possession;
+            anyhow::ensure!(
+                session.state == arkret_sdk::RecoverySessionState::Verified
+                    && proof_summary == transcript.proof_summary()?
+                    && possession.request_id == session.request_id
+                    && possession.session_grant_ref == session.session_grant_ref
+                    && possession.session_grant_cnf_jkt == session.session_grant_cnf_jkt
+                    && possession.account_id == session.account_id
+                    && possession.requesting_device_id == session.requesting_device_id
+                    && possession.requesting_device_public_key_did
+                        == session.requesting_device_public_key_did
+                    && possession.trust_domain == session.trust_domain
+                    && possession
+                        .expected_recovery_policy_ref
+                        .as_ref()
+                        .is_some_and(|p| p.policy_id == session.policy_id
+                            && p.policy_revision == session.policy_revision)
+                    && transcript.publication_authority_context_digest
+                        == session.publication_authority_context_digest
+                    && transcript.device_generation
+                        == next_recovery_device_generation(session.current_device_generation)?,
+                "inline recovery response changed signed authority"
+            );
+            transcript.verification_method.clone()
+        }
     };
-    let recovery_verification_method = unlock.verification_method.clone();
-    let transcript = crate::recovery_flow::recovery_unlock_transcript(
-        session,
-        recovery_verification_method.clone(),
-    )?;
-    anyhow::ensure!(
-        proof_summary.proof_digest.as_str()
-            == arkret_sdk::canonical::canonical_sha256(&transcript)?,
-        "verified recovery proof digest differs from the submitted transcript"
-    );
     let recovery_rule = verified_session
         .publication_authority_context
         .authority_set_policy
@@ -252,8 +291,10 @@ async fn prepare_verified_pcr_policy_recovery(
         .find(|rule| rule.rule_id == "recovery_unlock")
         .ok_or_else(|| anyhow::anyhow!("verified recovery method has no publication authority"))?;
     if recovery_rule.min_signature_count != 1
-        || recovery_rule.issuers.len() != 1
-        || recovery_rule.issuers[0].verification_method != recovery_verification_method
+        || !recovery_rule
+            .issuers
+            .iter()
+            .any(|issuer| issuer.verification_method == recovery_verification_method)
     {
         anyhow::bail!("recovery_unlock publication authority does not match the verified proof");
     }
@@ -447,14 +488,12 @@ pub(crate) async fn execute_pcr_policy_recovery(
     api: &crate::transport::TransportClient,
     principal_did: &arkret_sdk::Did,
     session: &arkret_sdk::RecoverySession,
-    proof: &arkret_sdk::RecoverySessionProof,
-    proof_outcome: &arkret_sdk::RecoverySessionProofSubmitResponseBody,
+    authorization: RecoveryAuthorization<'_>,
     policy: &arkret_models_crypto::RecoveryPolicySummary,
     words: &str,
 ) -> anyhow::Result<CompletedFreshDeviceRecovery> {
     let prepared =
-        prepare_pcr_policy_recovery(principal_did, session, proof, proof_outcome, policy, words)
-            .await?;
+        prepare_pcr_policy_recovery(principal_did, session, authorization, policy, words).await?;
     let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
     // The verified identity proof authorizes only the replacement unit. Old
     // checkpoint secrets are neither needed nor imported before the fence;
@@ -629,8 +668,7 @@ mod tests {
             &material,
             &principal,
             &session,
-            &proof,
-            &outcome,
+            RecoveryAuthorization::Submitted(&proof, &outcome),
             verified.clone(),
             &signer,
             &store,
@@ -715,7 +753,13 @@ mod tests {
             let empty = crate::secure_key_store::MemorySecureKeyStore::default();
             assert!(
                 prepare_verified_pcr_policy_recovery(
-                    &prior, &material, &principal, &session, &proof, &outcome, changed, &signer,
+                    &prior,
+                    &material,
+                    &principal,
+                    &session,
+                    RecoveryAuthorization::Submitted(&proof, &outcome),
+                    changed,
+                    &signer,
                     &empty,
                 )
                 .await

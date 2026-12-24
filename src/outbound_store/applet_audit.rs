@@ -105,6 +105,8 @@ impl AuditRecord {
                             == arkret_sdk::canonical::canonical_sha256(plan)?,
                     "Applet revoke audit coordinates differ"
                 );
+                request.validate_shape()?;
+                plan.local_effects()?;
                 for submission in request
                     .capability_revoke_events
                     .iter()
@@ -263,7 +265,18 @@ mod tests {
         let applet = "ak:applet:01904100-0000-7000-8000-000000000011"
             .parse()
             .unwrap();
+        let registration_event_id = arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [seed.wrapping_add(1); 32],
+        );
         let plan = AppletRevokePlan {
+            planned_fence_refs: AppletRevokePlan::fences(
+                &registration_event_id,
+                arkret_sdk::AppletRevokeMode::RevokeRuntimeOnly,
+                false,
+                false,
+            ),
+            registration_event_id,
             applet_id: applet,
             service_id: service.clone(),
             effective_scope: scope.clone(),
@@ -344,7 +357,10 @@ mod tests {
         let pending = record.clone();
         assert!(pending.pending());
         let AuditAttempt::Revoke {
-            request, outcome, ..
+            request,
+            outcome,
+            plan,
+            ..
         } = &mut record.attempt
         else {
             unreachable!()
@@ -359,7 +375,7 @@ mod tests {
             },
             capability_revoke_commit_refs: vec![],
             membership_state_commit_refs: vec![],
-            local_effect_refs: vec![record.applet_id.to_string().try_into().unwrap()],
+            local_effect_refs: plan.local_effects().unwrap(),
         });
         assert!(!store.retain_applet_audit(record).await.unwrap().pending());
         assert!(!store.retain_applet_audit(pending).await.unwrap().pending());

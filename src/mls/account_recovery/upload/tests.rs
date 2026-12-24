@@ -55,6 +55,8 @@ pub(super) fn sealed_chain() -> (Vec<arkret_sdk::KeyBackup>, arkret_sdk::KeysBac
                 active_series_id: bodies[0].series_id.clone(),
                 series_pointer_revision: 1,
                 series_tail_mutation_revision: 0,
+                retained_superseded_series_ids: vec![],
+                superseded_retention_revision: 0,
             },
         },
         next_cursor: None,

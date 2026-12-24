@@ -104,26 +104,28 @@ pub(super) fn build_active_series_event(
         kind == BackupKind::SecretStorage,
         "only secret storage has a selectable series"
     );
-    let (expected, pointer_version, previous_series_ids) = match current {
-        arkret_sdk::BackupActiveSeriesPointer::Absent {} => (None, 1, vec![]),
+    let series = BackupSeriesId::new(series_id.to_owned())?;
+    let previous_series_ids = current
+        .previous_series_for(&series)
+        .context("erase retained backup series before switching")?;
+    let (expected, pointer_version) = match current {
+        arkret_sdk::BackupActiveSeriesPointer::Absent {} => (None, 1),
         arkret_sdk::BackupActiveSeriesPointer::Active {
             current_commit_id,
             series_pointer_revision,
-            active_series_id,
             ..
         } => (
             Some(current_commit_id.clone()),
             series_pointer_revision
                 .checked_add(1)
                 .context("series pointer exhausted")?,
-            vec![active_series_id.clone()],
         ),
     };
     let backup_kind = kind;
     let unsigned = arkret_sdk::UnsignedKeyBackupActiveSeries::new(
         arkret_sdk::ActorId::account(account_id.clone()),
         backup_kind,
-        BackupSeriesId::new(series_id.to_owned())?,
+        series,
         expected,
         pointer_version,
         previous_series_ids,

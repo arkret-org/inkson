@@ -91,7 +91,7 @@ pub(super) async fn recover_bound_principal_device(
             }
         }
     }
-    let (api, recovery_grant_ref, recovery_grant_jkt) =
+    let (api, recovery_grant_ref, recovery_grant_jkt, grant_expiry) =
         issue_recovery_session_transport(handoff, state_store.clone()).await?;
     if let Some(mut completed) = crate::mls::account_recovery::resume_pending_pcr_policy_recovery(
         &api,
@@ -109,8 +109,9 @@ pub(super) async fn recover_bound_principal_device(
         completed.standard_grant_installed = true;
         return Ok((completed, account));
     }
-    let policy = crate::recovery_flow::fetch_active_recovery_policy(&api)
-        .await?
+    let view = api.get_recovery_policy().await?;
+    view.validate_shape()?;
+    let mut policy = crate::recovery_flow::active_recovery_policy(&view)
         .ok_or_else(|| anyhow::anyhow!("the identity has no active Recovery Key policy"))?;
     let signer =
         crate::event_signer::active_signer().context("replacement device signer is unavailable")?;
@@ -125,7 +126,7 @@ pub(super) async fn recover_bound_principal_device(
             .context("replacement device public key is unavailable")?
     ))
     .map_err(anyhow::Error::msg)?;
-    let possession = arkret_models_crypto::RecoveryDevicePossessionTranscript {
+    let mut possession = arkret_models_crypto::RecoveryDevicePossessionTranscript {
         schema: arkret_wire::DomainSeparationId::IDENTITY_RECOVERY_DEVICE_POSSESSION_V1.to_owned(),
         session_grant_ref: recovery_grant_ref,
         session_grant_cnf_jkt: arkret_sdk::Base64UrlString::new(recovery_grant_jkt)
@@ -147,7 +148,13 @@ pub(super) async fn recover_bound_principal_device(
         }),
     };
     let signature = signer.sign_raw(&possession.signing_bytes()?)?;
-    let create = arkret_models_crypto::RecoverySessionCreateRequestBody {
+    // A lost create reply must replay the very same signed nonce and time window.
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let mut slot = format!(
+        "recovery-create-{}",
+        arkret_canonical::canonical_sha256(&possession)?
+    );
+    let mut create = arkret_models_crypto::RecoverySessionCreateRequestBody {
         recovery_proof: None,
         request_id: possession.request_id.clone(),
         account_id: possession.account_id.clone(),
@@ -160,7 +167,65 @@ pub(super) async fn recover_bound_principal_device(
         trust_domain: possession.trust_domain.clone(),
         expected_recovery_policy_ref: possession.expected_recovery_policy_ref.clone(),
     };
-    let session = api.create_recovery_session(&create).await?;
+    if let Some(bytes) = secure.get_secret_bytes(&slot)? {
+        create.recovery_proof = serde_json::from_slice(bytes.as_ref())?;
+    } else {
+        create.recovery_proof = crate::recovery_flow::build_inline_unlock(
+            &view,
+            &possession,
+            recovery_words,
+            grant_expiry,
+        )?;
+        secure
+            .store_secret_bytes_durable(&slot, &serde_json::to_vec(&create.recovery_proof)?)
+            .await?;
+    }
+    let session = match api.create_recovery_session(&create).await {
+        Ok(session) => session,
+        Err(error)
+            if create.recovery_proof.is_some()
+                && crate::api_error::api_error_status_and_envelope(&error).is_some_and(
+                    |(status, problem)| {
+                        status.as_u16() == 409
+                            && problem
+                                .extensions
+                                .get("reason_code")
+                                .and_then(serde_json::Value::as_str)
+                                == Some("recovery_policy_mismatch")
+                    },
+                ) =>
+        {
+            // The server rejected before reserving this grant. A policy rotation
+            // also invalidates the original device possession signature.
+            let refreshed = api.get_recovery_policy().await?;
+            refreshed.validate_shape()?;
+            policy = crate::recovery_flow::active_recovery_policy(&refreshed)
+                .context("the identity no longer has an active recovery policy")?;
+            possession.expected_recovery_policy_ref =
+                Some(arkret_models_crypto::RecoveryPolicyRef {
+                    policy_id: policy.policy_id.clone(),
+                    policy_revision: policy.policy_revision,
+                });
+            create.expected_recovery_policy_ref = possession.expected_recovery_policy_ref.clone();
+            create.requesting_device_signature =
+                arkret_sdk::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(
+                    signer.sign_raw(&possession.signing_bytes()?)?,
+                ))
+                .map_err(anyhow::Error::msg)?;
+            let refreshed_slot = format!(
+                "recovery-create-{}",
+                arkret_canonical::canonical_sha256(&possession)?
+            );
+            if slot != refreshed_slot {
+                secure.delete_secret_durable(&slot).await?;
+                slot = refreshed_slot;
+            }
+            create.recovery_proof = None;
+            secure.store_secret_bytes_durable(&slot, b"null").await?;
+            api.create_recovery_session(&create).await?
+        }
+        Err(error) => return Err(error),
+    };
     anyhow::ensure!(
         session.requesting_device_public_key_did == requesting_key
             && session.request_id == create.request_id
@@ -168,44 +233,52 @@ pub(super) async fn recover_bound_principal_device(
             && session.requesting_device_id == create.requesting_device_id,
         "recovery session changed its create identity or replacement device public key"
     );
-    let proof = crate::recovery_flow::build_recovery_unlock_proof_from_words(
-        &session,
-        &policy,
-        recovery_words,
-    )?;
-    if session.state == arkret_sdk::RecoverySessionState::Pending
-        && let Some(ms) = policy.policy.as_ref().and_then(|frozen| frozen.cooldown_ms)
-    {
-        let earliest = session
-            .created_at
-            .checked_add(jiff::SignedDuration::from_millis(i64::try_from(ms)?))
-            .context("invalid recovery cooldown")?;
-        anyhow::ensure!(
-            earliest < session.expires_at,
-            "recovery cooldown exceeds the grant window"
-        );
-        if let Ok(delay) = std::time::Duration::try_from(earliest - crate::clock::now_utc()) {
-            crate::runtime_helpers::sleep_for(delay).await;
+    use crate::mls::account_recovery::RecoveryAuthorization;
+    let (transcript, request, proof_outcome);
+    let authorization = if let Some(inline) = &create.recovery_proof {
+        transcript = inline.transcript(possession.clone());
+        RecoveryAuthorization::Inline(&transcript)
+    } else {
+        let proof = crate::recovery_flow::build_recovery_unlock_proof_from_words(
+            &session,
+            &policy,
+            recovery_words,
+        )?;
+        if session.state == arkret_sdk::RecoverySessionState::Pending
+            && let Some(ms) = policy.policy.as_ref().and_then(|frozen| frozen.cooldown_ms)
+        {
+            let earliest = session
+                .created_at
+                .checked_add(jiff::SignedDuration::from_millis(i64::try_from(ms)?))
+                .context("invalid recovery cooldown")?;
+            anyhow::ensure!(
+                earliest < session.expires_at,
+                "recovery cooldown exceeds the grant window"
+            );
+            if let Ok(delay) = std::time::Duration::try_from(earliest - crate::clock::now_utc()) {
+                crate::runtime_helpers::sleep_for(delay).await;
+            }
+            anyhow::ensure!(
+                crate::clock::now_utc() < session.expires_at,
+                "recovery session expired while waiting"
+            );
         }
-        anyhow::ensure!(
-            crate::clock::now_utc() < session.expires_at,
-            "recovery session expired while waiting"
-        );
-    }
-    let request = arkret_models_crypto::RecoverySessionProofSubmitRequestBody { proof };
-    let proof_outcome = api
-        .submit_recovery_proof(session.recovery_session_id.as_str(), &request)
-        .await?;
+        request = arkret_models_crypto::RecoverySessionProofSubmitRequestBody { proof };
+        proof_outcome = api
+            .submit_recovery_proof(session.recovery_session_id.as_str(), &request)
+            .await?;
+        RecoveryAuthorization::Submitted(&request.proof, &proof_outcome)
+    };
     let mut completed = crate::mls::account_recovery::execute_pcr_policy_recovery(
         &api,
         principal_did,
         &session,
-        &request.proof,
-        &proof_outcome,
+        authorization,
         &policy,
         recovery_words,
     )
     .await?;
+    secure.delete_secret_durable(&slot).await?;
     let account =
         issue_recovery_completion_grant(handoff, &completed.transaction_id, state_store.clone())
             .await?;
@@ -219,6 +292,7 @@ pub(super) async fn issue_recovery_session_transport(
     crate::transport::TransportClient,
     arkret_wire::SessionGrantRef,
     String,
+    arkret_canonical::Timestamp,
 )> {
     let holder = state_store.write(|store| -> anyhow::Result<_> {Ok({
         let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
@@ -287,7 +361,7 @@ pub(super) async fn issue_recovery_session_transport(
     let jkt = holder.jkt().to_owned();
     let api = crate::transport::TransportClient::unauthenticated(&handoff.station_url)?
         .with_session_grant_dpop(outcome.session_grant.as_str().to_owned(), holder)?;
-    Ok((api, grant_ref, jkt))
+    Ok((api, grant_ref, jkt, outcome.expires_at))
 }
 pub(super) async fn activate_recovery_replacement_signer(
     handoff: &crate::state::PendingAccountHandoff,
@@ -458,8 +532,7 @@ pub(super) async fn issue_recovery_completion_grant(
             if status == 401
                 && error.status == 401
                 && error.code() == arkret_wire::ErrorCode::UNAUTHENTICATED
-                && error.problem_type
-                    == "https://arkret.org/problems/unauthenticated"
+                && error.problem_type == "https://arkret.org/problems/unauthenticated"
                 && error
                     .extensions
                     .get("reason_code")

@@ -15,7 +15,7 @@ fn target_proof() -> arkret_sdk::DevicePairingTargetProof {
         "client_nonce": "AAAAAAAAAAAAAAAAAAAAAA",
         "gate_audience_uri": "https://account.example",
         "issued_at": "2026-10-14T08:00:00.000Z",
-        "device_signature": "Y2hhbGxlbmdlLXNpZ25hdHVyZQ"
+        "device_signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     }))
     .unwrap()
 }

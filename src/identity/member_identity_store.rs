@@ -84,6 +84,10 @@ impl MemberIdentityStore {
         actor_id: &arkret_sdk::ActorId,
         identity_events: &[Value],
     ) {
+        self.inner.remove(&ActorKey {
+            realm_id: realm_id.to_owned(),
+            actor_id: actor_id.to_owned(),
+        });
         if identity_events.len() != 1 {
             return;
         }
@@ -456,9 +460,17 @@ mod tests {
         assert!(store.current_identity(TEST_REALM, &first).is_some());
         assert!(store.current_identity(TEST_REALM, &second).is_none());
         let mut durable = crate::state::LocalStateStore::default();
-        durable.ingest_member_identity_events(TEST_REALM, &first, std::slice::from_ref(&event));
-        durable.ingest_member_identity_events(TEST_REALM, &second, &[event]);
-        assert_eq!(durable.load().member_identity_events[TEST_REALM].len(), 2);
+        // An inner profile signature cannot replace the producer proof.
+        durable.reconcile_member_identities(
+            TEST_REALM,
+            &serde_json::json!({
+                "member_roster_entries":[{"actor_id":first,"membership":"join",
+                 "subject_account_id":first.as_account_id(),
+                 "member_display_state_digest":format!("sha256:{}", "a".repeat(64)),
+                 "identity_events":[event]}]
+            }),
+        );
+        assert!(durable.load().member_identity_events[TEST_REALM].is_empty());
         assert!(
             durable
                 .resolved_member_identity(TEST_REALM, &second)

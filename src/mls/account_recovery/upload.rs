@@ -374,6 +374,66 @@ impl<'a> SeriesCleanup<'a> {
         })
     }
 
+    async fn erase_retained(
+        api: &crate::transport::TransportClient,
+        basis: &super::current_basis::ConfirmedBackupBasis,
+        limit: usize,
+    ) -> Result<()> {
+        let arkret_sdk::BackupActiveSeriesPointer::Active {
+            retained_superseded_series_ids,
+            ..
+        } = &basis.state()?.secret_storage
+        else {
+            return Ok(());
+        };
+        for id in retained_superseded_series_ids.iter().take(limit) {
+            basis.check()?;
+            let request = arkret_models_crypto::KeysBackupsEraseRequestBody::SupersededSeries {
+                request_id: arkret_sdk::RequestId::new(arkret_wire::new_prefixed_uuid7(
+                    "ak:request:",
+                ))
+                .map_err(anyhow::Error::msg)?,
+                superseded_series_id: id.clone(),
+                reason: None,
+            };
+            api.erase_key_backup(&request).await?;
+            basis.check()?;
+        }
+        Ok(())
+    }
+
+    /// A new Device has no local cleanup receipt. The authoritative pointer
+    /// still exposes every predecessor. Refresh the list after any possible
+    /// erasure so a following upload never compares against its own old cut.
+    async fn prepare_upload(
+        &self,
+        api: &crate::transport::TransportClient,
+        authority: &arkret_sdk::AccountId,
+        realm: &arkret_sdk::RealmId,
+        actor: &str,
+        device: &str,
+    ) -> Result<(serde_json::Value, arkret_sdk::BackupActiveSeriesState, bool)> {
+        let mut list = fetch_mls_restore_payload(api, actor).await?;
+        let mut state = super::current_basis::state_from_payload(&list)?;
+        let replacing = self
+            .needs_switch(api, &state, authority, realm, device)
+            .await?;
+        if !replacing
+            && matches!(&state.secret_storage,
+            arkret_sdk::BackupActiveSeriesPointer::Active { retained_superseded_series_ids, .. }
+            if !retained_superseded_series_ids.is_empty())
+        {
+            let current = super::current_basis::ConfirmedBackupBasis::read(
+                api, authority, realm, device, None,
+            )
+            .await?;
+            Self::erase_retained(api, &current, 64).await?;
+            list = fetch_mls_restore_payload(api, actor).await?;
+            state = super::current_basis::state_from_payload(&list)?;
+        }
+        Ok((list, state, replacing))
+    }
+
     async fn needs_switch(
         &self,
         api: &crate::transport::TransportClient,
@@ -456,17 +516,69 @@ impl<'a> SeriesCleanup<'a> {
                     .is_some_and(|id| id != &body.series_id),
             "replacement must begin a fresh series"
         );
-        let operation = super::device_revoke::build_active_series_event(
-            &prior.control_realm_id,
-            actor,
-            &prior.account_id,
-            BackupKind::SecretStorage,
-            body.series_id.as_str(),
-            &prior.secret_storage,
-            &prior.authority_commit_id,
-            basis.trust_anchor()?,
-        )?;
-        let outcome = api.event_submitter()?.submit_sdk_event(&operation).await?;
+        let mut refreshed = None;
+        if matches!(&prior.secret_storage, arkret_sdk::BackupActiveSeriesPointer::Active {
+            retained_superseded_series_ids, .. } if retained_superseded_series_ids.len() == 64)
+        {
+            Self::erase_retained(api, basis, 1).await?;
+            refreshed = Some(
+                super::current_basis::ConfirmedBackupBasis::read(
+                    api,
+                    &prior.account_id,
+                    &prior.control_realm_id,
+                    device,
+                    None,
+                )
+                .await?,
+            );
+        }
+        let mut retried = false;
+        let outcome = loop {
+            let current = refreshed.as_ref().unwrap_or(basis);
+            let state = current.state()?;
+            anyhow::ensure!(
+                state.secret_storage.series_id() == prior.secret_storage.series_id(),
+                "another device switched the backup series"
+            );
+            let operation = super::device_revoke::build_active_series_event(
+                &state.control_realm_id,
+                actor,
+                &state.account_id,
+                BackupKind::SecretStorage,
+                body.series_id.as_str(),
+                &state.secret_storage,
+                &state.authority_commit_id,
+                current.trust_anchor()?,
+            )?;
+            match api.event_submitter()?.submit_sdk_event(&operation).await {
+                Err(error) if !retried => {
+                    let reason = crate::ephemeral::authority_rejection_reason(&error)
+                        .map(arkret_wire::ReasonCode::from_wire)
+                        .or_else(|| error.downcast_ref::<arkret_sdk::http_client::Error>()
+                            .and_then(|e| e.reason_code()));
+                    let Some(recovery) = reason.as_ref().and_then(arkret_sdk::BackupSwitchRecovery::from_reason) else {
+                        return Err(error);
+                    };
+                    retried = true;
+                    let read = || super::current_basis::ConfirmedBackupBasis::read(
+                        api, &prior.account_id, &prior.control_realm_id, device, None,
+                    );
+                    let mut latest = read().await?;
+                    if recovery == arkret_sdk::BackupSwitchRecovery::EraseThenReread {
+                        let pointer = &latest.state()?.secret_storage;
+                        anyhow::ensure!(pointer.series_id() == prior.secret_storage.series_id(),
+                            "another device switched the backup series");
+                        if matches!(pointer, arkret_sdk::BackupActiveSeriesPointer::Active {
+                            retained_superseded_series_ids, .. } if retained_superseded_series_ids.len() == 64) {
+                            Self::erase_retained(api, &latest, 1).await?;
+                            latest = read().await?;
+                        }
+                    }
+                    refreshed = Some(latest);
+                }
+                result => break result?,
+            }
+        };
         let commit = outcome
             .commit
             .context("backup pointer switch not confirmed")?;
@@ -496,6 +608,17 @@ impl<'a> SeriesCleanup<'a> {
                 .await?,
             "old backup still active"
         );
+        // A fresh read excludes the just-erased series and discovers every
+        // predecessor left by other devices, including before this pairing.
+        let retained = super::current_basis::ConfirmedBackupBasis::read(
+            api,
+            &prior.account_id,
+            &prior.control_realm_id,
+            device,
+            None,
+        )
+        .await?;
+        Self::erase_retained(api, &retained, 64).await?;
         Ok(())
     }
 }
@@ -684,11 +807,9 @@ pub async fn upload_mls_account_secret_backup_with_passphrase(
     {
         return Ok(id);
     }
-    let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
     let cleanup = SeriesCleanup::new(secure_store, authority, device_id)?;
-    let expected_pointer = super::current_basis::state_from_payload(&list_payload)?;
-    let replacing = cleanup
-        .needs_switch(api, &expected_pointer, authority, control_realm, device_id)
+    let (list_payload, expected_pointer, replacing) = cleanup
+        .prepare_upload(api, authority, control_realm, actor_id, device_id)
         .await?;
     let previous_account_backup = if replacing {
         None
@@ -874,11 +995,9 @@ pub async fn upload_mls_account_secret_backup_with_recovery_public_key(
     {
         return Ok(id);
     }
-    let list_payload = fetch_mls_restore_payload(api, actor_id).await?;
     let cleanup = SeriesCleanup::new(secure_store, authority, device_id)?;
-    let expected_pointer = super::current_basis::state_from_payload(&list_payload)?;
-    let replacing = cleanup
-        .needs_switch(api, &expected_pointer, authority, control_realm, device_id)
+    let (list_payload, expected_pointer, replacing) = cleanup
+        .prepare_upload(api, authority, control_realm, actor_id, device_id)
         .await?;
     let previous_account_backup = if replacing {
         None

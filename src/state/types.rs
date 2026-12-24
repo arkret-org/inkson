@@ -1254,14 +1254,8 @@ pub struct ClientLocalState {
     /// SubtleCrypto during app initialization.
     #[serde(default)]
     pub dpop_device_key: Option<DpopDeviceKeyRecord>,
-    /// MID-2 — raw inlined `ak.member.identity.update` event
-    /// envelopes harvested from `account.subscribe` `members[]` entries.
-    /// Keyed by `realm_id -> actor_id -> Vec<envelope>`. The runtime
-    /// store ([`crate::identity::member_identity_store::MemberIdentityStore`]) is
-    /// rebuilt from this list on boot; persisting the envelopes (not the
-    /// typed payload) keeps the on-disk schema stable against future
-    /// `MemberIdentityUpdatePayload` extensions and lets the renderer
-    /// re-decrypt encrypted carriers once an MLS welcome arrives later.
+    /// A single verified envelope bound to the disclosed Account and display
+    /// digest per Realm and Actor. Old unbound entries are never rendered.
     #[serde(default)]
     pub member_identity_events:
         imbl::OrdMap<String, imbl::OrdMap<String, super::account_items::Shared<Vec<Value>>>>,

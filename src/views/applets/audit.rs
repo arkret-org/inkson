@@ -168,7 +168,14 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
                 "applets.audit.epoch",
                 plan.registration_epoch.to_string(),
             ));
+            rows.push(row(
+                "applets.audit.registration",
+                plan.registration_event_id.to_string(),
+            ));
             rows.push(row("applets.audit.mode", text(&plan.revoke_mode)));
+            for reference in &plan.planned_fence_refs {
+                rows.push(row("applets.audit.planned_revoke", reference.as_str()));
+            }
             for intent in &plan.capability_revocations {
                 rows.push(row(
                     "applets.audit.planned_revoke",
@@ -503,7 +510,7 @@ async fn verified_lines(
                 .unwrap_or_default(),
         ),
         AuditAttempt::Revoke { plan, .. } => (
-            None,
+            Some(plan.registration_event_id.clone()),
             plan.capability_revocations
                 .iter()
                 .map(|intent| intent.grant_id.clone())

@@ -337,12 +337,11 @@ pub async fn sign_target_proof(
         algorithms,
         context,
     )?;
-    let signature = arkret_sdk::NonEmptyString::new(arkret_sdk::base64url_encode(
+    let signature = arkret_sdk::Ed25519Signature::new(arkret_sdk::base64url_encode(
         signer.sign_raw(&unsigned.signing_input()?)?,
     ))
     .map_err(anyhow::Error::msg)?;
-    let attestation =
-        unsigned.attach_signature(arkret_sdk::SignatureMaterial::NonEmptyString(signature));
+    let attestation = unsigned.attach_signature(signature);
     arkret_sdk::signatures::device_pairing::verify_device_pairing_target_proof(&attestation)?;
     Ok(attestation)
 }
@@ -459,13 +458,7 @@ pub async fn author_pairing_request_body(
     let authorized_device_generation =
         verified_current_pairing_generation(&active_scope.authority, &active_scope.device_id)?;
     let authorizing_device = active_scope.device_id;
-    let device_signature = match &attestation.device_signature {
-        arkret_sdk::SignatureMaterial::NonEmptyString(value) => {
-            arkret_sdk::Base64UrlString::new(value.as_str().to_owned())
-                .map_err(anyhow::Error::msg)?
-        }
-        _ => anyhow::bail!("accepted-device target attestation must use a base64url signature"),
-    };
+
     let subject = verify_pairing_candidate_pop_matches_target_proof(
         &active_scope.authority,
         &attestation,
@@ -526,10 +519,7 @@ pub async fn author_pairing_request_body(
         not_before: created_at,
         authorization_binding_kind: arkret_sdk::DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_device_generation,
-        device_signature: Some(arkret_sdk::SignatureMaterial::NonEmptyString(
-            arkret_sdk::NonEmptyString::new(device_signature.into_string())
-                .map_err(anyhow::Error::msg)?,
-        )),
+        device_signature: Some(attestation.device_signature.clone()),
         recovery_session_id: None,
         pairing_challenge_transcript_digest: Some(digest.clone()),
         pairing_proof_context: Some(attestation.context()),
@@ -1155,13 +1145,10 @@ mod tests {
         )
         .unwrap();
         let target_sig = signing_key.sign(&unsigned_target.signing_input().unwrap());
-        let target_proof =
-            unsigned_target.attach_signature(arkret_sdk::SignatureMaterial::NonEmptyString(
-                arkret_sdk::NonEmptyString::new(arkret_sdk::base64url_encode(
-                    target_sig.to_bytes(),
-                ))
+        let target_proof = unsigned_target.attach_signature(
+            arkret_sdk::Ed25519Signature::new(arkret_sdk::base64url_encode(target_sig.to_bytes()))
                 .unwrap(),
-            ));
+        );
         let candidate_pop =
             sign_candidate_pop(&signer, &target_proof, generation, issued_at).unwrap();
         verify_pairing_candidate_pop_matches_target_proof(

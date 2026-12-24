@@ -226,25 +226,7 @@ pub(super) fn ingest_member_identity_events_from_projection(
     realm_id: &str,
     body: &Value,
 ) {
-    for source in [body.get("member_roster_entries")].into_iter().flatten() {
-        let Some(items) = source.as_array() else {
-            continue;
-        };
-        for entry in items {
-            let Some(map) = entry.as_object() else {
-                continue;
-            };
-            let Some(actor_id) = map.get("actor_id").and_then(|value| {
-                serde_json::from_value::<arkret_sdk::ActorId>(value.clone()).ok()
-            }) else {
-                continue;
-            };
-            // Inline events have priority — they're complete envelopes.
-            if let Some(events) = map.get("identity_events").and_then(Value::as_array) {
-                store.ingest_member_identity_events(realm_id, &actor_id, events);
-            }
-        }
-    }
+    store.reconcile_member_identities(realm_id,body);
 }
 
 /// Device authority invalidation preserves each account's Station binding.
