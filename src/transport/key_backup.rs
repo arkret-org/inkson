@@ -18,11 +18,19 @@ fn key_backup_authorized_event_ref_for_device(
 pub(crate) async fn fetch_recovery_policy(
     http: &arkret_sdk::http_client::Client,
 ) -> anyhow::Result<arkret_sdk::RecoveryPolicyStatusView> {
-    http.get(crate::wire_helpers::operation_http_path(
-        arkret_sdk::ServiceOperationId::SelfRecoveryPolicyResourceGetV1,
-    ))
-    .await
-    .map_err(anyhow::Error::from)
+    let view: arkret_sdk::RecoveryPolicyStatusView = http
+        .get(crate::wire_helpers::operation_http_path(
+            arkret_sdk::ServiceOperationId::SelfRecoveryPolicyResourceGetV1,
+        ))
+        .await?;
+    view.validate_shape()?;
+    if let Some(account) = view.account_id.as_ref()
+        && let Some(known) =
+            crate::config::LocalConfigStore::default().known_account_context(account)
+    {
+        view.validate_for_pcr(account, &known.principal_control_realm_id)?;
+    }
+    Ok(view)
 }
 
 impl crate::transport::TransportClient {

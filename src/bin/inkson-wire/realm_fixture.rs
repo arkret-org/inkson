@@ -1547,7 +1547,6 @@ pub(super) fn push_command(unregister: bool) -> Result<Value> {
     let owner = Builder::new(&config)?;
     let registration: PushRegisterDeviceIntent = serde_json::from_value(json!({
         "request_id":"ak:request:01964137-0000-7000-8000-000000000001",
-        "device_id":config.device_id,
         "push_gateway_url":"https://push.example",
         "push_key":"provider-token"
     }))?;
@@ -1556,7 +1555,7 @@ pub(super) fn push_command(unregister: bool) -> Result<Value> {
     let push_gateway_id = DidCoreId::new("ak:did_core:web:push.example".to_owned())?;
     let push_route = registration.push_route_id(&push_gateway_id)?;
     let account_id = owner.identity.account_id;
-    let device_id = registration.device_id.clone();
+    let device_id = arkret_wire::DeviceId::new(config.device_id.clone())?;
     let route = if unregister {
         DevicePushRoutePayload::Revoked(DevicePushRouteRevokedPayload {
             account_id,

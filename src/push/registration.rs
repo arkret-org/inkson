@@ -704,7 +704,6 @@ fn build_request(
         },
         app_id: Some(super::APP_ID),
         domestic_app_id: None,
-        display_name: Some("inkson"),
         visible_notification_opt_in: false,
         request_id: None,
     };

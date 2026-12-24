@@ -21,7 +21,6 @@ fn build_register_request_with_gateway(
         },
         app_id: Some(APP_ID),
         domestic_app_id: None,
-        display_name: Some("inkson"),
         visible_notification_opt_in: false,
         request_id: None,
     };

@@ -573,7 +573,14 @@ async fn search_current_redaction_masks_unfolded_legacy_candidates() {
 
 #[tokio::test]
 async fn search_current_message_redaction_rejects_bad_evidence_without_publication() {
-    for scenario in ["empty", "wrong_subject", "wrong_stream"] {
+    for scenario in [
+        "empty",
+        "wrong_subject",
+        "wrong_stream",
+        "missing_stub",
+        "wrong_realm",
+        "leaked_content",
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let index =
             super::super::tests::index(&directory.path().join("invalid-redaction.sqlite"), 0).await;
@@ -588,6 +595,14 @@ async fn search_current_message_redaction_rejects_bad_evidence_without_publicati
         } = fixture.snapshot.current_state_entries.last_mut().unwrap();
         match scenario {
             "empty" => value["assertions"] = json!([]),
+            "missing_stub" => {
+                value.as_object_mut().unwrap().remove("redacted_message");
+            }
+            "wrong_realm" => {
+                value["redacted_message"]["effective_scope"]["realm_id"] =
+                    json!("ak:realm:ATB8eFsjx2SsBFehta_0LQT_Gm9Fe3YTrFRzNi9_ve_v")
+            }
+            "leaked_content" => value["redacted_message"]["content"] = json!("private"),
             "wrong_subject" => {
                 value["assertions"][0]["value"]["message_id"] = json!(MessageId::from_event_id(
                     &arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [102; 32])
@@ -1233,7 +1248,7 @@ async fn install_current_only_redaction(
                 }
                 .into(),
                 if event_target {
-                    json!({"target_ref":subject,"preserve":["kind","actor_id","created_at"]})
+                    json!({"target_ref":subject,"preserve":["actor_id","created_at"]})
                 } else {
                     json!({"message_id":subject})
                 },
@@ -1247,9 +1262,14 @@ async fn install_current_only_redaction(
     snapshot.visible_stream_heads[0].stream_position = redaction.commit.stream_position;
     snapshot.visible_stream_heads[0].commit_id = redaction.commit.commit_id.clone();
     snapshot.current_state_entries.push(CurrentState::Value {
-        selector: CurrentSelector::ObjectRedaction { target_ref: subject },
-        revision: CurrentRevision { commit_id: redaction.commit.commit_id.clone(), stream_position: redaction.commit.stream_position },
-        value: json!({"assertions":[{"tag_id":format!("{}:0",redaction.event.event_id),"value":redaction.event.payload}]}),
+        selector: CurrentSelector::ObjectRedaction {
+            target_ref: subject.clone(),
+        },
+        revision: CurrentRevision {
+            commit_id: redaction.commit.commit_id.clone(),
+            stream_position: redaction.commit.stream_position,
+        },
+        value: realm_fixture::redaction_value(original, redaction, &subject),
     });
     let index = CurrentIndex::open(
         &store.active_authority().unwrap(),

@@ -121,7 +121,9 @@ impl CurrentIndex {
         // the Station's canonical-byte disclosure gate, without manufacturing
         // a Message tombstone or rewriting the producer's signed payload.
         for subject in [message.to_string(), full.event.event_id.to_string()] {
-            if let Some(CurrentState::Value { value, .. }) = self
+            if let Some(CurrentState::Value {
+                value, revision, ..
+            }) = self
                 .ready_selector(
                     realm.as_str(),
                     &CurrentSelector::ObjectRedaction {
@@ -132,7 +134,8 @@ impl CurrentIndex {
                 .await?
             {
                 let redaction: arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue = serde_json::from_value(value)?;
-                redaction.validate_for_subject(&subject)?;
+                redaction.validate_at_revision(&subject, &revision)?;
+                redaction.validate_realm(&realm)?;
                 reject_search_candidate!(4);
             }
         }

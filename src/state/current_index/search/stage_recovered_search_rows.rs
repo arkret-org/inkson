@@ -370,7 +370,9 @@ impl CurrentIndex {
             });
         for row in rows {
             let CurrentState::Value {
-                selector, value, ..
+                selector,
+                value,
+                revision,
             } = row;
             let target_ref = match selector {
                 CurrentSelector::ObjectRedaction { target_ref } => target_ref.as_str(),
@@ -384,14 +386,15 @@ impl CurrentIndex {
             let Some(source_stream_ref) = realm_stream.as_ref() else {
                 continue;
             };
+            if matches!(selector, CurrentSelector::ObjectRedaction { .. }) {
+                let redaction: arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue = serde_json::from_value(value.clone())?;
+                redaction.validate_at_revision(target_ref, revision)?;
+                redaction.validate_realm(source_stream_ref.require_realm_id()?)?;
+            }
             let event = target_ref.parse::<arkret_sdk::EventId>().ok();
             let message = MessageId::new(target_ref).ok();
             if event.is_none() && message.is_none() {
                 continue;
-            }
-            if matches!(selector, CurrentSelector::ObjectRedaction { .. }) {
-                let redaction: arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue = serde_json::from_value(value.clone())?;
-                redaction.validate_for_subject(target_ref)?;
             }
             if let Some(event) = event {
                 self.stage_search_disclosure(

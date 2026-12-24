@@ -109,8 +109,18 @@ pub(super) async fn recover_bound_principal_device(
         completed.standard_grant_installed = true;
         return Ok((completed, account));
     }
-    let view = api.get_recovery_policy().await?;
-    view.validate_shape()?;
+    let mut view = api.get_recovery_policy().await?;
+    // Fresh replacement grants cannot read the account directory. Bind the
+    // authenticated Station's authority scope to the exact handoff and keep
+    // it fixed across retries. The transport also enforces any local PCR pin.
+    let pcr = view
+        .publication_authority_context
+        .as_ref()
+        .context("no executable recovery authority")?
+        .scope_ref
+        .require_realm_id()?
+        .clone();
+    view.validate_for_pcr(&account_id, &pcr)?;
     let mut policy = crate::recovery_flow::active_recovery_policy(&view)
         .ok_or_else(|| anyhow::anyhow!("the identity has no active Recovery Key policy"))?;
     let signer =
@@ -198,8 +208,15 @@ pub(super) async fn recover_bound_principal_device(
             // The server rejected before reserving this grant. A policy rotation
             // also invalidates the original device possession signature.
             let refreshed = api.get_recovery_policy().await?;
-            refreshed.validate_shape()?;
-            policy = crate::recovery_flow::active_recovery_policy(&refreshed)
+            refreshed.validate_for_pcr(&account_id, &pcr)?;
+            view.check_successor(
+                refreshed
+                    .authority_stream_head
+                    .as_ref()
+                    .context("missing refreshed PCR head")?,
+            )?;
+            view = refreshed;
+            policy = crate::recovery_flow::active_recovery_policy(&view)
                 .context("the identity no longer has an active recovery policy")?;
             possession.expected_recovery_policy_ref =
                 Some(arkret_models_crypto::RecoveryPolicyRef {
@@ -233,6 +250,7 @@ pub(super) async fn recover_bound_principal_device(
             && session.requesting_device_id == create.requesting_device_id,
         "recovery session changed its create identity or replacement device public key"
     );
+    view.check_successor(&session.realm_stream_head)?;
     use crate::mls::account_recovery::RecoveryAuthorization;
     let (transcript, request, proof_outcome);
     let authorization = if let Some(inline) = &create.recovery_proof {

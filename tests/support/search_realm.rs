@@ -125,6 +125,38 @@ fn row(full: &CommittedEventFullView, selector: CurrentSelector, value: Value) -
     }
 }
 
+pub fn redaction_value(
+    original: &CommittedEventFullView,
+    full: &CommittedEventFullView,
+    target: &str,
+) -> Value {
+    let mut value = json!({"assertions":[{"tag_id":format!("{}:0",full.event.event_id),"value":full.event.payload}]});
+    if target.starts_with("ak:message:") {
+        value["redacted_message"] = json!({
+            "schema":arkret_wire::SchemaId::MESSAGE_V1,
+            "id":target,"revision_root_id":target,
+            "effective_scope":original.event.scope_ref,
+            "strand_id":original.event.payload["strand_id"],
+            "state":"redacted","state_changed_at":full.commit.committed_at,
+            "redaction_event_id":full.event.event_id
+        });
+    } else {
+        let mut stub = json!({"event_id":target,"kind":original.event.kind,"scope_ref":original.event.scope_ref,
+            "redaction_revision":{"commit_id":full.commit.commit_id,"stream_position":full.commit.stream_position}});
+        if let Some(fields) = full.event.payload.get("preserve").and_then(Value::as_array) {
+            for field in fields {
+                match field.as_str() {
+                    Some("actor_id") => stub["actor_id"] = json!(original.event.actor_id),
+                    Some("created_at") => stub["created_at"] = json!(original.event.created_at),
+                    _ => {}
+                }
+            }
+        }
+        value["redacted_event_stub"] = stub;
+    }
+    value
+}
+
 pub struct Fixture {
     pub snapshot: RealmStateSnapshot,
     pub originals: Vec<CommittedEventFullView>,
@@ -292,9 +324,7 @@ pub fn event_redaction_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
         };
         let preserve = match scenario {
             "create_empty_preserve" => Some(vec![]),
-            "create_metadata_preserve" => {
-                Some(vec!["actor_id".into(), "created_at".into()])
-            }
+            "create_metadata_preserve" => Some(vec!["actor_id".into(), "created_at".into()]),
             _ => None,
         };
         let mut steps = vec![DisclosureStep {
@@ -549,7 +579,14 @@ impl Fixture {
             CurrentSelector::ObjectRedaction {
                 target_ref: target.to_string(),
             },
-            json!({"assertions":[{"tag_id":format!("{}:0",full.event.event_id),"value":payload}]}),
+            redaction_value(
+                self.originals
+                    .iter()
+                    .find(|row| &row.event.event_id == target)
+                    .unwrap_or(&self.message),
+                &full,
+                target.as_str(),
+            ),
         ));
         seal(&mut self.snapshot);
     }
@@ -665,7 +702,7 @@ impl Fixture {
             CurrentSelector::ObjectRedaction {
                 target_ref: target.to_owned(),
             },
-            json!({"assertions":[{"tag_id":format!("{}:0",full.event.event_id),"value":payload}]}),
+            redaction_value(&self.message, &full, target),
         ));
         self.snapshot.created_at = at(12);
         seal(&mut self.snapshot);

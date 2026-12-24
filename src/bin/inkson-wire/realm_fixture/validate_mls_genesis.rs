@@ -488,7 +488,19 @@ impl Builder {
                     value.assertions.extend(previous.assertions);
                     value.assertions.sort_by(|a, b| a.tag_id.cmp(&b.tag_id));
                 }
-                value.validate_for_subject(redaction.target_ref.as_str())?;
+                let revision = CurrentRevision {
+                    commit_id: full.commit.commit_id.clone(),
+                    stream_position: full.commit.stream_position,
+                };
+                let original = self
+                    .events
+                    .iter()
+                    .find(|row| row.event.event_id.as_str() == redaction.target_ref.as_str())
+                    .ok_or_else(|| anyhow::anyhow!("missing redaction target"))?;
+                value.redacted_event_stub =
+                    Some(value.event_stub(&original.event, revision.clone())?);
+                value.validate_at_revision(redaction.target_ref.as_str(), &revision)?;
+                value.validate_realm(&full.event.require_realm_id()?)?;
                 self.row(full, selector, value)?;
             }
             EventKind::StrandMove | EventKind::StrandReorder => {
