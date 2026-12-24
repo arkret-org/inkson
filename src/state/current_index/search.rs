@@ -54,7 +54,6 @@ impl super::super::LocalStateStore {
                 && grant.device_id == *device
                 && authority.account_id == *account
                 && authority.device_id == *device
-                && projection.device_status.is_active()
                 && crate::identity::device_directory::projection_observation_is_fresh(
                     projection, now,
                 )

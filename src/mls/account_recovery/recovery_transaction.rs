@@ -273,8 +273,7 @@ async fn prepare_verified_pcr_policy_recovery(
                 unlock.verification_method.clone(),
             )?;
             anyhow::ensure!(
-                outcome.recovery_session_id == session.recovery_session_id
-                    && proof_summary == outcome.proof_summary
+                proof_summary == outcome.proof_summary
                     && proof_summary.proof_digest.as_str()
                         == arkret_sdk::canonical::canonical_sha256(&transcript)?,
                 "verified recovery proof digest differs from the submitted transcript"
@@ -649,7 +648,6 @@ mod tests {
             ),
         };
         let outcome = arkret_sdk::RecoverySessionProofSubmitResponseBody {
-            recovery_session_id: session.recovery_session_id.clone(),
             proof_summary: summary.clone(),
         };
         let mut verified = session.clone();

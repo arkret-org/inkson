@@ -41,7 +41,6 @@ fn staged_unit(
         hpke_key: arkret_sdk::NonEmptyString::new("hpke-test").unwrap(),
         device_authorize_event_id: authorization.clone(),
         authorized_device_generation: 1,
-        device_status: arkret_models_crypto::DeviceStatus::Active,
         authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
             not_before: now,
             expires_at: None,

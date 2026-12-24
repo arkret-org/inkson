@@ -188,7 +188,7 @@ fn coverage_commit_pins_durable_revision_when_product_view_lags() {
         serde_json::to_value(&binding).unwrap()
     );
     assert_eq!(
-        operation.payload()["covered_key_access_revision"],
+        operation.payload()["governance_binding"]["key_access_revision"],
         json!("7")
     );
     assert_eq!(state.mls_checkpoint_for_scope(&scope), Some(before));

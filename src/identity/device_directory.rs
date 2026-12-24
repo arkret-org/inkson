@@ -173,9 +173,6 @@ pub(crate) fn validate_self_device_row(
     record: &arkret_models_crypto::DeviceKeyView,
 ) -> anyhow::Result<&arkret_models_crypto::VerifiedDeviceProjection> {
     let projection = &record.device_projection;
-    if projection.device_status != arkret_models_crypto::DeviceStatus::Active {
-        anyhow::bail!("device projection does not describe a usable device");
-    }
     if !arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation
         .accepts_lifetime(projection.attested_at, projection.expires_at)
     {
@@ -253,8 +250,7 @@ pub(crate) fn restore_persisted_device_authoring_authority(
         return false;
     }
     let projection = &persisted.device_projection;
-    if projection.device_status != arkret_models_crypto::DeviceStatus::Active
-        || !arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation
+    if !arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation
             .accepts_lifetime(projection.attested_at, projection.expires_at)
         || !projection_authorization_window_contains(projection, arkret_canonical::Timestamp::now())
         || projection.authorized_device_generation.to_string()

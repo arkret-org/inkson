@@ -509,7 +509,6 @@ impl Builder {
             account_id.clone(),
             controller.clone(),
             pcr.clone(),
-            None,
             at(5),
             at(60),
         )?;
@@ -558,7 +557,6 @@ impl Builder {
             endpoint_capability_certificate: Some(certificate),
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new("runtime-key-1").map_err(anyhow::Error::msg)?,
-            verification_method: method,
             public_key,
             accountable_principal_id: controller.principal_id.clone(),
             agent_key_scope: requested_scope.clone(),
@@ -566,8 +564,6 @@ impl Builder {
             issued_at: at(5),
             expires_at: Some(proposal.expires_at),
             expected_control_commit_id: genesis.commit.commit_id.clone(),
-            revocation_check_ref: None,
-            runtime_attestation: None,
         };
         let authorize = arkret_event_draft::build_agent_key_authorize_intent(
             &authorize_payload,

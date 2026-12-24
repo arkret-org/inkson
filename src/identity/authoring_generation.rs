@@ -301,7 +301,6 @@ mod tests {
                     "hpke_key": "hpke-1",
                     "device_authorize_event_id": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
                     "authorized_device_generation": 7,
-                    "device_status": "active",
                     "authorization_window": {
                         "not_before": arkret_sdk::canonical::format_timestamp_canonical(observed),
                         "expires_at": null

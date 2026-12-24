@@ -543,7 +543,6 @@ pub(crate) fn anchor_directory(
                 "hpke_key":arkret_sdk::canonical::encode_multibase_base58btc(key),
                 "device_authorize_event_id":f.unit.founding_authorize().event_id,
                 "authorized_device_generation":cert.device_generation,
-                "device_status":"active",
                 "attested_at":arkret_sdk::canonical::format_timestamp_canonical(observed),
                 "expires_at":arkret_sdk::canonical::format_timestamp_canonical(fixture_expiry(
                     observed, arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation,

@@ -23,7 +23,6 @@ fn dnd(enabled: bool, periods: Vec<DndPeriod>) -> DndSettings {
         enabled,
         schedule: DndSchedule {
             timezone: "Europe/Berlin".to_owned(),
-            tzdb_version: crate::notification_rules::DND_TZDB_VERSION.to_owned(),
             all_day: false,
             periods,
         },

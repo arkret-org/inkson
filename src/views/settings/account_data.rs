@@ -11,8 +11,7 @@ use serde_json::json;
 
 use super::build_read_receipt_preferences_body;
 use crate::notification_rules::{
-    DND_TZDB_VERSION, DndSchedule, DndSettings, DndSettingsRejection, WatchLevel,
-    parse_dnd_settings,
+    DndSchedule, DndSettings, DndSettingsRejection, WatchLevel, parse_dnd_settings,
 };
 use crate::presentation::{InksonContext, SharedStateStore};
 use crate::state::{LocalStateStore, PresencePreference, PresenceVisibility};
@@ -343,7 +342,6 @@ pub(super) fn save_dnd_edits(
             enabled: false,
             schedule: DndSchedule {
                 timezone: "Etc/UTC".to_owned(),
-                tzdb_version: DND_TZDB_VERSION.to_owned(),
                 all_day: false,
                 periods: Vec::new(),
             },

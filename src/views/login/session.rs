@@ -1442,7 +1442,6 @@ pub(crate) async fn issue_bound_handoff_session(
         .iter()
         .filter(|summary| summary.device_id == device_id);
     if projection.device_signing_key_did.as_str() != did_key
-        || projection.device_status != arkret_models_crypto::DeviceStatus::Active
         || !summaries.next().is_some_and(|summary| {
             summary.status == arkret_models_identity::DeviceSummaryStatus::Active
                 && summary.verification_state

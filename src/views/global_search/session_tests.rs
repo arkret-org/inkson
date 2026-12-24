@@ -847,12 +847,7 @@ async fn native_search_holder_replacement_revocation_and_late_request_fail_close
                     .write(|store| store.set_session_grant(None)),
                 "revoked" => {
                     let mut state = context.state_store.read(|store| store.load());
-                    state
-                        .device_authoring_authority
-                        .as_mut()
-                        .unwrap()
-                        .device_projection
-                        .device_status = arkret_models_crypto::DeviceStatus::Revoked;
+                    state.device_authoring_authority = None;
                     context.state_store.write(|store| store.save(state));
                 }
                 _ => context.session_generation.revise(|epoch| *epoch += 1),

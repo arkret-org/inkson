@@ -519,8 +519,6 @@ mod tests {
         assert!(!restore_retained_message_authority(
             &other, &device, &signer, epoch, &native
         ));
-        let mut revoked = native.clone();
-        revoked.device_projection.device_status = arkret_models_crypto::DeviceStatus::Revoked;
         let mut expired = native.clone();
         expired.device_projection.authorization_window.expires_at =
             Some(now - jiff::SignedDuration::from_secs(1));
@@ -534,7 +532,7 @@ mod tests {
         let mut rebound = native.clone();
         rebound.device_projection.device_authorize_event_id =
             arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [71; 32]);
-        for invalid in [revoked, expired, replaced, substituted, rebound] {
+        for invalid in [expired, replaced, substituted, rebound] {
             assert!(!restore_retained_message_authority(
                 &account, &device, &signer, epoch, &invalid
             ));

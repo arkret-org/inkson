@@ -776,8 +776,6 @@ fn observe_search_holder(
                 authority_owner_matches = authority
                     .is_some_and(|authority| authority.account_id == *account
                         && authority.device_id == *device),
-                device_active = authority
-                    .is_some_and(|authority| authority.device_projection.device_status.is_active()),
                 attested_effective = authority.is_some_and(|authority| {
                     crate::identity::device_directory::projection_observation_is_fresh(
                         &authority.device_projection,

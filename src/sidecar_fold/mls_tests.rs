@@ -173,7 +173,6 @@ impl MlsFixture {
                 hpke_key: arkret_sdk::NonEmptyString::new("hpke-test").unwrap(),
                 device_authorize_event_id: id(32),
                 authorized_device_generation: 0,
-                device_status: arkret_models_crypto::DeviceStatus::Active,
                 authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
                     not_before: time,
                     expires_at: None,

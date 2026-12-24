@@ -894,7 +894,6 @@ pub(crate) async fn authorized_store() -> (
             hpke_key: arkret_sdk::NonEmptyString::new("fixture-hpke").unwrap(),
             device_authorize_event_id: originals[0].event.event_id.clone(),
             authorized_device_generation: 0,
-            device_status: arkret_models_crypto::DeviceStatus::Active,
             authorization_window: arkret_models_crypto::DeviceAuthorizationWindow {
                 not_before: now - jiff::SignedDuration::from_hours(1),
                 expires_at: None,

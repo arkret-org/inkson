@@ -235,7 +235,6 @@ pub async fn membership_grant(
         target,
         issued_at: now,
         expires_at: now + jiff::SignedDuration::from_mins(5),
-        post_join_claim_max_count: 1,
     };
     grant.verify_member_event(event)?;
     grant.signature.signature = Base64UrlString::new(arkret_sdk::canonical::base64url_encode(

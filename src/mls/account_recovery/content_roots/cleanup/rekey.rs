@@ -45,9 +45,7 @@ fn binding(
 ) -> ContentRecoveryBinding {
     ContentRecoveryBinding {
         replacement: coverage.inventory.replacement.clone(),
-        authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
         inventory_digest: digest.clone(),
-        base_group_state_ref: base.current_mls_commit_event_ref.clone(),
         expected_epoch: base.epoch,
     }
 }
@@ -171,7 +169,7 @@ fn journal_key(
         "content-history-checkpoint/v1/external/{}",
         arkret_canonical::canonical_sha256(&(
             &coverage.inventory.replacement,
-            &coverage.inventory.authorization_event_ref,
+            &coverage.inventory.replacement.authorization_event_ref,
             entry,
             digest
         ))?
@@ -489,7 +487,7 @@ pub(super) async fn advance(
             leaf.actor_id == actor
                 && leaf.endpoint == local_endpoint
                 && leaf.device_authorize_event_id.as_ref()
-                    == Some(&coverage.inventory.authorization_event_ref)
+                    == Some(&coverage.inventory.replacement.authorization_event_ref)
         })
         .context("winning External omitted replacement leaf")?;
     let request = arkret_sdk::MlsRemovalTargetsReadRequestBody {
@@ -498,8 +496,8 @@ pub(super) async fn advance(
         current_mls_commit_event_ref: reference.clone(),
         caller_actor_id: actor.clone(),
         endpoint,
-        authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
-        recovery_authorization_event_ref: Some(coverage.inventory.authorization_event_ref.clone()),
+        authorization_event_ref: coverage.inventory.replacement.authorization_event_ref.clone(),
+        recovery_authorization_event_ref: Some(coverage.inventory.replacement.authorization_event_ref.clone()),
     };
     let response = http.self_mls_removal_targets(&request).await?;
     let (station, generation) =

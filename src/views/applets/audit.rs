@@ -274,13 +274,13 @@ async fn actor_lines(
     };
     use arkret_wire::{CurrentSelector, CurrentState};
     let requester = arkret_sdk::ActorId::account(record.authority.clone());
-    let selectors = vec![CurrentSelector::RealmActorState {
+    let requested = CurrentSelector::RealmActorState {
         actor_id: actor.clone(),
-    }];
+    };
     let request = RealmActorMaterialRequestBody::Current {
         actor_id: actor.clone(),
         request_nonce: material_nonce()?,
-        selectors: selectors.clone(),
+        selector: requested.clone(),
     };
     let material = http
         .realm_actor_material(&request, &requester, authority, resolution, keys)
@@ -290,28 +290,19 @@ async fn actor_lines(
     let head = material
         .control_stream_head
         .context("audit private control head")?;
-    let RealmActorMaterial::Current { entries, .. } = material.material else {
+    let RealmActorMaterial::Current { entry } = material.material else {
         anyhow::bail!("audit private current omitted")
     };
-    let current = entries
-        .into_iter()
-        .map(|entry| match entry {
-            RealmActorMaterialCurrentEntry::Present {
-                current_state,
-                source_ref,
-            } => (current_state, source_ref),
-        })
-        .collect::<Vec<_>>();
-    anyhow::ensure!(
-        current.len() == selectors.len(),
-        "audit private selector set differs"
-    );
+    let RealmActorMaterialCurrentEntry::Present {
+        current_state,
+        source_ref: source,
+    } = entry;
     let CurrentState::Value {
         selector,
         value,
         revision,
-    } = &current[0].0;
-    anyhow::ensure!(selector == &selectors[0], "audit Bot selector differs");
+    } = &current_state;
+    anyhow::ensure!(selector == &requested, "audit Bot selector differs");
     let state: arkret_models_applet::RealmActorStateValue = serde_json::from_value(value.clone())?;
     if state.applet_id != record.applet_id || state.service_id != record.service_id {
         return Ok(None);
@@ -343,42 +334,31 @@ async fn actor_lines(
             ),
         ),
     ];
-    let mut originals = BTreeMap::new();
-    for (_, source) in &current {
-        originals.insert(text(source), source.clone());
-    }
-    for source in originals.into_values() {
-        let request = RealmActorMaterialRequestBody::Event {
-            actor_id: actor.clone(),
-            request_nonce: material_nonce()?,
-            target: source.clone(),
-        };
-        let original = http
-            .realm_actor_material(&request, &requester, authority, resolution, keys)
-            .await
-            .context("audit private original")?
-            .into_material();
-        anyhow::ensure!(
-            original.control_stream_head.as_ref() == Some(&head),
-            "audit private original crossed a control cut"
-        );
-        let RealmActorMaterial::Event { event, commit, .. } = original.material else {
-            anyhow::bail!("audit private original omitted")
-        };
-        for (state, reference) in &current {
-            if reference == &source {
-                let CurrentState::Value { selector, .. } = state;
-                arkret_models_applet::validate_realm_actor_current_writer(selector, &event)?;
-            }
-        }
-        rows.push(row(
-            "applets.audit.original",
-            format!(
-                "{} · {} · {}",
-                event.event_id, commit.commit_id, commit.stream_position
-            ),
-        ));
-    }
+    let request = RealmActorMaterialRequestBody::Event {
+        actor_id: actor.clone(),
+        request_nonce: material_nonce()?,
+        target: source.clone(),
+    };
+    let original = http
+        .realm_actor_material(&request, &requester, authority, resolution, keys)
+        .await
+        .context("audit private original")?
+        .into_material();
+    anyhow::ensure!(
+        original.control_stream_head.as_ref() == Some(&head),
+        "audit private original crossed a control cut"
+    );
+    let RealmActorMaterial::Event { event, commit, .. } = original.material else {
+        anyhow::bail!("audit private original omitted")
+    };
+    arkret_models_applet::validate_realm_actor_current_writer(selector, &event)?;
+    rows.push(row(
+        "applets.audit.original",
+        format!(
+            "{} · {} · {}",
+            event.event_id, commit.commit_id, commit.stream_position
+        ),
+    ));
     for (gate, status) in [
         ("owner", &state.owner_status),
         ("governance", &state.governance_status),
@@ -397,7 +377,7 @@ async fn actor_lines(
     let confirmation = RealmActorMaterialRequestBody::Current {
         actor_id: actor.clone(),
         request_nonce: material_nonce()?,
-        selectors,
+        selector: requested,
     };
     let confirmation = http
         .realm_actor_material(&confirmation, &requester, authority, resolution, keys)

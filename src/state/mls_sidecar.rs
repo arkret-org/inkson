@@ -65,7 +65,7 @@ impl LocalStateStore {
             "recovery scope intent is outside the active account's prepared inventory"
         );
         let key = arkret_sdk::canonical::canonical_sha256(&(
-            &inventory.authorization_event_ref,
+            &inventory.replacement.authorization_event_ref,
             &entry.effective_scope,
             &entry.genesis_event_ref,
         ))?;
@@ -73,7 +73,7 @@ impl LocalStateStore {
             held.validate()?;
             anyhow::ensure!(
                 held.inventory_digest == *digest
-                    && held.authorization_event_ref == inventory.authorization_event_ref
+                    && held.authorization_event_ref == inventory.replacement.authorization_event_ref
                     && held.effective_scope == entry.effective_scope
                     && held.genesis_event_ref == entry.genesis_event_ref,
                 "recovery scope intent conflicts with its durable original"
@@ -83,7 +83,7 @@ impl LocalStateStore {
         let mut nonce = [0u8; 32];
         getrandom::fill(&mut nonce).map_err(|err| anyhow::anyhow!("getrandom nonce: {err}"))?;
         let request = ContentRecoveryScopeCleanupRequestBody {
-            authorization_event_ref: inventory.authorization_event_ref.clone(),
+            authorization_event_ref: inventory.replacement.authorization_event_ref.clone(),
             inventory_digest: digest.clone(),
             effective_scope: entry.effective_scope.clone(),
             genesis_event_ref: entry.genesis_event_ref.clone(),
@@ -1733,7 +1733,6 @@ mod tests {
             genesis_event_ref: event_id("bbbb"),
         };
         let inventory = ContentRecoveryInventory {
-            actor_id: actor.clone(),
             replacement: ContentEndpoint {
                 actor_id: actor,
                 endpoint: arkret_wire::EndpointId::Device {
@@ -1745,7 +1744,6 @@ mod tests {
                 authorization_event_ref: authorization.clone(),
                 signature_key_base64url: arkret_sdk::canonical::base64url_encode([7; 32]),
             },
-            authorization_event_ref: authorization.clone(),
             pcr_cut: arkret_sdk::CommittedEventRef {
                 event_id: authorization,
                 commit_id: arkret_sdk::StreamCommitId::from_digest([8; 32]),

@@ -1190,7 +1190,6 @@ mod tests {
                 algorithm: arkret_sdk::NonEmptyString::new("Ed25519".to_owned()).unwrap(),
                 key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(pub_bytes))
                     .unwrap(),
-                key_digest: None,
             },
             client_nonce: nonce,
             gate_audience_uri: "https://auth.example".to_owned(),

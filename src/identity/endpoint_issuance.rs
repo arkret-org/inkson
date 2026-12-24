@@ -155,7 +155,7 @@ pub(crate) async fn reconfirm_holder(
     device: &arkret_wire::DeviceId,
     seed: &[u8; 32],
 ) -> Result<()> {
-    use arkret_signatures::endpoint_auth::reconfirmation::sign_exchange;
+    use arkret_signatures::endpoint_auth::reconfirmation::{candidate_pop_digest, sign_exchange};
     let store = crate::secure_key_store::default_secure_key_store("inkson");
     let (subject, _) =
         garth::endpoint_auth::prior_device_subject(store.as_ref(), account, device).await?;
@@ -194,7 +194,7 @@ pub(crate) async fn reconfirm_holder(
     }
     let signed = http
         .exchange_endpoint_reconfirmation(&request(Some((
-            pending.candidate_digest.clone(),
+            candidate_pop_digest(&pending.candidate)?,
             proof.clone(),
         )))?)
         .await?;

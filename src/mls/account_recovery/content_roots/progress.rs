@@ -81,7 +81,7 @@ pub(super) async fn verified_ready(
 ) -> Result<bool> {
     use arkret_event_draft::EventPayloadExt as _;
     let Some(id) = vault
-        .ready_checkpoint(&coverage.inventory.authorization_event_ref)
+        .ready_checkpoint(&coverage.inventory.replacement.authorization_event_ref)
         .await?
     else {
         return Ok(false);

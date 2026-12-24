@@ -77,8 +77,6 @@ async fn rekeyed(
         );
         let expected = ContentRecoveryBinding {
             replacement: coverage.inventory.replacement.clone(),
-            authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
-            base_group_state_ref: commit.base_group_state_ref().clone(),
             expected_epoch: commit.base_epoch(),
             inventory_digest: digest.clone(),
         };
@@ -105,8 +103,6 @@ async fn rekeyed(
     for (event, payload) in [(&external.event, &join), (&winner.event, &remove)] {
         let expected = ContentRecoveryBinding {
             replacement: coverage.inventory.replacement.clone(),
-            authorization_event_ref: coverage.inventory.authorization_event_ref.clone(),
-            base_group_state_ref: payload.base_group_state_ref().clone(),
             expected_epoch: payload.base_epoch(),
             inventory_digest: digest.clone(),
         };
@@ -234,7 +230,7 @@ fn verify_retired_response(
                 bytes: attestor_bytes
             },
             &proof_signing_bytes,
-            proof_sig.signature.as_str(),
+            proof_sig.as_str(),
         ),
         "retirement proof Ed25519 signature invalid"
     );
@@ -469,7 +465,7 @@ mod tests {
             && let ContentScopeRetirementProof::Removed { signature, .. } =
                 &mut retired.cleanup.retirement_proof
         {
-            signature.signature = arkret_sdk::Base64UrlString::new(
+            *signature = arkret_sdk::Base64UrlString::new(
                 arkret_sdk::canonical::base64url_encode([0x11u8; 64]),
             )
             .unwrap();
