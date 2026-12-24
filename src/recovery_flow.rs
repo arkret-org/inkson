@@ -35,6 +35,104 @@ pub(crate) fn endpoint_policy_core(
     Ok(policy.endpoint_projection()?)
 }
 
+/// Verify the original device signature against the AA onboarding chain before
+/// signing either kind of recovery proof. The exchange must not trust a key
+/// merely because it was supplied in a recovery method of the signed policy.
+pub(crate) async fn verify_discovered_policy(
+    view: &RecoveryPolicyStatusView,
+    bundle: &arkret_wire::EndpointAuthBundle,
+    principal: &arkret_sdk::Did,
+) -> anyhow::Result<()> {
+    let policy = view
+        .active_policy
+        .as_ref()
+        .and_then(|s| s.policy.as_ref())
+        .context("no signed active recovery policy")?;
+    policy.validate_shape()?;
+    let proof = &policy.signature_proof;
+    let prefix = format!("{principal}#");
+    let device = proof
+        .verification_method
+        .as_str()
+        .strip_prefix(&prefix)
+        .context("recovery policy was signed under another DID")?;
+    let active = policy.endpoint_projection()?;
+    anyhow::ensure!(
+        proof.signature_algorithm == RecoverySignatureAlgorithm::Ed25519
+            && view.account_id.as_ref() == Some(&policy.account_id)
+            && bundle.account_id == policy.account_id,
+        "recovery policy signature identity mismatch"
+    );
+    let bytes = arkret_models_crypto::recovery_policy_signature_transcript_bytes(policy)?;
+    let mut verified = false;
+    let valid = |key: &arkret_wire::Base64UrlString| -> bool {
+        let Ok(bytes_key) = B64.decode(key.as_str()) else {
+            return false;
+        };
+        arkret_signatures::verify_detached_ed25519_signature(
+            &arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes: bytes_key },
+            &bytes,
+            proof.signature.as_str(),
+        )
+    };
+    for generation in &bundle.generation_entries {
+        let cert = &generation.certificate;
+        if cert.initial_recovery_policy == active
+            && cert.anchor_device_id.as_str() == device
+            && valid(&cert.anchor_signing_key)
+        {
+            verified = true;
+        }
+        for update in &generation.policy_updates {
+            if update.policy != active {
+                continue;
+            }
+            if cert.anchor_device_id.as_str() == device && valid(&cert.anchor_signing_key) {
+                verified = true;
+            }
+            for capability in update
+                .authority_proof
+                .device_witnesses
+                .iter()
+                .flatten()
+                .chain(
+                    update
+                        .republication_device_approval
+                        .iter()
+                        .flat_map(|approval| &approval.capability_path),
+                )
+            {
+                if let arkret_wire::EndpointSubject::HumanDevice {
+                    device_id,
+                    signing_key,
+                    ..
+                } = &capability.endpoint_subject
+                    && device_id.as_str() == device
+                    && valid(signing_key)
+                {
+                    verified = true;
+                }
+            }
+        }
+    }
+    anyhow::ensure!(
+        verified,
+        "no authorized endpoint verifies the original recovery policy signature"
+    );
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    garth::endpoint_auth::recovery_generation(
+        secure.as_ref(),
+        &policy.account_id,
+        view.current_device_generation
+            .context("missing recovery generation")?,
+        &active,
+        bundle,
+        crate::clock::now_utc(),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Return the accepted policy from the already-validated transport DTO.
 pub fn active_recovery_policy(outcome: &RecoveryPolicyStatusView) -> Option<RecoveryPolicySummary> {
     outcome

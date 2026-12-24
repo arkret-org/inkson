@@ -21,11 +21,6 @@ pub(super) async fn recover_bound_principal_device(
     if replacement_device_id != handoff.device_id {
         anyhow::bail!("replacement device does not match the authenticated account handoff");
     }
-    activate_recovery_replacement_signer(handoff).await?;
-    crate::event_signer::bind_active_signer_principal_device_id(
-        principal_did,
-        replacement_device_id,
-    )?;
     let account_id = arkret_sdk::AccountId::new(
         handoff
             .bound_principal_id
@@ -33,6 +28,24 @@ pub(super) async fn recover_bound_principal_device(
             .context("recovery handoff has no principal")?,
         handoff.audience_id.clone(),
     );
+    let pcr = handoff
+        .bound_pcr
+        .as_ref()
+        .context("refresh authenticated handoff to obtain the Account PCR")?
+        .clone();
+    anyhow::ensure!(
+        arkret_sdk::project_did_to_core_id(principal_did)? == account_id.principal_id
+            && handoff.bound_principal_did.as_ref() == Some(principal_did)
+            && crate::config::LocalConfigStore::default()
+                .known_account_context(&account_id)
+                .is_none_or(|known| known.principal_control_realm_id == pcr),
+        "authenticated handoff conflicts with pinned Account PCR or DID"
+    );
+    activate_recovery_replacement_signer(handoff).await?;
+    crate::event_signer::bind_active_signer_principal_device_id(
+        principal_did,
+        replacement_device_id,
+    )?;
     let expected_device = arkret_sdk::DeviceId::new(replacement_device_id.to_owned())?;
     if let Some(mut completed) =
         crate::mls::account_recovery::load_completed_pending_pcr_policy_recovery(
@@ -56,6 +69,14 @@ pub(super) async fn recover_bound_principal_device(
     )
     .await?
     {
+        anyhow::ensure!(
+            receipt
+                .recovery_unit
+                .events
+                .iter()
+                .all(|e| e.event.realm_id().as_ref() == Some(&pcr)),
+            "signed recovery receipt changed the Account PCR"
+        );
         let pending = crate::security_transaction::PendingFreshDeviceRecovery::capture(
             &receipt.transaction_id,
         )?;
@@ -91,7 +112,7 @@ pub(super) async fn recover_bound_principal_device(
             }
         }
     }
-    let (api, recovery_grant_ref, recovery_grant_jkt, grant_expiry) =
+    let (api, recovery_grant_ref, recovery_grant_jkt, grant_expiry, authority_bundle) =
         issue_recovery_session_transport(handoff, state_store.clone()).await?;
     if let Some(mut completed) = crate::mls::account_recovery::resume_pending_pcr_policy_recovery(
         &api,
@@ -110,17 +131,8 @@ pub(super) async fn recover_bound_principal_device(
         return Ok((completed, account));
     }
     let mut view = api.get_recovery_policy().await?;
-    // Fresh replacement grants cannot read the account directory. Bind the
-    // authenticated Station's authority scope to the exact handoff and keep
-    // it fixed across retries. The transport also enforces any local PCR pin.
-    let pcr = view
-        .publication_authority_context
-        .as_ref()
-        .context("no executable recovery authority")?
-        .scope_ref
-        .require_realm_id()?
-        .clone();
     view.validate_for_pcr(&account_id, &pcr)?;
+    crate::recovery_flow::verify_discovered_policy(&view, &authority_bundle, principal_did).await?;
     let mut policy = crate::recovery_flow::active_recovery_policy(&view)
         .ok_or_else(|| anyhow::anyhow!("the identity has no active Recovery Key policy"))?;
     let signer =
@@ -215,6 +227,12 @@ pub(super) async fn recover_bound_principal_device(
                     .as_ref()
                     .context("missing refreshed PCR head")?,
             )?;
+            crate::recovery_flow::verify_discovered_policy(
+                &refreshed,
+                &authority_bundle,
+                principal_did,
+            )
+            .await?;
             view = refreshed;
             policy = crate::recovery_flow::active_recovery_policy(&view)
                 .context("the identity no longer has an active recovery policy")?;
@@ -303,6 +321,19 @@ pub(super) async fn recover_bound_principal_device(
     completed.standard_grant_installed = true;
     Ok((completed, account))
 }
+fn recovery_onboarding_slot(
+    handoff: &crate::state::PendingAccountHandoff,
+) -> anyhow::Result<String> {
+    Ok(format!(
+        "recovery-authority-{}",
+        arkret_canonical::canonical_sha256(&(
+            &handoff.request_id,
+            &handoff.holder_jkt,
+            &handoff.audience_id,
+            &handoff.bound_principal_id
+        ))?
+    ))
+}
 pub(super) async fn issue_recovery_session_transport(
     handoff: &crate::state::PendingAccountHandoff,
     state_store: crate::presentation::SharedStateStore,
@@ -311,6 +342,7 @@ pub(super) async fn issue_recovery_session_transport(
     arkret_wire::SessionGrantRef,
     String,
     arkret_canonical::Timestamp,
+    arkret_wire::EndpointAuthBundle,
 )> {
     let holder = state_store.write(|store| -> anyhow::Result<_> {Ok({
         let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
@@ -345,6 +377,30 @@ pub(super) async fn issue_recovery_session_transport(
         .bound_principal_id
         .as_ref()
         .context("bound recovery handoff has no principal")?;
+    // Handoff issuance consumes the interactive credential. Retain its exact
+    // authenticated onboarding prefix for loss/replay of the issuer response.
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let key = recovery_onboarding_slot(handoff)?;
+    let snapshot: arkret_sdk::AccountOnboardingState =
+        if let Some(data) = secure.get_secret_bytes(&key)? {
+            serde_json::from_slice(data.as_ref())?
+        } else {
+            account_http.auth_account_onboarding_state().await?
+        };
+    snapshot.validate()?;
+    anyhow::ensure!(
+        snapshot.handoff_request_id.as_str() == handoff.request_id
+            && handoff.account_subject.as_ref() == Some(&snapshot.account_subject)
+            && matches!(&snapshot.binding,arkret_sdk::AccountHandoffBinding::Bound{principal_id:id,did,principal_control_realm_id}
+        if id==principal_id && Some(did)==handoff.bound_principal_did.as_ref() && Some(principal_control_realm_id)==handoff.bound_pcr.as_ref()),
+        "AA onboarding snapshot changed the recovery binding"
+    );
+    secure
+        .store_secret_bytes_durable(&key, &serde_json::to_vec(&snapshot)?)
+        .await?;
+    let bundle = snapshot
+        .current_endpoint_auth_bundle
+        .context("AA onboarding has no authenticated endpoint history")?;
     let request = arkret_sdk::SessionGrantRequestBody::Recovery(
         arkret_sdk::RecoverySessionGrantRequestBody {
             credential_class: arkret_sdk::SessionGrantCredentialClass::RecoverySession,
@@ -379,7 +435,7 @@ pub(super) async fn issue_recovery_session_transport(
     let jkt = holder.jkt().to_owned();
     let api = crate::transport::TransportClient::unauthenticated(&handoff.station_url)?
         .with_session_grant_dpop(outcome.session_grant.as_str().to_owned(), holder)?;
-    Ok((api, grant_ref, jkt, outcome.expires_at))
+    Ok((api, grant_ref, jkt, outcome.expires_at, bundle))
 }
 pub(super) async fn activate_recovery_replacement_signer(
     handoff: &crate::state::PendingAccountHandoff,
@@ -641,6 +697,9 @@ pub(super) async fn issue_recovery_completion_grant(
             })
             .map_err(anyhow::Error::msg)?;
     }
+    crate::secure_key_store::default_secure_key_store("inkson")
+        .delete_secret_durable(&recovery_onboarding_slot(handoff)?)
+        .await?;
     Ok(CompletedIdentityCreation {
         account,
         persisted_grant: persisted,

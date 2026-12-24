@@ -264,7 +264,9 @@ pub(super) fn pending_handoff_from_authority(
             None,
             None,
         ),
-        AccountHandoffDisposition::Bound { principal_id, did } => (
+        AccountHandoffDisposition::Bound {
+            principal_id, did, ..
+        } => (
             None,
             None,
             None,
@@ -296,6 +298,13 @@ pub(super) fn pending_handoff_from_authority(
         trust_domain: trust_domain.to_owned(),
         bound_principal_id,
         bound_principal_did,
+        bound_pcr: match disposition {
+            AccountHandoffDisposition::Bound {
+                principal_control_realm_id,
+                ..
+            } => Some(principal_control_realm_id.clone()),
+            _ => None,
+        },
         bound_device_entry_state: None,
     }
 }
@@ -962,7 +971,9 @@ pub(super) async fn finish_oidc_callback(
     record_authenticated_account_route(&pending_handoff, &disposition, &account_route);
     if let (
         AuthenticatedAccountRoute::ReturningSession(returning_device),
-        AccountHandoffDisposition::Bound { principal_id, did },
+        AccountHandoffDisposition::Bound {
+            principal_id, did, ..
+        },
     ) = (&account_route, &disposition)
     {
         match exchange_bound_handoff_session(

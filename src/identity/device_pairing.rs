@@ -1095,6 +1095,10 @@ mod tests {
             account_subject: arkret_sdk::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
             observed_at: "2026-08-01T00:01:00.000Z".parse().unwrap(),
             binding: arkret_sdk::AccountHandoffBinding::Bound {
+                principal_control_realm_id: arkret_wire::RealmId::new(
+                    "ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD",
+                )
+                .unwrap(),
                 principal_id: principal_core,
                 did: principal_did.clone(),
             },

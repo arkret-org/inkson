@@ -1165,6 +1165,7 @@ fn test_handoff(
         // this fixture inside `prepare_registration_checkpoint`.
         trust_domain: "ak:trust_domain:auth.example".to_owned(),
         bound_principal_id: None,
+        bound_pcr: None,
         bound_principal_did: None,
         bound_device_entry_state: None,
     }

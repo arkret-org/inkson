@@ -172,8 +172,13 @@ fn reconcile_onboarding_state(
             handoff.retry_after_ms = None;
             handoff.bound_principal_id = None;
             handoff.bound_principal_did = None;
+            handoff.bound_pcr = None;
         }
-        arkret_sdk::AccountHandoffBinding::Bound { principal_id, did } => {
+        arkret_sdk::AccountHandoffBinding::Bound {
+            principal_id,
+            did,
+            principal_control_realm_id,
+        } => {
             if arkret_sdk::project_did_to_core_id(&did)? != principal_id {
                 anyhow::bail!("bound onboarding did does not project to its principal_id");
             }
@@ -183,6 +188,14 @@ fn reconcile_onboarding_state(
             handoff.identity_creation_state = None;
             handoff.reserved_identity = None;
             handoff.retry_after_ms = None;
+            anyhow::ensure!(
+                handoff
+                    .bound_pcr
+                    .as_ref()
+                    .is_none_or(|pin| pin == &principal_control_realm_id),
+                "bound Account PCR changed"
+            );
+            handoff.bound_pcr = Some(principal_control_realm_id);
             handoff.bound_principal_id = Some(principal_id);
             handoff.bound_principal_did = Some(did);
         }
@@ -453,6 +466,7 @@ mod tests {
             device_id: "ak:device:019f0000-0000-7000-8000-000000000001".to_owned(),
             trust_domain: "ak:trust_domain:auth.example".to_owned(),
             bound_principal_id: None,
+            bound_pcr: None,
             bound_principal_did: None,
             bound_device_entry_state: None,
         };
@@ -528,6 +542,10 @@ mod tests {
             account_subject: handoff.account_subject.clone().unwrap(),
             observed_at: arkret_canonical::Timestamp::now(),
             binding: arkret_sdk::AccountHandoffBinding::Bound {
+                principal_control_realm_id: arkret_wire::RealmId::new(
+                    "ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD",
+                )
+                .unwrap(),
                 principal_id: core_id.clone(),
                 did: did.clone(),
             },

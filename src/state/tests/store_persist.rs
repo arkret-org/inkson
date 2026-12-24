@@ -1391,6 +1391,7 @@ fn fresh_pending_login_never_moves_previous_account_onboarding_fields() {
         device_id: "ak:device:019f0000-0000-7000-8000-000000000099".to_owned(),
         trust_domain: "ak:trust_domain:auth.example".to_owned(),
         bound_principal_id: None,
+        bound_pcr: None,
         bound_principal_did: None,
         bound_device_entry_state: None,
     };
@@ -1499,6 +1500,7 @@ fn accepted_context_promotion_moves_the_unfinished_handoff_with_its_registration
         device_id: device.to_owned(),
         trust_domain: "ak:trust_domain:auth.example".to_owned(),
         bound_principal_id: None,
+        bound_pcr: None,
         bound_principal_did: None,
         bound_device_entry_state: None,
     };
@@ -1605,6 +1607,7 @@ fn returning_login_clears_consumed_handoff_from_anonymous_namespace() {
             bound_principal_id: Some(
                 arkret_sdk::DidCoreId::new("ak:did_core:web:alice.example".to_owned()).unwrap(),
             ),
+            bound_pcr: None,
             bound_principal_did: Some(arkret_sdk::Did::new(principal.to_owned()).unwrap()),
             bound_device_entry_state: Some(crate::state::BoundDeviceEntryState::NoReturningDevice),
         }))

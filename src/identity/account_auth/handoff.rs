@@ -386,6 +386,7 @@ mod tests {
             device_id: "ak:device:01900000-0000-7000-8000-000000000000".to_owned(),
             trust_domain: "arkret:trust-domain:principal.example".to_owned(),
             bound_principal_id: None,
+            bound_pcr: None,
             bound_principal_did: None,
             bound_device_entry_state: None,
         }

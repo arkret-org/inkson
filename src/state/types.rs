@@ -596,6 +596,8 @@ pub struct PendingAccountHandoff {
     /// and object identity use `bound_principal_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound_principal_did: Option<arkret_sdk::Did>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound_pcr: Option<arkret_sdk::RealmId>,
     /// Durable result of the local evidence normalization for a bound account.
     /// Old checkpoints omit it and therefore fail closed at Recovery entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]

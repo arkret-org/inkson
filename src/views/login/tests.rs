@@ -102,6 +102,7 @@ fn pending_handoff_for_test(
         device_id: "ak:device:019f0000-0000-7000-8000-000000000001".to_owned(),
         trust_domain: "ak:trust_domain:auth.example".to_owned(),
         bound_principal_id: None,
+        bound_pcr: None,
         bound_principal_did: None,
         bound_device_entry_state: None,
     }
@@ -748,6 +749,10 @@ fn bound_handoff_uses_returning_device_only_for_the_same_account() {
         arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001".to_owned())
             .unwrap();
     let disposition = AccountHandoffDisposition::Bound {
+        principal_control_realm_id: arkret_wire::RealmId::new(
+            "ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD",
+        )
+        .unwrap(),
         principal_id: arkret_sdk::project_did_to_core_id(&alice).unwrap(),
         did: alice.clone(),
     };

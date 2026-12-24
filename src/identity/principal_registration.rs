@@ -1000,6 +1000,7 @@ mod tests {
             device_id: device_id.to_owned(),
             trust_domain: "ak:trust_domain:principal.example".to_owned(),
             bound_principal_id: None,
+            bound_pcr: None,
             bound_principal_did: None,
             bound_device_entry_state: None,
         }
