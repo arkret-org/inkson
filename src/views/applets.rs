@@ -1,4 +1,5 @@
 mod audit;
+pub mod commands;
 mod configuration;
 use std::collections::BTreeSet;
 use std::rc::Rc;

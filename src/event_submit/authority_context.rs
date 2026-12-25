@@ -350,8 +350,9 @@ impl EventSubmitter {
             selector: ExactCurrentStateSelector::Relation(selector),
         };
         match self.exact_current_state(&request).await? {
-            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => {
-                anyhow::bail!("unexpected member cleanup basis")
+            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. }
+            | ExactCurrentStateReadResponseBody::AppletPublicBotSurface { .. } => {
+                anyhow::bail!("unexpected non-Relation exact current outcome")
             }
             ExactCurrentStateReadResponseBody::NeverWritten { .. } => Ok(VerifiedRelationCurrent {
                 primary_conflict_domain,
@@ -394,8 +395,9 @@ impl EventSubmitter {
             ),
         };
         match self.exact_current_state(&request).await? {
-            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => {
-                anyhow::bail!("unexpected member cleanup basis")
+            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. }
+            | ExactCurrentStateReadResponseBody::AppletPublicBotSurface { .. } => {
+                anyhow::bail!("unexpected non-Moderation exact current outcome")
             }
             ExactCurrentStateReadResponseBody::Present {
                 current_state: ExactCurrentState::ModerationState(entry),

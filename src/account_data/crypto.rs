@@ -295,6 +295,26 @@ fn validate_current_index_manifest(
     Ok(())
 }
 
+/// Validate a decrypted search index manifest against the exact local chat
+/// stream identity, rejecting PCR scopes and parent-Realm-for-Sidecar substitution.
+pub fn validate_index_manifest_for_chat_scope(
+    authority: &arkret_sdk::AccountId,
+    key: &str,
+    value: &Value,
+    expected_realm_id: &arkret_sdk::RealmId,
+    is_pcr_scope: bool,
+) -> anyhow::Result<()> {
+    let manifest: arkret_models_collaboration::objects::productivity::EncryptedIndexManifest =
+        serde_json::from_value(value.clone())?;
+    manifest.validate_for_known_chat_scope(
+        &account_data_namespace_key(authority)?,
+        key,
+        expected_realm_id,
+        is_pcr_scope,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 fn validate_index_manifest(secret: &[u8; 32], key: &str, value: &Value) -> anyhow::Result<()> {
     if super::private_account_data_key_prefix(key)
@@ -359,9 +379,15 @@ fn account_index_preserves_both_upload_references_for_the_chat_scope() {
         &scope,
     )
     .unwrap();
-    let manifest = serde_json::json!({"scope_ref":scope,"index_generation":1,"updated_hlc":"2026-01-01T00:00:00.000Z",
+    let manifest = serde_json::json!({"scope_ref":scope,"index_generation":1,"updated_hlc":"000001900000-0000-00000001",
         "shards":[{"shard_key":"first_opaque_key_0001","format_name":"test-v1","key_base64url":arkret_sdk::base64url_encode([1u8;32]),"nonce_base64url":arkret_sdk::base64url_encode([1u8;24]),"blob_ref":arkret_sdk::BlobRef::from_sha256([0x14;32])},
         {"shard_key":"second_opaque_key_0002","format_name":"test-v1","key_base64url":arkret_sdk::base64url_encode([2u8;32]),"nonce_base64url":arkret_sdk::base64url_encode([2u8;24]),"blob_ref":arkret_sdk::BlobRef::from_blake3([0x23;32])}]});
+    let mut bad_hlc = manifest.clone();
+    bad_hlc["updated_hlc"] = serde_json::json!("2026-01-01T00:00:00.000Z");
+    assert!(
+        validate_index_manifest(&secret, &key, &bad_hlc).is_err(),
+        "ISO timestamp in updated_hlc must be rejected under time.schema.json#/$defs/hlc"
+    );
     let actor = arkret_sdk::ActorId::account(crate::test_support::authority_at_station(
         "ak:did_core:web:alice.example",
         crate::test_support::SERVER_STATION_ID,

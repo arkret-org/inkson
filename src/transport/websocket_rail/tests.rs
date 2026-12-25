@@ -571,7 +571,7 @@ fn channel_backlog_preserves_other_queues_and_releases_global_accounting() {
         payload: WebSocketChannelControlPayload::Heartbeat(WebSocketChannelHeartbeat::Heartbeat),
     };
     connection.publish(heartbeat(&event.id)).unwrap();
-    for _ in 0..=CHANNEL_FRAMES {
+    for _ in 0..=garth::websocket::DEFAULT_CHANNEL_FRAMES {
         connection.publish(heartbeat(&signal.id)).unwrap();
     }
     assert!(connection.pop(&signal.id).is_err());

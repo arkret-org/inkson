@@ -63,7 +63,8 @@ fn editable_policy(value: &serde_json::Value, selector: &str) -> bool {
                     && v.data_classes.iter().all(|class| {
                         matches!(
                             class,
-                                | arkret_sdk::SearchDataClass::EncryptedIndex
+                            arkret_sdk::SearchDataClass::EncryptedIndex
+                                | arkret_sdk::SearchDataClass::SearchSnippet
                         )
                     })
             }),

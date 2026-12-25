@@ -212,7 +212,7 @@ pub(crate) async fn read_modes_at_head(
         proof.value().is_ok_and(|value| {
             use arkret_sdk::exact_current_state::ExactCurrentStateReadResponseBody::*;
             match value {
-                MemberCleanupBasis { .. } => false,
+                MemberCleanupBasis { .. } | AppletPublicBotSurface { .. } => false,
                 Present {
                     governance_generation,
                     effective_stream_head,
