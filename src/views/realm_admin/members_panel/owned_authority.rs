@@ -1,10 +1,6 @@
 //! Explicit controller confirmation, using original accepted membership and
 //! exact grant currents through the authenticated own Station.
-use arkret_sdk::exact_current_state::{
-    CapabilityGrantExactCurrentSelector, CapabilityGrantExactCurrentSelectorKind,
-    CurrentCapabilityGrant, ExactCurrentState, ExactCurrentStateReadRequestBody,
-    ExactCurrentStateReadResponseBody, ExactCurrentStateSelector,
-};
+use arkret_sdk::exact_current_state::CurrentCapabilityGrant;
 
 use super::*;
 use crate::event_submit::join_original;
@@ -290,55 +286,14 @@ async fn exact_grant(
     realm: &arkret_sdk::RealmId,
     grant: &arkret_sdk::GrantId,
 ) -> anyhow::Result<CurrentCapabilityGrant> {
-    let client = crate::transport::own_station_results::client_for_http(http).await?;
     // Original issuers retain their dedicated withdrawal even after leaving.
     // Public nonce-bound authority acquisition cannot impose a member read gate.
-    let before = current_authority(http, realm).await?;
-    let request = ExactCurrentStateReadRequestBody {
-        stream_ref: arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        },
-        selector: ExactCurrentStateSelector::CapabilityGrant(CapabilityGrantExactCurrentSelector {
-            kind: CapabilityGrantExactCurrentSelectorKind::CapabilityGrant,
-            grant_id: grant.clone(),
-        }),
-    };
-    let result = client
-        .exact_current_state(&request, before.current_assertion.current_generation)
-        .await?;
-    let after = current_authority(http, realm).await?;
-    result
-        .value()?
-        .validate_for_request(&request, before.current_assertion.current_generation)?;
-    let head = &before.current_assertion.realm_stream_head;
-    anyhow::ensure!(
-        before.current_assertion.current_generation == after.current_assertion.current_generation
-            && before.current_assertion.current_service_id
-                == after.current_assertion.current_service_id
-            && after.current_assertion.realm_stream_head == *head,
-        "Grant read crossed a current cut; refresh and confirm again"
-    );
-    match result.into_value()? {
-        ExactCurrentStateReadResponseBody::Present {
-            current_state: ExactCurrentState::CapabilityGrant(row),
-            effective_stream_head,
-            ..
-        } => {
-            anyhow::ensure!(
-                &effective_stream_head == head,
-                "Grant result differs from current cut"
-            );
-            Ok(row)
-        }
-        _ => anyhow::bail!("Exact accepted Grant current is unavailable"),
-    }
-}
-
-async fn current_authority(
-    http: &arkret_sdk::http_client::Client,
-    realm: &arkret_sdk::RealmId,
-) -> anyhow::Result<arkret_sdk::RealmAuthorityBundle> {
-    crate::transport::own_station_results::current_realm_authority(http, realm).await
+    Ok(
+        crate::transport::own_station_results::read_verified_capability_grant_at_authority_cut(
+            http, realm, grant,
+        )
+        .await?,
+    )
 }
 
 async fn retain_accepted_grant_locator(
@@ -512,20 +467,19 @@ async fn load(
     agent: &arkret_sdk::AccountId,
 ) -> anyhow::Result<AuthorityView> {
     session_matches(&context, controller)?;
-    let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let before = client
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
+    let stream_ref = arkret_sdk::StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let before =
+        crate::transport::own_station_results::read_verified_snapshot_cut(http, &stream_ref)
+            .await?;
     let basis = join_basis(
         context.clone(),
         http,
         realm,
         controller,
         agent,
-        before.value()?,
+        before.snapshot(),
     )
     .await;
     let (basis, join_status) = match basis {
@@ -535,7 +489,7 @@ async fn load(
     let mut grants = Vec::new();
     let mut effective = Vec::new();
     let mut management_rules = Vec::new();
-    for row in &before.value()?.current_state_entries {
+    for row in &before.snapshot().current_state_entries {
         let arkret_sdk::CurrentState::Value {
             selector: arkret_sdk::CurrentSelector::Policy { .. },
             revision,
@@ -595,7 +549,7 @@ async fn load(
             ));
         }
     }
-    for row in &before.value()?.current_state_entries {
+    for row in &before.snapshot().current_state_entries {
         let arkret_sdk::CurrentState::Value {
             selector: arkret_sdk::CurrentSelector::CapabilityGrant { grant_id },
             value,
@@ -622,7 +576,7 @@ async fn load(
         for action in &row.value.actions {
             for resource in &row.value.resources {
                 let outcome = crate::current_projection::local_authorization_preview(
-                    &before.value()?.current_state_entries,
+                    &before.snapshot().current_state_entries,
                     &arkret_sdk::ActorId::account(agent.clone()),
                     action,
                     resource,
@@ -656,16 +610,11 @@ async fn load(
     } else {
         Vec::new()
     };
-    let after = client
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
+    let after =
+        crate::transport::own_station_results::read_verified_snapshot_cut(http, &stream_ref)
+            .await?;
     anyhow::ensure!(
-        before.session() == after.session()
-            && before.value()?.governance_generation == after.value()?.governance_generation
-            && before.value()?.visible_stream_heads == after.value()?.visible_stream_heads,
+        before.same_session_and_cut(&after),
         "Agent authority changed during refresh; refresh again"
     );
     session_matches(&context, controller)?;

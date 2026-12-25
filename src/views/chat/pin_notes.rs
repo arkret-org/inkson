@@ -299,14 +299,12 @@ pub(super) fn controls(
                     command.token.get(),
                 )
                 .await?;
-                let own =
-                    crate::transport::own_station_results::client_for_http(&api.sdk_http_client()?)
-                        .await?;
-                let original = garth::own_station_results::read_window_dependency_by_event_id(
-                    &own,
-                    &source.event_id,
-                )
-                .await?;
+                let original =
+                    crate::transport::own_station_results::read_verified_window_dependency_by_event_id(
+                        &api.sdk_http_client()?,
+                        &source.event_id,
+                    )
+                    .await?;
                 fence.check_session_identity()?;
                 let full = original.full()?;
                 let payload = source_note(full, &source, &realm, &pin_scope, &target)?;

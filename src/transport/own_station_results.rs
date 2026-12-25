@@ -471,3 +471,42 @@ pub(crate) async fn read_verified_applet_audit(
         .map_err(garth::verified_query::VerifiedQueryError::from)?;
     garth::verified_query::read_verified_applet_audit(http, &client, query).await
 }
+
+/// Read and verify a bound snapshot head scoped to the current HTTP session.
+pub(crate) async fn read_verified_snapshot_cut(
+    http: &arkret_sdk::http_client::Client,
+    stream_ref: &arkret_sdk::StreamRef,
+) -> Result<garth::verified_query::VerifiedSnapshotCut, garth::verified_query::VerifiedQueryError> {
+    let client = client_for_http(http)
+        .await
+        .map_err(garth::verified_query::VerifiedQueryError::from)?;
+    garth::verified_query::read_verified_snapshot_cut(&client, stream_ref).await
+}
+
+/// Read and verify an exact CapabilityGrant current state bracketed by two
+/// public nonce-bound Realm authority resolutions.
+pub(crate) async fn read_verified_capability_grant_at_authority_cut(
+    http: &arkret_sdk::http_client::Client,
+    realm: &arkret_sdk::RealmId,
+    grant_id: &arkret_sdk::GrantId,
+) -> Result<
+    arkret_sdk::exact_current_state::CurrentCapabilityGrant,
+    garth::verified_query::VerifiedQueryError,
+> {
+    let client = client_for_http(http)
+        .await
+        .map_err(garth::verified_query::VerifiedQueryError::from)?;
+    garth::verified_query::read_verified_capability_grant_at_authority_cut(
+        http, &client, realm, grant_id,
+    )
+    .await
+}
+
+/// Read a window dependency original event through the bound own-Station client.
+pub(crate) async fn read_verified_window_dependency_by_event_id(
+    http: &arkret_sdk::http_client::Client,
+    event_id: &arkret_sdk::EventId,
+) -> garth::Result<garth::own_station_results::OwnStationWindowDependency> {
+    let client = client_for_http(http).await?;
+    garth::own_station_results::read_window_dependency_by_event_id(&client, event_id).await
+}

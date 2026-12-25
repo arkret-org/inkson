@@ -14,7 +14,9 @@ from pathlib import Path
 
 MIGRATED_VIEWS = (
     "src/views/applets/audit.rs",
+    "src/views/chat/pin_notes.rs",
     "src/views/realm_admin/admin_panel/agent_policy.rs",
+    "src/views/realm_admin/members_panel/owned_authority.rs",
 )
 
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
