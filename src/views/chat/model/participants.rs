@@ -15,7 +15,12 @@ fn participant_membership_identity_and_self_badge_are_station_scoped() {
     ));
     let projection = serde_json::json!({"member_roster_entries": [
         {"actor_id": own, "membership":"join"},
-        {"actor_id": remote, "membership":"join", "subject_account_id": remote.as_account_id()}
+        {
+            "actor_id": remote,
+            "membership":"join",
+            "subject_account_id": remote.as_account_id(),
+            "member_display_state_digest": "sha256:abababababababababababababababababababababababababababababababab"
+        }
     ]});
     let participants = space_participants(
         Some(&projection),

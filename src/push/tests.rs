@@ -50,7 +50,7 @@ fn register_outcome(push_registration_handle: &str) -> PushRegisterDeviceRespons
             "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8".to_owned(),
         )
         .unwrap(),
-        push_registration_handle: arkret_sdk::PushRegistrationHandle::new(push_registration_handle)
+        push_registration_handle: arkret_sdk::PushRegistrationId::new(push_registration_handle)
             .unwrap(),
         expires_at: None,
     }

@@ -376,7 +376,11 @@ mod tests {
             capability_revoke_commit_refs: vec![],
             membership_state_commit_refs: vec![],
             applied_fence_refs: plan.planned_fence_refs.clone(),
-            revoked_widget_token_ids: plan.widget_token_refs.clone(),
+            revoked_widget_token_ids: plan
+                .widget_token_refs
+                .iter()
+                .map(|id| arkret_wire::WidgetTokenId::new(id.clone()).unwrap())
+                .collect(),
         });
         assert!(!store.retain_applet_audit(record).await.unwrap().pending());
         assert!(!store.retain_applet_audit(pending).await.unwrap().pending());

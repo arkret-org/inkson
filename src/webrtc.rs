@@ -117,7 +117,7 @@ pub(crate) fn build_call_capture_stop(
         moderation_delta: None,
         recording_transition: recording.then(|| arkret_sdk::CallRecordingTransition {
             recording_id: recording_id.clone(),
-            from: arkret_sdk::CallRecordingState::Recording,
+            from: arkret_sdk::CallRecordingTransitionFrom::Recording,
             to: arkret_sdk::CallRecordingState::Stopped,
             expected_commit_id: None,
             capture_metadata: None,
@@ -125,7 +125,7 @@ pub(crate) fn build_call_capture_stop(
         }),
         transcript_transition: (!recording).then(|| arkret_sdk::CallTranscriptTransition {
             recording_id: recording_id.clone(),
-            from: arkret_sdk::CallTranscriptState::Transcribing,
+            from: arkret_sdk::CallTranscriptTransitionFrom::Transcribing,
             to: arkret_sdk::CallTranscriptState::Stopped,
             expected_commit_id: None,
             capture_metadata: None,

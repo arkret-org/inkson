@@ -311,6 +311,7 @@ fn extracts_participant_handle_label_from_inline_handle_claims() {
                 "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
                 "membership": "join",
                 "subject_account_id": bob_subject,
+                "member_display_state_digest": "sha256:abababababababababababababababababababababababababababababababab",
                 "handle_claims": [crate::views::member_display::test_handle_claim(
                     &bob_subject,
                     "bob:local.host",

@@ -432,6 +432,7 @@ fn projected_member_profiles_use_only_verified_canonical_identity_fields() {
                 "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:principal.example"}},
                 "membership": "join",
                 "subject_account_id": subject,
+                "member_display_state_digest": "sha256:abababababababababababababababababababababababababababababababab",
                 "handle_claims": [crate::views::member_display::test_handle_claim(
                     &subject,
                     "alice:acme.example",
@@ -497,6 +498,7 @@ fn projected_member_profiles_drop_handle_from_untrusted_issuer() {
                 "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:principal.example"}},
                 "membership": "join",
                 "subject_account_id": subject,
+                "member_display_state_digest": "sha256:abababababababababababababababababababababababababababababababab",
                 "handle_claims": [crate::views::member_display::test_handle_claim(
                     &subject,
                     "alice:acme.example",

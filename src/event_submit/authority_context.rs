@@ -92,8 +92,9 @@ impl EventSubmitter {
         let stream_ref = arkret_sdk::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
         };
-        let Some(head) = self.http.realm_state_snapshot_head(&stream_ref).await? else {
-            return Ok(None);
+        let head = match self.http.realm_state_snapshot_head(&stream_ref).await {
+            Ok(head) => head,
+            Err(_) => return Ok(None),
         };
         let snapshot = self
             .http
@@ -135,8 +136,7 @@ impl EventSubmitter {
         let head = self
             .http
             .realm_state_snapshot_head(&stream_ref)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("Realm state snapshot head is unavailable"))?;
+            .await?;
         let snapshot = self
             .http
             .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
@@ -178,8 +178,7 @@ impl EventSubmitter {
         let head = self
             .http
             .realm_state_snapshot_head(&stream_ref)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("Realm state snapshot head is unavailable"))?;
+            .await?;
         let snapshot = self
             .http
             .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
@@ -219,7 +218,7 @@ impl EventSubmitter {
         let stream_ref = arkret_sdk::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
         };
-        if let Ok(Some(head)) = self.http.realm_state_snapshot_head(&stream_ref).await
+        if let Ok(head) = self.http.realm_state_snapshot_head(&stream_ref).await
             && let Ok(snapshot) = self
                 .http
                 .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)

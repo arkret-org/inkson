@@ -403,17 +403,28 @@ fn realm_member_roster_reads_r32_wire_shape() {
 #[test]
 fn realm_member_roster_reads_r32_digest_only() {
     // Aggressive no-compat: only the `member_display_state_digest`
-    // key is read.
+    // key is read, and it is mutually required with `subject_account_id`.
+    let subject = fixture::authority("ak:did_core:web:acme.example:users:v2");
     let projection = json!({
         "member_roster_entries": [{
             "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:acme.example:users:v2","station_id":ROSTER_STATION}},
             "membership": "join",
+            "subject_account_id": subject,
             "member_display_state_digest": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
         }]
     });
     let rows = realm_member_roster(Some(&projection));
     assert_eq!(rows.len(), 1);
     assert!(rows[0].member_display_state_digest.is_some());
+
+    let missing_subject = json!({
+        "member_roster_entries": [{
+            "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:acme.example:users:v2","station_id":ROSTER_STATION}},
+            "membership": "join",
+            "member_display_state_digest": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        }]
+    });
+    assert!(realm_member_roster(Some(&missing_subject)).is_empty());
 }
 
 #[test]

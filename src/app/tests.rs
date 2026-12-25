@@ -1185,6 +1185,8 @@ fn active_secret_storage_series(series_id: &str) -> serde_json::Value {
             "series_pointer_revision": "1",
             "series_tail_mutation_revision": "0",
             "active_series_id": series_id,
+            "retained_superseded_series_ids": [],
+            "superseded_retention_revision": "0"
         }
     })
 }

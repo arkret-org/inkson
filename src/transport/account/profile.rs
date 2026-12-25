@@ -291,8 +291,7 @@ async fn resolve_actor_profile_commit_id(
     }
     let head = http
         .realm_state_snapshot_head(&stream_ref)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("PCR snapshot head unavailable for profile update"))?;
+        .await?;
     let snapshot = http
         .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
         .await?;

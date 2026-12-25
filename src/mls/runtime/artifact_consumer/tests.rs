@@ -425,7 +425,7 @@ async fn a_lost_consume_response_resends_the_durable_command_unchanged() {
 #[test]
 fn installed_state_must_match_the_exact_accepted_group_and_epoch() {
     let accepted_group = arkret_wire::MlsGroupId::new("A".repeat(43)).unwrap();
-    let another_group = arkret_wire::MlsGroupId::new("B".repeat(43)).unwrap();
+    let another_group = arkret_wire::MlsGroupId::new(format!("{}A", "B".repeat(42))).unwrap();
 
     assert!(validate_installed_coordinate(&accepted_group, 7, &accepted_group, 7).is_ok());
     assert_eq!(

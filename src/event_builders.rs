@@ -1007,7 +1007,7 @@ fn plaintext_services(
                 })?;
             Ok(PlaintextVisibleService::new(
                 service_id,
-                arkret_sdk::ServiceKind::Station,
+                arkret_sdk::PlaintextVisibleServiceKind::Station,
                 vec![
                     PlaintextDataClassKind::MessageContent,
                     PlaintextDataClassKind::FullTextIndex,

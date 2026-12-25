@@ -89,7 +89,7 @@ fn probe_default_strand(
                                 && let Ok(realm_id) = arkret_sdk::RealmId::new(realm.clone())
                             {
                                 let stream_ref = arkret_sdk::StreamRef::Realm { realm_id };
-                                if let Ok(Some(head)) =
+                                if let Ok(head) =
                                     http.realm_state_snapshot_head(&stream_ref).await
                                     && let Ok(snapshot) = http
                                         .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)

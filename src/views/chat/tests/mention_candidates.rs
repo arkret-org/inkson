@@ -724,10 +724,11 @@ fn mention_candidate_uses_cached_member_handle() {
         arkret_sdk::DidCoreId::new("ak:did_core:web:bob.example").unwrap(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
     );
+    let digest = "sha256:abababababababababababababababababababababababababababababababab";
     store.save_member_handle_lookup(
         &bob_account,
         Some("ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned()),
-        None,
+        Some(digest.to_owned()),
         Some("bob:local.host".to_owned()),
         1,
         None,
@@ -736,7 +737,8 @@ fn mention_candidate_uses_cached_member_handle() {
     let projection = json!({"member_roster_entries": [{
         "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}},
         "membership": "join",
-        "subject_account_id": {"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"}
+        "subject_account_id": {"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:principal.example"},
+        "member_display_state_digest": digest
     }]});
     let participants = space_participants(
         Some(&projection),
@@ -770,10 +772,11 @@ fn late_join_discussion_sender_resolves_cached_member_handle() {
         arkret_sdk::DidCoreId::new(sender).unwrap(),
         arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
     );
+    let digest = "sha256:abababababababababababababababababababababababababababababababab";
     store.save_member_handle_lookup(
         &sender_account,
         Some(realm.to_owned()),
-        None,
+        Some(digest.to_owned()),
         Some("alice:local.host".to_owned()),
         1,
         None,
@@ -788,7 +791,8 @@ fn late_join_discussion_sender_resolves_cached_member_handle() {
         "subject_account_id": {
             "principal_id": sender,
             "station_id": "ak:did_core:web:principal.example"
-        }
+        },
+        "member_display_state_digest": digest
     }]});
     let participants = space_participants(
         Some(&projection),

@@ -28,6 +28,7 @@ fn history_sources_and_controls_survive_late_pages_reopen_and_rollback() {
                 "ak.strand.update".into(),
                 serde_json::json!({
                     "strand_id": arkret_test_kit::subjects::strand_id(),
+                    "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([0x31; 32]),
                     "patch": {"encrypted_content": {"$op":"set", "value":fixture["kat"]["envelope"]}},
                 }),
             ),

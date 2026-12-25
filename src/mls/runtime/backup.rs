@@ -275,7 +275,9 @@ mod tests {
                 "active_series_id": series,
                 "current_commit_id": arkret_wire::StreamCommitId::from_digest([0x42; 32]),
                 "series_pointer_revision": "4",
-                "series_tail_mutation_revision": "0"
+                "series_tail_mutation_revision": "0",
+                "retained_superseded_series_ids": [],
+                "superseded_retention_revision": "0"
             }),
             None => json!({"state": "absent"}),
         };

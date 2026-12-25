@@ -921,6 +921,7 @@ fn late_join_synthesis_author_resolves_handle_from_disclosed_subject_account() {
     card.synthesis = "historical synthesis".to_owned();
     card.created_by = actor.to_owned();
 
+    let digest = "sha256:abababababababababababababababababababababababababababababababab";
     let projection = json!({
         "realm_id": TEST_REALM_ID,
         "member_roster_entries": [{
@@ -932,7 +933,8 @@ fn late_join_synthesis_author_resolves_handle_from_disclosed_subject_account() {
             "subject_account_id": {
                 "principal_id": actor,
                 "station_id": "ak:did_core:web:principal.example"
-            }
+            },
+            "member_display_state_digest": digest
         }]
     });
     let rows = realm_member_roster(Some(&projection));
@@ -944,7 +946,7 @@ fn late_join_synthesis_author_resolves_handle_from_disclosed_subject_account() {
     store.save_member_handle_lookup(
         &subject_account,
         Some(TEST_REALM_ID.to_owned()),
-        None,
+        Some(digest.to_owned()),
         Some("alice:local.host".to_owned()),
         1,
         None,

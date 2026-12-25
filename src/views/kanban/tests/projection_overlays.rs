@@ -1105,6 +1105,7 @@ fn remote_strand_update_events_overlay_detail_fields_on_projection() {
         "realm_id": "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk",
         "payload": {
             "strand_id": strand_id,
+            "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([0x31; 32]),
             "expected_synthesis_commit_id": null,
             "patch": {
                 "metadata.summary": { "$op": "set", "value": "new summary" },
@@ -1173,6 +1174,7 @@ fn remote_encrypted_strand_update_overlay_marks_private_fields_locked() {
         "realm_id": "ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk",
         "payload": {
             "strand_id": strand_id,
+            "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([0x31; 32]),
             "expected_synthesis_commit_id": null,
             "patch": {
                 "tracks.synthesis.encrypted_content": { "$op": "set", "value": envelope }

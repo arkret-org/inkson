@@ -1465,6 +1465,7 @@ fn signed_floor_snapshot_installs_message_revise_and_redaction() {
         &mut rows[message_index],
         json!({
             "message_id": message_id,
+            "expected_commit_id": head.commit_id,
             "creation_context":{"strand_id":strand_id,"created_by":items.last().unwrap().event.actor_id,"created_at":items.last().unwrap().event.created_at},
             "content": {"kind": "ak.content.text", "body": "edited", "format": "plain"}
         }),

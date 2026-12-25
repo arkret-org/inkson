@@ -609,13 +609,7 @@ pub(crate) fn key_backup_summary_fixture(body: &serde_json::Value) -> arkret_sdk
             recipient_method: backup.encryption.recipient_method,
             recipient_key_ref: backup.encryption.recipient_key_ref,
         },
-        retention: backup.retention.map(|retention| {
-            serde_json::to_value(retention)
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .clone()
-        }),
+        retention: backup.retention,
         contents: backup.contents,
         replaced_by_backup_id: None,
     }

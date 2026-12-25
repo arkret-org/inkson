@@ -68,7 +68,7 @@ mod tests {
 
     fn target(id: &str, state: &str) -> EventDeliveryTargetStatus {
         serde_json::from_value(json!({
-            "target_id": id,
+            "delivery_target_key": id,
             "status": state
         }))
         .unwrap()

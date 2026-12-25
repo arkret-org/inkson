@@ -41,13 +41,7 @@ pub(crate) fn backup_matches_summary(
             || (summary.contents.is_empty()
                 && backup.signature_proof.device_id.is_some()
                 && backup.signature_proof.agent_authorization_event_ref.is_none()))
-        && match (&backup.retention, &summary.retention) {
-            (None, None) => true,
-            (Some(expected), Some(actual)) => {
-                serde_json::to_value(expected).is_ok_and(|value| value.as_object() == Some(actual))
-            }
-            _ => false,
-        }
+        && backup.retention == summary.retention
         && backup.supersedes_id == summary.supersedes_id
         && backup.supersedes_digest == summary.supersedes_digest
         && backup.created_at == summary.created_at
@@ -831,7 +825,10 @@ mod tests {
         changed.contents[0].secret_key = Some("different_secret".into());
         assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary.clone();
-        changed.retention = Some(serde_json::Map::new());
+        changed.retention = Some(arkret_sdk::KeyBackupRetention {
+            deletion_eligible_at: None,
+            legal_hold: None,
+        });
         assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary;
         changed.series_sequence += 1;

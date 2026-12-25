@@ -302,7 +302,7 @@ fn media_governance_evidence(
     let plaintext_visible_services = media_service_decryption_allowed.then(|| {
         vec![arkret_sdk::PlaintextVisibleService::new(
             crate::mls_api_helpers::principal_core_id("did:web:media.example").unwrap(),
-            arkret_sdk::ServiceKind::MediaService,
+            arkret_sdk::PlaintextVisibleServiceKind::MediaService,
             vec![PlaintextDataClassKind::MediaPlaintext],
             vec!["video_transcoding".to_owned()],
             arkret_sdk::PlaintextServiceVisibility::PrivatePlaintext,

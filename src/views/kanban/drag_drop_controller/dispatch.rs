@@ -678,10 +678,7 @@ pub(in super::super) fn dispatch_board_archive_cascade(
                         };
                         let head = http
                             .realm_state_snapshot_head(&stream_ref)
-                            .await?
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("Realm state snapshot head is unavailable")
-                            })?;
+                            .await?;
                         snapshot_entries = Some(
                             http.realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
                                 .await?
@@ -723,10 +720,7 @@ pub(in super::super) fn dispatch_board_archive_cascade(
                         };
                         let head = http
                             .realm_state_snapshot_head(&stream_ref)
-                            .await?
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("Realm state snapshot head is unavailable")
-                            })?;
+                            .await?;
                         snapshot_entries = Some(
                             http.realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
                                 .await?

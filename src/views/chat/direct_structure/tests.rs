@@ -145,7 +145,8 @@ fn direct_structure_rejects_missing_current_and_preserves_topic_on_reorder() {
 
     for action in ["rename_chat", "reorder_topic", "rename_topic_target", "delete_topic_target"] {
         let mut ok_write = sample_write(action);
-        let built = builder_for(&ok_write, &realm, actor).unwrap().intent().unwrap();
+        let builder = builder_for(&ok_write, &realm, actor).unwrap();
+        let built = builder.intent().unwrap();
         assert!(built.payload().get("expected_commit_id").is_some());
         ok_write.view.chat_revisions.clear();
         ok_write.space_revisions.clear();
