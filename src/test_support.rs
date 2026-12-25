@@ -209,7 +209,7 @@ pub(crate) fn accepted_mls_welcome(
     accepted_commit: &arkret_sdk::CommittedEventFullView,
     delivery_time_ms: u64,
 ) -> arkret_sdk::MlsWelcomeDelivery {
-    let recipient_endpoint=match &draft.recipient {
+    let recipient_endpoint = match &draft.recipient {
         arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. }
         | arkret_sdk::MlsEndpointIdentity::RealmDevice { device_id, .. } => {
             arkret_sdk::EndpointId::Device {
@@ -445,11 +445,7 @@ pub(crate) fn complete_realm_baseline(
             1,
             serde_json::json!(arkret_sdk::RealmProfile::new("Fixture").unwrap()),
         );
-        insert(
-            CurrentSelector::RealmSettings,
-            2,
-            realm_settings(),
-        );
+        insert(CurrentSelector::RealmSettings, 2, realm_settings());
     }
 }
 
@@ -720,7 +716,7 @@ mod tests {
     }
 }
 
-pub(crate) fn realm_settings()->serde_json::Value {
+pub(crate) fn realm_settings() -> serde_json::Value {
     serde_json::json!({"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
     "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
     "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},

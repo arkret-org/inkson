@@ -200,8 +200,9 @@ fn is_erasure_not_found(
         "request_id".to_owned(),
         serde_json::Value::String(request_id.to_string()),
     )]);
-    error.code() == "not_found" && select(operation, mode, *status, error, &req, 0)
-        == Some(Recovery::Manual("fail_terminal_no_retry"))
+    error.code() == "not_found"
+        && select(operation, mode, *status, error, &req, 0)
+            == Some(Recovery::Manual("fail_terminal_no_retry"))
 }
 
 /// Persist the session-independent `DurableAccountErasureSlot` BEFORE issuing

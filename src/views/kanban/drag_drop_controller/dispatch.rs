@@ -116,7 +116,9 @@ pub(in super::super) fn strand_lifecycle_from_projection(
     }
 }
 
-fn record_commit_revision(payload: &serde_json::Value) -> Option<(u64, arkret_sdk::StreamCommitId)> {
+fn record_commit_revision(
+    payload: &serde_json::Value,
+) -> Option<(u64, arkret_sdk::StreamCommitId)> {
     if let Some(revision) = payload
         .get("card_display_commit")
         .and_then(|marker| marker.get("revision"))
@@ -207,8 +209,7 @@ pub(in super::super) fn current_space_commit_id_in_store(
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned)
             });
-        if target.as_deref() == Some(space_id)
-            && best.as_ref().is_none_or(|(prev, _)| pos >= *prev)
+        if target.as_deref() == Some(space_id) && best.as_ref().is_none_or(|(prev, _)| pos >= *prev)
         {
             best = Some((pos, commit_id));
         }
@@ -321,14 +322,14 @@ pub(in super::super) fn dispatch_space_container_lifecycle(
 ) {
     let expected_commit_id = match target {
         SpaceContainerLifecycleState::Archived | SpaceContainerLifecycleState::Active => {
-            match state_store
-                .read(|store| current_space_commit_id_in_store(store, &realm_id, &space_container_id))
-            {
+            match state_store.read(|store| {
+                current_space_commit_id_in_store(store, &realm_id, &space_container_id)
+            }) {
                 Some(commit_id) => commit_id,
                 None => {
                     board_status.revise(|value| {
-                        *value =
-                            "lifecycle update failed: Space current revision is unavailable".to_owned();
+                        *value = "lifecycle update failed: Space current revision is unavailable"
+                            .to_owned();
                     });
                     return;
                 }
@@ -487,9 +488,8 @@ pub(in super::super) fn dispatch_strand_lifecycle(
                 Some(commit_id) => commit_id,
                 None => {
                     board_status.revise(|value| {
-                        *value =
-                            "lifecycle update failed: Strand current revision is unavailable"
-                                .to_owned();
+                        *value = "lifecycle update failed: Strand current revision is unavailable"
+                            .to_owned();
                     });
                     return;
                 }
@@ -676,9 +676,7 @@ pub(in super::super) fn dispatch_board_archive_cascade(
                         let stream_ref = arkret_sdk::StreamRef::Realm {
                             realm_id: arkret_sdk::RealmId::new(realm_id.clone())?,
                         };
-                        let head = http
-                            .realm_state_snapshot_head(&stream_ref)
-                            .await?;
+                        let head = http.realm_state_snapshot_head(&stream_ref).await?;
                         snapshot_entries = Some(
                             http.realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
                                 .await?
@@ -700,15 +698,16 @@ pub(in super::super) fn dispatch_board_archive_cascade(
                             })
                         })
                         .ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "Strand current revision is unavailable for {card_id}"
-                            )
+                            anyhow::anyhow!("Strand current revision is unavailable for {card_id}")
                         })?
                 };
                 card_targets.push((card_id, commit_id));
             }
             let mut space_targets = Vec::with_capacity(lists.len() + 1);
-            for space_id in lists.into_iter().chain(std::iter::once(board_space_id.clone())) {
+            for space_id in lists
+                .into_iter()
+                .chain(std::iter::once(board_space_id.clone()))
+            {
                 let commit_id = if let Some(commit_id) = state_store
                     .read(|store| current_space_commit_id_in_store(store, &realm_id, &space_id))
                 {
@@ -718,9 +717,7 @@ pub(in super::super) fn dispatch_board_archive_cascade(
                         let stream_ref = arkret_sdk::StreamRef::Realm {
                             realm_id: arkret_sdk::RealmId::new(realm_id.clone())?,
                         };
-                        let head = http
-                            .realm_state_snapshot_head(&stream_ref)
-                            .await?;
+                        let head = http.realm_state_snapshot_head(&stream_ref).await?;
                         snapshot_entries = Some(
                             http.realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
                                 .await?

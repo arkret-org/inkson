@@ -144,7 +144,8 @@ pub(crate) async fn save_private_access(
     fence.check()?;
     anyhow::ensure!(
         view.sidecar.state == arkret_sdk::SidecarState::Active
-            && view.effective_endpoints==selection.effective_endpoints && view.mls_context==selection.mls_context,
+            && view.effective_endpoints == selection.effective_endpoints
+            && view.mls_context == selection.mls_context,
         "Private recipients or protection changed. Review the current list."
     );
     let submitter = crate::app::runtime_adapter::event_submitter(http.clone())
@@ -157,8 +158,13 @@ pub(crate) async fn save_private_access(
         }
         grant.validate()?;
         anyhow::ensure!(
-            view.current_permissions.iter().flatten().any(|a|a.agent_account_id==grant.agent_account_id && a.controller_join_event_id==grant.controller_join_event_id && a.agent_join_event_id==grant.agent_join_event_id
-                        && a.admission_generation == grant.admission_generation),
+            view.current_permissions
+                .iter()
+                .flatten()
+                .any(|a| a.agent_account_id == grant.agent_account_id
+                    && a.controller_join_event_id == grant.controller_join_event_id
+                    && a.agent_join_event_id == grant.agent_join_event_id
+                    && a.admission_generation == grant.admission_generation),
             "Private membership changed. Review permissions again."
         );
         let operation = crate::operation::TypedOperationBuilder::new_for_actor::<
@@ -186,14 +192,20 @@ pub(crate) async fn save_private_access(
             .ok_or_else(|| anyhow::anyhow!("Missing device"))?
             .to_owned(),
     )?;
-    if selection.needs_confirmation {let context=&view.mls_context;
+    if selection.needs_confirmation {
+        let context = &view.mls_context;
         let authorization = crate::mls::admission::current_requester_device_authorize_event_id(
             http,
             device.as_str(),
         )
         .await
         .map_err(anyhow::Error::msg)?;
-        for recipient in view.current_permissions.iter().flatten().filter(|p|selection.agents.contains(&p.agent_account_id)) {
+        for recipient in view
+            .current_permissions
+            .iter()
+            .flatten()
+            .filter(|p| selection.agents.contains(&p.agent_account_id))
+        {
             let agent = &recipient.agent_account_id;
             if view.effective_endpoints.iter().any(|row| {
                 &row.agent_account_id == agent
@@ -251,7 +263,7 @@ pub(crate) async fn save_private_access(
     .await?;
     fence.check()?;
     anyhow::ensure!(
-        accepted.mls_context.genesis_event_ref==selection.mls_context.genesis_event_ref,
+        accepted.mls_context.genesis_event_ref == selection.mls_context.genesis_event_ref,
         "Review the changed private audience before sending"
     );
     let clients = crate::transport::EndpointClients::from_http(http.clone());
@@ -292,7 +304,7 @@ pub(crate) async fn save_private_access(
         .await?;
         fence.check()?;
         anyhow::ensure!(
-            ready.mls_context.genesis_event_ref==selection.mls_context.genesis_event_ref,
+            ready.mls_context.genesis_event_ref == selection.mls_context.genesis_event_ref,
             "Review the changed private audience before sending"
         );
     }
@@ -315,8 +327,8 @@ pub(crate) async fn submit_sidecar_update(
             .map_err(anyhow::Error::msg)?,
         body,
     })?;
-    let fence=crate::transport::auth::AuthoringSessionFence::capture()?;
-    match garth::sidecar_founding::update(http,&verified,|| fence.check().is_ok()).await? {
+    let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+    match garth::sidecar_founding::update(http, &verified, || fence.check().is_ok()).await? {
         SidecarEnsureResponseBody::Committed {
             sidecar_view,
             claimed_agent_keypackages,

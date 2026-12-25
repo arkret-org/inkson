@@ -59,7 +59,7 @@ fn sample_write(action: &str) -> StructureWrite {
     view.chats.insert(chat.clone(), strand);
     view.chat_revisions.insert(
         chat.clone(),
-        arkret_sdk::StreamCommitId::from_digest([8;32]),
+        arkret_sdk::StreamCommitId::from_digest([8; 32]),
     );
     view.spaces.insert(
         topic.clone(),
@@ -143,7 +143,12 @@ fn direct_structure_rejects_missing_current_and_preserves_topic_on_reorder() {
         write.topic
     );
 
-    for action in ["rename_chat", "reorder_topic", "rename_topic_target", "delete_topic_target"] {
+    for action in [
+        "rename_chat",
+        "reorder_topic",
+        "rename_topic_target",
+        "delete_topic_target",
+    ] {
         let mut ok_write = sample_write(action);
         let builder = builder_for(&ok_write, &realm, actor).unwrap();
         let built = builder.intent().unwrap();

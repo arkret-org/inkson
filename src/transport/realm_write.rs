@@ -207,11 +207,16 @@ pub async fn change_space_lifecycle(
             Some(commit_id),
         ) => Some(commit_id),
         (EventKind::SpaceArchive | EventKind::SpaceRestore | EventKind::SpaceTombstone, None) => {
-            Some(submitter.current_space_commit_id(realm_id, space_id).await?)
+            Some(
+                submitter
+                    .current_space_commit_id(realm_id, space_id)
+                    .await?,
+            )
         }
         _ => None,
     };
-    let event = build_space_lifecycle_event(space_id, realm_id, actor_id, kind, expected_commit_id)?;
+    let event =
+        build_space_lifecycle_event(space_id, realm_id, actor_id, kind, expected_commit_id)?;
     let accepted = submitter.submit_sdk_event(&event).await?;
     Ok(accepted.commit.map(|commit| commit.commit_id))
 }
@@ -396,7 +401,9 @@ pub async fn update_space_metadata(
     actor_id: &str,
     patch: Value,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let expected_commit_id = submitter.current_space_commit_id(realm_id, space_id).await?;
+    let expected_commit_id = submitter
+        .current_space_commit_id(realm_id, space_id)
+        .await?;
     let event =
         ak_ops::space_update_patch(realm_id, actor_id, space_id, patch, expected_commit_id)?
             .build_sdk_event("inkson")?;

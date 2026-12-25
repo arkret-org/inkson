@@ -129,8 +129,12 @@ pub(super) fn strand_object_patch_payload(
     patch: arkret_sdk::Patch,
     expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<arkret_sdk::StrandPatchPayload> {
-    arkret_sdk::StrandPatchPayload::for_strand(strand_id_value(strand_id)?, patch, expected_commit_id)
-        .map_err(anyhow::Error::from)
+    arkret_sdk::StrandPatchPayload::for_strand(
+        strand_id_value(strand_id)?,
+        patch,
+        expected_commit_id,
+    )
+    .map_err(anyhow::Error::from)
 }
 
 /// `ak.strand.tracks.update` body.

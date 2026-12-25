@@ -1,9 +1,10 @@
 //! Resolve private presentation evidence even when the Realm is not open.
 //! The Station receives no blocklist entries, target identities or filter result.
-use super::InksonAccountProjector;
-use crate::state::StoredNotification;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
+
+use super::InksonAccountProjector;
+use crate::state::StoredNotification;
 
 pub(super) async fn resolve_pending(projector: &InksonAccountProjector) {
     let mut retry_after = BTreeMap::new();

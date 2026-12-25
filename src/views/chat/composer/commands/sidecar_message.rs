@@ -134,7 +134,8 @@ pub(super) fn send_sidecar_message_with_hosted(
                 )
                 .and_then(|_| {
                     anyhow::ensure!(
-                        session.effective_endpoints==view.effective_endpoints && session.mls_context.as_ref()==Some(&view.mls_context),
+                        session.effective_endpoints == view.effective_endpoints
+                            && session.mls_context.as_ref() == Some(&view.mls_context),
                         "Private recipients or protection changed. Review this draft."
                     );
                     authoring_fence.check()

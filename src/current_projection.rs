@@ -601,17 +601,24 @@ impl CallCurrentView {
 impl crate::state::LocalStateStore {
     // Local picker candidates only. Authoring rechecks the effective endpoint
     // and admission generation against a current encrypted SidecarView.
-    pub(crate) fn confirmed_call_audience(&self,id:&str)->Option<PrivateCallRoster>{
+    pub(crate) fn confirmed_call_audience(&self, id: &str) -> Option<PrivateCallRoster> {
         self.live_sidecar_position(id)?;
-        let sidecar=self.call_product_view(id)?.sidecar().ok()?;
-        let (_,histories)=self.verified_sidecar_inputs(id).ok()?;
-        let mut agents=std::collections::BTreeMap::new();
-        for full in histories.get(id)?.iter().filter(|full|full.event.kind==arkret_sdk::EventKind::SidecarPermissionSet && full.event.actor_id.as_account_id()==Some(&sidecar.controller_account_id) && full.event.executed_by.is_none()){
+        let sidecar = self.call_product_view(id)?.sidecar().ok()?;
+        let (_, histories) = self.verified_sidecar_inputs(id).ok()?;
+        let mut agents = std::collections::BTreeMap::new();
+        for full in histories.get(id)?.iter().filter(|full| {
+            full.event.kind == arkret_sdk::EventKind::SidecarPermissionSet
+                && full.event.actor_id.as_account_id() == Some(&sidecar.controller_account_id)
+                && full.event.executed_by.is_none()
+        }) {
             let permission:arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload=serde_json::from_value(serde_json::json!(full.event.payload)).ok()?;
             permission.validate().ok()?;
-            agents.insert(permission.agent_account_id.clone(),permission);
+            agents.insert(permission.agent_account_id.clone(), permission);
         }
-        Some(PrivateCallRoster{controller_account_id:sidecar.controller_account_id.clone(),desired_agents:Some(agents.into_values().collect())})
+        Some(PrivateCallRoster {
+            controller_account_id: sidecar.controller_account_id.clone(),
+            desired_agents: Some(agents.into_values().collect()),
+        })
     }
 
     pub(crate) fn call_product_view(&self, id: &str) -> Option<CallCurrentView> {
@@ -712,10 +719,16 @@ pub(crate) fn current_realm_policy_bundle_value(entries: &[CurrentState]) -> Opt
 #[cfg(test)]
 mod tests;
 
-pub(crate) struct PrivateCallRoster{
-    pub controller_account_id:arkret_sdk::AccountId,
-    pub desired_agents:Option<Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>>,
+pub(crate) struct PrivateCallRoster {
+    pub controller_account_id: arkret_sdk::AccountId,
+    pub desired_agents: Option<
+        Vec<arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload>,
+    >,
 }
-impl PrivateCallRoster{
-    pub(crate) fn agents(&self)->&[arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload]{self.desired_agents.as_deref().unwrap_or_default()}
+impl PrivateCallRoster {
+    pub(crate) fn agents(
+        &self,
+    ) -> &[arkret_models_collaboration::events_payloads::sidecar::SidecarPermissionSetPayload] {
+        self.desired_agents.as_deref().unwrap_or_default()
+    }
 }

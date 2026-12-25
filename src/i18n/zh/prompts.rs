@@ -200,7 +200,10 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.reconfirm", "批准此设备重新加入");
     dict.set("settings.devices.revoke_self_blocked", "不能吊销当前设备");
     dict.set("settings.devices.revoke", "吊销");
-    dict.set("settings.devices.revoke_body_before", "确认后，账号权威将批准本次吊销。提交成功后，该设备无法再建立会话或领取新密钥。");
+    dict.set(
+        "settings.devices.revoke_body_before",
+        "确认后，账号权威将批准本次吊销。提交成功后，该设备无法再建立会话或领取新密钥。",
+    );
     dict.set("settings.devices.accept_resolving", "正在解析…");
     dict.set("settings.devices.accept_resolve", "解析链接");
     dict.set(

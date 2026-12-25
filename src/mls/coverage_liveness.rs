@@ -594,7 +594,8 @@ mod tests {
             "reason_code",
             serde_json::Value::String(ReasonCode::EPOCH_UPDATE_REQUIRED.to_owned()),
         );
-        let mismatch = arkret_sdk::Problem::from_code(arkret_wire::ReasonCode::EPOCH_MISMATCH, "stale epoch");
+        let mismatch =
+            arkret_sdk::Problem::from_code(arkret_wire::ReasonCode::EPOCH_MISMATCH, "stale epoch");
         let binding_stale = arkret_sdk::Problem::from_code(
             ErrorCode::FAILED_PRECONDITION,
             "mls_governance_binding_stale epoch_update_required",

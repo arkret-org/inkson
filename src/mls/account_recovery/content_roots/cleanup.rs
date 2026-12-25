@@ -465,9 +465,9 @@ mod tests {
             && let ContentScopeRetirementProof::Removed { signature, .. } =
                 &mut retired.cleanup.retirement_proof
         {
-            *signature = arkret_sdk::Base64UrlString::new(
-                arkret_sdk::canonical::base64url_encode([0x11u8; 64]),
-            )
+            *signature = arkret_sdk::Base64UrlString::new(arkret_sdk::canonical::base64url_encode(
+                [0x11u8; 64],
+            ))
             .unwrap();
             // Keep the projected digest valid so this exercises signature verification.
             response.attestor_signing_key.as_mut().unwrap().proof_digest = arkret_sdk::Hash::new(

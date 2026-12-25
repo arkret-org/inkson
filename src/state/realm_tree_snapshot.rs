@@ -331,13 +331,13 @@ impl LocalStateStore {
             .unwrap_or_default();
         entries.retain(|entry| !matches!(entry, arkret_wire::CurrentState::Value { selector: found, .. } if found == &selector));
         if let Some(policy) = policy {
-            let mut value=serde_json::json!({"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
+            let mut value = serde_json::json!({"join_rule":"invite","discoverability":{"discoverability":"invite_only"},"history_access":"since_join","schema_refs":["ak.schema.realm.v1"],"default_strand_id":null,
     "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
     "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},
     "read_receipt_policy":{"disclosure":"disabled"},
     "search_policy":{"enabled_profile_refs":[],"allowed_service_ids":[],"data_classes":[]},
     "plaintext_visible_services":[],"media_service":null,"policy_components":{"policy_revision":1,"federation_policy":"closed"}});
-            value["read_receipt_policy"]=policy;
+            value["read_receipt_policy"] = policy;
             entries.push(arkret_wire::CurrentState::Value {
                 selector,
                 revision: revision.clone(),
@@ -646,7 +646,9 @@ impl LocalStateStore {
                 serde_json::from_value::<arkret_sdk::RealmGenesis>(genesis.clone())
                     .map_or(true, |value| value.validate().is_err())
             }) || projection.get("schema_refs").is_some_and(|refs| {
-                arkret_models_kernel::governance::realm_lifecycle::deserialize_realm_schema_refs(refs.clone())
+                arkret_models_kernel::governance::realm_lifecycle::deserialize_realm_schema_refs(
+                    refs.clone(),
+                )
                 .is_err()
             })
         })

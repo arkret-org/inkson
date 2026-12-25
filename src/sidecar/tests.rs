@@ -87,7 +87,7 @@ fn merge_decision(
 }
 
 #[test]
-fn retiring_private_access_closes_old_sends(){
+fn retiring_private_access_closes_old_sends() {
     let mut open = session(false);
     let old_trace = open.trace_id.clone();
     open.retire_access();

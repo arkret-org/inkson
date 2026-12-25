@@ -79,7 +79,8 @@ fn watch_current_keeps_original_cas_null_and_exact_retry_without_new_commits() -
     );
     builder.author::<event_spec::StrandWatchSet>(
         &request.realm_id,
-        StrandWatchSetPayload::clear(request.strand_id.clone()).with_expected_commit_id(result.revision.commit_id.clone()),
+        StrandWatchSetPayload::clear(request.strand_id.clone())
+            .with_expected_commit_id(result.revision.commit_id.clone()),
     )?;
     let cleared = builder.finish()?;
     validate_fixture(&cleared)?;

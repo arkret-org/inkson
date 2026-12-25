@@ -237,7 +237,6 @@ impl ExchangeEvidence for LocalEvidence<'_> {
         )
         .map_err(|error| garth::Error::Protocol(error.to_string()))
     }
-
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

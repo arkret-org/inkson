@@ -91,7 +91,8 @@ mod send_probe_presentation_tests {
             "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "epoch": "4",
             "current_key_access_revision": "2", "covered_key_access_revision": "2",
             "public_tree_ref": "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg"
-        })).unwrap();
+        }))
+        .unwrap();
         let probe = crate::mls::send_gate::decide_mls_send_gate(Ok(Some(current.clone())), None);
         assert_eq!(
             probe,
@@ -577,7 +578,7 @@ async fn ensure_owned_sidecar(
     let source_channel = strand_id.to_owned();
     let frozen_key = pending_key.clone();
     let store = state_store.clone();
-    let founding_device=device_id.clone();
+    let founding_device = device_id.clone();
     tracing::info!(target: "sidecar", event = "sidecar.ensure.started", trace_id, addressed_agent_count = addressed.len());
     let (sidecar_id, view) = crate::transport::auth::with_authed_sdk_client(
         base_url,
@@ -702,13 +703,13 @@ async fn ensure_owned_sidecar(
         sidecar_id = %sidecar_id,
         access_readiness = ?view.access_readiness,
     );
-    let view=if (state_store.read(|store| {
-                store
-                    .mls_checkpoint_for_scope(&arkret_sdk::ScopeRef::Realm {
-                        realm_id: sidecar_id.clone(),
-                    })
-                    .is_some_and(|state| state.group_state_event_id.is_none())
-            })) {
+    let view = if (state_store.read(|store| {
+        store
+            .mls_checkpoint_for_scope(&arkret_sdk::ScopeRef::Realm {
+                realm_id: sidecar_id.clone(),
+            })
+            .is_some_and(|state| state.group_state_event_id.is_none())
+    })) {
         let api = crate::transport::auth::authed_api_ready(base_url, access_token).await?;
         crate::mls::sidecar_bootstrap::activate_private_group(
             &api,
@@ -832,7 +833,8 @@ async fn submit_private_sidecar_message(
                     open.trace_id == trace
                         && open.sidecar_id == view.sidecar.id
                         && open.membership_ready()
-                        && open.mls_context.as_ref()==Some(&view.mls_context) && open.effective_endpoints==view.effective_endpoints
+                        && open.mls_context.as_ref() == Some(&view.mls_context)
+                        && open.effective_endpoints == view.effective_endpoints
                 })
         }) && active_context.session_matches(request_generation, &request_account)
             && fence.check_session_identity().is_ok()
@@ -932,7 +934,14 @@ async fn submit_private_sidecar_message(
         realm_id: view.sidecar.id.clone(),
     };
     let addressed = if solo {
-        state_store.read(|store| crate::mls::sidecar_bootstrap::require_owner_roster(store,&effective_scope,authority,device_id))?;
+        state_store.read(|store| {
+            crate::mls::sidecar_bootstrap::require_owner_roster(
+                store,
+                &effective_scope,
+                authority,
+                device_id,
+            )
+        })?;
         Vec::new()
     } else {
         garth::sidecar_send::addressed_agents(

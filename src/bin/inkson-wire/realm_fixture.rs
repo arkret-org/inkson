@@ -471,11 +471,18 @@ pub(super) fn build(input: Value) -> Result<Value> {
             let id = StrandId::from_event_id(&event.event_id);
             builder.ids.insert(key.to_owned(), id.to_string());
             if index == 0 {
-                let prior=builder.events.iter().rev().find(|e|e.event.kind==EventKind::RealmSettingsUpdate).ok_or_else(||anyhow::anyhow!("missing Realm settings"))?;
-                let mut body=prior.event.typed_payload::<event_spec::RealmSettingsUpdate>()?;
-                body.expected_commit_id=Some(prior.commit.commit_id.clone());
-                body.settings.default_strand_id=Some(id);
-                builder.author::<event_spec::RealmSettingsUpdate>(&realm,body)?;
+                let prior = builder
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|e| e.event.kind == EventKind::RealmSettingsUpdate)
+                    .ok_or_else(|| anyhow::anyhow!("missing Realm settings"))?;
+                let mut body = prior
+                    .event
+                    .typed_payload::<event_spec::RealmSettingsUpdate>()?;
+                body.expected_commit_id = Some(prior.commit.commit_id.clone());
+                body.settings.default_strand_id = Some(id);
+                builder.author::<event_spec::RealmSettingsUpdate>(&realm, body)?;
             }
         }
     }

@@ -36,13 +36,8 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar.clone(),
     };
-    let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
-        sidecar.clone(),
-        None,
-        0,
-        0,
-        0)
-    .unwrap();
+    let binding =
+        arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar.clone(), None, 0, 0, 0).unwrap();
     let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
     let (checkpoint, original) =
         generate_creator_epoch_zero(&scope, &authority, &device, &binding, &secret, None).unwrap();
@@ -65,7 +60,8 @@ fn sidecar_epoch_zero_restores_only_its_pinned_authority_and_creator_device() {
     assert_eq!(restored.group_id, original.group_id);
     assert_eq!(restored.group_info_bytes, original.group_info_bytes);
     assert_eq!(restored.ratchet_tree_bytes, original.ratchet_tree_bytes);
-    let changed_cut=arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar.clone(),None,0,0,1).unwrap();
+    let changed_cut =
+        arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar.clone(), None, 0, 0, 1).unwrap();
     assert!(
         restore(&changed_cut, &device).is_err(),
         "a retry cannot substitute another authority cut"
@@ -108,13 +104,8 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar.clone(),
     };
-    let genesis = arkret_sdk::MlsGovernanceBindingPayload::realm(
-        sidecar.clone(),
-        None,
-        0,
-        0,
-        0)
-    .unwrap();
+    let genesis =
+        arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar.clone(), None, 0, 0, 0).unwrap();
     let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
     let (checkpoint, _) =
         generate_creator_epoch_zero(&scope, &authority, &device, &genesis, &secret, None).unwrap();
@@ -152,7 +143,8 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         Some(base.clone()),
         0,
         1,
-        7)
+        7,
+    )
     .unwrap();
     let build = |binding: &arkret_sdk::MlsGovernanceBindingPayload| {
         build_add_member_commit_with_binding(
@@ -180,13 +172,9 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         serde_json::from_value(serde_json::to_value(operation.intent().payload()).unwrap())
             .unwrap();
     assert_eq!(payload.governance_binding(), &binding);
-    let wrong_base = arkret_sdk::MlsGovernanceBindingPayload::realm(
-        sidecar,
-        Some(create.clone()),
-        0,
-        1,
-        7)
-    .unwrap();
+    let wrong_base =
+        arkret_sdk::MlsGovernanceBindingPayload::realm(sidecar, Some(create.clone()), 0, 1, 7)
+            .unwrap();
     assert!(build(&wrong_base).is_err());
     let parent =
         arkret_sdk::MlsGovernanceBindingPayload::realm(realm, Some(base), 0, 1, 7).unwrap();
@@ -333,20 +321,17 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         "ak:did_core:web:second-agent.example",
     ]
     .map(|id| arkret_sdk::DidCoreId::new(id).unwrap());
-    let binding=|base,epoch,genesis:bool| {
+    let binding = |base, epoch, genesis: bool| {
         arkret_sdk::MlsGovernanceBindingPayload::realm(
             sidecar.clone(),
             base,
             epoch,
-            if genesis {
-                0
-            } else {
-                epoch + 1
-            },
-            0)
+            if genesis { 0 } else { epoch + 1 },
+            0,
+        )
         .unwrap()
     };
-    let genesis=binding(None,0,true);
+    let genesis = binding(None, 0, true);
     let (checkpoint, _) =
         generate_creator_epoch_zero(&scope, &authority, &device, &genesis, &secret, None).unwrap();
     let mut group = crate::mls::persistence::restore_envelope(&checkpoint, &secret, 0).unwrap();
@@ -530,7 +515,8 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         Some(accepted.event.event_id.clone()),
         3,
         4,
-        0)
+        0,
+    )
     .unwrap();
     let before = state.mls_checkpoint_for_scope(&scope).unwrap();
     let staged =

@@ -485,7 +485,10 @@ fn install_ready_view(store: &mut LocalStateStore) {
                 arkret_wire::CurrentSelector::RealmProfile,
                 json!({"schema":"ak.schema.realm_profile.v1","title":"r"}),
             ),
-            row(arkret_wire::CurrentSelector::RealmSettings,crate::test_support::realm_settings()),
+            row(
+                arkret_wire::CurrentSelector::RealmSettings,
+                crate::test_support::realm_settings(),
+            ),
         ],
     );
     assert!(store.current_product_view_ready(REALM));
@@ -587,7 +590,9 @@ fn failed_frame_invalidates_partial_progress_before_batch_flush() {
 #[test]
 fn isolated_target_survives_cursor_advance_and_restart_until_exact_replay() {
     let mut original = store();
-    let stream = arkret_sdk::StreamRef::Realm { realm_id: REALM.parse().unwrap() };
+    let stream = arkret_sdk::StreamRef::Realm {
+        realm_id: REALM.parse().unwrap(),
+    };
     let head = |position, byte| arkret_sdk::CommitStreamHead {
         stream_ref: stream.clone(),
         stream_position: position,
@@ -595,14 +600,21 @@ fn isolated_target_survives_cursor_advance_and_restart_until_exact_replay() {
     };
     let trusted = head(3, 3);
     let pending = head(6, 6);
-    original.save_verified_commit_stream_cursor(&stream, trusted.clone()).unwrap();
-    original.stage_stream_isolation(&[(stream.clone(), pending.clone())].into()).unwrap();
+    original
+        .save_verified_commit_stream_cursor(&stream, trusted.clone())
+        .unwrap();
+    original
+        .stage_stream_isolation(&[(stream.clone(), pending.clone())].into())
+        .unwrap();
     original.save_sync_cursor("ak:cursor:YQ");
     original.flush().unwrap();
     let mut reopened = LocalStateStore::with_path(&original.path);
     reopened.ensure_cached_loaded();
     assert_eq!(reopened.sync_cursor().as_deref(), Some("ak:cursor:YQ"));
-    assert_eq!(reopened.verified_commit_stream_cursor(&stream).unwrap(), Some(trusted));
+    assert_eq!(
+        reopened.verified_commit_stream_cursor(&stream).unwrap(),
+        Some(trusted)
+    );
     reopened.resolve_stream_isolation(&head(6, 99)).unwrap();
     reopened.resolve_stream_isolation(&head(5, 5)).unwrap();
     assert_eq!(reopened.isolated_heads(), vec![pending.clone()]);
@@ -616,12 +628,17 @@ fn isolated_target_survives_cursor_advance_and_restart_until_exact_replay() {
 #[test]
 fn verified_fork_survives_replay_and_restart() {
     let mut original = store();
-    let stream = arkret_sdk::StreamRef::Realm { realm_id: REALM.parse().unwrap() };
+    let stream = arkret_sdk::StreamRef::Realm {
+        realm_id: REALM.parse().unwrap(),
+    };
     let mut fork = arkret_sdk::CommitStreamHead {
-        stream_ref: stream.clone(), stream_position: 3,
+        stream_ref: stream.clone(),
+        stream_position: 3,
         commit_id: arkret_wire::StreamCommitId::from_digest([3; 32]),
     };
-    original.save_verified_commit_stream_cursor(&stream, fork.clone()).unwrap();
+    original
+        .save_verified_commit_stream_cursor(&stream, fork.clone())
+        .unwrap();
     assert!(original.freeze_verified_fork(&fork).is_err());
     fork.commit_id = arkret_wire::StreamCommitId::from_digest([4; 32]);
     original.freeze_verified_fork(&fork).unwrap();

@@ -186,7 +186,9 @@ fn terminal_session_grant_replay_error(status: StatusCode, envelope: &Problem) -
                     Ok(Some(_))
                 )
         }
-        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE => status == StatusCode::CONFLICT,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE => {
+            status == StatusCode::CONFLICT
+        }
         _ => false,
     }
 }

@@ -83,10 +83,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "applets.audit.empty",
         "此账号在此精确范围暂无本地安装或撤销请求记录。",
     );
-    dict.set(
-        "applets.audit.bot_service",
-        "已验证的 Bot 服务及注册记录",
-    );
+    dict.set("applets.audit.bot_service", "已验证的 Bot 服务及注册记录");
     dict.set("applets.audit.actor_registration", "Bot 名称和控制代数");
     dict.set("applets.audit.actor_gate", "主体状态门");
     dict.set("applets.pick_realm", "请选择 Realm");

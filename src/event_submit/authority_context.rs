@@ -133,10 +133,7 @@ impl EventSubmitter {
         let stream_ref = arkret_sdk::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
         };
-        let head = self
-            .http
-            .realm_state_snapshot_head(&stream_ref)
-            .await?;
+        let head = self.http.realm_state_snapshot_head(&stream_ref).await?;
         let snapshot = self
             .http
             .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
@@ -175,10 +172,7 @@ impl EventSubmitter {
         let stream_ref = arkret_sdk::StreamRef::Realm {
             realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
         };
-        let head = self
-            .http
-            .realm_state_snapshot_head(&stream_ref)
-            .await?;
+        let head = self.http.realm_state_snapshot_head(&stream_ref).await?;
         let snapshot = self
             .http
             .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
@@ -223,18 +217,18 @@ impl EventSubmitter {
                 .http
                 .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
                 .await
-            && let Some(commit_id) =
-                snapshot
-                    .current_state_entries
-                    .iter()
-                    .find_map(|row| match row {
-                        arkret_wire::CurrentState::Value {
-                            selector: arkret_wire::CurrentSelector::MessageRevision { message_id: found },
-                            revision,
-                            ..
-                        } if found == message_id => Some(revision.commit_id.clone()),
-                        _ => None,
-                    })
+            && let Some(commit_id) = snapshot
+                .current_state_entries
+                .iter()
+                .find_map(|row| match row {
+                    arkret_wire::CurrentState::Value {
+                        selector:
+                            arkret_wire::CurrentSelector::MessageRevision { message_id: found },
+                        revision,
+                        ..
+                    } if found == message_id => Some(revision.commit_id.clone()),
+                    _ => None,
+                })
         {
             return Ok(commit_id);
         }
@@ -252,7 +246,10 @@ impl EventSubmitter {
                         arkret_sdk::MessageId::from_event_id(&event.event_id) == *message_id
                     }
                     arkret_sdk::EventKind::MessageRevise => {
-                        event.payload.get("message_id").and_then(serde_json::Value::as_str)
+                        event
+                            .payload
+                            .get("message_id")
+                            .and_then(serde_json::Value::as_str)
                             == Some(message_id.as_str())
                     }
                     _ => false,

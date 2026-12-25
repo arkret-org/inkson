@@ -277,11 +277,11 @@ fn direct_current_uses_fixed_genesis_policy_only_at_a_complete_cut() {
             .is_none()
     );
     let mut written = entries.clone();
-    written.push(entry(
-        CurrentSelector::RealmSettings,
-        1,
-        {let mut value=crate::test_support::realm_settings(); value["schema_refs"]=serde_json::json!(["ak.schema.strand.v1","ak.schema.realm.v1"]);value},
-    ));
+    written.push(entry(CurrentSelector::RealmSettings, 1, {
+        let mut value = crate::test_support::realm_settings();
+        value["schema_refs"] = serde_json::json!(["ak.schema.strand.v1", "ak.schema.realm.v1"]);
+        value
+    }));
     assert_eq!(
         RealmCurrentView::new(REALM, written, true)
             .unwrap()

@@ -357,10 +357,7 @@ fn kanban_card_strand_create_binds_initial_placement() {
             .get("rank")
             .is_none()
     );
-    assert_eq!(
-        op.payload()["object"]["metadata"]["title"],
-        "Placed card"
-    );
+    assert_eq!(op.payload()["object"]["metadata"]["title"], "Placed card");
     assert!(op.payload()["object"].get("fields").is_none());
     assert!(op.payload()["object"].get("title").is_none());
     assert!(op.payload()["object"].get("space_id").is_none());
@@ -616,9 +613,15 @@ fn object_patch_family_builders_match_registered_payload_schema() {
 
     let cid = arkret_sdk::StreamCommitId::from_digest([7; 32]);
     let events = [
-        ak_ops::strand_tracks_update_set_primary(realm_id, actor, strand_id, "discussion", cid.clone())
-            .expect("builds")
-            .build("node"),
+        ak_ops::strand_tracks_update_set_primary(
+            realm_id,
+            actor,
+            strand_id,
+            "discussion",
+            cid.clone(),
+        )
+        .expect("builds")
+        .build("node"),
         ak_ops::space_update_patch(
             realm_id,
             actor,

@@ -37,7 +37,8 @@ impl InksonAccountProjector {
                 Err(error)
                     if !restarted
                         && query.cursor.is_some()
-                        && error.error_code() == Some(arkret_wire::ErrorCode::StreamResyncRequired) =>
+                        && error.error_code()
+                            == Some(arkret_wire::ErrorCode::StreamResyncRequired) =>
                 {
                     // Never splice two frozen cuts. Bound immediate retries if the
                     // service repeatedly expires pages before the cut is complete.
@@ -485,7 +486,9 @@ impl InksonAccountProjector {
                 // An empty or preview window can refresh only an independently
                 // installed complete cut at the identical private head.
                 let window = &entry.window;
-                let Some(id)=window.stream_ref.realm_id().map(|id|id.as_str()) else{return;};
+                let Some(id) = window.stream_ref.realm_id().map(|id| id.as_str()) else {
+                    return;
+                };
                 if let Ok((snapshot, _)) = store.verified_sidecar_inputs(id)
                     && matches!(snapshot.visible_stream_heads.as_slice(), [head]
                         if head.stream_ref == window.stream_ref
@@ -493,7 +496,8 @@ impl InksonAccountProjector {
                         && head.stream_position.checked_add(1) == Some(window.next_position))
                 {
                     store.publish_private_stream(
-                        id,window.next_position,
+                        id,
+                        window.next_position,
                         &local_account,
                         &self.private_subscription,
                     );

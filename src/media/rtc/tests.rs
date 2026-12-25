@@ -222,10 +222,7 @@ fn sidecar_leg_uses_the_native_parent_for_ice_and_the_separate_call_group() {
 #[test]
 fn expired_plaintext_service_entry_is_rejected() {
     let mut evidence = media_governance_evidence(true, true);
-    let payload = evidence
-        .plaintext_visible_services
-        .as_mut()
-        .unwrap();
+    let payload = evidence.plaintext_visible_services.as_mut().unwrap();
     payload[0].expires_at =
         Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(5));
     let request = governed_join_request(Some(evidence));

@@ -99,7 +99,8 @@ impl MlsFixture {
             Some(base.clone()),
             0,
             1,
-            0)
+            0,
+        )
         .unwrap();
         let add = sender
             .add_member_with_governance_binding(&package, &binding)

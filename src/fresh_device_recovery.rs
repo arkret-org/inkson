@@ -4,9 +4,9 @@
 //! the replacement device proves possession of its key in the closed unit.
 
 use arkret_models_crypto::{
-    RecoveryBackupUnlocked, RecoveryProofSummary, RecoveryReceipt,
-    RecoveryReceiptOutcome, RecoveryReceiptSignatureProof, RecoveryTransactionCreateRequestBody,
-    RecoveryUnit, RecoveryWelcomeRealmSummary, SecurityTransaction, SecurityTransactionCreateRequestBody,
+    RecoveryBackupUnlocked, RecoveryProofSummary, RecoveryReceipt, RecoveryReceiptOutcome,
+    RecoveryReceiptSignatureProof, RecoveryTransactionCreateRequestBody, RecoveryUnit,
+    RecoveryWelcomeRealmSummary, SecurityTransaction, SecurityTransactionCreateRequestBody,
 };
 use arkret_models_identity::RecoveryCompletionGrantRequestBody;
 use arkret_wire::{

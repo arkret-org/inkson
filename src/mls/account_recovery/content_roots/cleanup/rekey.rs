@@ -496,8 +496,18 @@ pub(super) async fn advance(
         current_mls_commit_event_ref: reference.clone(),
         caller_actor_id: actor.clone(),
         endpoint,
-        authorization_event_ref: coverage.inventory.replacement.authorization_event_ref.clone(),
-        recovery_authorization_event_ref: Some(coverage.inventory.replacement.authorization_event_ref.clone()),
+        authorization_event_ref: coverage
+            .inventory
+            .replacement
+            .authorization_event_ref
+            .clone(),
+        recovery_authorization_event_ref: Some(
+            coverage
+                .inventory
+                .replacement
+                .authorization_event_ref
+                .clone(),
+        ),
     };
     let response = http.self_mls_removal_targets(&request).await?;
     let (station, generation) =

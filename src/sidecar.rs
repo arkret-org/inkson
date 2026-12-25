@@ -4,7 +4,6 @@
 //! ensure action into the source Strand shell without inventing a wire type or
 //! persisting message plaintext outside the existing composer lifecycle.
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrivateRestriction {
     Paused,
@@ -20,8 +19,8 @@ pub(crate) enum PrivateRestriction {
 pub(crate) struct PersonalSidecarEnrollment {
     pub draft_versions: Option<(u64, u64, u64)>,
     pub owner: arkret_sdk::AccountId,
-    pub needs_confirmation:bool,
-    pub mls_context:arkret_sdk::SidecarMlsContext,
+    pub needs_confirmation: bool,
+    pub mls_context: arkret_sdk::SidecarMlsContext,
     /// Display-only observations. These cannot add or remove readers.
     pub restrictions: Vec<(arkret_sdk::AccountId, PrivateRestriction)>,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
@@ -56,7 +55,7 @@ pub struct HostedSidecarState {
 }
 
 impl HostedSidecarState {
-    pub(crate) fn retire_access(&mut self){
+    pub(crate) fn retire_access(&mut self) {
         self.effective_endpoints.clear();
         self.addressed_agent_ids.clear();
         self.addressed_agent_label.clear();
@@ -72,9 +71,9 @@ impl HostedSidecarState {
     pub fn membership_ready(&self) -> bool {
         self.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
             && (self
-                    .mls_context
-                    .as_ref()
-                    .is_some_and(|context| context.current_controller_device_ready)
+                .mls_context
+                .as_ref()
+                .is_some_and(|context| context.current_controller_device_ready)
                 && self.native_mls_ready)
     }
 
@@ -186,11 +185,16 @@ impl PersonalSidecarEnrollment {
             .get(view.sidecar.id.as_str())
             .ok_or_else(|| anyhow::anyhow!("Private history is pending"))?;
         for agent in &agents {
-            let recipient=view.current_permissions.iter().flatten().find(|p|&p.agent_account_id==agent).ok_or_else(||anyhow::anyhow!("Private membership evidence unavailable"))?;
+            let recipient = view
+                .current_permissions
+                .iter()
+                .flatten()
+                .find(|p| &p.agent_account_id == agent)
+                .ok_or_else(|| anyhow::anyhow!("Private membership evidence unavailable"))?;
             let mut grant = SidecarPermissionSetPayload {
                 agent_account_id: agent.clone(),
-                agent_join_event_id:recipient.agent_join_event_id.clone(),
-                controller_join_event_id:recipient.controller_join_event_id.clone(),
+                agent_join_event_id: recipient.agent_join_event_id.clone(),
+                controller_join_event_id: recipient.controller_join_event_id.clone(),
                 admission_generation: recipient.admission_generation,
                 expected_commit_id: None,
                 reply_allowed: false,
@@ -229,8 +233,13 @@ impl PersonalSidecarEnrollment {
         }
         Ok(Self {
             draft_versions: None,
-            needs_confirmation:agents.iter().any(|agent| !view.effective_endpoints.iter().any(|row|&row.agent_account_id==agent)),
-            mls_context:view.mls_context.clone(),
+            needs_confirmation: agents.iter().any(|agent| {
+                !view
+                    .effective_endpoints
+                    .iter()
+                    .any(|row| &row.agent_account_id == agent)
+            }),
+            mls_context: view.mls_context.clone(),
             restrictions: Vec::new(),
             effective_endpoints: view.effective_endpoints.clone(),
             original: permissions.clone(),
@@ -247,11 +256,14 @@ pub(crate) fn host_ready(
     store: &crate::state::LocalStateStore,
     view: &arkret_sdk::SidecarView,
 ) -> bool {
-    store.live_sidecar_position(view.sidecar.id.as_str()).is_some()
+    store
+        .live_sidecar_position(view.sidecar.id.as_str())
+        .is_some()
         && view.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
         && view.sidecar.state == arkret_sdk::SidecarState::Active
-        && store.active_authority().as_ref()==Some(&view.sidecar.controller_account_id)
-        && view.mls_context.current_controller_device_ready && native_mls_ready_for_view(store,view)
+        && store.active_authority().as_ref() == Some(&view.sidecar.controller_account_id)
+        && view.mls_context.current_controller_device_ready
+        && native_mls_ready_for_view(store, view)
 }
 
 pub(crate) fn native_mls_ready_for_view(
@@ -261,7 +273,8 @@ pub(crate) fn native_mls_ready_for_view(
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: view.sidecar.id.clone(),
     };
-    { let context=&view.mls_context;
+    {
+        let context = &view.mls_context;
         let group = context.mls_group_id.as_str();
         let current = store
             .verified_sidecar_inputs(view.sidecar.id.as_str())

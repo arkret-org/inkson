@@ -318,19 +318,40 @@ mod tests {
 
     #[test]
     fn strand_stage_set_validates_closed_stages_and_revision() {
-        let init = strand_stage_set(REALM,ACTOR,STRAND,"in_progress",arkret_sdk::StreamCommitId::from_digest([1;32]))
-            .unwrap()
-            .build_sdk_event("inkson")
-            .unwrap();
+        let init = strand_stage_set(
+            REALM,
+            ACTOR,
+            STRAND,
+            "in_progress",
+            arkret_sdk::StreamCommitId::from_digest([1; 32]),
+        )
+        .unwrap()
+        .build_sdk_event("inkson")
+        .unwrap();
         assert_eq!(init.kind(), &arkret_sdk::EventKind::StrandStageSet);
 
-        let transition = strand_stage_set(REALM,ACTOR,STRAND,"blocked",arkret_sdk::StreamCommitId::from_digest([2;32]))
-            .unwrap()
-            .build_sdk_event("inkson")
-            .unwrap();
+        let transition = strand_stage_set(
+            REALM,
+            ACTOR,
+            STRAND,
+            "blocked",
+            arkret_sdk::StreamCommitId::from_digest([2; 32]),
+        )
+        .unwrap()
+        .build_sdk_event("inkson")
+        .unwrap();
         assert_eq!(transition.kind(), &arkret_sdk::EventKind::StrandStageSet);
 
-        assert!(strand_stage_set(REALM,ACTOR,STRAND,"invalid",arkret_sdk::StreamCommitId::from_digest([3;32])).is_err());
+        assert!(
+            strand_stage_set(
+                REALM,
+                ACTOR,
+                STRAND,
+                "invalid",
+                arkret_sdk::StreamCommitId::from_digest([3; 32])
+            )
+            .is_err()
+        );
     }
 
     #[test]

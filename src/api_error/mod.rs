@@ -576,7 +576,8 @@ mod tests {
         let permission = sdk_api_error(403, ErrorCode::CAPABILITY_DENIED);
         let profile = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_PROFILE);
         let unsupported_data = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_EVENT_KIND);
-        let unsupported_version = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION);
+        let unsupported_version =
+            sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION);
         let invalid_data = sdk_api_error(422, ErrorCode::SCHEMA_VIOLATION);
         let state_conflict = sdk_api_error(409, arkret_wire::ReasonCode::STATE_MISMATCH);
 
@@ -596,8 +597,17 @@ mod tests {
 
     #[test]
     fn user_facing_key_maps_media_wire_codes_via_rtc_mapping() {
-        let error = api_error(Problem::new(arkret_wire::ErrorCode::FAILED_PRECONDITION, 409, "focus conflict")
-            .with_extension("reason_code", Value::String(arkret_wire::ReasonCode::FOCUS_MISMATCH.into())));
+        let error = api_error(
+            Problem::new(
+                arkret_wire::ErrorCode::FAILED_PRECONDITION,
+                409,
+                "focus conflict",
+            )
+            .with_extension(
+                "reason_code",
+                Value::String(arkret_wire::ReasonCode::FOCUS_MISMATCH.into()),
+            ),
+        );
         assert_eq!(
             user_facing_error_key(&error),
             Some("error.call.focus_mismatch")
@@ -665,10 +675,7 @@ mod tests {
     fn account_viewer_projection_missing_requires_structured_not_found() {
         let missing = sdk_api_error(404, arkret_sdk::error_codes::ErrorCode::NOT_FOUND);
         let unavailable = sdk_api_error(503, arkret_sdk::error_codes::ErrorCode::NOT_FOUND);
-        let unrelated = sdk_api_error(
-            404,
-            arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION,
-        );
+        let unrelated = sdk_api_error(404, arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION);
 
         assert!(is_account_viewer_projection_missing_error(&missing));
         assert!(!is_account_viewer_projection_missing_error(&unavailable));
@@ -857,7 +864,11 @@ mod tests {
                 Some("superseded"),
                 409,
             ),
-            (arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE, None, 409),
+            (
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                None,
+                409,
+            ),
         ] {
             let error = replay_refresh_refusal(code, state, expected_status);
             let (status, envelope) = api_error_status_and_envelope(&error).unwrap();
@@ -887,8 +898,16 @@ mod tests {
                 Some("expired"),
                 409,
             ),
-            replay_refresh_refusal(arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED, None, 409),
-            replay_refresh_refusal(arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE, None, 503),
+            replay_refresh_refusal(
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
+                None,
+                409,
+            ),
+            replay_refresh_refusal(
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                None,
+                503,
+            ),
             replay_refresh_refusal("unregistered_refresh_refusal", None, 409),
             anyhow::Error::new(garth::Error::Http("session grant revoked".into())),
         ] {

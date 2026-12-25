@@ -62,7 +62,7 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         vec![
             "ak.realm.create",
             "ak.realm.profile",
-"ak.realm.settings.update",
+            "ak.realm.settings.update",
             "ak.member.state",
         ]
     );
@@ -85,8 +85,14 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         create.payload["object"]["genesis_salt"],
         test_genesis_salt().as_str()
     );
-    assert_eq!(events[1].payload.get("expected_commit_id"), Some(&serde_json::Value::Null));
-    assert_eq!(events[1].payload["profile"]["schema"], "ak.schema.realm_profile.v1");
+    assert_eq!(
+        events[1].payload.get("expected_commit_id"),
+        Some(&serde_json::Value::Null)
+    );
+    assert_eq!(
+        events[1].payload["profile"]["schema"],
+        "ak.schema.realm_profile.v1"
+    );
     assert_eq!(events[1].payload["profile"]["title"], "Engineering");
     assert_eq!(events[1].payload["profile"]["summary"], "Roadmap work");
     assert_eq!(
@@ -94,15 +100,21 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         crate::test_support::STATION_ID
     );
     // The typed builder leaves the envelope unsigned — the active
-// signer attaches the producer proof at submit time.
+    // signer attaches the producer proof at submit time.
     assert!(create.producer_proof.is_none());
 
-let settings=&events[2].payload["settings"];
-assert_eq!(events[2].payload.get("expected_commit_id"),Some(&serde_json::Value::Null));
-assert_eq!(settings["policy_components"]["policy_revision"],1);
-assert_eq!(settings["join_rule"],"invite");
-assert_eq!(settings["history_access"],"all_history_for_current_members");
-assert_eq!(settings["discoverability"]["discoverability"],"listed");
+    let settings = &events[2].payload["settings"];
+    assert_eq!(
+        events[2].payload.get("expected_commit_id"),
+        Some(&serde_json::Value::Null)
+    );
+    assert_eq!(settings["policy_components"]["policy_revision"], 1);
+    assert_eq!(settings["join_rule"], "invite");
+    assert_eq!(
+        settings["history_access"],
+        "all_history_for_current_members"
+    );
+    assert_eq!(settings["discoverability"]["discoverability"], "listed");
     assert_eq!(
         settings["plaintext_visible_services"][0]["service_id"],
         "ak:did_core:web:server.example"

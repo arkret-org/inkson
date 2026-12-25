@@ -229,7 +229,7 @@ pub(in super::super) fn route_to_owned_sidecar(
                     sidecar_id: sidecar_id.clone(),
                     access_readiness: sidecar_view.access_readiness,
 
-                    mls_context:Some(sidecar_view.mls_context.clone()),
+                    mls_context: Some(sidecar_view.mls_context.clone()),
                     native_mls_ready,
                     effective_endpoints: sidecar_view.effective_endpoints.clone(),
                     migrated_draft: String::new(),
@@ -257,14 +257,19 @@ pub(in super::super) fn route_to_owned_sidecar(
                     )
                     .await?;
                     anyhow::ensure!(
-                        view.sidecar==sidecar_view.sidecar && view.current_permissions==sidecar_view.current_permissions && view.mls_context.genesis_event_ref==sidecar_view.mls_context.genesis_event_ref
+                        view.sidecar == sidecar_view.sidecar
+                            && view.current_permissions == sidecar_view.current_permissions
+                            && view.mls_context.genesis_event_ref
+                                == sidecar_view.mls_context.genesis_event_ref
                             && addressed_agent_ids.iter().all(|id| view
-                            .current_permissions.iter().flatten()
+                                .current_permissions
+                                .iter()
+                                .flatten()
                                 .any(|agent| agent.agent_account_id.principal_id.as_str() == id
                                     && agent.agent_account_id.station_id == authority.station_id)),
                         "Private Sidecar access or addressed Agent changed"
                     );
-                    let view=if view.access_readiness!=arkret_sdk::SidecarAccessReadiness::Ready
+                    let view = if view.access_readiness != arkret_sdk::SidecarAccessReadiness::Ready
                     {
                         crate::mls::sidecar_bootstrap::reconcile_sidecar_mls(
                             &api,
@@ -363,7 +368,9 @@ pub(in super::super) fn route_to_owned_sidecar(
                 let mut session = session;
                 session.access_readiness = ready_view.access_readiness;
 
-                session.mls_context=Some(ready_view.mls_context.clone()); session.native_mls_ready=state_store.read(|store|crate::sidecar::host_ready(store,&ready_view));
+                session.mls_context = Some(ready_view.mls_context.clone());
+                session.native_mls_ready =
+                    state_store.read(|store| crate::sidecar::host_ready(store, &ready_view));
                 session.effective_endpoints = ready_view.effective_endpoints.clone();
                 {
                     let next_value = Some(session.clone());
@@ -437,7 +444,8 @@ pub(super) fn require_current_private_targets(
                     controller,
                     id,
                     &view
-                        .effective_endpoints.iter()
+                        .effective_endpoints
+                        .iter()
                         .filter(|a| a.agent_account_id.station_id == controller.station_id)
                         .map(|a| a.agent_account_id.principal_id.clone())
                         .collect::<Vec<_>>()

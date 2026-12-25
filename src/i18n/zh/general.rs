@@ -642,7 +642,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("diagnostics.no_signer", "未配置");
     dict.set("mls.private.settings", "导出我的提交设备和已验证群状态");
     dict.set("mls.private.first_leaf", "确认接收加密消息");
-    dict.set("mls.private.first_leaf_saved", "已确认，当前群成员可将这台设备加入加密群。");
+    dict.set(
+        "mls.private.first_leaf_saved",
+        "已确认，当前群成员可将这台设备加入加密群。",
+    );
     dict.set("mls.private.realm", "Realm 标识");
     dict.set("mls.private.sign_leaf", "签署替换叶授权");
     dict.set("mls.private.exported", "已导出 JSON 原件");

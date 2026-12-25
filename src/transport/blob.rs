@@ -37,9 +37,8 @@ impl<'a> BlobEndpoints<'a> {
             size += part.len() as u64;
         }
         let digest = hasher.finish();
-        let expected_ref = arkret_sdk::BlobRef::from_content_digest(
-            &arkret_sdk::Hash::new(digest.clone())?,
-        )?;
+        let expected_ref =
+            arkret_sdk::BlobRef::from_content_digest(&arkret_sdk::Hash::new(digest.clone())?)?;
         anyhow::ensure!(
             size == prepared.ciphertext_size && expected_ref == prepared.blob_ref,
             "durable attachment ciphertext commitment differs"
@@ -287,9 +286,7 @@ impl<'a> BlobEndpoints<'a> {
             .blob_upload_bytes(&metadata, normalized.as_bytes().to_vec())
             .await
             .map_err(anyhow::Error::from)?;
-        if outcome.size_bytes != normalized.len() as u64
-            || outcome.blob_ref != expected_blob_ref
-        {
+        if outcome.size_bytes != normalized.len() as u64 || outcome.blob_ref != expected_blob_ref {
             anyhow::bail!(
                 "long-text Blob upload outcome does not match the normalized content commitment"
             );

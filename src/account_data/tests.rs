@@ -719,8 +719,7 @@ fn blocklist_payload_round_trip_keeps_sdk_closed_types() {
 // ── A4b — avatar_blob_ref round-trip through ak.client.ui_state ─────────────
 #[test]
 fn avatar_blob_ref_reads_and_tombstones_client_ui() {
-    let blob_ref =
-        "ak:blob:AQEjRWeJq83vASNFZ4mrze8BI0VniavN7wEjRWeJq83v";
+    let blob_ref = "ak:blob:AQEjRWeJq83vASNFZ4mrze8BI0VniavN7wEjRWeJq83v";
     let body = json!({"theme": "light", "avatar_blob_ref": blob_ref});
     assert_eq!(body["avatar_blob_ref"], blob_ref);
     assert_eq!(
@@ -761,7 +760,10 @@ fn client_ui_patches_preserve_unrelated_fields() {
 
     assert_eq!(body["theme"], "night");
     assert_eq!(body["language"], "en");
-    assert_eq!(body["avatar_blob_ref"], "ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+    assert_eq!(
+        body["avatar_blob_ref"],
+        "ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    );
     assert_eq!(body["recent_realm_ids"], json!(["ak:realm:one"]));
     assert_eq!(body["sidebar_collapsed"], true);
     assert_eq!(body["per_realm_view"]["ak:realm:one"], "kanban");

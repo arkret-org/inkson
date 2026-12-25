@@ -463,14 +463,18 @@ fn current_only_lifecycle_wins_over_history_and_preserves_pending_restore() {
         columns[0].cards[0].lifecycle,
         StrandLifecycleState::Archived
     );
-    ops.push(local_op("pending-restore", "2026-06-28T03:00:00.000Z", json!({
-        "kind": "ak.strand.restore",
-        "write_state": "queued",
-        "body": {
-            "strand_id": strand_id,
-            "expected_commit_id": arkret_wire::StreamCommitId::from_digest([9; 32]),
-        }
-    })));
+    ops.push(local_op(
+        "pending-restore",
+        "2026-06-28T03:00:00.000Z",
+        json!({
+            "kind": "ak.strand.restore",
+            "write_state": "queued",
+            "body": {
+                "strand_id": strand_id,
+                "expected_commit_id": arkret_wire::StreamCommitId::from_digest([9; 32]),
+            }
+        }),
+    ));
     let (columns, ..) =
         project_board_with_projection_for_actor(&ops, &[], &[], BOARD, REALM, None, "", &entries);
     assert_eq!(columns[0].cards[0].lifecycle, StrandLifecycleState::Active);

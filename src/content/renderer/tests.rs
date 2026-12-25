@@ -421,7 +421,10 @@ fn markdown_preview_preserves_indentation_and_hard_break_spaces() {
 
 #[test]
 fn blob_images_in_literal_blocks_never_become_authenticated_image_requests() {
-    let image = format!("![image]({}#image/png)", arkret_sdk::BlobRef::from_sha256([0; 32]));
+    let image = format!(
+        "![image]({}#image/png)",
+        arkret_sdk::BlobRef::from_sha256([0; 32])
+    );
     for source in [
         format!("```markdown\n{image}\n```"),
         format!("    {image}\n"),

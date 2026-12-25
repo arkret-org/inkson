@@ -376,8 +376,7 @@ fn metadata_create_and_patch_use_sdk_objects_and_whole_envelopes() {
         };
         let cid = arkret_sdk::StreamCommitId::from_digest([5; 32]);
         let envelope = encrypted(kind.as_str());
-        let mut payload =
-            json!({"expected_commit_id": cid, "patch": {"encrypted_metadata": {"$op": "set", "value": envelope}}});
+        let mut payload = json!({"expected_commit_id": cid, "patch": {"encrypted_metadata": {"$op": "set", "value": envelope}}});
         payload[target] = json!(id);
         assert_payload_body(
             kind.clone(),

@@ -734,7 +734,11 @@ impl NativeAccountHost {
         let device = &self.projector.ctx.account.device_id;
         let actor = arkret_sdk::ActorId::account(account.clone()).to_string();
         let plan = self.state_store_handle().read(|store| {
-            if store.isolated_heads().iter().any(|head| head.stream_ref.realm_id().is_some_and(|id| id.as_str() == realm)) {
+            if store.isolated_heads().iter().any(|head| {
+                head.stream_ref
+                    .realm_id()
+                    .is_some_and(|id| id.as_str() == realm)
+            }) {
                 return None;
             }
             let messages =
@@ -1198,7 +1202,7 @@ impl InksonAccountProjector {
                         ));
                     }
                 }
-                let proof=crate::runtime::boxed_future_from(|| {
+                let proof = crate::runtime::boxed_future_from(|| {
                     crate::realm_events_engine::verify_account_frame_recovering(
                         http,
                         frame,
@@ -1217,10 +1221,17 @@ impl InksonAccountProjector {
                 return Err(garth::Error::AuthorityCutBehind);
             }
             self.validate_station_cas_batch(batch).await?;
-            let mut blocked = self.ctx.state_store.read(|store| store.isolated_heads())
-                .into_iter().map(|head| (head.stream_ref.clone(), head)).collect();
+            let mut blocked = self
+                .ctx
+                .state_store
+                .read(|store| store.isolated_heads())
+                .into_iter()
+                .map(|head| (head.stream_ref.clone(), head))
+                .collect();
             for proof in &mut verified {
-                self.ctx.state_store.read(|store| proof.check_verified_forks(store))?;
+                self.ctx
+                    .state_store
+                    .read(|store| proof.check_verified_forks(store))?;
                 proof.reconcile_isolation(&mut blocked)?;
             }
             for (index, (frame, proof)) in batch.frames.iter().zip(verified.iter()).enumerate() {

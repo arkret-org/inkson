@@ -226,7 +226,7 @@ pub(super) fn ingest_member_identity_events_from_projection(
     realm_id: &str,
     body: &Value,
 ) {
-    store.reconcile_member_identities(realm_id,body);
+    store.reconcile_member_identities(realm_id, body);
 }
 
 /// Device authority invalidation preserves each account's Station binding.

@@ -426,7 +426,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("directory.query_label", "Realm ID, link, or keyword");
     dict.set("directory.open_realm", "Open Realm");
     dict.set("directory.preview_badge", "Pre-join preview");
-    dict.set("directory.knock_sent", "Request sent. Confirm the invitation to finish joining.");
+    dict.set(
+        "directory.knock_sent",
+        "Request sent. Confirm the invitation to finish joining.",
+    );
     dict.set("directory.join_from_preview", "Join Realm");
     dict.set(
         "directory.more_hint",
@@ -579,7 +582,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("mls_recovery_missing.button_dismiss", "Dismiss");
     dict.set("mls_backup.pending", "{scope} · Epoch {epoch} — Encrypted history backup is pending. You can keep chatting. Losing this device before backup finishes may make recent messages unrecoverable.");
-    dict.set("mls_backup.synced", "Encrypted history backup is up to date.");
+    dict.set(
+        "mls_backup.synced",
+        "Encrypted history backup is up to date.",
+    );
     dict.set("mls_backup.aria_label", "Back up encrypted history");
     dict.set("mls_backup.title", "Protect your encrypted history");
     dict.set("mls_backup.subtitle", "24 recovery words");
@@ -840,8 +846,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "mls.private.settings",
         "Export my committer device and verified group state",
     );
-    dict.set("mls.private.first_leaf", "Confirm access to encrypted messages");
-    dict.set("mls.private.first_leaf_saved", "Access confirmed. A current member can now add this device.");
+    dict.set(
+        "mls.private.first_leaf",
+        "Confirm access to encrypted messages",
+    );
+    dict.set(
+        "mls.private.first_leaf_saved",
+        "Access confirmed. A current member can now add this device.",
+    );
     dict.set("mls.private.realm", "Realm ID");
     dict.set(
         "mls.private.sign_leaf",
@@ -858,14 +870,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "mls.private.input_settings",
         "Group and endpoint settings from the committer",
     );
-    dict.set(
-        "mls.private.replaced",
-        "Original leaf to replace",
-    );
-    dict.set(
-        "mls.private.input_leaf",
-        "Replacement leaf allocation",
-    );
+    dict.set("mls.private.replaced", "Original leaf to replace");
+    dict.set("mls.private.input_leaf", "Replacement leaf allocation");
     dict.set("mls.private.title", "Private MLS admission");
     dict.set("mls.private.leaf", "Import replacement leaf allocation");
     dict.set("mls.private.export", "Export signed JSON");

@@ -266,32 +266,27 @@ async fn resolve_actor_profile_commit_id(
         .scan_commit_stream_to_head(stream_ref.clone(), None, 100)
         .await
     {
-        if let Some(commit_id) =
-            scan.committed_events
-                .iter()
-                .rev()
-                .find_map(|row| {
-                    let event = row.reducer_input()?;
-                    let matches_profile = match event.kind {
-                        arkret_sdk::EventKind::ActorProfileCreate => {
-                            arkret_sdk::ActorProfileId::from_event_id(&event.event_id)
-                                == *profile_id
-                        }
-                        arkret_sdk::EventKind::ActorProfileUpdate => {
-                            event.payload.get("actor_profile_id").and_then(Value::as_str)
-                                == Some(profile_id.as_str())
-                        }
-                        _ => false,
-                    };
-                    matches_profile.then(|| row.commit().commit_id.clone())
-                })
-        {
+        if let Some(commit_id) = scan.committed_events.iter().rev().find_map(|row| {
+            let event = row.reducer_input()?;
+            let matches_profile = match event.kind {
+                arkret_sdk::EventKind::ActorProfileCreate => {
+                    arkret_sdk::ActorProfileId::from_event_id(&event.event_id) == *profile_id
+                }
+                arkret_sdk::EventKind::ActorProfileUpdate => {
+                    event
+                        .payload
+                        .get("actor_profile_id")
+                        .and_then(Value::as_str)
+                        == Some(profile_id.as_str())
+                }
+                _ => false,
+            };
+            matches_profile.then(|| row.commit().commit_id.clone())
+        }) {
             return Ok(commit_id);
         }
     }
-    let head = http
-        .realm_state_snapshot_head(&stream_ref)
-        .await?;
+    let head = http.realm_state_snapshot_head(&stream_ref).await?;
     let snapshot = http
         .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
         .await?;

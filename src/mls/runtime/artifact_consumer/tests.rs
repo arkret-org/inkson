@@ -943,10 +943,11 @@ fn recovery_http(
                     stream_ref: request.stream_ref,
                     recipient_account_id: request.recipient_account_id,
                     resolutions: vec![arkret_sdk::SignerKeyResolution::HistoricalResolved {
-                        endpoint_bundle_ref: crate::test_support::committed_event::endpoint_anchor()
-                            .endpoint_auth_bundle
-                            .endpoint_bundle_ref
-                            .clone(),
+                        endpoint_bundle_ref: crate::test_support::committed_event::endpoint_anchor(
+                        )
+                        .endpoint_auth_bundle
+                        .endpoint_bundle_ref
+                        .clone(),
                         selector: request.queries[0].clone(),
                         accepted_at: original_accepted_at,
                         key: original_key.clone(),

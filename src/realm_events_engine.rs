@@ -41,7 +41,8 @@ use garth::{ClientEvent, CommittedEventView, RetrySchedule, StreamRef, StreamSca
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use own_station::refresh_read_only_history;
 pub(crate) use own_station::{
-    recover_isolated_stream, refresh_accepted_sidecar, refresh_joined_realm, refresh_sidecar_history,
+    recover_isolated_stream, refresh_accepted_sidecar, refresh_joined_realm,
+    refresh_sidecar_history,
 };
 
 use crate::config::MultiProfileConfig;
@@ -607,7 +608,10 @@ impl VerifiedAccountFrame {
         store.stage_stream_isolation(&self.degraded_streams)?;
         self.stage_own_checkpoints_for(store, false)?;
         for head in &self.recovered_targets {
-            if store.verified_commit_stream_cursor(&head.stream_ref)?.is_none_or(|cursor| cursor.stream_position < head.stream_position) {
+            if store
+                .verified_commit_stream_cursor(&head.stream_ref)?
+                .is_none_or(|cursor| cursor.stream_position < head.stream_position)
+            {
                 return Err("recovery did not bridge the last verified checkpoint".into());
             }
             store.resolve_stream_isolation(head)?;
@@ -679,10 +683,16 @@ impl VerifiedAccountFrame {
         self.stage_own_checkpoints_for(store, true)
     }
 
-    fn isolate(&mut self, window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow) -> garth::Result<()> {
+    fn isolate(
+        &mut self,
+        window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
+    ) -> garth::Result<()> {
         let head = arkret_sdk::CommitStreamHead {
             stream_ref: window.stream_ref.clone(),
-            stream_position: window.next_position.checked_sub(1).ok_or_else(|| protocol("missing target head"))?,
+            stream_position: window
+                .next_position
+                .checked_sub(1)
+                .ok_or_else(|| protocol("missing target head"))?,
             commit_id: window.head_commit_ref.clone(),
         };
         self.degraded_streams.insert(head.stream_ref.clone(), head);
@@ -691,19 +701,35 @@ impl VerifiedAccountFrame {
 
     // Only admitted Station pages count as evidence. A wire claim alone
     // cannot freeze writes or substitute for a second verified commit.
-    pub(crate) fn check_verified_forks(&mut self, store: &crate::state::LocalStateStore) -> garth::Result<()> {
+    pub(crate) fn check_verified_forks(
+        &mut self,
+        store: &crate::state::LocalStateStore,
+    ) -> garth::Result<()> {
         for page in &self.own_pages {
             for row in page.rows()? {
                 let commit = row.commit();
                 let stream = &commit.stream_ref;
                 if store.stream_frozen(stream) {
-                    if let Some(head) = store.isolated_heads().into_iter().find(|head| &head.stream_ref == stream) {
+                    if let Some(head) = store
+                        .isolated_heads()
+                        .into_iter()
+                        .find(|head| &head.stream_ref == stream)
+                    {
                         self.degraded_streams.insert(stream.clone(), head);
                     }
-                } else if store.verified_commit_stream_cursor(stream).map_err(garth::Error::Storage)?.is_some_and(|head| {
-                    head.stream_position == commit.stream_position && head.commit_id != commit.commit_id
-                }) {
-                    let fork = arkret_sdk::CommitStreamHead { stream_ref: stream.clone(), stream_position: commit.stream_position, commit_id: commit.commit_id.clone() };
+                } else if store
+                    .verified_commit_stream_cursor(stream)
+                    .map_err(garth::Error::Storage)?
+                    .is_some_and(|head| {
+                        head.stream_position == commit.stream_position
+                            && head.commit_id != commit.commit_id
+                    })
+                {
+                    let fork = arkret_sdk::CommitStreamHead {
+                        stream_ref: stream.clone(),
+                        stream_position: commit.stream_position,
+                        commit_id: commit.commit_id.clone(),
+                    };
                     self.degraded_streams.insert(stream.clone(), fork.clone());
                     self.verified_forks.push(fork);
                 }
@@ -712,32 +738,62 @@ impl VerifiedAccountFrame {
         Ok(())
     }
 
-    pub(crate) fn reconcile_isolation(&mut self, blocked: &mut BTreeMap<StreamRef, arkret_sdk::CommitStreamHead>) -> garth::Result<()> {
+    pub(crate) fn reconcile_isolation(
+        &mut self,
+        blocked: &mut BTreeMap<StreamRef, arkret_sdk::CommitStreamHead>,
+    ) -> garth::Result<()> {
         for (stream, target) in blocked.iter() {
             let mut recovered = false;
             for page in &self.own_pages {
                 if page.rows()?.iter().any(|row| {
                     let commit = row.commit();
-                    &commit.stream_ref == stream && commit.stream_position == target.stream_position
+                    &commit.stream_ref == stream
+                        && commit.stream_position == target.stream_position
                         && commit.commit_id == target.commit_id
-                }) { recovered = true; break; }
+                }) {
+                    recovered = true;
+                    break;
+                }
             }
             if recovered && !self.degraded_streams.contains_key(stream) {
                 self.recovered_targets.push(target.clone());
-            } else if self.degraded_streams.get(stream).is_none_or(|other| other.stream_position < target.stream_position) {
+            } else if self
+                .degraded_streams
+                .get(stream)
+                .is_none_or(|other| other.stream_position < target.stream_position)
+            {
                 self.degraded_streams.insert(stream.clone(), target.clone());
             }
         }
         *blocked = self.degraded_streams.clone();
-        self.own_replicas.retain(|stream, _| !blocked.contains_key(stream));
-        self.own_windows.retain(|(window, _)| !blocked.contains_key(&window.stream_ref));
-        self.own_pages.retain(|page| page.rows().is_ok_and(|rows| rows.iter().all(|row| !blocked.contains_key(&row.commit().stream_ref))));
+        self.own_replicas
+            .retain(|stream, _| !blocked.contains_key(stream));
+        self.own_windows
+            .retain(|(window, _)| !blocked.contains_key(&window.stream_ref));
+        self.own_pages.retain(|page| {
+            page.rows().is_ok_and(|rows| {
+                rows.iter()
+                    .all(|row| !blocked.contains_key(&row.commit().stream_ref))
+            })
+        });
         self.current_snapshots.retain(|key, snapshot| {
-            let safe = snapshot.snapshot().visible_stream_heads.iter().all(|head| !blocked.contains_key(&head.stream_ref));
-            if !safe { self.pin_disclosures.remove(key); }
+            let safe = snapshot
+                .snapshot()
+                .visible_stream_heads
+                .iter()
+                .all(|head| !blocked.contains_key(&head.stream_ref));
+            if !safe {
+                self.pin_disclosures.remove(key);
+            }
             safe
         });
-        self.private_snapshots.retain(|_, snapshot| snapshot.snapshot().visible_stream_heads.iter().all(|head| !blocked.contains_key(&head.stream_ref)));
+        self.private_snapshots.retain(|_, snapshot| {
+            snapshot
+                .snapshot()
+                .visible_stream_heads
+                .iter()
+                .all(|head| !blocked.contains_key(&head.stream_ref))
+        });
         Ok(())
     }
     pub(crate) fn own_pages(&self) -> &[garth::own_station_results::OwnStationScanPage] {
@@ -796,7 +852,9 @@ impl VerifiedAccountFrame {
     ) -> arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame {
         let mut product = frame.clone();
         let blocked = self.isolated_streams();
-        if blocked.is_empty() { return product; }
+        if blocked.is_empty() {
+            return product;
+        }
         if let Some(realms) = product.realms_page.as_mut() {
             for entry in realms.entries.values_mut() {
                 if crate::state::current_index::current_reads_isolated_stream(entry, &blocked) {
@@ -817,16 +875,21 @@ impl VerifiedAccountFrame {
         }
         if let Some(windows) = product.sidecar_windows.as_mut() {
             windows.retain(|entry| !blocked.contains(&entry.window.stream_ref));
-            if windows.is_empty() { product.sidecar_windows = None; }
+            if windows.is_empty() {
+                product.sidecar_windows = None;
+            }
         }
         if let Some(notifications) = product.notifications.as_mut() {
             use arkret_models_collaboration::sync_frames::account_subscribe::NotificationData;
             notifications.items.retain(|delta| match &delta.data {
-                Some(NotificationData::OrdinaryProjection(content)) =>
-                    !blocked.iter().any(|stream| stream.scope_ref() == content.scope_ref),
+                Some(NotificationData::OrdinaryProjection(content)) => !blocked
+                    .iter()
+                    .any(|stream| stream.scope_ref() == content.scope_ref),
                 _ => true,
             });
-            if notifications.items.is_empty() { product.notifications = None; }
+            if notifications.items.is_empty() {
+                product.notifications = None;
+            }
         }
         product
     }

@@ -529,8 +529,9 @@ pub(crate) fn build_endpoint_reconciliation_commit_with_binding(
     binding: &arkret_sdk::MlsGovernanceBindingPayload,
 ) -> Result<StagedMlsCommit, MlsRuntimeError> {
     let is_sidecar = matches!(scope, arkret_sdk::ScopeRef::Realm { realm_id } if state_store.verified_sidecar_inputs(realm_id.as_str()).is_ok());
-    if binding.effective_scope() != scope || !is_sidecar
-        && !(matches!(scope, arkret_sdk::ScopeRef::Call { .. }) && !removed_leaves.is_empty())
+    if binding.effective_scope() != scope
+        || !is_sidecar
+            && !(matches!(scope, arkret_sdk::ScopeRef::Call { .. }) && !removed_leaves.is_empty())
     {
         return Err(MlsRuntimeError::Commit(
             "MLS endpoint repair requires its native scope".into(),

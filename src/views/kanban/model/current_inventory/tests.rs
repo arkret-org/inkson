@@ -683,14 +683,12 @@ fn current_assignments_preserve_station_identity_and_exclude_tombstones_and_old_
         .unwrap()
         .unwrap();
     assert_eq!(inventory.strands[0].assigned_to_relations.len(), 2);
-    assert!(
-        actors[..2].iter().all(|actor| {
-            inventory.strands[0]
-                .assigned_to_relations
-                .iter()
-                .any(|relation| &relation.actor_id == actor)
-        })
-    );
+    assert!(actors[..2].iter().all(|actor| {
+        inventory.strands[0]
+            .assigned_to_relations
+            .iter()
+            .any(|relation| &relation.actor_id == actor)
+    }));
     let (columns, ..) = project_board_with_current_inventory_for_actor(
         &[stale],
         &[],

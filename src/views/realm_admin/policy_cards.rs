@@ -103,7 +103,9 @@ fn can_replace_policy(context: &InksonContext, realm: &str, selector: &str) -> b
         });
         view.complete_cut
             && view.realm_id == realm
-            && settings.next().and_then(|row| row.get(selector))
+            && settings
+                .next()
+                .and_then(|row| row.get(selector))
                 .is_some_and(|value| editable_policy(value, selector))
             && settings.next().is_none()
     })

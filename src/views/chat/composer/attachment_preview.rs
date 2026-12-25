@@ -34,7 +34,7 @@ pub(super) fn preview(
             .get()
             .iter()
             .any(|channel| channel.strand_id == controller.selected_channel.get());
-    let sidecar_blocked={
+    let sidecar_blocked = {
         installed_sidecar_send_blocked(
             private,
             context.active_sidecar_session.is_some(),

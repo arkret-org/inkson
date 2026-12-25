@@ -821,7 +821,10 @@ async fn reconcile_sidecar_mls_attempt(
                 )
                 .await?;
             trace_preparation_stage("endpoint_claim_finished");
-            (outcome.claim_receipt.claim_request_token.to_string(), outcome)
+            (
+                outcome.claim_receipt.claim_request_token.to_string(),
+                outcome,
+            )
         };
         guard()?;
         anyhow::ensure!(

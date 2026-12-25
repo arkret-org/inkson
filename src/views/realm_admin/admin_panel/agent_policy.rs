@@ -385,8 +385,7 @@ fn definitive_policy_refusal(error: &anyhow::Error) -> bool {
         use arkret_sdk::ErrorCode as Code;
         matches!(
             (*status, error.error_code().map(|code| code.as_str())),
-            (409, Some(Code::FAILED_PRECONDITION))
-                | (403, Some(Code::CAPABILITY_DENIED))
+            (409, Some(Code::FAILED_PRECONDITION)) | (403, Some(Code::CAPABILITY_DENIED))
         )
     })
 }

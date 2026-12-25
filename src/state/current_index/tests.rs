@@ -377,7 +377,10 @@ fn device_authorization_is_local_to_device_and_generation_is_global() {
     let authorization = CurrentSelector::DeviceAuthorization {
         device_id: device_id.clone(),
     };
-    assert_eq!(target_of(&authorization), CurrentTarget::Device { device_id });
+    assert_eq!(
+        target_of(&authorization),
+        CurrentTarget::Device { device_id }
+    );
     assert_eq!(
         target_of(&CurrentSelector::DeviceGeneration),
         CurrentTarget::Realm
@@ -675,7 +678,10 @@ async fn isolated_stream_never_installs_its_current_or_coverage() {
     let isolated = std::collections::BTreeSet::from([arkret_sdk::StreamRef::Realm {
         realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
     }]);
-    let stage = index.stage_verified_frame(0, &preview, &isolated).await.unwrap();
+    let stage = index
+        .stage_verified_frame(0, &preview, &isolated)
+        .await
+        .unwrap();
     let filtered = stage
         .filtered_frame()
         .unwrap()

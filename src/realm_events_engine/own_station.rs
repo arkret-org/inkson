@@ -230,7 +230,8 @@ pub(crate) async fn recover_isolated_stream(
         max_window_event_count: 200,
         e2ee_epoch: None,
     };
-    let checkpoint = store.read(|state| state.verified_commit_stream_cursor(stream))
+    let checkpoint = store
+        .read(|state| state.verified_commit_stream_cursor(stream))
         .map_err(garth::Error::Storage)?
         .filter(|head| head.stream_position < target.stream_position);
     let mut proof = VerifiedAccountFrame::default();

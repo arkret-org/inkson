@@ -70,11 +70,15 @@ pub(super) fn verified_governance_root(
         .map_err(|_| VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     let mut roots = entries.iter().filter_map(|entry| {
         let arkret_wire::CurrentState::Value {
-            selector,value,revision,..
+            selector,
+            value,
+            revision,
+            ..
         } = entry;
-        matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot).then_some((value,revision))
+        matches!(selector, arkret_wire::CurrentSelector::RealmAuthorityRoot)
+            .then_some((value, revision))
     });
-    let (value,revision) = roots.next().ok_or(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
+    let (value, revision) = roots.next().ok_or(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE)?;
     if roots.next().is_some() {
         return Err(VERIFIED_AUTHORITY_ROOT_UNAVAILABLE);
     }

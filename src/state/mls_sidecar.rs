@@ -73,7 +73,8 @@ impl LocalStateStore {
             held.validate()?;
             anyhow::ensure!(
                 held.inventory_digest == *digest
-                    && held.authorization_event_ref == inventory.replacement.authorization_event_ref
+                    && held.authorization_event_ref
+                        == inventory.replacement.authorization_event_ref
                     && held.effective_scope == entry.effective_scope
                     && held.genesis_event_ref == entry.genesis_event_ref,
                 "recovery scope intent conflicts with its durable original"

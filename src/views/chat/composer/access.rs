@@ -92,7 +92,9 @@ fn review(
             .await?;
             fence.check()?;
             let agents = view
-                .current_permissions.iter().flatten()
+                .current_permissions
+                .iter()
+                .flatten()
                 .map(|agent| agent.agent_account_id.clone())
                 .collect();
             let mut buffer = app
@@ -121,7 +123,7 @@ fn readers(
     scope: &Scope,
     app: &crate::presentation::InksonContext,
     endpoints: &[arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint],
-    permissions:&[SidecarPermissionSetPayload],
+    permissions: &[SidecarPermissionSetPayload],
 ) -> View {
     let current = endpoints
         .iter()
@@ -138,7 +140,8 @@ fn readers(
         })
     };
     let effective = crate::presentation::widgets::paragraph("sidecar-actual-readers", text);
-    let pending=permissions.iter()
+    let pending = permissions
+        .iter()
         .filter(|agent| {
             !endpoints.iter().any(|endpoint| {
                 endpoint.agent_account_id == agent.agent_account_id
@@ -180,7 +183,7 @@ pub(super) fn controls(
                 controller.sidecar_enrollment.get().is_some(),
             )
         }),
-        move |scope,(private,session,editing)|{
+        move |scope, (private, session, editing)| {
             if editing {
                 return empty();
             }
@@ -190,15 +193,10 @@ pub(super) fn controls(
                     app.translated(scope, "chat.sidecar.access"),
                     "secondary sidecar-review",
                     true,
-                    move||review(client.clone(),controller,context),
+                    move || review(client.clone(), controller, context),
                 )];
                 if private {
-                    buttons.push(readers(
-                        scope,
-                        &app,
-                        &host.effective_endpoints,
-                        &[],
-                    ));
+                    buttons.push(readers(scope, &app, &host.effective_endpoints, &[]));
                 }
                 return line("composer-tools", buttons);
             }

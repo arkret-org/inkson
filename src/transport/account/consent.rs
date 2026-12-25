@@ -213,7 +213,9 @@ pub(super) fn classify_account_data_conflict(
         &request,
         cas_retries_used,
     ) {
-        Some(Recovery::Once("resync_state_and_rebase")) if error.extensions.contains_key("current_entry") => {
+        Some(Recovery::Once("resync_state_and_rebase"))
+            if error.extensions.contains_key("current_entry") =>
+        {
             account_data_snapshot_from_details(type_key, &error.extensions)
                 .map(AccountDataConflictResolution::InlineSnapshot)
         }

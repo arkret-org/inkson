@@ -3,9 +3,7 @@
 use anyhow::{Result, anyhow};
 use arkret_sdk::http_client::own_station_results::OwnStationStateClient;
 
-use super::device_revoke::{
-    ControllerBackupTrustAnchor, current_controller_backup_trust_anchor,
-};
+use super::device_revoke::{ControllerBackupTrustAnchor, current_controller_backup_trust_anchor};
 
 pub(super) struct ConfirmedBackupBasis {
     source: OwnStationStateClient,
@@ -477,11 +475,14 @@ mod tests {
             superseded_retention_revision: 0,
         };
         for (field, value) in [
-            ("series_pointer_revision",serde_json::json!("0")),
-            ("series_pointer_revision",serde_json::json!("1")),
-            ("series_pointer_revision",serde_json::json!("3")),
-            ("current_commit_id",serde_json::json!(expected.authority_commit_id)),
-            ("current_commit_id",serde_json::Value::Null),
+            ("series_pointer_revision", serde_json::json!("0")),
+            ("series_pointer_revision", serde_json::json!("1")),
+            ("series_pointer_revision", serde_json::json!("3")),
+            (
+                "current_commit_id",
+                serde_json::json!(expected.authority_commit_id),
+            ),
+            ("current_commit_id", serde_json::Value::Null),
         ] {
             let mut returned = body(&expected);
             returned["active_series"]["secret_storage"][field] = value;

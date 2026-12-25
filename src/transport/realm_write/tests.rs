@@ -119,5 +119,8 @@ fn realm_profile_update_ui_emits_the_same_closed_replacement_carrier() {
     let event = crate::operation::author_for_test(&update);
     assert_eq!(event.kind, arkret_sdk::EventKind::RealmProfile);
     assert_eq!(event.payload["expected_commit_id"], serde_json::json!(cid));
-    assert_eq!(event.payload["profile"]["title"], serde_json::json!("Product"));
+    assert_eq!(
+        event.payload["profile"]["title"],
+        serde_json::json!("Product")
+    );
 }

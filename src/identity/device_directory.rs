@@ -251,7 +251,7 @@ pub(crate) fn restore_persisted_device_authoring_authority(
     }
     let projection = &persisted.device_projection;
     if !arkret_wire::ProtocolTimeToleranceScenario::EndpointAttestation
-            .accepts_lifetime(projection.attested_at, projection.expires_at)
+        .accepts_lifetime(projection.attested_at, projection.expires_at)
         || !projection_authorization_window_contains(projection, arkret_canonical::Timestamp::now())
         || projection.authorized_device_generation.to_string()
             != persisted.authoring_generation.generation_ref

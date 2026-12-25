@@ -397,7 +397,6 @@ impl garth::SecurityTransactionTransport for InksonSecurityTransactionTransport 
             .await
             .map_err(|error| garth::Error::Protocol(error.to_string()))
     }
-
 }
 
 pub type InksonSecurityTransactionEngine = garth::SecurityTransactionEngine<

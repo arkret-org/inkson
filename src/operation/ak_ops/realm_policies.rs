@@ -1,6 +1,7 @@
 //! Build complete Realm settings at an observed revision.
-use super::TypedOperationBuilder;
 use arkret_models_collaboration::events_payloads::RealmSettingsUpdatePayload;
+
+use super::TypedOperationBuilder;
 
 /// Closed preview policy modes (`G-17`).
 pub const PREVIEW_POLICY_MODES: &[&str] = &["none", "directory_card", "stripped_state"];

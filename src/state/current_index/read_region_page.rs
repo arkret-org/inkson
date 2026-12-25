@@ -652,9 +652,7 @@ impl CurrentIndex {
                         }
                     }
                 }
-                if snapshot.is_none()
-                    && current_reads_isolated_stream(incoming, isolated_streams)
-                {
+                if snapshot.is_none() && current_reads_isolated_stream(incoming, isolated_streams) {
                     // Without a verified Snapshot, an unverified window
                     // cannot supply exact current or baseline coverage.
                     incoming.current = None;

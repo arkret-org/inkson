@@ -468,7 +468,8 @@ mod tests {
                 principal_id,
                 device_id,
             } => (principal_id.clone(), device_id.clone()),
-            arkret_sdk::MlsEndpointIdentity::RealmDevice{..}|arkret_sdk::MlsEndpointIdentity::AgentRuntime { .. } => {
+            arkret_sdk::MlsEndpointIdentity::RealmDevice { .. }
+            | arkret_sdk::MlsEndpointIdentity::AgentRuntime { .. } => {
                 panic!("test fixture requires a human-device record")
             }
         };
@@ -486,7 +487,7 @@ mod tests {
             claim_id: "ak:keypackage_claim:01964137-0000-7000-8000-000000000003".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
-            principal_id:Some(principal_id),
+            principal_id: Some(principal_id),
             device_id: Some(device_id),
             agent_id: None,
             agent_verification_method: None,

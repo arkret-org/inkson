@@ -191,9 +191,11 @@ impl Builder {
                 );
                 self.row(full, CurrentSelector::RealmProfile, payload.profile)?
             }
-            EventKind::RealmSettingsUpdate=>{
-                let payload=full.event.typed_payload::<event_spec::RealmSettingsUpdate>()?;
-                self.row(full,CurrentSelector::RealmSettings,payload.settings)?;
+            EventKind::RealmSettingsUpdate => {
+                let payload = full
+                    .event
+                    .typed_payload::<event_spec::RealmSettingsUpdate>()?;
+                self.row(full, CurrentSelector::RealmSettings, payload.settings)?;
             }
             EventKind::MemberState => {
                 let payload = full.event.typed_payload::<event_spec::MemberState>()?;
@@ -344,20 +346,22 @@ impl Builder {
                 let selector = CurrentSelector::Strand {
                     strand_id: update.strand_id.clone(),
                 };
-                let (prior,revision) = self
+                let (prior, revision) = self
                     .rows
                     .iter()
                     .find_map(|row| match row {
                         CurrentState::Value {
                             selector: key,
-                            value, revision, ..
-                        } if key == &selector => Some((value,revision)),
+                            value,
+                            revision,
+                            ..
+                        } if key == &selector => Some((value, revision)),
                         _ => None,
                     })
                     .ok_or_else(|| {
                         anyhow::anyhow!("fixture Strand update requires its current value")
                     })?;
-                update.validate_chat_rank_update(prior,&revision.commit_id)?;
+                update.validate_chat_rank_update(prior, &revision.commit_id)?;
                 let mut post = patch.apply_for_typed_target(prior, update.strand_id.as_str())?;
                 post["updated_by"] = serde_json::to_value(&full.event.actor_id)?;
                 post["updated_at"] = json!(arkret_sdk::canonical::format_timestamp_canonical(
@@ -397,17 +401,14 @@ impl Builder {
                     strand_id: watch.strand_id,
                     watcher_actor_id: full.event.actor_id.clone(),
                 };
-                let current = self
-                    .rows
-                    .iter()
-                    .find_map(|row| match row {
-                        CurrentState::Value {
-                            selector: existing,
-                            revision,
-                            ..
-                        } if existing == &selector => Some(revision.commit_id.clone()),
-                        _ => None,
-                    });
+                let current = self.rows.iter().find_map(|row| match row {
+                    CurrentState::Value {
+                        selector: existing,
+                        revision,
+                        ..
+                    } if existing == &selector => Some(revision.commit_id.clone()),
+                    _ => None,
+                });
                 if current != watch.expected_commit_id {
                     return Err(FixtureWatchConflict.into());
                 }
@@ -714,8 +715,14 @@ impl Builder {
                 )?;
             }
             EventKind::RealmLifecycleSet => {
-                let lifecycle=full.event.typed_payload::<event_spec::RealmLifecycleSet>()?;
-                self.row(full, CurrentSelector::RealmLifecycle,json!({"archived":lifecycle.archived,"frozen":lifecycle.frozen}))?;
+                let lifecycle = full
+                    .event
+                    .typed_payload::<event_spec::RealmLifecycleSet>()?;
+                self.row(
+                    full,
+                    CurrentSelector::RealmLifecycle,
+                    json!({"archived":lifecycle.archived,"frozen":lifecycle.frozen}),
+                )?;
             }
             _ => bail!(
                 "fixture cannot project unregistered fixture kind {}",

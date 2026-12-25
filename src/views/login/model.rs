@@ -84,8 +84,8 @@ pub(super) fn classify_returning_session_exchange_error(
             if matches!(
                 error.diagnostic_code(),
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE
-                | arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED
-                | arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL
+                    | arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED
+                    | arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL
             ) =>
         {
             ReturningSessionExchangeError::Fatal(format!(
@@ -106,10 +106,14 @@ pub(super) fn classify_returning_session_exchange_error(
                     "{message}. No new identity was created. Use recovery or diagnostics to inspect this bound account."
                 ))
             }
-            Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced) if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_REVOKED => {
+            Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced)
+                if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_REVOKED =>
+            {
                 ReturningSessionExchangeError::Blocked(ReturningDeviceBlockReason::Revoked, message)
             }
-            Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced) if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED => {
+            Some(arkret_wire::ErrorCode::EndpointRevokedOrFenced)
+                if error.diagnostic_code() == arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED =>
+            {
                 ReturningSessionExchangeError::Blocked(
                     ReturningDeviceBlockReason::GenerationFenced,
                     message,

@@ -51,7 +51,10 @@ impl Builder {
                     .iter()
                     .rev()
                     .find(|full| full.event.kind == EventKind::RealmSettingsUpdate)
-                    .map(|full| {serde_json::from_value(full.event.payload["settings"]["history_access"].clone())
+                    .map(|full| {
+                        serde_json::from_value(
+                            full.event.payload["settings"]["history_access"].clone(),
+                        )
                     })
                     .transpose()?
                     .unwrap_or(HistoryAccess::SinceJoin),

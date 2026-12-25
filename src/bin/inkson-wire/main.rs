@@ -397,7 +397,9 @@ struct ContactRequestVerifyInput {
 fn contact_request_verify(input: Value) -> Result<Value> {
     use arkret_sdk::contact_operations::ContactRequestResponseBody;
     let input: ContactRequestVerifyInput = serde_json::from_value(input)?;
-    let ContactRequestResponseBody::Accepted { acceptance_receipt_digest } = input.outcome
+    let ContactRequestResponseBody::Accepted {
+        acceptance_receipt_digest,
+    } = input.outcome
     else {
         bail!("Contact verifier requires accepted request")
     };

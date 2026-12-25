@@ -14,7 +14,11 @@ fn policy_row(value: serde_json::Value) -> CurrentState {
             commit_id: COMMIT.parse().unwrap(),
             stream_position: 1,
         },
-        value:{let mut settings=crate::test_support::realm_settings();settings["read_receipt_policy"]=value;settings},
+        value: {
+            let mut settings = crate::test_support::realm_settings();
+            settings["read_receipt_policy"] = value;
+            settings
+        },
     }
 }
 

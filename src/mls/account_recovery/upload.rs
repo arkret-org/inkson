@@ -542,22 +542,37 @@ impl<'a> SeriesCleanup<'a> {
                 Err(error) if !retried => {
                     let reason = crate::ephemeral::authority_rejection_reason(&error)
                         .map(arkret_wire::ReasonCode::from_wire)
-                        .or_else(|| error.downcast_ref::<arkret_sdk::http_client::Error>()
-                            .and_then(|e| e.reason_code()));
-                    let Some(recovery) = reason.as_ref().and_then(arkret_sdk::BackupSwitchRecovery::from_reason) else {
+                        .or_else(|| {
+                            error
+                                .downcast_ref::<arkret_sdk::http_client::Error>()
+                                .and_then(|e| e.reason_code())
+                        });
+                    let Some(recovery) = reason
+                        .as_ref()
+                        .and_then(arkret_sdk::BackupSwitchRecovery::from_reason)
+                    else {
                         return Err(error);
                     };
                     retried = true;
-                    let read = || super::current_basis::ConfirmedBackupBasis::read(
-                        api, &prior.account_id, &prior.control_realm_id, device, None,
-                    );
+                    let read = || {
+                        super::current_basis::ConfirmedBackupBasis::read(
+                            api,
+                            &prior.account_id,
+                            &prior.control_realm_id,
+                            device,
+                            None,
+                        )
+                    };
                     let mut latest = read().await?;
                     if recovery == arkret_sdk::BackupSwitchRecovery::EraseThenReread {
                         let pointer = &latest.state()?.secret_storage;
-                        anyhow::ensure!(pointer.series_id() == prior.secret_storage.series_id(),
-                            "another device switched the backup series");
+                        anyhow::ensure!(
+                            pointer.series_id() == prior.secret_storage.series_id(),
+                            "another device switched the backup series"
+                        );
                         if matches!(pointer, arkret_sdk::BackupActiveSeriesPointer::Active {
-                            retained_superseded_series_ids, .. } if retained_superseded_series_ids.len() == 64) {
+                            retained_superseded_series_ids, .. } if retained_superseded_series_ids.len() == 64)
+                        {
                             Self::erase_retained(api, &latest, 1).await?;
                             latest = read().await?;
                         }

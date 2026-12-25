@@ -519,9 +519,11 @@ fn local_state_store_ingests_read_cursor_update_to_device() {
         }
     }))
     .unwrap();
-    let page = [arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage {
-        device_message: message.clone(),
-    }];
+    let page = [
+        arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage {
+            device_message: message.clone(),
+        },
+    ];
     assert_eq!(store.ingest_recipient_page(&page).unwrap(), (0, vec![]));
     assert!(store.has_quarantined_deliveries());
     assert!(store.to_device_inbox().is_empty());

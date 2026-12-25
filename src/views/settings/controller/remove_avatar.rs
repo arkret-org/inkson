@@ -296,7 +296,9 @@ impl SettingsController {
                         state.status.clear();
                     }
                     Ok(None) => {
-                        state.entries.retain(|row| row.locator_id.as_str() != state.id);
+                        state
+                            .entries
+                            .retain(|row| row.locator_id.as_str() != state.id);
                         state.id.clear();
                         state.token.clear();
                         state.status = crate::i18n::tr("settings.invite_locator.revoked");
@@ -519,21 +521,21 @@ impl SettingsController {
                         return;
                     }
                     let result = with_authed_sdk_client(&base, api_token, |http| async move {
-                let request = arkret_sdk::MimiProxyDownloadRequestBody {
-                    asset_ref: arkret_sdk::NonEmptyString::new(
-                        "ak:blob:AQEBXcivZtAfVX6mPxNTjxlkhIhAo1DFMR0e_IrROLuR",
-                    )
-                    .map_err(anyhow::Error::msg)?,
-                    requester_id: crate::mls_api_helpers::principal_core_id(&actor)?,
-                    strand_id: None,
-                    ohttp_context: None,
-                    range: None,
-                };
-                http.mimi_proxy_download(&request)
-                .await
-                .map_err(anyhow::Error::from)
-            })
-            .await;
+                        let request = arkret_sdk::MimiProxyDownloadRequestBody {
+                            asset_ref: arkret_sdk::NonEmptyString::new(
+                                "ak:blob:AQEBXcivZtAfVX6mPxNTjxlkhIhAo1DFMR0e_IrROLuR",
+                            )
+                            .map_err(anyhow::Error::msg)?,
+                            requester_id: crate::mls_api_helpers::principal_core_id(&actor)?,
+                            strand_id: None,
+                            ohttp_context: None,
+                            range: None,
+                        };
+                        http.mimi_proxy_download(&request)
+                            .await
+                            .map_err(anyhow::Error::from)
+                    })
+                    .await;
                     if !settings_session.is_current(&started_session) {
                         return;
                     }

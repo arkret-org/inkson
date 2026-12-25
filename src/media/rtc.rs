@@ -1162,7 +1162,9 @@ pub(crate) fn current_media_governance_evidence(
                     selector, value, ..
                 } = row;
                 (*selector == arkret_wire::CurrentSelector::RealmSettings)
-                    .then(|| serde_json::from_value(value["plaintext_visible_services"].clone()).ok())
+                    .then(|| {
+                        serde_json::from_value(value["plaintext_visible_services"].clone()).ok()
+                    })
                     .flatten()
             })
         })

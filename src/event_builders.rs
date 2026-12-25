@@ -710,24 +710,22 @@ pub fn build_space_lifecycle_event(
     let expected_commit_id = expected_commit_id.ok_or_else(|| {
         anyhow::anyhow!("expected_commit_id is required for Space lifecycle events")
     })?;
-    let transition_payload = |expected_commit_id: arkret_sdk::StreamCommitId| {
-        arkret_sdk::SpaceStateTransitionPayload {
+    let transition_payload =
+        |expected_commit_id: arkret_sdk::StreamCommitId| arkret_sdk::SpaceStateTransitionPayload {
             space_id: space_id_typed.clone(),
             expected_commit_id,
             reason: None,
             effective_at: None,
-        }
-    };
-    let tombstone_payload = |expected_commit_id: arkret_sdk::StreamCommitId| {
-        arkret_sdk::SpaceObjectTombstonePayload {
+        };
+    let tombstone_payload =
+        |expected_commit_id: arkret_sdk::StreamCommitId| arkret_sdk::SpaceObjectTombstonePayload {
             space_id: space_id_typed.clone(),
             expected_commit_id,
             reason: Some("user_requested".to_owned()),
             replacement_space_id: None,
             replacement_event_id: None,
             effective_at: None,
-        }
-    };
+        };
     let created_at = event_timestamp();
     match kind {
         EventKind::SpaceArchive => {
@@ -746,7 +744,9 @@ pub fn build_space_lifecycle_event(
         }
         EventKind::SpaceTombstone => TypedOperationBuilder::new::<
             arkret_sdk::event_spec::SpaceTombstone,
-        >(realm_id, actor_id, tombstone_payload(expected_commit_id)),
+        >(
+            realm_id, actor_id, tombstone_payload(expected_commit_id)
+        ),
         _ => unreachable!("unsupported Space lifecycle kind was rejected above"),
     }
     .target_ref(space_id)

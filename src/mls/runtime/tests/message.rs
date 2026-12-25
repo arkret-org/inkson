@@ -1425,7 +1425,8 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
         Some(genesis.clone()),
         0,
         1,
-        0)
+        0,
+    )
     .unwrap();
     let update = group
         .self_update_commit_with_governance_binding(&binding)

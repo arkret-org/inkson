@@ -877,8 +877,15 @@ pub(crate) async fn build_sidecar_exchange_control_send(
                 .map(|id| arkret_sdk::SemanticRef::new(id.to_string(), "after"))
                 .collect(),
         );
-    let input=crate::mls::send_gate::MlsSendGateInput::capture(state_store,&effective_scope);
-    if matches!(crate::mls::send_gate::resolve_mls_send_gate(&input,&effective_scope).await.map_err(|e|e.to_string())?,crate::mls::send_gate::MlsSendGate::Plaintext){return Err("Private content requires MLS".into());}
+    let input = crate::mls::send_gate::MlsSendGateInput::capture(state_store, &effective_scope);
+    if matches!(
+        crate::mls::send_gate::resolve_mls_send_gate(&input, &effective_scope)
+            .await
+            .map_err(|e| e.to_string())?,
+        crate::mls::send_gate::MlsSendGate::Plaintext
+    ) {
+        return Err("Private content requires MLS".into());
+    }
     let prepared = api
         .event_submitter()
         .map_err(|e| e.to_string())?

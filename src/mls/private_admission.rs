@@ -623,7 +623,9 @@ pub(crate) async fn freeze_sidecar_claim(
         "Sidecar claim changed scope or Device"
     );
     let recipient = view
-        .current_permissions.iter().flatten()
+        .current_permissions
+        .iter()
+        .flatten()
         .find(|agent| Some(&agent.agent_account_id.principal_id) == body.target_agent_id.as_ref())
         .context("Agent left the Sidecar audience")?;
     let key = local(&scope)?.secret_key(&slot(

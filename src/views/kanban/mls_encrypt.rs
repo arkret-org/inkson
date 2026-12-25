@@ -1031,8 +1031,9 @@ pub(super) fn build_card_detail_update_operation(
         )
     });
     let payload = if body_write && non_synthesis_write {
-        let expected_commit_id = expected_commit_id
-            .ok_or_else(|| anyhow::anyhow!("Strand current revision is required for card update"))?;
+        let expected_commit_id = expected_commit_id.ok_or_else(|| {
+            anyhow::anyhow!("Strand current revision is required for card update")
+        })?;
         let payload = arkret_sdk::StrandPatchPayload {
             strand_id: strand,
             patch,
@@ -1044,8 +1045,9 @@ pub(super) fn build_card_detail_update_operation(
     } else if body_write {
         arkret_sdk::StrandPatchPayload::for_synthesis(strand, patch, expected_synthesis_commit_id)?
     } else {
-        let expected_commit_id = expected_commit_id
-            .ok_or_else(|| anyhow::anyhow!("Strand current revision is required for card update"))?;
+        let expected_commit_id = expected_commit_id.ok_or_else(|| {
+            anyhow::anyhow!("Strand current revision is required for card update")
+        })?;
         arkret_sdk::StrandPatchPayload::for_strand(strand, patch, expected_commit_id)?
     };
     crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(

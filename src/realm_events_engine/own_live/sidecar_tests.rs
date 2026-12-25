@@ -36,18 +36,16 @@ impl PrivateFixture {
                     stream_position: 0,
                     commit_id: create.commit.commit_id.clone(),
                 },
-                value: serde_json::json!(
-                        arkret_sdk::Sidecar {
-                            id: sidecar_id.clone(),
-                            schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
-                            source_realm_id: self.project.clone(),
-                            controller_account_id: account,
-                            state: arkret_sdk::SidecarState::Active,
-                            state_changed_at: None,
-                            created_at: create.event.created_at,
-                            updated_at: None,
-                        }
-                    ),
+                value: serde_json::json!(arkret_sdk::Sidecar {
+                    id: sidecar_id.clone(),
+                    schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
+                    source_realm_id: self.project.clone(),
+                    controller_account_id: account,
+                    state: arkret_sdk::SidecarState::Active,
+                    state_changed_at: None,
+                    created_at: create.event.created_at,
+                    updated_at: None,
+                }),
             });
         if let Some(row) = self.rows[..=end]
             .iter()
@@ -293,12 +291,13 @@ fn fixture_at_host(host_seed: u8, source_seed: u8, key: &serde_json::Value) -> P
 }
 
 #[test]
-fn sidecar_creation_pins_its_own_backup_strategy(){
+fn sidecar_creation_pins_its_own_backup_strategy() {
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
-    {let fixture=fixture_at_host(30,42,&key);
+    {
+        let fixture = fixture_at_host(30, 42, &key);
         let creation = &fixture.rows[0].event;
-        let (strategy, reference)=
+        let (strategy, reference) =
             crate::mls::content_roots::sidecar_creation_strategy(&fixture.sidecar, creation)
                 .unwrap();
         assert_eq!(
@@ -325,10 +324,11 @@ fn local_store(path: &std::path::Path) -> Arc<Mutex<crate::state::LocalStateStor
 }
 
 #[tokio::test]
-async fn private_fold_requires_the_founding_discussion(){
+async fn private_fold_requires_the_founding_discussion() {
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();
-    {let fixture=fixture_at_host(44,45,&key);
+    {
+        let fixture = fixture_at_host(44, 45, &key);
         let controller = fixture.rows[0].event.actor_id.as_account_id().unwrap();
         let (client, _, server) = http_for_account_observed(
             fixture.reads(None, 2, false),
@@ -826,13 +826,13 @@ pub(crate) fn private_cut(
 }
 
 #[test]
-fn private_view_requires_mls_context(){
-    let _scope=DeviceSeedScopeTestGuard::replace(None);
-    let (_,_,key)=content_burst_fixture();
-    let f=fixture_at_host(44,45,&key);
-    let snapshot=f.snapshot(2);
+fn private_view_requires_mls_context() {
+    let _scope = DeviceSeedScopeTestGuard::replace(None);
+    let (_, _, key) = content_burst_fixture();
+    let f = fixture_at_host(44, 45, &key);
+    let snapshot = f.snapshot(2);
     use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
-    let (_,value)=snapshot.sidecar_history_definition().unwrap();
-    let missing=serde_json::json!({"sidecar":value,"access_readiness":"ready","effective_endpoints":[],"main_strand_id":arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id)});
+    let (_, value) = snapshot.sidecar_history_definition().unwrap();
+    let missing = serde_json::json!({"sidecar":value,"access_readiness":"ready","effective_endpoints":[],"main_strand_id":arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id)});
     assert!(serde_json::from_value::<arkret_sdk::SidecarView>(missing).is_err());
 }

@@ -310,8 +310,8 @@ fn welcome_recipient_endpoint(
     recipient: &arkret_sdk::MlsEndpointIdentity,
 ) -> Result<arkret_wire::EndpointId, String> {
     match recipient {
-        arkret_sdk::MlsEndpointIdentity::RealmDevice { device_id, .. } |
-        arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => {
+        arkret_sdk::MlsEndpointIdentity::RealmDevice { device_id, .. }
+        | arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => {
             Ok(arkret_wire::EndpointId::Device {
                 device_id: device_id.clone(),
             })
@@ -547,7 +547,7 @@ mod tests {
             claim_id: "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
-            principal_id:Some(principal_id),
+            principal_id: Some(principal_id),
             device_id: Some(device_id),
             agent_id: None,
             agent_verification_method: None,

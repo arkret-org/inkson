@@ -497,7 +497,10 @@ impl EventSubmitter {
             && state_store.read(|store| store.is_known_sidecar(sidecar_id.as_str()))
         {
             let view = garth::sidecar_query::get(&self.http, authority, sidecar_id, None).await?;
-            anyhow::ensure!(state_store.read(|store|crate::sidecar::host_ready(store,&view)), "Private call membership changed");
+            anyhow::ensure!(
+                state_store.read(|store| crate::sidecar::host_ready(store, &view)),
+                "Private call membership changed"
+            );
             let endpoint = view
                 .effective_endpoints
                 .iter()

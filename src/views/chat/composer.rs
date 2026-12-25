@@ -1049,11 +1049,17 @@ pub(super) fn chat_composer(
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
-        let all=pending.permissions.iter()
+        let all = pending
+            .permissions
+            .iter()
             .map(|a| format!("{} (#{})", a.agent_account_id, a.admission_generation))
             .collect::<Vec<_>>()
             .join(", ");
-        let key=if pending.draft_versions.is_some(){"chat.sidecar.approve_and_send"}else{"chat.sidecar.enable_private_reply"};
+        let key = if pending.draft_versions.is_some() {
+            "chat.sidecar.approve_and_send"
+        } else {
+            "chat.sidecar.enable_private_reply"
+        };
         let client_app = enrollment_app.clone();
         let resume_send = resume_send.clone();
         let label = enrollment_app.translated_args(scope, key, move || {
@@ -1086,7 +1092,7 @@ pub(super) fn chat_composer(
                 );
                 let resume_requested = selection.draft_versions.is_some()
                     && selection.draft_versions == draft.versions;
-                let encrypted=true;
+                let encrypted = true;
                 let owner = selection.owner.clone();
                 let device = current.device_id.clone();
                 let project = selection.project.clone();

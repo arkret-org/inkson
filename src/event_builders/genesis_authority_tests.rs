@@ -181,7 +181,7 @@ fn ordinary_realm_create_candidate_matches_closed_schema() {
         .iter()
         .find(|event| event.kind == arkret_sdk::EventKind::RealmSettingsUpdate)
         .expect("encrypted Realm bootstrap carries settings");
-        assert!(bundle.payload["settings"]["plaintext_visible_services"].is_array());
+    assert!(bundle.payload["settings"]["plaintext_visible_services"].is_array());
     let typed: arkret_sdk::RealmPolicyBundlePayload =
         serde_json::from_value(bundle.payload["settings"]["policy_components"].clone()).unwrap();
     assert_eq!(typed.policy_revision, 1);

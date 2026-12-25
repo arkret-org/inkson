@@ -53,25 +53,30 @@ impl LocalStateStore {
 
     pub(crate) fn publish_private_stream(
         &mut self,
-        id: &str, position:u64,
+        id: &str,
+        position: u64,
         owner: &arkret_sdk::AccountId,
         subscription: &std::sync::Arc<()>,
     ) {
-        if self.active_authority().as_ref()==Some(owner)
-        {
+        if self.active_authority().as_ref() == Some(owner) {
             self.sidecar_replicas.audience = Some(PrivateSubscription {
                 subscription: std::sync::Arc::downgrade(subscription),
                 session_epoch: crate::identity::device_directory::session_cache_epoch(),
                 owner: owner.clone(),
-                id:id.to_owned(), position,
+                id: id.to_owned(),
+                position,
             });
         }
     }
 
-    pub(crate) fn live_sidecar_position(&self,id:&str)->Option<u64>{
-        let live=self.sidecar_replicas.audience.as_ref()?;
-        let (_, _)=self.verified_sidecar_inputs(id).ok()?;
-        (live.subscription.upgrade().is_some() && live.id==id && live.session_epoch==crate::identity::device_directory::session_cache_epoch() && self.active_authority().as_ref()==Some(&live.owner)).then_some(live.position)
+    pub(crate) fn live_sidecar_position(&self, id: &str) -> Option<u64> {
+        let live = self.sidecar_replicas.audience.as_ref()?;
+        let (..) = self.verified_sidecar_inputs(id).ok()?;
+        (live.subscription.upgrade().is_some()
+            && live.id == id
+            && live.session_epoch == crate::identity::device_directory::session_cache_epoch()
+            && self.active_authority().as_ref() == Some(&live.owner))
+        .then_some(live.position)
     }
 
     pub(crate) fn holds_complete_private_cut(&self, snapshot: &RealmStateSnapshot) -> bool {
