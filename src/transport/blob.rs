@@ -124,10 +124,12 @@ impl<'a> BlobEndpoints<'a> {
                 .blob_upload_browser_blob_with_options(&metadata, &blob, &options)
                 .await?
         };
-        anyhow::ensure!(
-            outcome.blob_ref == prepared.blob_ref && outcome.size_bytes == size,
-            "attachment upload outcome differs from the frozen commitment"
-        );
+        garth::attachments::verify_attachment_upload_commitment(
+            &prepared.blob_ref,
+            size,
+            &outcome.blob_ref,
+            outcome.size_bytes,
+        )?;
         Ok(())
     }
 
@@ -368,17 +370,8 @@ mod tests {
 fn attachment_upload_options(
     intent: &str,
 ) -> anyhow::Result<arkret_sdk::http_client::ClientRequestOptions> {
-    anyhow::ensure!(
-        !intent.trim().is_empty(),
-        "missing durable attachment intent"
-    );
-    let digest = arkret_sdk::canonical::sha256_digest(intent.as_bytes());
-    Ok(
-        arkret_sdk::http_client::ClientRequestOptions::new().idempotency_key(format!(
-            "inkson-attachment-{}",
-            digest.trim_start_matches("sha256:")
-        )),
-    )
+    let key = garth::attachments::attachment_upload_idempotency_key(intent)?;
+    Ok(arkret_sdk::http_client::ClientRequestOptions::new().idempotency_key(key))
 }
 
 #[test]

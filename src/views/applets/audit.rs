@@ -2,8 +2,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Context as _;
-use arkret_sdk::exact_current_state::*;
-use arkret_sdk::{AccountId, CommittedEventView, EventId, GrantId};
+use arkret_sdk::{AccountId, EventId, GrantId};
 
 use super::*;
 use crate::outbound_store::applet_audit::{AuditAttempt, AuditRecord};
@@ -236,248 +235,11 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
     rows
 }
 
-async fn original(
-    client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
+fn build_audit_query(
     record: &AuditRecord,
-    id: &EventId,
-) -> anyhow::Result<arkret_sdk::CommittedEventFullView> {
-    let result = client.committed_event_get(id).await?;
-    let CommittedEventView::Full(full) = result.into_value()? else {
-        anyhow::bail!("original Event is not disclosed");
-    };
-    full.validate_shape()?;
-    anyhow::ensure!(
-        full.event.event_id == *id && full.event.scope_ref == record.effective_scope,
-        "original Event belongs to another installation Realm"
-    );
-    let suite = full.event.event_id.event_digest().digest_suite()?;
-    full.event
-        .verify_event_id_matches_content_with_digest_suite(suite)?;
-    full.commit.validate_content_address()?;
-    Ok(full)
-}
-
-fn material_nonce() -> anyhow::Result<String> {
-    let mut nonce = [0_u8; 32];
-    getrandom::fill(&mut nonce).map_err(|error| anyhow::anyhow!("audit nonce: {error}"))?;
-    Ok(arkret_sdk::base64url_encode(nonce))
-}
-
-async fn actor_lines(
-    http: &arkret_sdk::http_client::Client,
-    client: &arkret_sdk::http_client::own_station_results::OwnStationStateClient,
-    record: &AuditRecord,
-    actor: &arkret_sdk::ActorId,
-    authority: &arkret_identity::VerifiedRealmAuthority,
-    resolution: &arkret_models_identity::AuthenticatedServiceResolution,
-    keys: &arkret_identity::RealmAuthorityKeyMap,
-) -> anyhow::Result<Option<(Vec<AuditLine>, arkret_sdk::CommitStreamHead)>> {
-    use arkret_models_applet::{
-        RealmActorMaterial, RealmActorMaterialCurrentEntry, RealmActorMaterialRequestBody,
-    };
-    use arkret_wire::{CurrentSelector, CurrentState};
-    let requester = arkret_sdk::ActorId::account(record.authority.clone());
-    let requested = CurrentSelector::RealmActorState {
-        actor_id: actor.clone(),
-    };
-    let request = RealmActorMaterialRequestBody::Current {
-        actor_id: actor.clone(),
-        request_nonce: material_nonce()?,
-        selector: requested.clone(),
-    };
-    let material = http
-        .realm_actor_material(&request, &requester, authority, resolution, keys)
-        .await
-        .context("audit private current")?
-        .into_material();
-    let head = material
-        .control_stream_head
-        .context("audit private control head")?;
-    let RealmActorMaterial::Current { entry } = material.material else {
-        anyhow::bail!("audit private current omitted")
-    };
-    let RealmActorMaterialCurrentEntry::Present {
-        current_state,
-        source_ref: source,
-    } = entry;
-    let CurrentState::Value {
-        selector,
-        value,
-        revision,
-    } = &current_state;
-    anyhow::ensure!(selector == &requested, "audit Bot selector differs");
-    let state: arkret_models_applet::RealmActorStateValue = serde_json::from_value(value.clone())?;
-    if state.applet_id != record.applet_id || state.service_id != record.service_id {
-        return Ok(None);
-    }
-    let registration = original(client, record, &state.registration_ref).await?;
-    anyhow::ensure!(
-        registration.event.kind == arkret_sdk::EventKind::AppletRegistration,
-        "audit Bot service registration kind differs"
-    );
-    let payload: arkret_sdk::AppletRegistrationPayload =
-        serde_json::from_value(serde_json::to_value(&registration.event.payload)?)?;
-    anyhow::ensure!(
-        payload.applet_id == record.applet_id && payload.service_id == record.service_id,
-        "audit Bot service registration coordinates differ"
-    );
-    let mut rows = vec![
-        row(
-            "applets.audit.bot_service",
-            format!(
-                "{} · {} · {} · {} · {}",
-                actor, state.service_id, state.registration_ref, revision.commit_id, head.commit_id
-            ),
-        ),
-        row(
-            "applets.audit.actor_registration",
-            format!(
-                "{} · {} · {}",
-                actor, state.profile.display_name, state.control_generation
-            ),
-        ),
-    ];
-    let request = RealmActorMaterialRequestBody::Event {
-        actor_id: actor.clone(),
-        request_nonce: material_nonce()?,
-        target: source.clone(),
-    };
-    let original = http
-        .realm_actor_material(&request, &requester, authority, resolution, keys)
-        .await
-        .context("audit private original")?
-        .into_material();
-    anyhow::ensure!(
-        original.control_stream_head.as_ref() == Some(&head),
-        "audit private original crossed a control cut"
-    );
-    let RealmActorMaterial::Event { event, commit, .. } = original.material else {
-        anyhow::bail!("audit private original omitted")
-    };
-    arkret_models_applet::validate_realm_actor_current_writer(selector, &event)?;
-    rows.push(row(
-        "applets.audit.original",
-        format!(
-            "{} · {} · {}",
-            event.event_id, commit.commit_id, commit.stream_position
-        ),
-    ));
-    for (gate, status) in [
-        ("owner", &state.owner_status),
-        ("governance", &state.governance_status),
-    ] {
-        rows.push(row(
-            "applets.audit.actor_gate",
-            format!(
-                "{} · {} · {} · {}",
-                actor,
-                gate,
-                text(status),
-                revision.commit_id
-            ),
-        ));
-    }
-    let confirmation = RealmActorMaterialRequestBody::Current {
-        actor_id: actor.clone(),
-        request_nonce: material_nonce()?,
-        selector: requested,
-    };
-    let confirmation = http
-        .realm_actor_material(&confirmation, &requester, authority, resolution, keys)
-        .await
-        .context("audit private confirmation")?
-        .into_material();
-    anyhow::ensure!(
-        confirmation.control_stream_head.as_ref() == Some(&head),
-        "audit private control cut changed"
-    );
-    Ok(Some((rows, head)))
-}
-
-async fn verified_lines(
-    http: &arkret_sdk::http_client::Client,
-    record: &AuditRecord,
-) -> anyhow::Result<Vec<AuditLine>> {
-    let client = crate::transport::own_station_results::client_for_http(http)
-        .await
-        .context("audit session binding")?;
-    anyhow::ensure!(
-        client.session()?.account_id() == &record.authority,
-        "audit read belongs to another Account"
-    );
-    let realm = record.effective_scope.require_realm_id()?;
-    let (before, authority, keys) =
-        crate::transport::own_station_results::current_realm_authority_verified(http, realm)
-            .await
-            .context("audit authority basis")?;
-    let snapshot = client
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await
-        .context("audit current snapshot")?;
-    garth::own_station_results::consume_bound_snapshot(&snapshot, snapshot.request())?;
-    let snapshot = snapshot.into_value()?;
-    anyhow::ensure!(
-        snapshot.governance_generation == before.current_assertion.current_generation
-            && snapshot
-                .visible_stream_heads
-                .iter()
-                .any(|head| head == &before.current_assertion.realm_stream_head),
-        "audit snapshot crossed the current Realm cut"
-    );
-    let request = ExactCurrentStateReadRequestBody {
-        stream_ref: arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        },
-        selector: ExactCurrentStateSelector::AppletRegistration(
-            AppletRegistrationExactCurrentSelector {
-                kind: AppletRegistrationExactCurrentSelectorKind::AppletRegistration,
-                applet_id: record.applet_id.clone(),
-                service_id: record.service_id.clone(),
-            },
-        ),
-    };
-    let registration = client
-        .exact_current_state(&request, before.current_assertion.current_generation)
-        .await
-        .context("audit registration current")?;
-    let mut rows = vec![row(
-        "applets.audit.read_cut",
-        format!(
-            "{} · {}",
-            before.current_assertion.realm_stream_head.commit_id,
-            before.current_assertion.current_generation
-        ),
-    )];
-    match registration
-        .into_value()
-        .context("audit registration consumption")?
-    {
-        ExactCurrentStateReadResponseBody::Present {
-            current_state: ExactCurrentState::AppletRegistration(current),
-            effective_stream_head,
-            ..
-        } => {
-            anyhow::ensure!(
-                effective_stream_head == before.current_assertion.realm_stream_head,
-                "registration read crossed the accepted current cut"
-            );
-            let payload: arkret_sdk::AppletRegistrationPayload = *current.value;
-            rows.push(row(
-                "applets.audit.current_registration",
-                format!(
-                    "{} · {}",
-                    current.revision.commit_id, payload.registration_epoch
-                ),
-            ));
-        }
-        _ => rows.push(row(
-            "applets.audit.current_registration",
-            tr("applets.audit.unknown"),
-        )),
-    }
-    let (registration_id, grants) = match &record.attempt {
+) -> anyhow::Result<garth::verified_query::AppletAuditQuery> {
+    let realm = record.effective_scope.require_realm_id()?.clone();
+    let (registration_event_id, grant_ids) = match &record.attempt {
         AuditAttempt::Observed { grant_ids, .. } => (None, grant_ids.clone()),
         AuditAttempt::Install { request, outcome } => (
             Some(
@@ -500,89 +262,103 @@ async fn verified_lines(
                 .collect(),
         ),
     };
-    if let Some(id) = registration_id {
-        match original(&client, record, &id).await {
-            Ok(full) if full.event.kind == arkret_sdk::EventKind::AppletRegistration => {
-                let payload: arkret_sdk::AppletRegistrationPayload =
-                    serde_json::from_value(serde_json::to_value(&full.event.payload)?)?;
-                anyhow::ensure!(
-                    payload.applet_id == record.applet_id
-                        && payload.service_id == record.service_id,
-                    "registration original coordinates differ"
-                );
-                rows.push(row(
-                    "applets.audit.original",
-                    format!(
-                        "{} · {} · {}",
-                        id, full.commit.commit_id, full.commit.stream_position
-                    ),
-                ));
-            }
-            _ => rows.push(row(
+    let revoke_effect_refs = match &record.attempt {
+        AuditAttempt::Revoke {
+            outcome: Some(outcome),
+            ..
+        } => outcome
+            .capability_revoke_commit_refs
+            .iter()
+            .chain(&outcome.membership_state_commit_refs)
+            .map(|reference| reference.event_id.clone())
+            .collect(),
+        _ => Vec::new(),
+    };
+    Ok(garth::verified_query::AppletAuditQuery {
+        account: record.authority.clone(),
+        realm,
+        applet_id: record.applet_id.clone(),
+        service_id: record.service_id.clone(),
+        effective_scope: record.effective_scope.clone(),
+        registration_event_id,
+        grant_ids,
+        revoke_effect_refs,
+    })
+}
+
+async fn verified_lines(
+    http: &arkret_sdk::http_client::Client,
+    record: &AuditRecord,
+) -> anyhow::Result<Vec<AuditLine>> {
+    let query = build_audit_query(record)?;
+    let snapshot = crate::transport::own_station_results::read_verified_applet_audit(http, &query)
+        .await
+        .context("audit verified query")?;
+    let mut rows = vec![row(
+        "applets.audit.read_cut",
+        format!(
+            "{} · {}",
+            snapshot.realm_stream_head.commit_id, snapshot.governance_generation
+        ),
+    )];
+    match snapshot.registration_current {
+        Some(current) => rows.push(row(
+            "applets.audit.current_registration",
+            format!("{} · {}", current.commit_id, current.registration_epoch),
+        )),
+        None => rows.push(row(
+            "applets.audit.current_registration",
+            tr("applets.audit.unknown"),
+        )),
+    }
+    if let Some((id, summary)) = snapshot.registration_original {
+        match summary {
+            Some(original) => rows.push(row(
+                "applets.audit.original",
+                format!(
+                    "{} · {} · {}",
+                    original.event_id, original.commit_id, original.stream_position
+                ),
+            )),
+            None => rows.push(row(
                 "applets.audit.original",
                 format!("{} · {}", id, tr("applets.audit.unknown")),
             )),
         }
     }
-    for grant in grants {
-        let id = EventId::from_token_bytes(grant.token_bytes())?;
-        match original(&client, record, &id).await {
-            Ok(full) if full.event.kind == arkret_sdk::EventKind::CapabilityGrant => {
-                let payload: arkret_sdk::CapabilityGrantPayload =
-                    serde_json::from_value(serde_json::to_value(&full.event.payload)?)?;
+    for grant in snapshot.grants {
+        match grant.original {
+            Some(original) => {
                 rows.push(row(
                     "applets.audit.original_grant",
                     format!(
                         "{} · {} · {}",
-                        grant, full.commit.commit_id, full.commit.stream_position
+                        grant.grant_id, original.commit_id, original.stream_position
                     ),
                 ));
-                rows.push(row("applets.audit.subject", text(&payload.grant.subject)));
-                rows.push(row(
-                    "applets.audit.actions",
-                    payload.grant.actions.join(", "),
-                ));
-                rows.push(row(
-                    "applets.audit.resources",
-                    text(&payload.grant.resources),
-                ));
+                rows.push(row("applets.audit.subject", text(&original.subject)));
+                rows.push(row("applets.audit.actions", original.actions.join(", ")));
+                rows.push(row("applets.audit.resources", text(&original.resources)));
             }
-            _ => rows.push(row(
+            None => rows.push(row(
                 "applets.audit.original_grant",
-                format!("{} · {}", grant, tr("applets.audit.unknown")),
+                format!("{} · {}", grant.grant_id, tr("applets.audit.unknown")),
             )),
         }
-        let current = snapshot.current_state_entries.iter().find(|entry| matches!(entry,
-            arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::CapabilityGrant { grant_id }, .. } if grant_id == &grant));
-        if let Some(arkret_wire::CurrentState::Value {
-            revision, value, ..
-        }) = current
-        {
-            let current: arkret_sdk::CapabilityGrant = serde_json::from_value(value.clone())?;
-            current.validate_authority_shape()?;
-            anyhow::ensure!(
-                current.id == grant
-                    && current.realm_id.as_ref() == Some(realm)
-                    && arkret_sdk::ScopeRef::Realm {
-                        realm_id: realm.clone(),
-                    } == record.effective_scope
-                    && matches!(&current.subject, arkret_sdk::CapabilitySubject::Actor(actor) if actor == &arkret_sdk::ActorId::service(record.service_id.clone())),
-                "audit grant current coordinates differ"
-            );
-            rows.push(row(
+        match grant.current {
+            Some(current) => rows.push(row(
                 "applets.audit.current_grant",
                 format!(
                     "{} · {} · {}",
-                    grant,
+                    grant.grant_id,
                     text(&current.status),
-                    revision.commit_id
+                    current.commit_id
                 ),
-            ));
-        } else {
-            rows.push(row(
+            )),
+            None => rows.push(row(
                 "applets.audit.current_grant",
-                format!("{} · {}", grant, tr("applets.audit.unknown")),
-            ));
+                format!("{} · {}", grant.grant_id, tr("applets.audit.unknown")),
+            )),
         }
     }
     if let AuditAttempt::Revoke {
@@ -596,8 +372,12 @@ async fn verified_lines(
             .iter()
             .chain(&outcome.membership_state_commit_refs)
         {
-            let result = original(&client, record, &reference.event_id).await;
-            let proved = result.ok().is_some_and(|full| {
+            let verified = snapshot
+                .revoke_effects
+                .iter()
+                .find(|(event_id, _)| event_id == &reference.event_id)
+                .and_then(|(_, full)| full.as_ref());
+            let proved = verified.is_some_and(|full| {
                 full.commit.commit_id == reference.commit_id
                     && full.commit.stream_ref == reference.stream_ref
                     && full.commit.stream_position == reference.stream_position
@@ -621,99 +401,57 @@ async fn verified_lines(
             ));
         }
     }
-    // Explicit audit grants are target locators, never local read permission.
-    let mut candidates = BTreeMap::new();
-    {
-        for entry in &snapshot.current_state_entries {
-            let arkret_wire::CurrentState::Value {
-                selector: arkret_wire::CurrentSelector::CapabilityGrant { .. },
-                value,
-                ..
-            } = entry
-            else {
-                continue;
-            };
-            let Ok(grant) = serde_json::from_value::<arkret_sdk::CapabilityGrant>(value.clone())
-            else {
-                continue;
-            };
-            if !matches!(&grant.subject, arkret_sdk::CapabilitySubject::Actor(actor) if actor == &arkret_sdk::ActorId::account(record.authority.clone()))
-                || !grant
-                    .actions
-                    .iter()
-                    .any(|action| action == "ak.realm.actor.audit")
-            {
-                continue;
-            }
-            for resource in grant.resources {
-                if let Some(actor) = resource.realm_actor_id().filter(|actor| {
-                    actor
-                        .as_realm_actor_id()
-                        .is_some_and(|id| &id.realm_id == realm)
-                }) {
-                    candidates.insert(text(actor), actor.clone());
-                }
-            }
+    let managed = !snapshot.actors.is_empty();
+    for actor in snapshot.actors {
+        rows.push(row(
+            "applets.audit.bot_service",
+            format!(
+                "{} · {} · {} · {} · {}",
+                actor.actor_id,
+                actor.service_id,
+                actor.registration_ref,
+                actor.revision.commit_id,
+                actor.control_head.commit_id
+            ),
+        ));
+        rows.push(row(
+            "applets.audit.actor_registration",
+            format!(
+                "{} · {} · {}",
+                actor.actor_id, actor.display_name, actor.control_generation
+            ),
+        ));
+        rows.push(row(
+            "applets.audit.original",
+            format!(
+                "{} · {} · {}",
+                actor.original_event_id,
+                actor.original_commit.commit_id,
+                actor.original_commit.stream_position
+            ),
+        ));
+        for (gate, status) in [
+            ("owner", &actor.owner_status),
+            ("governance", &actor.governance_status),
+        ] {
+            rows.push(row(
+                "applets.audit.actor_gate",
+                format!(
+                    "{} · {} · {} · {}",
+                    actor.actor_id,
+                    gate,
+                    text(status),
+                    actor.revision.commit_id
+                ),
+            ));
         }
     }
-    let resolution: arkret_models_identity::AuthenticatedServiceResolution =
-        before.current_route_record.clone();
-    let mut control_head = None;
-    let mut managed = false;
-    let mut unavailable = false;
-    for actor in candidates.into_values() {
-        match actor_lines(
-            http,
-            &client,
-            record,
-            &actor,
-            &authority,
-            &resolution,
-            &keys,
-        )
-        .await
-        {
-            Ok(Some((lines, head))) => {
-                anyhow::ensure!(
-                    control_head
-                        .as_ref()
-                        .is_none_or(|expected| expected == &head),
-                    "audit crossed a private control cut"
-                );
-                control_head = Some(head);
-                managed = true;
-                rows.extend(lines);
-            }
-            Ok(None) => {}
-            Err(error) => {
-                let stage = match error.to_string().as_str() {
-                    "audit private current" => "current",
-                    "audit private original" => "original",
-                    "audit private confirmation" => "confirmation",
-                    _ => "binding or control cut",
-                };
-                tracing::warn!(stage, "Applet private audit verification unavailable");
-                unavailable = true;
-            }
-        }
-    }
-    if !managed || unavailable {
+    if !managed || snapshot.actor_unavailable {
         rows.push(row(
             "applets.audit.bot_service",
             tr("applets.audit.unknown"),
         ));
     }
-    let after = crate::transport::own_station_results::current_realm_authority(http, realm)
-        .await
-        .context("audit final authority")?;
-    anyhow::ensure!(
-        before.current_assertion.current_generation == after.current_assertion.current_generation
-            && before.current_assertion.current_service_id
-                == after.current_assertion.current_service_id
-            && before.current_assertion.realm_stream_head
-                == after.current_assertion.realm_stream_head,
-        "audit crossed a current cut; refresh again"
-    );
     Ok(rows)
 }
 

@@ -625,34 +625,6 @@ async fn event_actor_station_must_match_the_captured_authority() {
     );
 }
 
-// ─────────────────────────── retry classification ──────────────────────────
-
-#[test]
-fn a_transport_failure_is_retryable_and_keeps_its_cause() {
-    let error = anyhow::Error::new(arkret_sdk::http_client::Error::Http(
-        "browser offline".to_owned(),
-    ))
-    .context("submit queued Event");
-
-    assert_eq!(outbound_retry_delay(&error), Some(Duration::from_secs(1)));
-    assert!(format!("{error:#}").contains("browser offline"));
-}
-
-#[test]
-fn wasm_string_only_transport_error_remains_retryable() {
-    let error =
-        anyhow::anyhow!("resolve authoring generation: HTTP request failed: error sending request");
-
-    assert_eq!(outbound_retry_delay(&error), Some(Duration::from_secs(1)));
-}
-
-#[test]
-fn a_deterministic_refusal_is_never_retried_locally() {
-    let error = anyhow::anyhow!("the Station refused this Event with a policy error");
-
-    assert_eq!(outbound_retry_delay(&error), None);
-}
-
 // ──────────────────────────── queue projections ────────────────────────────
 
 /// Build one queue snapshot out of frozen submissions plus their statuses.

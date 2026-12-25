@@ -1186,22 +1186,16 @@ impl InksonAccountProjector {
                 .unwrap_or_default();
             let mut verified = Vec::with_capacity(batch.frames.len());
             let private = self.selected_private_stream();
-            let last_private = batch.frames.iter().rposition(|frame| {
-                frame.sidecar_windows.iter().flatten().next().is_some()
-                    || frame.kind == AccountSubscribeFrameKind::ResyncRequired
-            });
-            if last_private.is_some() {
+            let batch_plan = garth::plan_verified_batch(
+                batch,
+                next_checkpoint.as_ref().map(|(_, cp)| cp),
+                private,
+            )?;
+            let last_private = batch_plan.last_private_frame_index;
+            if batch_plan.invalidate_sidecar {
                 self.invalidate_sidecar_access().await?;
             }
             for frame in &batch.frames {
-                for (index, entry) in frame.sidecar_windows.iter().flatten().enumerate() {
-                    let stream = &entry.window.stream_ref;
-                    if Some(stream) != private || index != 0 {
-                        return Err(garth::Error::Protocol(
-                            "unexpected private stream in account window".to_owned(),
-                        ));
-                    }
-                }
                 let proof = crate::runtime::boxed_future_from(|| {
                     crate::realm_events_engine::verify_account_frame_recovering(
                         http,

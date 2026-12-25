@@ -56,8 +56,8 @@ pub(crate) struct PreparedAttachment {
     pub blob_ref: arkret_sdk::BlobRef,
 }
 
-pub(crate) const SEGMENT_BYTES: u32 = 262_144;
-pub(crate) const MAX_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const SEGMENT_BYTES: u32 = garth::attachments::ATTACHMENT_SEGMENT_BYTES;
+pub(crate) const MAX_OBJECT_BYTES: u64 = garth::attachments::MAX_ATTACHMENT_OBJECT_BYTES;
 
 pub(crate) async fn with_target_fence<T>(
     operation: impl std::future::Future<Output = anyhow::Result<T>>,

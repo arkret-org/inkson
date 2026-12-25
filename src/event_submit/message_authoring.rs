@@ -13,9 +13,9 @@
 //! the Station's idempotency record answers instead of a second message
 //! appearing.
 
-use garth::message_authoring::{
-    MessageAuthoringFailure, MessageAuthoringIntent, MessageAuthoringRecovery,
-};
+#[cfg(test)]
+use garth::message_authoring::MessageAuthoringRecovery;
+use garth::message_authoring::{MessageAuthoringFailure, MessageAuthoringIntent};
 
 use super::*;
 
@@ -420,14 +420,7 @@ impl EventSubmitter {
 /// nothing else it could send. A changed encryption binding has to go back to
 /// the MLS engine, which lives above this layer.
 pub(crate) fn message_attempt_may_retry(failure: &MessageAuthoringFailure) -> bool {
-    match failure.recovery() {
-        MessageAuthoringRecovery::RetrySameRequest
-        | MessageAuthoringRecovery::ReplayExactSubmission => true,
-        MessageAuthoringRecovery::PrepareAgain
-        | MessageAuthoringRecovery::RefreshGroupAndReEncrypt
-        | MessageAuthoringRecovery::WaitForEpochCommit
-        | MessageAuthoringRecovery::FailClosed => false,
-    }
+    failure.may_retry_frozen_submission()
 }
 
 /// Drive one user-authored message to a committed result.

@@ -138,8 +138,7 @@ fn notify_creator_committed_change() {
     creator_committed_changes().send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
-type ScheduledDispatches =
-    std::collections::BTreeMap<arkret_identifiers::ScheduledSendId, arkret_sdk::EventId>;
+type ScheduledDispatches = garth::outbound::ScheduledDispatches;
 
 /// Holder-private dispatch identities share the queue's single durable write.
 /// This adds no protocol wire field or second storage key.
@@ -327,28 +326,10 @@ impl DurableOutboundState {
                 }
             }
         }
-        for event_id in self.scheduled_dispatches.values() {
-            let item = self
-                .items
-                .iter()
-                .find(|item| item.event_id() == event_id)
-                .ok_or_else(|| {
-                    garth::Error::Storage(
-                        "scheduled dispatch lost its frozen queue item".to_owned(),
-                    )
-                })?;
-            let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
-                event,
-            ) = &item.submission.request
-            else {
-                return Err(garth::Error::Protocol(
-                    "scheduled dispatch requires an ordinary message".to_owned(),
-                ));
-            };
-            garth::FrozenMessageSubmission::from_signed_request(garth::FrozenMessageRequest {
-                submission: event.clone(),
-            })?;
-        }
+        let queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
+            items: self.items.clone(),
+        });
+        garth::outbound::validate_scheduled_dispatches(&queue, &self.scheduled_dispatches)?;
         Ok(())
     }
 

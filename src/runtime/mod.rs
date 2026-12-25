@@ -1,3 +1,4 @@
+pub mod client_features;
 pub mod effects;
 pub mod input;
 pub mod projection;

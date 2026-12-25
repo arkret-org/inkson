@@ -8,15 +8,16 @@ use arkret_models_collaboration::sync_frames::account_subscribe::{
 };
 use arkret_models_collaboration::sync_frames::websocket::*;
 use arkret_wire::websocket_binding::WebSocketOperationId;
-use garth::websocket::{BoxSocketFuture, WebSocketPacer, WebSocketTransportSelector};
+use garth::websocket::{
+    BoxSocketFuture, ChannelBackpressureDecision, DEFAULT_CHANNEL_RETIREMENT_GRACE,
+    DEFAULT_MAX_OPEN_CHANNELS, DEFAULT_MAX_USED_CHANNELS, RailRolloverDecision, WebSocketPacer,
+    WebSocketTransportSelector, can_accept_channel_frame, decide_rollover,
+    operation_for_parameters as operation, selector_key,
+};
 
-const CHANNEL_FRAMES: usize = 32;
-const CHANNEL_BYTES: usize = 8 * 1024 * 1024;
-const CONNECTION_FRAMES: usize = 128;
-const CONNECTION_BYTES: usize = 16 * 1024 * 1024;
-const USED_CHANNELS: usize = 4096;
-const OPEN_CHANNELS: usize = 16;
-const RETIREMENT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const USED_CHANNELS: usize = DEFAULT_MAX_USED_CHANNELS;
+const OPEN_CHANNELS: usize = DEFAULT_MAX_OPEN_CHANNELS;
+const RETIREMENT_GRACE: std::time::Duration = DEFAULT_CHANNEL_RETIREMENT_GRACE;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InksonPacer;
@@ -90,27 +91,6 @@ impl RailQueues {
 #[derive(Clone, Debug, Default)]
 pub struct SharedConnection {
     queues: Arc<Mutex<RailQueues>>,
-}
-
-fn operation(parameters: &WebSocketOpenParameters) -> WebSocketOperationId {
-    match parameters {
-        WebSocketOpenParameters::Account(_) => WebSocketOperationId::AccountStreamSubscribe,
-        WebSocketOpenParameters::Events(_) => WebSocketOperationId::CommittedEventStreamSubscribe,
-        WebSocketOpenParameters::Signal(_) => WebSocketOperationId::SignalStreamSubscribe,
-    }
-}
-fn selector_key(parameters: &WebSocketOpenParameters) -> garth::Result<Vec<u8>> {
-    let mut value =
-        serde_json::to_value(parameters).map_err(|e| garth::Error::Protocol(e.to_string()))?;
-    if let Some(object) = value.as_object_mut() {
-        for name in ["after", "catchup_requested", "filter_replaced"] {
-            object.remove(name);
-        }
-    }
-    Ok(arkret_sdk::canonical::canonical_json_bytes(&(
-        operation(parameters),
-        value,
-    ))?)
 }
 
 impl SharedConnection {
@@ -289,11 +269,19 @@ impl SharedConnection {
             if c.abandoned { return Ok(false); }
             if c.closed { return Err(garth::Error::Protocol("frame after channel termination".to_owned())); }
             let signal_data = matches!(&frame, WebSocketServerFrame::Data { payload: WebSocketDataPayload::Signal(_), .. });
-            let account = c.operation == WebSocketOperationId::AccountStreamSubscribe;
-            let full = c.frames.len() >= CHANNEL_FRAMES || c.bytes + bytes > CHANNEL_BYTES
-                || q.pending_frames >= CONNECTION_FRAMES - if account { 0 } else { CHANNEL_FRAMES }
-                || q.pending_bytes + bytes > CONNECTION_BYTES - if account { 0 } else { CHANNEL_BYTES };
-            if full { return Ok(!signal_data); }
+            match can_accept_channel_frame(
+                c.operation,
+                c.frames.len(),
+                c.bytes,
+                q.pending_frames,
+                q.pending_bytes,
+                bytes,
+                signal_data,
+            ) {
+                ChannelBackpressureDecision::DropTransient => return Ok(false),
+                ChannelBackpressureDecision::RefuseChannel => return Ok(true),
+                ChannelBackpressureDecision::Accept => {}
+            }
             if matches!(&frame, WebSocketServerFrame::ChannelControl { payload, .. } if payload.is_terminal()) { c.closed = true; }
             c.bytes += bytes;
             c.frames.push_back((frame, bytes));
@@ -525,17 +513,26 @@ impl WebSocketRail {
         use futures_util::future::{Either, select};
         parameters.validate_for(operation(&parameters))?;
         let key = selector_key(&parameters)?;
+        let started = web_time::Instant::now();
         let wait = async {
             loop {
-                let retiring = self.connection().is_some_and(|connection| {
-                    connection.with(|q| {
-                        q.ready && !q.closed && q.has_retiring_owner(operation(&parameters), &key)
-                    })
-                });
-                if !retiring {
-                    return self.open(parameters.clone());
+                let decision = match self.connection() {
+                    Some(connection) => connection.with(|q| {
+                        decide_rollover(
+                            q.ready,
+                            q.closed,
+                            q.has_retiring_owner(operation(&parameters), &key),
+                            started.elapsed(),
+                            RETIREMENT_GRACE,
+                        )
+                    }),
+                    None => RailRolloverDecision::FallbackHttp,
+                };
+                match decision {
+                    RailRolloverDecision::OpenSocket => return self.open(parameters.clone()),
+                    RailRolloverDecision::FallbackHttp => return Ok(None),
+                    RailRolloverDecision::WaitForCloseAck => InksonPacer.pace().await?,
                 }
-                InksonPacer.pace().await?;
             }
         };
         match select(

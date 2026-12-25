@@ -784,6 +784,7 @@ async fn authenticated_session(
     let grant = load_active_session_grant(station_url, secure_store.as_ref())?;
     let device_handle = load_session_holder(&grant, secure_store.as_ref())?;
     let runtime = session_grant_runtime();
+    let runtime_generation = runtime.generation.load(Ordering::SeqCst);
     let provider =
         session_transport_provider(runtime.as_ref(), &grant, &device_handle, secure_store).await?;
     let on_error = |error: garth::Error| {
@@ -811,16 +812,28 @@ async fn authenticated_session(
             .await
             .map_err(on_error)
             .context("session grant refresh")?;
+        anyhow::ensure!(
+            runtime.generation.load(Ordering::SeqCst) == runtime_generation,
+            "session provider ownership changed during refresh"
+        );
     }
     let client = provider
         .provide()
         .await
         .map_err(on_error)
         .context("provide authenticated session transport")?;
+    anyhow::ensure!(
+        runtime.generation.load(Ordering::SeqCst) == runtime_generation,
+        "session provider ownership changed during transport provide"
+    );
     let state = provider
         .session()
         .current_state()
         .context("authenticated session provider has no grant state")?;
+    anyhow::ensure!(
+        state.account_id == grant.account_id && state.device_id.as_ref() == Some(&grant.device_id),
+        "authenticated session grant changed account or device during refresh"
+    );
     Ok(AuthenticatedSession {
         client,
         grant: persisted_session_grant_from_state(&state, &grant.station_url, &device_handle)?,

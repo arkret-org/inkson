@@ -22,7 +22,10 @@ use arkret_models_collaboration::sync_frames::websocket::{
     WebSocketClientFrame, WebSocketServerFrame, WebSocketTransportAction, WebSocketUpgradeFailure,
 };
 use arkret_wire::websocket_binding::WebSocketCloseCode;
-use garth::websocket::{AuthProofRequest, WebSocketConnector, WebSocketInbound, WebSocketSocket};
+use garth::websocket::{
+    AuthProofRequest, WebSocketConnector, WebSocketInbound, WebSocketSocket,
+    classify_inbound_close, should_accept_generation,
+};
 
 use crate::config::MultiProfileConfig;
 use crate::transport::websocket::InksonWebSocketConnector;
@@ -50,7 +53,7 @@ pub async fn run_websocket_rail_engine(
     let start_profile_id = ctx.profiles.get().active_profile_id;
     let is_active = || {
         !ctx.effect.is_cancelled()
-            && generation.get() == start_generation
+            && should_accept_generation(start_generation, generation.get())
             && ctx.profiles.get().active_profile_id == start_profile_id
             && !ctx.base_url.get().trim().is_empty()
             && !ctx.token.get().trim().is_empty()
@@ -246,11 +249,7 @@ where
         let text = match inbound {
             Ok(Some(WebSocketInbound::Text(text))) => text,
             Ok(Some(WebSocketInbound::Closed(code))) => {
-                return (
-                    code.and_then(WebSocketCloseCode::from_u16)
-                        .unwrap_or(WebSocketCloseCode::Normal),
-                    reconnect,
-                );
+                return (classify_inbound_close(code), reconnect);
             }
             Ok(None) => return (WebSocketCloseCode::Normal, reconnect),
             Ok(Some(WebSocketInbound::Binary)) => {

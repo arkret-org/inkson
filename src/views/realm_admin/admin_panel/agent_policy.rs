@@ -5,8 +5,8 @@ use arkret_models_kernel::governance::operation_wire::{
     Policy, PolicySetStatePayload, PolicySetValue,
 };
 use arkret_sdk::exact_current_state::{
-    ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
-    ExactCurrentStateSelector, PolicyExactCurrentSelector, PolicyExactCurrentSelectorKind,
+    ExactCurrentState, ExactCurrentStateReadResponseBody, ExactCurrentStateSelector,
+    PolicyExactCurrentSelector, PolicyExactCurrentSelectorKind,
 };
 use arkret_sdk::{AccountId, CurrentRevision, PolicyId, RealmId, ScopeRef};
 use glory::{Cage, Scope};
@@ -51,69 +51,16 @@ async fn read_policy(
         .get()
         .ok_or_else(|| anyhow::anyhow!("No active Account"))?
         .authority;
-    let client = crate::transport::own_station_results::client_for_http(http).await?;
-    let before = client
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&before, before.request())?;
-    let request = ExactCurrentStateReadRequestBody {
-        stream_ref: arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        },
-        selector: ExactCurrentStateSelector::Policy(PolicyExactCurrentSelector {
-            kind: PolicyExactCurrentSelectorKind::Policy,
-            policy_id: id.clone(),
-        }),
-    };
-    let result = client
-        .exact_current_state(&request, before.value()?.governance_generation)
-        .await?;
-    let after = client
-        .snapshot_head(&arkret_sdk::StreamRef::Realm {
-            realm_id: realm.clone(),
-        })
-        .await?;
-    garth::own_station_results::consume_bound_snapshot(&after, after.request())?;
-    result
-        .value()?
-        .validate_for_request(&request, before.value()?.governance_generation)?;
-    let (result_head, result_generation) = match result.value()? {
-        ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => {
-            anyhow::bail!("expected Agent policy")
-        }
-        ExactCurrentStateReadResponseBody::Present {
-            effective_stream_head,
-            governance_generation,
-            ..
-        }
-        | ExactCurrentStateReadResponseBody::NeverWritten {
-            effective_stream_head,
-            governance_generation,
-            ..
-        } => (effective_stream_head, *governance_generation),
-    };
-    anyhow::ensure!(
-        before.session() == after.session()
-            && before.value()?.governance_generation == result_generation
-            && after.value()?.governance_generation == result_generation
-            && before
-                .value()?
-                .visible_stream_heads
-                .iter()
-                .find(|h| h.stream_ref == result_head.stream_ref)
-                == Some(result_head)
-            && after
-                .value()?
-                .visible_stream_heads
-                .iter()
-                .find(|h| h.stream_ref == result_head.stream_ref)
-                == Some(result_head),
-        "The Policy read crossed a governance cut; read current again"
-    );
+    let selector = ExactCurrentStateSelector::Policy(PolicyExactCurrentSelector {
+        kind: PolicyExactCurrentSelectorKind::Policy,
+        policy_id: id.clone(),
+    });
+    let cut = crate::transport::own_station_results::read_verified_exact_state_at_cut(
+        http, realm, selector,
+    )
+    .await?;
     check_session(&context, &account, generation)?;
-    let (policy, revision, scope) = match result.into_value()? {
+    let (policy, revision, scope) = match cut.response {
         ExactCurrentStateReadResponseBody::NeverWritten { .. } => (
             None,
             None,

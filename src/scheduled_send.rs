@@ -34,11 +34,7 @@ pub(crate) fn scheduled_send_plan_is_due(
     value: &arkret_sdk::ScheduledSendValue,
     now: Timestamp,
 ) -> anyhow::Result<bool> {
-    let send_at = &value
-        .send_at
-        .parse::<arkret_canonical::Timestamp>()
-        .map_err(|error| anyhow::anyhow!("scheduled_send send_at is not RFC 3339: {error}"))?;
-    Ok(*send_at <= now)
+    garth::outbound::scheduled_send_plan_is_due(value, now).map_err(anyhow::Error::from)
 }
 
 /// Everything a writer needs to stage and push one plan: the validated value
@@ -393,9 +389,12 @@ async fn retire_scheduled_send_plan(
         fence.check()?;
         let current = snapshot_plan(submitter.authority()?, key, snapshot)?;
         anyhow::ensure!(
-            current.is_none()
-                || (snapshot.revision == revision
-                    && serde_json::to_value(current.as_ref())? == serde_json::to_value(confirmed)?),
+            garth::outbound::can_retire_scheduled_send_plan(
+                current.as_ref(),
+                snapshot.revision,
+                revision,
+                confirmed,
+            ),
             "scheduled dispatch changed before cleanup"
         );
         Ok(AccountDataMergeDecision::Delete)
@@ -470,10 +469,7 @@ fn current_due_plan(
     current: Option<arkret_sdk::ScheduledSendValue>,
     now: Timestamp,
 ) -> anyhow::Result<Option<arkret_sdk::ScheduledSendValue>> {
-    match current {
-        Some(value) if scheduled_send_plan_is_due(&value, now)? => Ok(Some(value)),
-        _ => Ok(None),
-    }
+    garth::outbound::current_due_scheduled_send_plan(current, now).map_err(anyhow::Error::from)
 }
 
 async fn dispatch_due_plan(
@@ -639,14 +635,15 @@ async fn dispatch_due_plan(
             stage_plan(state_store, key, snapshot.entry.clone());
         }
         anyhow::ensure!(
-            Some(snapshot.revision) == candidate.pending_revision.checked_add(1)
-                && current.matches_dispatch(
-                    &scheduled_send_id,
-                    &executor,
-                    &candidate.submission.event_id
-                ),
+            Some(snapshot.revision) == candidate.pending_revision.checked_add(1),
             "scheduled dispatch not confirmed for the frozen candidate"
         );
+        garth::outbound::verify_dispatch_matches_plan(
+            &current,
+            &scheduled_send_id,
+            &executor,
+            &candidate.submission.event_id,
+        )?;
         candidate.submission
     };
     fence.check()?;

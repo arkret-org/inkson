@@ -178,20 +178,39 @@ impl InksonOutboundStore {
         })
         .await
     }
+}
 
-    pub(super) async fn mutate_dispatches<R>(
-        &self,
-        mutation: impl FnOnce(&mut garth::SendQueue, &mut ScheduledDispatches) -> garth::Result<R>,
-    ) -> garth::Result<R> {
-        self.mutate_state(|state| {
-            let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
-                items: std::mem::take(&mut state.items),
-            });
-            let result = mutation(&mut queue, &mut state.scheduled_dispatches)?;
-            state.items = queue.into_snapshot().items;
-            Ok(result)
+impl garth::ScheduledDispatchStore for InksonOutboundStore {
+    fn mutate_dispatches<'a, R>(
+        &'a self,
+        mutation: impl FnOnce(&mut garth::SendQueue, &mut ScheduledDispatches) -> garth::Result<R>
+        + garth::MaybeSend
+        + 'a,
+    ) -> BoxOutboundFuture<'a, R>
+    where
+        R: garth::MaybeSend + 'a,
+    {
+        Box::pin(async move {
+            self.mutate_state(|state| {
+                let mut queue = garth::SendQueue::from_snapshot(garth::SendQueueSnapshot {
+                    items: std::mem::take(&mut state.items),
+                });
+                let result = mutation(&mut queue, &mut state.scheduled_dispatches)?;
+                state.items = queue.into_snapshot().items;
+                Ok(result)
+            })
+            .await
         })
-        .await
+    }
+}
+
+impl InksonOutboundStore {
+    pub(super) async fn mutate_dispatches<R: garth::MaybeSend>(
+        &self,
+        mutation: impl FnOnce(&mut garth::SendQueue, &mut ScheduledDispatches) -> garth::Result<R>
+        + garth::MaybeSend,
+    ) -> garth::Result<R> {
+        <Self as garth::ScheduledDispatchStore>::mutate_dispatches(self, mutation).await
     }
 
     pub(crate) async fn scheduled_dispatch(
@@ -199,18 +218,8 @@ impl InksonOutboundStore {
         id: &arkret_identifiers::ScheduledSendId,
     ) -> garth::Result<Option<garth::SendQueueItem>> {
         self.mutate_dispatches(|queue, dispatches| {
-            let Some(event_id) = dispatches.get(id) else {
-                return Ok(None);
-            };
-            queue
-                .items()
-                .iter()
-                .find(|item| item.event_id() == event_id)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| {
-                    garth::Error::Storage("scheduled dispatch lost its frozen Event".to_owned())
-                })
+            garth::outbound::scheduled_dispatch_item(queue, dispatches, id)
+                .map(|item| item.cloned())
         })
         .await
     }
@@ -267,41 +276,26 @@ impl InksonOutboundStore {
                 items: std::mem::take(&mut state.items),
             });
             let dispatches = &mut state.scheduled_dispatches;
-            if let Some(event_id) = dispatches.get(&id) {
-                let existing = queue
-                    .items()
-                    .iter()
-                    .find(|item| item.event_id() == event_id)
-                    .map(|item| item.submission.clone())
-                    .ok_or_else(|| {
-                        garth::Error::Storage("scheduled dispatch lost its frozen Event".to_owned())
-                    })?;
-                if existing.request != submission.request {
-                    return Err(garth::Error::Protocol(
-                        "scheduled dispatch changed its frozen request".into(),
-                    ));
+            if !dispatches.contains_key(&id) {
+                if let Some(candidate) = state.scheduled_candidates.remove(&id) {
+                    if candidate.submission.request != submission.request {
+                        return Err(garth::Error::Protocol(
+                            "scheduled candidate changed its frozen request".into(),
+                        ));
+                    }
+                } else {
+                    return Err(garth::Error::Protocol("scheduled candidate missing".into()));
                 }
-                state.items = queue.into_snapshot().items;
-                return Ok(existing);
             }
-            if let Some(candidate) = state.scheduled_candidates.remove(&id) {
-                if candidate.submission.request != submission.request {
-                    return Err(garth::Error::Protocol(
-                        "scheduled candidate changed its frozen request".into(),
-                    ));
-                }
-            } else {
-                return Err(garth::Error::Protocol("scheduled candidate missing".into()));
-            }
-            let event_id = submission.event_id.clone();
-            queue.enqueue_with_local_operation(
-                submission.clone(),
+            let bound = garth::outbound::bind_scheduled_dispatch(
+                &mut queue,
+                dispatches,
+                id,
+                submission,
                 crate::clock::now_utc(),
-                Some(id.to_string()),
             )?;
-            dispatches.insert(id, event_id);
             state.items = queue.into_snapshot().items;
-            Ok(submission)
+            Ok(bound)
         })
         .await
     }

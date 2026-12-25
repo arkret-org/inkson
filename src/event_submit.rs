@@ -299,59 +299,6 @@ impl Drop for OutboundWriterTrace {
     }
 }
 
-/// How long an interactive caller should wait before looking at the durable
-/// queue again, for failures the engine does not classify for us.
-#[cfg(test)]
-fn outbound_retry_delay(error: &anyhow::Error) -> Option<Duration> {
-    match crate::api_error::retry_hint(error) {
-        arkret_wire::problem_details::RetryHint::MalformedOrOverflow => return None,
-        arkret_wire::problem_details::RetryHint::FloorMs(ms) => {
-            return Some(Duration::from_millis(ms.max(1000)));
-        }
-        arkret_wire::problem_details::RetryHint::Absent => {}
-    }
-    let rendered = format!("{error:#}");
-    if crate::api_error::is_auth_expired_error(error)
-        || rendered.contains("no active signer configured")
-    {
-        return Some(Duration::from_secs(1));
-    }
-    // Browser fetch failures can cross the WASM/runtime-service boundary as a
-    // string-only anyhow context, losing the concrete http-client Error in the
-    // source chain. Its stable transport prefix still distinguishes a
-    // retryable network failure from protocol and admission rejections.
-    if rendered.contains("HTTP request failed:") {
-        return Some(Duration::from_secs(1));
-    }
-    if let Some(retry_after_ms) = crate::api_error::rate_limited_retry_after(error) {
-        return Some(Duration::from_millis(retry_after_ms.max(1_000)));
-    }
-    error.chain().find_map(|cause| {
-        if let Some(error) = cause.downcast_ref::<arkret_sdk::http_client::Error>() {
-            return match error {
-                arkret_sdk::http_client::Error::Http(_) => Some(Duration::from_secs(1)),
-                arkret_sdk::http_client::Error::Api { status, .. }
-                    if *status == 408 || *status == 429 || *status >= 500 =>
-                {
-                    Some(Duration::from_secs(1))
-                }
-                _ => None,
-            };
-        }
-        cause
-            .downcast_ref::<arkret_sdk::Error>()
-            .and_then(|error| match error {
-                arkret_sdk::Error::Http(_) => Some(Duration::from_secs(1)),
-                arkret_sdk::Error::Api { status, .. }
-                    if *status == 408 || *status == 429 || *status >= 500 =>
-                {
-                    Some(Duration::from_secs(1))
-                }
-                _ => None,
-            })
-    })
-}
-
 /// The producer Event a queue item is carrying, whichever submission shape it
 /// took.
 fn queued_event(item: &garth::SendQueueItem) -> &arkret_sdk::Event {
