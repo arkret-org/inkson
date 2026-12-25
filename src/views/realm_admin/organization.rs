@@ -206,8 +206,8 @@ pub(crate) struct OrgRelationshipDto {
     pub phase: OrgRelationshipPhase,
     /// Endorsement scopes carried by the statement (display-only here).
     pub control_scopes: Vec<String>,
-    /// Audit id of the latest statement.
-    pub statement_id: String,
+    /// Audit handle of the latest statement.
+    pub statement_handle: String,
 }
 
 /// Serialize a serde snake_case enum to its wire string for display. Returns
@@ -228,7 +228,7 @@ fn dto_from_row(row: &RealmOrganizationRelationshipView) -> OrgRelationshipDto {
         relationship: enum_slug(&row.relationship),
         phase: phase_from_lifecycle(row.lifecycle_phase),
         control_scopes: row.control_scopes.iter().map(enum_slug).collect(),
-        statement_id: row.statement_id.clone(),
+        statement_handle: row.statement_handle.clone(),
         organization_id,
     }
 }
@@ -511,14 +511,14 @@ impl OrganizationPage {
                 };
 
                 let issued_at = crate::clock::now_utc();
-                let statement_id = crate::operation::uuid_v7();
+                let statement_handle = crate::operation::uuid_v7();
                 let status_value = if is_revoke {
                     RealmOrganizationStatus::Revoked
                 } else {
                     RealmOrganizationStatus::Active
                 };
                 let statement_input = OrganizationStatementInput {
-                    statement_id: statement_id.clone(),
+                    statement_handle: statement_handle.clone(),
                     realm_id: realm_id.clone(),
                     organization_id: organization.organization_id.clone(),
                     organization_did: organization.organization_did.clone(),
@@ -527,7 +527,7 @@ impl OrganizationPage {
                     status: status_value,
                     control_scopes: scopes.clone(),
                     issued_at,
-                    revokes_statement_id: revokes_id.clone(),
+                    revokes_statement_handle: revokes_id.clone(),
                 };
                 // Sign the organization-side statement proof with
                 // the organization control key (NOT the login /
@@ -551,7 +551,7 @@ impl OrganizationPage {
                 let builder = match crate::operation::ak_ops::realm_organization_statement(
                     &realm_id,
                     &actor,
-                    &statement_id,
+                    &statement_handle,
                     &organization.organization_id,
                     relationship_value,
                     status_value,
@@ -678,7 +678,7 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                 }
                 details.push(paragraph(
                     "muted mono",
-                    short_protocol_id(&row.statement_id),
+                    short_protocol_id(&row.statement_handle),
                 ));
                 children.push(stack(
                     format!(

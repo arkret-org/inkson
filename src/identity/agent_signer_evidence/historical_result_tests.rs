@@ -387,7 +387,7 @@ async fn changed_realm_projection_resolves_agent_reply_without_an_account_frame(
             stream_ref: request.stream_ref.clone(),
             recipient_account_id: request.recipient_account_id.clone(),
             resolutions: vec![SignerKeyResolution::HistoricalResolved {
-                endpoint_bundle_id: bundle.endpoint_bundle_id,
+                endpoint_bundle_ref: bundle.endpoint_bundle_ref,
                 selector: expected_selector,
                 key: arkret_sdk::ResolvedSignerKey {
                     public_key_base64url: entry.public_key_base64url,

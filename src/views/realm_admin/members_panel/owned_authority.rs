@@ -586,7 +586,7 @@ async fn load(
             management_rules.push(crate::i18n::tr_args(
                 "owned.rule",
                 &[
-                    ("id", rule.rule_id.to_string()),
+                    ("id", rule.rule_key.to_string()),
                     ("effect", format!("{:?}", rule.effect)),
                     ("ops", format!("{:?}", rule.agent_operations)),
                     ("actions", format!("{:?}", rule.actions)),

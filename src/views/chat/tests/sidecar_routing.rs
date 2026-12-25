@@ -403,7 +403,7 @@ fn routed_request_binding_travels_only_in_encrypted_metadata_plaintext() {
     };
     let binding = arkret_sdk::SidecarEventExchangeBinding {
         schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
-        exchange_id: "exchange-01964137000000000008".to_owned(),
+        exchange_handle: "exchange-01964137000000000008".to_owned(),
         role: arkret_sdk::SidecarExchangeRole::Request,
         request_event_id: None,
         completes_exchange: None,
@@ -459,7 +459,7 @@ fn timeline_exchange_fixture(
         strand_id: arkret_sdk::StrandId::from_event_id(&request),
         realm_id: arkret_sdk::RealmId::new("ak:realm:AWea2MtI5dOI1LSRyI266_gQVrWUd0po0dxZiJNsH8kN")
             .unwrap(),
-        exchange_id: "exchange-display-fixture".to_owned(),
+        exchange_handle: "exchange-display-fixture".to_owned(),
         source_track_ref: Some(arkret_sdk::SidecarSourceTrackRef {
             realm_id: arkret_sdk::RealmId::new(
                 "ak:realm:AS8XThowW7JnZc80U10gJh-_lqkA-iSQ-LAvBXj6_9O5",

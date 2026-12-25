@@ -56,9 +56,11 @@ pub fn space_restore(
     realm_id: &str,
     actor: &str,
     container_space_id: &str,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let payload = arkret_sdk::SpaceStateTransitionPayload {
         space_id: space_id_value(container_space_id)?,
+        expected_commit_id,
         reason: None,
         effective_at: None,
     };
@@ -78,12 +80,13 @@ pub fn space_update_patch(
     actor: &str,
     space_id: &str,
     patch: serde_json::Value,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let patch = patch_from_value(space_id, patch)?;
     let payload = arkret_sdk::SpacePatchPayload {
         space_id: space_id_value(space_id)?,
         patch,
-        expected_commit_id: None,
+        expected_commit_id,
     };
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::SpaceUpdate>(realm_id, actor, payload)

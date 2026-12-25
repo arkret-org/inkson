@@ -655,7 +655,7 @@ fn local_state_store_durably_deduplicates_device_message_envelopes() {
     "expires_at": "2099-07-17T00:10:00.000Z",
     "content": {
         "request_id": "txn-device-message-dedup",
-        "secret_id": "example_mls_account_secret",
+        "secret_key": "example_mls_account_secret",
         "from_device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
         "recipient_hpke_public_key": "9CKz3Ai9iQz0kHhZcH0H2jqvS-LcQ0YjvKq3aH9mQ0U"
     }
@@ -689,7 +689,7 @@ fn local_state_store_durably_deduplicates_device_message_envelopes() {
         "expires_at": "2099-07-17T00:10:00.000Z",
         "content": {
             "request_id": "txn-device-message-conflict",
-            "secret_id": "example_mls_account_secret",
+            "secret_key": "example_mls_account_secret",
             "from_device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
             "recipient_hpke_public_key": "F1Nn6Pq8RtVwXyZ0aBcDeFgHiJkLmNoPqRsTuVwXyZ0"
         }
@@ -899,7 +899,7 @@ fn local_state_store_persists_push_registration_state() {
     store.save_push_registration(PushRegistrationState {
         revision: 1,
         account_id: None,
-        registration_id: Some(arkret_wire::OpaqueLocalId::new("push:local").unwrap()),
+        push_registration_handle: Some(arkret_wire::OpaqueLocalId::new("push:local").unwrap()),
         device_id: "dev_inkson".to_owned(),
         platform: Some("desktop".to_owned()),
         app_id: Some("inkson".to_owned()),
@@ -913,7 +913,10 @@ fn local_state_store_persists_push_registration_state() {
 
     let mut reader = LocalStateStore::with_path(path);
     let state = reader.push_registration().expect("push registration");
-    assert_eq!(state.registration_id.as_deref(), Some("push:local"));
+    assert_eq!(
+        state.push_registration_handle.as_deref(),
+        Some("push:local")
+    );
     assert_eq!(state.device_id, "dev_inkson");
 
     reader.clear_push_registration();

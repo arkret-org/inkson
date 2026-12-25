@@ -67,8 +67,8 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
         arkret_sdk::DidUrl::new(format!("did:web:alice.example#{alice_device}")).unwrap(),
     );
     let definition = json!({"kind":"ak.content.poll","body":"Ship?","poll":{"kind":"disclosed","max_selection_count":1,
-        "answers":[{"id":"yes","text":{"kind":"ak.content.text","body":"Yes"}},
-            {"id":"no","text":{"kind":"ak.content.text","body":"No"}}]}});
+        "answers":[{"option_key":"yes","text":{"kind":"ak.content.text","body":"Yes"}},
+            {"option_key":"no","text":{"kind":"ak.content.text","body":"No"}}]}});
     let mut definition_id = None;
     for (index, row) in rows.iter_mut().enumerate() {
         let content = if index == 0 {

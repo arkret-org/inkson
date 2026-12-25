@@ -1044,7 +1044,7 @@ pub(crate) fn search_policy(
             "id":"ak:policy:0198ff00-0000-7000-8000-000000000001",
             "schema":"ak.schema.policy.v1", "realm_id":original.event.require_realm_id().unwrap(),
             "policy_kind":kind,"default_effect":"allow",
-            "rules":[{"rule_id":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}],
+            "rules":[{"rule_key":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}],
             "created_by":original.event.actor_id,
             "created_at":arkret_sdk::canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(1)),
         })).unwrap();
@@ -1315,7 +1315,16 @@ pub(crate) async fn install_search_revision(
             ("ak.message.create".into(), json!(original.event.payload)),
             (
                 "ak.message.revise".into(),
-                json!({"message_id":MessageId::from_event_id(&original.event.event_id),"creation_context":{"strand_id":original.event.payload.get("strand_id"),"created_at":original.event.created_at,"created_by":original.event.actor_id},"content":{"kind":"ak.content.text","format":"plain","body":"current replacement needle"}}),
+                json!({
+                    "message_id": MessageId::from_event_id(&original.event.event_id),
+                    "creation_context": {
+                        "strand_id": original.event.payload.get("strand_id"),
+                        "created_at": original.event.created_at,
+                        "created_by": original.event.actor_id
+                    },
+                    "expected_commit_id": original.commit.commit_id,
+                    "content": {"kind": "ak.content.text", "format": "plain", "body": "current replacement needle"}
+                }),
             ),
         ],
         "alice.example",
@@ -1706,7 +1715,16 @@ async fn search_current_index_uses_latest_committed_revision_and_redaction() {
     let create = &originals[0];
     let message = MessageId::from_event_id(&create.event.event_id);
     let create_payload = serde_json::to_value(&create.event.payload).unwrap();
-    let revise = json!({"message_id":message,"creation_context":{"strand_id":create_payload["strand_id"],"created_at":create.event.created_at,"created_by":create.event.actor_id},"content":{"kind":"ak.content.text","format":"plain","body":"latest replacement needle"}});
+    let revise = json!({
+        "message_id": message,
+        "creation_context": {
+            "strand_id": create_payload["strand_id"],
+            "created_at": create.event.created_at,
+            "created_by": create.event.actor_id
+        },
+        "expected_commit_id": create.commit.commit_id,
+        "content": {"kind": "ak.content.text", "format": "plain", "body": "latest replacement needle"}
+    });
     let redact = json!({"message_id":message});
     let (_, _, later) = verified_realm_fixture_as(
         "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI"

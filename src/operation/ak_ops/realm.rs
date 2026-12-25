@@ -10,14 +10,16 @@ use super::{TypedOperationBuilder, space_id_value};
 /// Build a `ak.space.archive` operation against a container Space. The
 /// Space transitions from `Active` to `Archived`; reversible via
 /// `space_restore`. Spec: `models/realm-and-space.md` §4.4. The wire
-/// payload uses canonical `space_id`.
+/// payload uses canonical `space_id` and `expected_commit_id`.
 pub fn realm_archive(
     realm_id: &str,
     actor: &str,
     container_space_id: &str,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let payload = arkret_sdk::SpaceStateTransitionPayload {
         space_id: space_id_value(container_space_id)?,
+        expected_commit_id,
         reason: None,
         effective_at: None,
     };
@@ -39,12 +41,14 @@ pub fn message_revise_content(
     actor: &str,
     target_ref: &str,
     creation_context: arkret_wire::MessageCreationContext,
+    expected_commit_id: arkret_sdk::StreamCommitId,
     content: arkret_sdk::ContentBlock,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let message_id = message_id_from_target_ref(target_ref)?;
     let payload = arkret_sdk::MessageRevisePayload {
         message_id: message_id.clone(),
         creation_context,
+        expected_commit_id,
         track_name: None,
         content: Some(content),
         encrypted_content: None,
@@ -85,7 +89,7 @@ fn message_id_from_target_ref(target_ref: &str) -> anyhow::Result<arkret_sdk::Me
 /// builder only assembles + locally validates the statement; it performs no
 /// signing.
 ///
-/// For `status == Revoked`, `revokes_statement_id` is REQUIRED. For
+/// For `status == Revoked`, `revokes_statement_handle` is REQUIRED. For
 /// `status == Active`, it MUST be absent — both are enforced by
 /// [`RealmOrganizationPayload`] downstream and re-checked here for fail-fast
 /// client feedback.
@@ -97,14 +101,14 @@ fn message_id_from_target_ref(target_ref: &str) -> anyhow::Result<arkret_sdk::Me
 pub fn realm_organization_statement(
     realm_id: &str,
     actor: &str,
-    statement_id: &str,
+    statement_handle: &str,
     organization_id: &arkret_sdk::DidCoreId,
     relationship: RealmOrganizationRelationship,
     status: RealmOrganizationStatus,
     control_scopes: Vec<RealmOrganizationControlScope>,
     issued_at: arkret_canonical::Timestamp,
     authorization: RealmOrganizationAuthorization,
-    revokes_statement_id: Option<String>,
+    revokes_statement_handle: Option<String>,
 ) -> anyhow::Result<TypedOperationBuilder> {
     if control_scopes.is_empty() {
         anyhow::bail!("ak.realm.organization control_scopes must not be empty");
@@ -112,13 +116,13 @@ pub fn realm_organization_statement(
     // Local fail-fast on the status / revocation coupling. The same invariant
     // is re-enforced by the SDK verifier server-side; surfacing it here gives
     // the UI an immediate, deterministic error.
-    match (status, &revokes_statement_id) {
+    match (status, &revokes_statement_handle) {
         (RealmOrganizationStatus::Revoked, None) => {
-            anyhow::bail!("ak.realm.organization revoked status requires revokes_statement_id");
+            anyhow::bail!("ak.realm.organization revoked status requires revokes_statement_handle");
         }
         (RealmOrganizationStatus::Active, Some(_)) => {
             anyhow::bail!(
-                "ak.realm.organization active status must not carry revokes_statement_id"
+                "ak.realm.organization active status must not carry revokes_statement_handle"
             );
         }
         _ => {}
@@ -145,7 +149,7 @@ pub fn realm_organization_statement(
     }
 
     let payload = RealmOrganizationPayload {
-        statement_id: statement_id.to_owned(),
+        statement_handle: statement_handle.to_owned(),
         organization_id: organization_id.clone(),
         relationship,
         status,
@@ -153,8 +157,8 @@ pub fn realm_organization_statement(
         issued_at,
         not_before: None,
         expires_at: None,
-        supersedes_statement_id: None,
-        revokes_statement_id,
+        supersedes_statement_handle: None,
+        revokes_statement_handle,
         stream_commit_ref: None,
         organization_policy_ref: None,
         authorization,

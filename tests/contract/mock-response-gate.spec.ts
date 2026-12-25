@@ -5,7 +5,7 @@ import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDrive
 
 const readCursors = { method: "GET", url: "https://local.host/_arkret/self/read-cursors" };
 const stream = { method: "POST", url: "https://local.host/_arkret/self/committed-events/subscribe" };
-const blob = { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460" };
+const blob = { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg" };
 const blobHeaders = { "cache-control": "private, no-store", "content-disposition": "attachment" };
 const signal = { method: "GET", url: "https://local.host/_arkret/self/signals/subscribe" };
 const validJson = { status: 200, contentType: "application/json", body: JSON.stringify({ markers: [], has_more: false }) };

@@ -262,39 +262,31 @@ impl ChatController {
             )
             .await
             {
-                Ok(content_block) => match chat_message_revise_operation_with_content(
-                    &realm_id,
-                    actor.as_str(),
-                    &target_ref,
-                    creation_context,
-                    content_block,
-                ) {
-                    Ok(operation) => match authed_api_with_sync(&base_url, api_token, wait_for) {
-                        Ok(api) => match api.event_submitter() {
-                            Ok(submitter) => submitter.submit_sdk_event(&operation).await,
-                            Err(error) => Err(error),
-                        },
-                        Err(error) => Err(error),
-                    },
-                    Err(error) => {
-                        mark_message_command_failed(
-                            &mut messages,
-                            &message_id,
-                            format!(
-                                "Message update failed: {}",
-                                crate::api_error::display_user_facing(&error)
-                            ),
-                        );
-                        {
-                            let next_value = format!(
-                                "Message update failed: {}",
-                                crate::api_error::display_user_facing(&error)
-                            );
-                            status_msg.revise(|value| *value = next_value);
+                Ok(content_block) => {
+                    let submit_result: anyhow::Result<_> = async {
+                        let api = authed_api_with_sync(&base_url, api_token, wait_for)?;
+                        let submitter = api.event_submitter()?;
+                        let candidate = match target_ref.strip_prefix("ak:event:") {
+                            Some(token) => format!("ak:message:{token}"),
+                            None => target_ref.clone(),
                         };
-                        return;
+                        let typed_message_id = arkret_sdk::MessageId::new(candidate)?;
+                        let expected_commit_id = submitter
+                            .current_message_revision_commit_id(&realm_id, &typed_message_id)
+                            .await?;
+                        let operation = chat_message_revise_operation_with_content(
+                            &realm_id,
+                            actor.as_str(),
+                            &target_ref,
+                            creation_context,
+                            expected_commit_id,
+                            content_block,
+                        )?;
+                        submitter.submit_sdk_event(&operation).await
                     }
-                },
+                    .await;
+                    submit_result
+                }
                 Err(error) => {
                     mark_message_command_failed(
                         &mut messages,

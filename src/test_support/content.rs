@@ -7,14 +7,10 @@ use arkret_models_crypto::{
 };
 
 pub(crate) fn public_refs(info: &[u8], tree: &[u8]) -> (arkret_sdk::BlobRef, arkret_sdk::BlobRef) {
-    let reference = |bytes: &[u8]| {
-        arkret_sdk::BlobRef::new(format!(
-            "ak:blob:{}",
-            arkret_sdk::canonical::sha256_digest(bytes)
-        ))
-        .unwrap()
-    };
-    (reference(info), reference(tree))
+    (
+        arkret_sdk::BlobRef::from_bytes(info),
+        arkret_sdk::BlobRef::from_bytes(tree),
+    )
 }
 
 pub(crate) fn scope(realm: &str, sidecar: Option<&arkret_sdk::RealmId>) -> arkret_sdk::ScopeRef {
@@ -122,7 +118,7 @@ pub(crate) fn retain_root(
     let reference = arkret_crypto::content_history::content_root_ref(&root, context).unwrap();
     let entry = arkret_models_crypto::ContentRootBackupEntry {
         item_kind: arkret_models_crypto::ContentRootItemKind::ContentEpochRoot,
-        secret_id: format!("root_{}", reference.as_str().trim_start_matches("sha256:")),
+        secret_key: format!("root_{}", reference.as_str().trim_start_matches("sha256:")),
         root_ref: reference,
         root_context: context.clone(),
         root_base64url: root,

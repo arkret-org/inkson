@@ -521,7 +521,7 @@ impl SettingsController {
                     let result = with_authed_sdk_client(&base, api_token, |http| async move {
                 let request = arkret_sdk::MimiProxyDownloadRequestBody {
                     asset_ref: arkret_sdk::NonEmptyString::new(
-                        "ak:blob:sha256:01015dc8af66d01f557ea63f13538f1964848840a350c5311d1efc8ad138bb91",
+                        "ak:blob:AQEBXcivZtAfVX6mPxNTjxlkhIhAo1DFMR0e_IrROLuR",
                     )
                     .map_err(anyhow::Error::msg)?,
                     requester_id: crate::mls_api_helpers::principal_core_id(&actor)?,

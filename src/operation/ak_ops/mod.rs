@@ -127,28 +127,27 @@ pub(super) fn strand_create_operation(
 pub(super) fn strand_object_patch_payload(
     strand_id: &str,
     patch: arkret_sdk::Patch,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<arkret_sdk::StrandPatchPayload> {
-    arkret_sdk::StrandPatchPayload::for_strand(strand_id_value(strand_id)?, patch)
+    arkret_sdk::StrandPatchPayload::for_strand(strand_id_value(strand_id)?, patch, expected_commit_id)
         .map_err(anyhow::Error::from)
 }
 
 /// `ak.strand.tracks.update` body.
 ///
-/// The dedicated configuration payload names its Strand with `strand_id`
-/// and applies `patch` to registered track configuration paths. It shares
-/// the SDK's closed Strand patch carrier while retaining its own schema gate.
+/// The dedicated configuration payload names its Strand with `strand_id`,
+/// binds `expected_commit_id`, and applies `patch` to registered track configuration paths.
 pub(super) fn strand_tracks_update_payload(
     strand_id: &str,
     patch: arkret_sdk::Patch,
-) -> anyhow::Result<arkret_sdk::StrandPatchPayload> {
-    let payload = arkret_sdk::StrandPatchPayload {
-        strand_id: strand_id_value(strand_id)?,
+    expected_commit_id: arkret_sdk::StreamCommitId,
+) -> anyhow::Result<arkret_sdk::StrandTracksUpdatePayload> {
+    arkret_sdk::StrandTracksUpdatePayload::new(
+        strand_id_value(strand_id)?,
         patch,
-        expected_commit_id: None,
-        expected_synthesis_commit_id: None,
-    };
-    payload.validate_tracks_update()?;
-    Ok(payload)
+        expected_commit_id,
+    )
+    .map_err(anyhow::Error::from)
 }
 
 /// Build the canonical `strand_move_payload` body via the SDK strong type.

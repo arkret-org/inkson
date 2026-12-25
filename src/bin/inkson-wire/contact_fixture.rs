@@ -97,7 +97,7 @@ fn response_variant(
         responder.current_in_domain(
             &fixture.round.initial_identity.trust_domain_id,
             lineage.peer.clone(),
-            fixture.round.contact_round_id.clone(),
+            fixture.round.contact_round_digest.clone(),
             (id.clone(), 1),
             scopes
                 .into_iter()
@@ -276,7 +276,8 @@ fn verify_material(material: &Material) -> Result<Value> {
     };
     ensure!(
         f.response_lineage.event_ref == response_receipt.response_event_ref
-            && f.response_lineage.contact_round_id.as_ref() == Some(&f.round.contact_round_id)
+            && f.response_lineage.contact_round_digest.as_ref()
+                == Some(&f.round.contact_round_digest)
             && f.response_lineage.issuer == material.responder
             && f.response_lineage.peer == material.requester
             && f.response_lineage.revision == 1

@@ -29,11 +29,6 @@ impl<'a> BlobEndpoints<'a> {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("attachment is not durably prepared"))?;
         let encrypted = prepared.descriptor.is_some();
-        let digest = prepared
-            .blob_ref
-            .as_str()
-            .strip_prefix("ak:blob:")
-            .ok_or_else(|| anyhow::anyhow!("attachment must be content addressed"))?;
         let mut hasher = arkret_sdk::canonical::ContentHasher::new(object.digest_suite);
         let mut size = 0_u64;
         for index in 0..prepared.part_count {
@@ -41,8 +36,12 @@ impl<'a> BlobEndpoints<'a> {
             hasher.update(&part);
             size += part.len() as u64;
         }
+        let digest = hasher.finish();
+        let expected_ref = arkret_sdk::BlobRef::from_content_digest(
+            &arkret_sdk::Hash::new(digest.clone())?,
+        )?;
         anyhow::ensure!(
-            size == prepared.ciphertext_size && hasher.finish() == digest,
+            size == prepared.ciphertext_size && expected_ref == prepared.blob_ref,
             "durable attachment ciphertext commitment differs"
         );
         let mime = if encrypted {
@@ -59,7 +58,7 @@ impl<'a> BlobEndpoints<'a> {
             usize::try_from(size)?,
             mime,
             object.scope.realm_id().map(|r| r.as_str()),
-            Some(digest),
+            Some(&digest),
             filename,
             if encrypted {
                 Some(BlobStorageEncryption {
@@ -273,7 +272,7 @@ impl<'a> BlobEndpoints<'a> {
         arkret_sdk::RealmId::new(realm_id.to_owned())?;
         let suite = arkret_sdk::DigestSuite::Sha256;
         let digest = arkret_sdk::canonical::digest(suite, normalized.as_bytes());
-        let expected_blob_ref = format!("ak:blob:{digest}");
+        let expected_blob_ref = arkret_sdk::BlobRef::from_bytes(normalized.as_bytes());
         let metadata = Self::upload_metadata(
             normalized.len(),
             media_type.as_str(),
@@ -289,7 +288,7 @@ impl<'a> BlobEndpoints<'a> {
             .await
             .map_err(anyhow::Error::from)?;
         if outcome.size_bytes != normalized.len() as u64
-            || outcome.blob_ref.as_str() != expected_blob_ref
+            || outcome.blob_ref != expected_blob_ref
         {
             anyhow::bail!(
                 "long-text Blob upload outcome does not match the normalized content commitment"
@@ -298,7 +297,7 @@ impl<'a> BlobEndpoints<'a> {
         arkret_sdk::ContentBlock::plaintext_long_text(
             &normalized,
             media_type,
-            expected_blob_ref,
+            expected_blob_ref.into_string(),
             arkret_sdk::LongTextBodyKind::Prefix,
             None,
         )
@@ -342,15 +341,12 @@ impl<'a> BlobEndpoints<'a> {
 }
 
 fn verify_content_addressed_blob_bytes(blob_ref: &str, bytes: &[u8]) -> anyhow::Result<()> {
-    if let Some(expected) = blob_ref.strip_prefix("ak:blob:")
-        && let Some((suite, _)) = expected.split_once(':')
-    {
-        anyhow::ensure!(
-            arkret_sdk::canonical::digest(arkret_sdk::canonical::digest_suite(suite)?, bytes)
-                == expected,
-            "blob content digest does not match content-addressed blob_ref"
-        );
-    }
+    let parsed = arkret_sdk::BlobRef::new(blob_ref.to_owned())
+        .map_err(|err| anyhow::anyhow!("invalid content-addressed blob_ref: {err}"))?;
+    anyhow::ensure!(
+        parsed.matches_bytes(bytes),
+        "blob content digest does not match content-addressed blob_ref"
+    );
     Ok(())
 }
 
@@ -361,13 +357,12 @@ mod tests {
     #[test]
     fn content_addressed_download_rejects_digest_mismatch() {
         let bytes = b"authenticated attachment";
-        for suite in [
-            arkret_sdk::DigestSuite::Sha256,
-            arkret_sdk::DigestSuite::Blake3,
+        for blob_ref in [
+            arkret_sdk::BlobRef::from_bytes(bytes),
+            arkret_sdk::BlobRef::from_blake3_bytes(bytes),
         ] {
-            let blob_ref = format!("ak:blob:{}", arkret_sdk::canonical::digest(suite, bytes));
-            assert!(verify_content_addressed_blob_bytes(&blob_ref, bytes).is_ok());
-            assert!(verify_content_addressed_blob_bytes(&blob_ref, b"tampered").is_err());
+            assert!(verify_content_addressed_blob_bytes(blob_ref.as_str(), bytes).is_ok());
+            assert!(verify_content_addressed_blob_bytes(blob_ref.as_str(), b"tampered").is_err());
         }
         assert!(verify_content_addressed_blob_bytes("ak:blob:unknown:abcd", bytes).is_err());
     }

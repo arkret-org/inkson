@@ -97,7 +97,7 @@ fn contact_summary_counts_actionable_rows() {
             tombstone_event_ref: None,
             next_prepare_input: (state == arkret_sdk::ContactState::Accepted).then(|| {
                 arkret_sdk::contact_operations::ContactNextPrepareInput {
-                    contact_round_id: arkret_sdk::Hash::new(
+                    contact_round_digest: arkret_sdk::Hash::new(
                         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     )
                     .unwrap(),

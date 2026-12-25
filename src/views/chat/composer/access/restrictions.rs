@@ -202,7 +202,7 @@ fn current_project_policy_identifies_restricted_read_and_delivery_separately() {
         let policy: Policy = serde_json::from_value(serde_json::json!({
             "id":"ak:policy:0198ff00-0000-7000-8000-000000000001","schema":"ak.schema.policy.v1",
             "realm_id":realm,"policy_kind":"agent","default_effect":"allow",
-            "rules":[{"rule_id":"project_access","kind":"agent","effect":"deny","priority":1,
+            "rules":[{"rule_key":"project_access","kind":"agent","effect":"deny","priority":1,
                 "agent_target":{"kind":"all"},"agent_operations":[operation]}],
             "created_by":ActorId::account(owner.clone()),
             "created_at":arkret_sdk::canonical::format_timestamp_canonical(crate::clock::now_utc())

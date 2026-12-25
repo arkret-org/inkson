@@ -743,6 +743,11 @@ impl Board {
             let Some(rank) = rank? else {
                 return Ok(None);
             };
+            let expected_commit_id = self
+                .app
+                .state_store
+                .read(|store| current_space_commit_id_in_store(store, &self.realm, moved))
+                .ok_or_else(|| anyhow::anyhow!("Space current revision is unavailable"))?;
             let patch = serde_json::json!({"rank": {"$op": "set", "value": rank}});
             Ok(Some(
                 crate::operation::ak_ops::space_update_patch(
@@ -750,6 +755,7 @@ impl Board {
                     self.principal.as_ref(),
                     moved,
                     patch,
+                    expected_commit_id,
                 )?
                 .build_sdk_event("inkson")?,
             ))

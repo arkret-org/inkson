@@ -31,6 +31,7 @@ enum Input {
         controller_account_id: AccountId,
         controller_did: Did,
         principal_control_realm_id: RealmId,
+        expected_commit_id: arkret_wire::StreamCommitId,
         expected_status: arkret_event_draft::AgentLifecycleState,
         reason: Option<arkret_sdk::AuditReasonText>,
     },
@@ -121,6 +122,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
             controller_account_id,
             controller_did,
             principal_control_realm_id,
+            expected_commit_id,
             expected_status,
             reason,
         } => {
@@ -136,6 +138,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                     controller,
                     scope,
                     genesis,
+                    expected_commit_id,
                     expected_status,
                     reason.clone(),
                     at,
@@ -150,6 +153,7 @@ pub(super) fn build(value: Value) -> Result<Value> {
                         controller,
                         scope,
                         genesis,
+                        expected_commit_id,
                         reason.clone(),
                         at,
                     )?
@@ -161,7 +165,12 @@ pub(super) fn build(value: Value) -> Result<Value> {
                         "resume requires paused state without a reason"
                     );
                     arkret_event_draft::build_agent_resume_intent(
-                        actor, controller, scope, genesis, at,
+                        actor,
+                        controller,
+                        scope,
+                        genesis,
+                        expected_commit_id,
+                        at,
                     )?
                 }
                 _ => bail!("unsupported lifecycle transition"),

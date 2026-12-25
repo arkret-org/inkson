@@ -137,7 +137,7 @@ fn mls_encrypted_projection_reads_the_installed_realm_genesis_value() {
             "epoch": "0",
             "current_key_access_revision": "0",
             "covered_key_access_revision": "0",
-            "public_tree_ref": format!("ak:blob:sha256:{}", "3".repeat(64))
+            "public_tree_ref": arkret_sdk::BlobRef::from_sha256([0x33; 32])
         }
     }))
     .unwrap();

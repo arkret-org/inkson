@@ -256,9 +256,9 @@ fn fixture_at_host(host_seed: u8, source_seed: u8, key: &serde_json::Value) -> P
             .expect_verifiable()
         };
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+            endpoint_bundle_ref: crate::test_support::committed_event::endpoint_anchor()
                 .endpoint_auth_bundle
-                .endpoint_bundle_id
+                .endpoint_bundle_ref
                 .clone(),
             event_id: event.event_id.clone(),
             actor: event.actual_signer().clone(),
@@ -747,8 +747,7 @@ pub(in crate::realm_events_engine) async fn verified_prefix() -> (
         epoch: 1,
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
-        public_tree_ref: arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "33".repeat(32)))
-            .unwrap(),
+        public_tree_ref: arkret_sdk::BlobRef::from_sha256([0x33; 32]),
     };
 
     let make_cut = |index| {

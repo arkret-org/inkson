@@ -284,9 +284,9 @@ impl MlsEndpoints<'_> {
         )?;
         for record in records {
             let bytes = arkret_sdk::base64url_decode(record.keypackage.as_bytes())?;
-            let id = arkret_sdk::mls::endpoint_bundle_id_from_key_package_bytes(&bytes)?;
+            let bundle_ref = arkret_sdk::mls::endpoint_bundle_ref_from_key_package_bytes(&bytes)?;
             anyhow::ensure!(
-                id.as_ref() == Some(&bundle.endpoint_bundle_id),
+                bundle_ref.as_ref() == Some(&bundle.endpoint_bundle_ref),
                 "MLS package was created under different endpoint authority"
             );
             let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0)?;

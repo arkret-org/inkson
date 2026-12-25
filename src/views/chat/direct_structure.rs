@@ -56,6 +56,7 @@ struct StructureWrite {
     topic: String,
     topic_target: String,
     view: garth::direct_structure::DirectStructureView,
+    space_revisions: std::collections::BTreeMap<arkret_sdk::SpaceId, arkret_sdk::StreamCommitId>,
 }
 
 fn builder_for(
@@ -100,15 +101,30 @@ fn builder_for(
             )
             .created_at(at)
         }
-        "rename_chat" => ak_ops::strand_update_patch(
-            realm,
-            actor,
-            &write.chat,
-            json!({"metadata.title":{"$op":"set","value":write.title.trim()}}),
-        )?,
+        "rename_chat" => {
+            let chat = chat_id.ok_or_else(|| anyhow::anyhow!("Select a Chat"))?;
+            let expected = write
+                .view
+                .chat_revisions
+                .get(&chat)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Chat revision is unavailable"))?;
+            ak_ops::strand_update_patch(
+                realm,
+                actor,
+                &write.chat,
+                json!({"metadata.title":{"$op":"set","value":write.title.trim()}}),
+                expected,
+            )?
+        }
         "reorder_topic" => {
             let id = space_id(&write.topic_target)?;
             anyhow::ensure!(write.view.spaces.contains_key(&id), "Select a Topic");
+            let expected = write
+                .space_revisions
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Topic revision is unavailable"))?;
             let tail = write
                 .view
                 .spaces
@@ -122,16 +138,38 @@ fn builder_for(
                 actor,
                 &write.topic_target,
                 json!({"rank":{"$op":"set","value":rank}}),
+                expected,
             )?
         }
-        "rename_topic_target" => ak_ops::space_update_patch(
-            realm,
-            actor,
-            &write.topic_target,
-            json!({"title":{"$op":"set","value":write.title.trim()}}),
-        )?,
-        "archive_chat" => ak_ops::strand_archive(realm, actor, &write.chat)?,
-        "restore_chat" => ak_ops::strand_restore(realm, actor, &write.chat)?,
+        "rename_topic_target" => {
+            let id = space_id(&write.topic_target)?;
+            let expected = write
+                .space_revisions
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Topic revision is unavailable"))?;
+            ak_ops::space_update_patch(
+                realm,
+                actor,
+                &write.topic_target,
+                json!({"title":{"$op":"set","value":write.title.trim()}}),
+                expected,
+            )?
+        }
+        "archive_chat" | "restore_chat" => {
+            let chat = chat_id.ok_or_else(|| anyhow::anyhow!("Select a Chat"))?;
+            let expected = write
+                .view
+                .chat_revisions
+                .get(&chat)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Chat revision is unavailable"))?;
+            if write.action == "archive_chat" {
+                ak_ops::strand_archive(realm, actor, &write.chat, expected)?
+            } else {
+                ak_ops::strand_restore(realm, actor, &write.chat, expected)?
+            }
+        }
         "place" | "unplace" | "reorder" => {
             let chat = chat_id.ok_or_else(|| anyhow::anyhow!("Select a Chat"))?;
             let current = write
@@ -186,8 +224,15 @@ fn builder_for(
                 .target_ref(&write.chat)
         }
         "archive_topic_target" | "restore_topic_target" => {
+            let id = space_id(&write.topic_target)?;
+            let expected_commit_id = write
+                .space_revisions
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Topic revision is unavailable"))?;
             let payload = arkret_sdk::SpaceStateTransitionPayload {
-                space_id: space_id(&write.topic_target)?,
+                space_id: id,
+                expected_commit_id,
                 reason: None,
                 effective_at: None,
             };
@@ -199,18 +244,27 @@ fn builder_for(
                     .target_ref(&write.topic_target)
             }
         }
-        "delete_topic_target" => TypedOperationBuilder::new::<event_spec::SpaceTombstone>(
-            realm,
-            actor,
-            arkret_sdk::SpaceObjectTombstonePayload {
-                space_id: space_id(&write.topic_target)?,
-                reason: None,
-                replacement_space_id: None,
-                replacement_event_id: None,
-                effective_at: None,
-            },
-        )
-        .target_ref(&write.topic_target),
+        "delete_topic_target" => {
+            let id = space_id(&write.topic_target)?;
+            let expected_commit_id = write
+                .space_revisions
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Topic revision is unavailable"))?;
+            TypedOperationBuilder::new::<event_spec::SpaceTombstone>(
+                realm,
+                actor,
+                arkret_sdk::SpaceObjectTombstonePayload {
+                    space_id: id,
+                    expected_commit_id,
+                    reason: None,
+                    replacement_space_id: None,
+                    replacement_event_id: None,
+                    effective_at: None,
+                },
+            )
+            .target_ref(&write.topic_target)
+        }
         _ => anyhow::bail!("Unknown structure action"),
     })
 }
@@ -753,18 +807,30 @@ fn structure_surface(
     let stable = binding.as_ref().is_some_and(|binding| {
         binding.authority_source == arkret_wire::AuthoritySourceId::DirectConversationParticipantV1
     });
-    let projection = store.read(|state| {
+    let (projection, space_revisions) = store.read(|state| {
         let entries = state
             .current_product_view()
             .and_then(|projection| projection.entries_for(realm).map(<[_]>::to_vec));
-        arkret_sdk::RealmId::new(realm)
+        let mut space_revisions = std::collections::BTreeMap::new();
+        if let Some(entries) = &entries {
+            for entry in entries {
+                let arkret_sdk::CurrentState::Value {
+                    selector, revision, ..
+                } = entry;
+                if let arkret_sdk::CurrentSelector::Space { space_id } = selector {
+                    space_revisions.insert(space_id.clone(), revision.commit_id.clone());
+                }
+            }
+        }
+        let view = arkret_sdk::RealmId::new(realm)
             .ok()
             .and_then(|id| {
                 entries.and_then(|entries| {
                     garth::direct_structure::DirectStructureView::from_current(&id, &entries).ok()
                 })
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (view, space_revisions)
     });
     let mut chats = projection
         .chats
@@ -1030,6 +1096,7 @@ fn structure_surface(
                         topic: topic.get_untracked(),
                         topic_target: topic_target.get_untracked(),
                         view: projection.clone(),
+                        space_revisions: space_revisions.clone(),
                     };
                     let context = context.clone();
                     let props = props.clone();

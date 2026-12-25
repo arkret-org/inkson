@@ -554,11 +554,13 @@ fn revision_context() -> arkret_wire::MessageCreationContext {
 /// same Message can never be addressed two ways.
 #[test]
 fn chat_message_revise_operation_retypes_event_target_to_message_id() {
+    let cid = arkret_sdk::StreamCommitId::from_digest([1; 32]);
     let op = chat_message_revise_operation(
         "ak:realm:AcLZB9aC8iMR8iBq1sUbB77yPclZIvptyHtZVgiszdI5",
         "ak:did_core:web:bob.example",
         "ak:event:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo",
         revision_context(),
+        cid.clone(),
         "edited",
     )
     .expect("builds");
@@ -567,6 +569,7 @@ fn chat_message_revise_operation_retypes_event_target_to_message_id() {
         op.payload()["message_id"],
         "ak:message:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo"
     );
+    assert_eq!(op.payload()["expected_commit_id"], serde_json::json!(cid));
     assert_eq!(op.payload()["content"]["kind"], "ak.content.text");
     assert_eq!(op.payload()["content"]["body"], "edited");
     assert_eq!(op.payload()["content"]["format"], "markdown");
@@ -587,11 +590,13 @@ fn chat_message_revise_operation_retypes_event_target_to_message_id() {
 fn chat_message_revise_operation_addresses_message_target_via_message_id() {
     // `message_id` is the only registered target carrier, so an already-typed
     // `ak:message:` target passes through unchanged.
+    let cid = arkret_sdk::StreamCommitId::from_digest([2; 32]);
     let op = chat_message_revise_operation(
         "ak:realm:AcLZB9aC8iMR8iBq1sUbB77yPclZIvptyHtZVgiszdI5",
         "ak:did_core:web:bob.example",
         "ak:message:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo",
         revision_context(),
+        cid.clone(),
         "edited",
     )
     .expect("builds");
@@ -600,6 +605,7 @@ fn chat_message_revise_operation_addresses_message_target_via_message_id() {
         op.payload()["message_id"],
         "ak:message:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo"
     );
+    assert_eq!(op.payload()["expected_commit_id"], serde_json::json!(cid));
     assert!(!op.payload().contains_key("target_ref"));
     assert_eq!(op.payload()["content"]["kind"], "ak.content.text");
     assert_eq!(op.payload()["content"]["body"], "edited");
@@ -616,11 +622,13 @@ fn chat_message_revise_operation_addresses_message_target_via_message_id() {
 #[test]
 fn chat_message_revise_operation_uses_only_the_registered_message_target() {
     let content = chat_content_block_for_body("next revision").unwrap();
+    let cid = arkret_sdk::StreamCommitId::from_digest([3; 32]);
     let op = chat_message_revise_operation_with_content(
         "ak:realm:AcLZB9aC8iMR8iBq1sUbB77yPclZIvptyHtZVgiszdI5",
         "ak:did_core:web:bob.example",
         "ak:message:AfzYurOSCYsUDGb3xQWTsa9dxNQ7f1QNrv24y4BoMawo",
         revision_context(),
+        cid,
         content,
     )
     .expect("builds");

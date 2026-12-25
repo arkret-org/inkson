@@ -53,7 +53,7 @@ impl SettingsController {
                             {
                                 return;
                             }
-                            let label = outcome.response.registration_id.to_string();
+                            let label = outcome.response.push_registration_handle.to_string();
                             let saved = state_store.write(|store| {
                                 store.save_push_registration(outcome.state.clone());
                                 store.begin_durable_flush()

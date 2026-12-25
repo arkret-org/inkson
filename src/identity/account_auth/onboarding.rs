@@ -164,7 +164,7 @@ fn reconcile_onboarding_state(
         arkret_sdk::AccountHandoffBinding::IdentityCreationActive {
             identity_creation_lease,
         } => {
-            handoff.lease_id = Some(identity_creation_lease.identity_creation_lease_id);
+            handoff.lease_id = Some(identity_creation_lease.identity_creation_lease_handle);
             handoff.lease_fence = Some(identity_creation_lease.fence);
             handoff.lease_expires_at = Some(identity_creation_lease.expires_at);
             handoff.identity_creation_state = Some(identity_creation_lease.state);
@@ -267,7 +267,7 @@ pub fn persist_reconciled_handoff(
             handoff.identity_creation_state,
         ) {
             let lease = arkret_sdk::IdentityCreationLease {
-                identity_creation_lease_id: lease_id,
+                identity_creation_lease_handle: lease_id,
                 fence,
                 state,
                 expires_at,

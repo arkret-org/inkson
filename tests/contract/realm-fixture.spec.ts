@@ -172,7 +172,7 @@ test("Encrypted native Realm has authenticated public MLS material and exact Gen
     expect(typeof encoded).toBe("string");
     const bytes = Buffer.from(encoded!, "base64url");
     expect(bytes.length).toBeGreaterThan(0);
-    expect(reference).toBe(`ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`);
+    expect(reference).toBe(`ak:blob:${Buffer.concat([Buffer.from([0x01]), createHash("sha256").update(bytes).digest()]).toString("base64url")}`);
   }
   expect(payload.creator_leaf_authority.authorization_event_id).toBe(fixture.source_authorization.event.event_id);
   expect(payload.creator_leaf_authority.endpoint).toEqual({
@@ -313,13 +313,13 @@ test("Historical signer query resolves only the exact accepted Event and Commit"
     request_id: request.request_id, stream_ref: request.stream_ref,
     endpoint_auth_bundles: [fixture.identity.endpoint_auth_bundle],
     resolutions: [{ status: "resolved", principal_kind: "account",
-      endpoint_bundle_id: fixture.identity.endpoint_auth_bundle.endpoint_bundle_id,
+      endpoint_bundle_ref: fixture.identity.endpoint_auth_bundle.endpoint_bundle_ref,
       key: fixture.signer_facts[1].key, accepted_at: fixture.signer_facts[1].accepted_at }],
   });
   expect(outcome).not.toHaveProperty("recipient_account_id");
   expect(outcome.resolutions[0]).not.toHaveProperty("selector");
   const cached = inksonWire<Record<string, any>>("mock-realm-signer-keys", {
-    fixture, request: { ...request, known_endpoint_bundle_ids: [fixture.identity.endpoint_auth_bundle.endpoint_bundle_id] },
+    fixture, request: { ...request, known_endpoint_bundle_refs: [fixture.identity.endpoint_auth_bundle.endpoint_bundle_ref] },
   });
   expect(cached.resolutions).toEqual(outcome.resolutions);
   expect(cached).not.toHaveProperty("endpoint_auth_bundles");
@@ -929,7 +929,7 @@ test("founding PCR sources obey the public committed Event schema without privat
   const fixture = build();
   validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/CommittedEventView", fixture.source_create);
   expect(fixture.source_create.event.semantic_refs).toBeUndefined();
-  expect(fixture.source_create.event.payload.object.founding_device_descriptor.hpke_key).toMatch(/^z6LS[1-9A-HJ-NP-Za-km-z]+$/);
+  expect(fixture.source_create.event.payload.object.founding_device_descriptor.hpke_key).toMatch(/^z6LS[1-9A-HJ-NP-Za-km-z]{44}$/);
   const invalid = structuredClone(fixture.source_create);
   invalid.event.semantic_refs = [{ id: fixture.identity.inception_log_entry.versionId, role: "did_inception", critical: true }];
   expect(() => validateMockSchema("schemas/service-operation-dtos.schema.json#/$defs/CommittedEventView", invalid)).toThrow();

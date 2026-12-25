@@ -86,7 +86,7 @@ fn direct_route_resolves_agent_peer_independently_of_reply_participation() {
             }},
             "state": "accepted",
             "next_prepare_input": {
-                "contact_round_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "contact_round_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "revision": 2,
                 "predecessor_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
             },
@@ -1157,7 +1157,7 @@ fn encrypted_realm_current() -> arkret_wire::CurrentState {
         "epoch": "4",
         "current_key_access_revision": "2",
         "covered_key_access_revision": "2",
-        "public_tree_ref": "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+        "public_tree_ref": "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg"
     }))
     .expect("valid MLS current value");
 

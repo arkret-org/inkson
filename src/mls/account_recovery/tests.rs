@@ -219,7 +219,7 @@ fn account_secret_without_plaintext_generation_fails_closed() {
                 &[7; 32],
             )),
             capture_segment: None,
-            secret_id: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
+            secret_key: Some(MLS_ACCOUNT_SECRET_SECRET_ID.to_owned()),
             root_ref: None,
             root_context: None,
         },
@@ -252,7 +252,7 @@ fn put_body_has_expected_item_identifiers() {
         Some("mls_account_secret")
     );
     assert_eq!(
-        body["contents"][0]["secret_id"].as_str(),
+        body["contents"][0]["secret_key"].as_str(),
         Some(format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.1").as_str())
     );
     assert!(body.get("backup_kind").is_none());
@@ -381,7 +381,7 @@ fn select_account_secret_finds_it_in_a_list_payload() {
         serde_json::json!({
             "backup_id": "ak:backup:b",
             "backup_kind": "secret_storage",
-            "contents": [{ "secret_id": "inkson_recovery_vault_payload" }]
+            "contents": [{ "secret_key": "inkson_recovery_vault_payload" }]
         }),
         account_secret_body.clone(),
     ]);
@@ -750,7 +750,7 @@ fn complete_account_only_recovery_material_allows_the_first_mls_backup() {
             key_ref: None,
             item_kind: arkret_sdk::SecretStorageItemKind::PrivateAccountState,
             capture_segment: None,
-            secret_id: Some("account_state".to_owned()),
+            secret_key: Some("account_state".to_owned()),
             root_ref: None,
             root_context: None,
         },

@@ -78,8 +78,8 @@ pub(crate) fn device_claim_attestation(
     };
     let bytes = arkret_sdk::base64url_decode(package.keypackage.as_bytes()).unwrap();
     let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0).unwrap();
-    proof.endpoint_bundle_id =
-        arkret_sdk::mls::endpoint_bundle_id_from_key_package_bytes(&bytes).unwrap();
+    proof.endpoint_bundle_ref =
+        arkret_sdk::mls::endpoint_bundle_ref_from_key_package_bytes(&bytes).unwrap();
     proof.actor_id = package.actor_id.clone();
     let station = &package.actor_id.as_account_id().unwrap().station_id;
     proof.issuer_station_id = station.clone();
@@ -506,7 +506,7 @@ pub(crate) fn install_accepted_mls_group_at_epoch(
             "epoch": (epoch).to_string(),
             "current_key_access_revision": (key_access_revision).to_string(),
             "covered_key_access_revision": (key_access_revision).to_string(),
-            "public_tree_ref": format!("ak:blob:sha256:{}", "a".repeat(64)),
+            "public_tree_ref": arkret_sdk::BlobRef::from_sha256([0xaa; 32]),
         },
     });
     let entry: arkret_wire::CurrentState = serde_json::from_value(entry).unwrap();
@@ -640,7 +640,7 @@ pub(crate) fn key_backup_envelope_fixture(
         "series_id": series,
         "series_sequence": sequence,
         "created_at": format!("2026-05-{:02}T00:00:00.000Z", sequence + 1),
-        "contents": [{"item_kind": item_kind, "secret_id": "test_secret"}],
+        "contents": [{"item_kind": item_kind, "secret_key": "test_secret"}],
         "ciphertext": "AA",
         "signature_proof": {
             "device_id": "ak:device:0196419b-0000-7000-8000-000000000001",

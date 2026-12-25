@@ -178,13 +178,13 @@ def generate() -> dict[str, Any]:
     schema_registry_bytes = SCHEMA_REGISTRY_PATH.read_bytes()
     openapi = yaml.safe_load(openapi_bytes)
     operation_rows = json.loads(operation_registry_bytes)["operations"]
-    registered_operations = {row["operation_id"] for row in operation_rows}
+    registered_operations = {row["operation"] for row in operation_rows}
     schema_rows = json.loads(schema_registry_bytes)["schemas"]
     schema_ids: dict[str, str] = {}
     for row in schema_rows:
         reference = row["file"] + row.get("fragment", "")
-        previous = schema_ids.setdefault(reference, row["schema_id"])
-        if previous != row["schema_id"]:
+        previous = schema_ids.setdefault(reference, row["schema"])
+        if previous != row["schema"]:
             raise ValueError(f"ambiguous schema registry reference {reference}")
 
     operations: list[dict[str, Any]] = []

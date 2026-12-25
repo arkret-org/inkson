@@ -24,7 +24,7 @@ fn test_delivery(page: usize) -> arkret_models_kernel::device_messages::Recipien
     "expires_at": "2099-07-17T00:10:00.000Z",
     "content": {
         "request_id": "txn-device-message-dedup",
-        "secret_id": "example_mls_account_secret",
+        "secret_key": "example_mls_account_secret",
         "from_device_id": "ak:device:0196419b-0000-7000-8000-000000000001",
         "recipient_hpke_public_key": "9CKz3Ai9iQz0kHhZcH0H2jqvS-LcQ0YjvKq3aH9mQ0U"
     }

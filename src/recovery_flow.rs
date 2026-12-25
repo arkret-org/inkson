@@ -927,7 +927,7 @@ pub(crate) fn build_inline_unlock(
             .authority_set_policy
             .authorization_rules
             .iter()
-            .any(|r| r.rule_id == "recovery_unlock"
+            .any(|r| r.rule_key == "recovery_unlock"
                 && r.issuers.iter().any(|i| i.verification_method == method)),
         "recovery unlock key absent from current authority"
     );

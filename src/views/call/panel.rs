@@ -654,7 +654,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                     call_id: call.clone(),
                     actor_id: actor.clone(),
                     device_id: device.clone(),
-                    focus_id: focus_id.clone(),
+                    focus_handle: focus_id.clone(),
                     epoch_id: 0,
                     desired_media: if want_video {
                         DesiredMedia::audio_video()
@@ -899,7 +899,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         match mode {
                             CallStartMode::Sfu => {
                                 let focus_sequence = call_seq.get() + 1;
-                                if let Ok(focus_id) =
+                                if let Ok(focus_handle) =
                                     arkret_sdk::NonEmptyString::new(focus_id.clone())
                                     && let Err(err) = emit_signal(
                                         &base,
@@ -910,7 +910,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                         &device,
                                         focus_sequence,
                                         arkret_sdk::CallSignalData::FocusJoin(
-                                            arkret_sdk::CallFocusSignalData { focus_id },
+                                            arkret_sdk::CallFocusSignalData { focus_handle },
                                         ),
                                         &signal_store,
                                     )
@@ -1554,7 +1554,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         call_id: call.clone(),
                         actor_id: actor.clone(),
                         device_id: device.clone(),
-                        focus_id: focus_id.clone(),
+                        focus_handle: focus_id.clone(),
                         epoch_id: 0,
                         desired_media: if want_video {
                             DesiredMedia::audio_video()
@@ -1694,7 +1694,8 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 };
                                 return;
                             }
-                            if let Ok(focus_id) = arkret_sdk::NonEmptyString::new(focus_id.clone())
+                            if let Ok(focus_handle) =
+                                arkret_sdk::NonEmptyString::new(focus_id.clone())
                             {
                                 let _ = emit_signal(
                                     &base,
@@ -1705,7 +1706,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     &device,
                                     1,
                                     arkret_sdk::CallSignalData::FocusJoin(
-                                        arkret_sdk::CallFocusSignalData { focus_id },
+                                        arkret_sdk::CallFocusSignalData { focus_handle },
                                     ),
                                     &signal_store,
                                 )

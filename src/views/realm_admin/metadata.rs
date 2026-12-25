@@ -273,7 +273,7 @@ mod tests {
                 "object": {
                     "title": "retired object title",
                     "summary": "retired object summary",
-                    "avatar_blob_ref": "ak:blob:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    "avatar_blob_ref": "ak:blob:Aaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
                 }
             }),
         );

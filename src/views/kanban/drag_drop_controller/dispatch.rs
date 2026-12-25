@@ -116,6 +116,190 @@ pub(in super::super) fn strand_lifecycle_from_projection(
     }
 }
 
+fn record_commit_revision(payload: &serde_json::Value) -> Option<(u64, arkret_sdk::StreamCommitId)> {
+    if let Some(revision) = payload
+        .get("card_display_commit")
+        .and_then(|marker| marker.get("revision"))
+        && let Ok(parsed) = serde_json::from_value::<arkret_wire::CurrentRevision>(revision.clone())
+    {
+        return Some((parsed.stream_position, parsed.commit_id));
+    }
+    if let Some(commit) = payload.get("accepted_commit")
+        && let Ok(parsed) = serde_json::from_value::<arkret_wire::StreamCommit>(commit.clone())
+    {
+        return Some((parsed.stream_position, parsed.commit_id));
+    }
+    None
+}
+
+pub(in super::super) fn current_space_commit_id_in_store(
+    store: &crate::state::LocalStateStore,
+    realm_id: &str,
+    space_id: &str,
+) -> Option<arkret_sdk::StreamCommitId> {
+    let mut best: Option<(u64, arkret_sdk::StreamCommitId)> = None;
+    for entry in store.realm_current_state_entries(realm_id) {
+        let arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::Space { space_id: found },
+            revision,
+            ..
+        } = entry
+        else {
+            continue;
+        };
+        if found.as_str() == space_id
+            && best
+                .as_ref()
+                .is_none_or(|(pos, _)| revision.stream_position >= *pos)
+        {
+            best = Some((revision.stream_position, revision.commit_id));
+        }
+    }
+    for record in &store.load().raw_operations {
+        if record.realm_id.as_deref() != Some(realm_id) {
+            continue;
+        }
+        let kind = record
+            .payload
+            .get("kind")
+            .or_else(|| record.payload.get("wire_kind"))
+            .and_then(serde_json::Value::as_str);
+        if !matches!(
+            kind,
+            Some(
+                "ak.space.create"
+                    | "ak.space.update"
+                    | "ak.space.rebalance_ranks"
+                    | "ak.space.archive"
+                    | "ak.space.restore"
+                    | "ak.space.tombstone"
+            )
+        ) {
+            continue;
+        }
+        let Some((pos, commit_id)) = record_commit_revision(&record.payload) else {
+            continue;
+        };
+        let body = record
+            .payload
+            .get("body")
+            .or_else(|| record.payload.get("payload"));
+        let derived = (kind == Some("ak.space.create"))
+            .then(|| {
+                record
+                    .payload
+                    .get("event_id")
+                    .and_then(serde_json::Value::as_str)
+                    .or(Some(record.operation_id.as_str()))
+                    .and_then(|id| arkret_sdk::EventId::new(id.to_owned()).ok())
+                    .map(|id| arkret_sdk::SpaceId::from_event_id(&id).into_string())
+            })
+            .flatten();
+        let target = body
+            .and_then(|b| b.get("space_id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or(derived)
+            .or_else(|| {
+                record
+                    .payload
+                    .get("local_target_ref")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        if target.as_deref() == Some(space_id)
+            && best.as_ref().is_none_or(|(prev, _)| pos >= *prev)
+        {
+            best = Some((pos, commit_id));
+        }
+    }
+    best.map(|(_, commit_id)| commit_id)
+}
+
+pub(in super::super) fn current_strand_commit_id_in_store(
+    store: &crate::state::LocalStateStore,
+    realm_id: &str,
+    strand_id: &str,
+) -> Option<arkret_sdk::StreamCommitId> {
+    let mut best: Option<(u64, arkret_sdk::StreamCommitId)> = None;
+    for entry in store.realm_current_state_entries(realm_id) {
+        let arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::Strand { strand_id: found },
+            revision,
+            ..
+        } = entry
+        else {
+            continue;
+        };
+        if found.as_str() == strand_id
+            && best
+                .as_ref()
+                .is_none_or(|(pos, _)| revision.stream_position >= *pos)
+        {
+            best = Some((revision.stream_position, revision.commit_id));
+        }
+    }
+    for record in &store.load().raw_operations {
+        if record.realm_id.as_deref() != Some(realm_id) {
+            continue;
+        }
+        let kind = record
+            .payload
+            .get("kind")
+            .or_else(|| record.payload.get("wire_kind"))
+            .and_then(serde_json::Value::as_str);
+        if !matches!(
+            kind,
+            Some(
+                "ak.strand.create"
+                    | "ak.strand.update"
+                    | "ak.strand.tracks.update"
+                    | "ak.strand.stage.set"
+                    | "ak.strand.archive"
+                    | "ak.strand.restore"
+            )
+        ) {
+            continue;
+        }
+        let Some((pos, commit_id)) = record_commit_revision(&record.payload) else {
+            continue;
+        };
+        let body = record
+            .payload
+            .get("body")
+            .or_else(|| record.payload.get("payload"));
+        let derived = (kind == Some("ak.strand.create"))
+            .then(|| {
+                record
+                    .payload
+                    .get("event_id")
+                    .and_then(serde_json::Value::as_str)
+                    .or(Some(record.operation_id.as_str()))
+                    .and_then(|id| arkret_sdk::EventId::new(id.to_owned()).ok())
+                    .map(|id| arkret_sdk::StrandId::from_event_id(&id).into_string())
+            })
+            .flatten();
+        let target = body
+            .and_then(|b| b.get("strand_id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or(derived)
+            .or_else(|| {
+                record
+                    .payload
+                    .get("local_target_ref")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            });
+        if target.as_deref() == Some(strand_id)
+            && best.as_ref().is_none_or(|(prev, _)| pos >= *prev)
+        {
+            best = Some((pos, commit_id));
+        }
+    }
+    best.map(|(_, commit_id)| commit_id)
+}
+
 /// Dispatch a `ak.space.archive` or `ak.space.restore` operation against
 /// the given list (container Space) and mark the local row pending while
 /// the column's `SpaceContainerLifecycleState` in the UI signal. Spec:
@@ -135,13 +319,20 @@ pub(in super::super) fn dispatch_space_container_lifecycle(
     state_store: SharedStateStore,
     board_status: BoardStatus,
 ) {
-    // Only Active <-> Archived are dispatchable; Tombstone is server-only.
-    let builder = match target {
-        SpaceContainerLifecycleState::Archived => {
-            crate::operation::ak_ops::realm_archive(&realm_id, &actor_id, &space_container_id)
-        }
-        SpaceContainerLifecycleState::Active => {
-            crate::operation::ak_ops::space_restore(&realm_id, &actor_id, &space_container_id)
+    let expected_commit_id = match target {
+        SpaceContainerLifecycleState::Archived | SpaceContainerLifecycleState::Active => {
+            match state_store
+                .read(|store| current_space_commit_id_in_store(store, &realm_id, &space_container_id))
+            {
+                Some(commit_id) => commit_id,
+                None => {
+                    board_status.revise(|value| {
+                        *value =
+                            "lifecycle update failed: Space current revision is unavailable".to_owned();
+                    });
+                    return;
+                }
+            }
         }
         SpaceContainerLifecycleState::Tombstoned => {
             board_status.revise(|value| {
@@ -159,6 +350,24 @@ pub(in super::super) fn dispatch_space_container_lifecycle(
             });
             return;
         }
+    };
+    // Only Active <-> Archived are dispatchable; Tombstone is server-only.
+    let builder = match target {
+        SpaceContainerLifecycleState::Archived => crate::operation::ak_ops::realm_archive(
+            &realm_id,
+            &actor_id,
+            &space_container_id,
+            expected_commit_id,
+        ),
+        SpaceContainerLifecycleState::Active => crate::operation::ak_ops::space_restore(
+            &realm_id,
+            &actor_id,
+            &space_container_id,
+            expected_commit_id,
+        ),
+        SpaceContainerLifecycleState::Tombstoned
+        | SpaceContainerLifecycleState::Unavailable
+        | SpaceContainerLifecycleState::PositionUnavailable => unreachable!(),
     };
     let builder = match builder {
         Ok(builder) => builder,
@@ -212,6 +421,9 @@ pub(in super::super) fn dispatch_space_container_lifecycle(
             match result {
                 Ok(resp) => {
                     state_store.write(|store| {
+                        if let Some(commit) = &resp.commit {
+                            store.record_card_display_commit(&operation_id_for_track, commit);
+                        }
                         store.update_raw_operation_write_state(
                             &operation_id_for_track,
                             "accepted",
@@ -255,8 +467,7 @@ pub(in super::super) fn dispatch_space_container_lifecycle(
 /// `dispatch_space_container_lifecycle` but at the Strand object layer. Spec:
 /// `strand-and-message.md §3`, `common-fields.md §5.1`. SDK reducer
 /// enforces `state == archived` for restore (`strand_not_archived`) and
-/// `state == active` for archive (`strand_not_active` — once SDK round
-/// 10 lands; today only restore is reducer-enforced).
+/// `state == active` for archive (`strand_not_active`).
 pub(in super::super) fn dispatch_strand_lifecycle(
     app: Rc<InksonContext>,
     base_url: String,
@@ -268,13 +479,21 @@ pub(in super::super) fn dispatch_strand_lifecycle(
     state_store: SharedStateStore,
     board_status: BoardStatus,
 ) {
-    // Only Active <-> Archived are dispatchable; Redaction is server-only.
-    let builder = match target {
-        StrandLifecycleState::Archived => {
-            crate::operation::ak_ops::strand_archive(&realm_id, &actor_id, &strand_id)
-        }
-        StrandLifecycleState::Active => {
-            crate::operation::ak_ops::strand_restore(&realm_id, &actor_id, &strand_id)
+    let expected_commit_id = match target {
+        StrandLifecycleState::Archived | StrandLifecycleState::Active => {
+            match state_store
+                .read(|store| current_strand_commit_id_in_store(store, &realm_id, &strand_id))
+            {
+                Some(commit_id) => commit_id,
+                None => {
+                    board_status.revise(|value| {
+                        *value =
+                            "lifecycle update failed: Strand current revision is unavailable"
+                                .to_owned();
+                    });
+                    return;
+                }
+            }
         }
         StrandLifecycleState::Redacted | StrandLifecycleState::Unavailable => {
             board_status.revise(|value| {
@@ -283,6 +502,22 @@ pub(in super::super) fn dispatch_strand_lifecycle(
             });
             return;
         }
+    };
+    // Only Active <-> Archived are dispatchable; Redaction is server-only.
+    let builder = match target {
+        StrandLifecycleState::Archived => crate::operation::ak_ops::strand_archive(
+            &realm_id,
+            &actor_id,
+            &strand_id,
+            expected_commit_id,
+        ),
+        StrandLifecycleState::Active => crate::operation::ak_ops::strand_restore(
+            &realm_id,
+            &actor_id,
+            &strand_id,
+            expected_commit_id,
+        ),
+        StrandLifecycleState::Redacted | StrandLifecycleState::Unavailable => unreachable!(),
     };
     let event = match builder.and_then(|builder| builder.build_sdk_event("inkson")) {
         Ok(event) => event,
@@ -325,6 +560,9 @@ pub(in super::super) fn dispatch_strand_lifecycle(
             match result {
                 Ok(resp) => {
                     state_store.write(|store| {
+                        if let Some(commit) = &resp.commit {
+                            store.record_card_display_commit(&operation_id_for_track, commit);
+                        }
                         store.update_raw_operation_write_state(
                             &operation_id_for_track,
                             "accepted",
@@ -426,11 +664,98 @@ pub(in super::super) fn dispatch_board_archive_cascade(
             let strands: Vec<crate::state::projection_views::StrandProjectionView> =
                 strands.into_iter().map(Into::into).collect();
             let (cards, lists) = full_board_archive_children(&board_space_id, &spaces, &strands)?;
-            Ok((cards, lists))
+            let mut snapshot_entries: Option<Vec<arkret_wire::CurrentState>> = None;
+            let mut card_targets = Vec::with_capacity(cards.len());
+            for card_id in cards {
+                let commit_id = if let Some(commit_id) = state_store
+                    .read(|store| current_strand_commit_id_in_store(store, &realm_id, &card_id))
+                {
+                    commit_id
+                } else {
+                    if snapshot_entries.is_none() {
+                        let stream_ref = arkret_sdk::StreamRef::Realm {
+                            realm_id: arkret_sdk::RealmId::new(realm_id.clone())?,
+                        };
+                        let head = http
+                            .realm_state_snapshot_head(&stream_ref)
+                            .await?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("Realm state snapshot head is unavailable")
+                            })?;
+                        snapshot_entries = Some(
+                            http.realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+                                .await?
+                                .current_state_entries,
+                        );
+                    }
+                    snapshot_entries
+                        .as_ref()
+                        .and_then(|entries| {
+                            entries.iter().find_map(|row| match row {
+                                arkret_wire::CurrentState::Value {
+                                    selector: arkret_wire::CurrentSelector::Strand { strand_id },
+                                    revision,
+                                    ..
+                                } if strand_id.as_str() == card_id => {
+                                    Some(revision.commit_id.clone())
+                                }
+                                _ => None,
+                            })
+                        })
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "Strand current revision is unavailable for {card_id}"
+                            )
+                        })?
+                };
+                card_targets.push((card_id, commit_id));
+            }
+            let mut space_targets = Vec::with_capacity(lists.len() + 1);
+            for space_id in lists.into_iter().chain(std::iter::once(board_space_id.clone())) {
+                let commit_id = if let Some(commit_id) = state_store
+                    .read(|store| current_space_commit_id_in_store(store, &realm_id, &space_id))
+                {
+                    commit_id
+                } else {
+                    if snapshot_entries.is_none() {
+                        let stream_ref = arkret_sdk::StreamRef::Realm {
+                            realm_id: arkret_sdk::RealmId::new(realm_id.clone())?,
+                        };
+                        let head = http
+                            .realm_state_snapshot_head(&stream_ref)
+                            .await?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("Realm state snapshot head is unavailable")
+                            })?;
+                        snapshot_entries = Some(
+                            http.realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+                                .await?
+                                .current_state_entries,
+                        );
+                    }
+                    snapshot_entries
+                        .as_ref()
+                        .and_then(|entries| {
+                            entries.iter().find_map(|row| match row {
+                                arkret_wire::CurrentState::Value {
+                                    selector: arkret_wire::CurrentSelector::Space { space_id: id },
+                                    revision,
+                                    ..
+                                } if id.as_str() == space_id => Some(revision.commit_id.clone()),
+                                _ => None,
+                            })
+                        })
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Space current revision is unavailable for {space_id}")
+                        })?
+                };
+                space_targets.push((space_id, commit_id));
+            }
+            Ok((card_targets, space_targets))
         })
         .await;
         match result {
-            Ok((cards, lists)) => dispatch_board_archive_selected(
+            Ok((cards, spaces)) => dispatch_board_archive_selected(
                 app,
                 base_url,
                 token,
@@ -438,7 +763,7 @@ pub(in super::super) fn dispatch_board_archive_cascade(
                 actor_id,
                 board_space_id,
                 cards,
-                lists,
+                spaces,
                 state_store,
                 board_status,
             ),
@@ -503,8 +828,8 @@ pub(super) fn dispatch_board_archive_selected(
     realm_id: String,
     actor_id: String,
     board_space_id: String,
-    active_cards: Vec<String>,
-    active_list_ids: Vec<String>,
+    active_cards: Vec<(String, arkret_sdk::StreamCommitId)>,
+    active_space_targets: Vec<(String, arkret_sdk::StreamCommitId)>,
     state_store: SharedStateStore,
     board_status: BoardStatus,
 ) {
@@ -523,9 +848,14 @@ pub(super) fn dispatch_board_archive_selected(
     // Build every archive event up front so a build error aborts before any
     // optimistic op is appended.
     let mut events: Vec<crate::operation::LocalOperation> = Vec::new();
-    for strand_id in &active_cards {
-        match crate::operation::ak_ops::strand_archive(&realm_id, &actor_id, strand_id)
-            .and_then(|builder| builder.build_sdk_event("inkson"))
+    for (strand_id, expected_commit_id) in &active_cards {
+        match crate::operation::ak_ops::strand_archive(
+            &realm_id,
+            &actor_id,
+            strand_id,
+            expected_commit_id.clone(),
+        )
+        .and_then(|builder| builder.build_sdk_event("inkson"))
         {
             Ok(event) => events.push(event),
             Err(err) => {
@@ -537,12 +867,14 @@ pub(super) fn dispatch_board_archive_selected(
             }
         }
     }
-    for list_id in active_list_ids
-        .iter()
-        .chain(std::iter::once(&board_space_id))
-    {
-        match crate::operation::ak_ops::realm_archive(&realm_id, &actor_id, list_id)
-            .and_then(|builder| builder.build_sdk_event("inkson"))
+    for (space_id, expected_commit_id) in &active_space_targets {
+        match crate::operation::ak_ops::realm_archive(
+            &realm_id,
+            &actor_id,
+            space_id,
+            expected_commit_id.clone(),
+        )
+        .and_then(|builder| builder.build_sdk_event("inkson"))
         {
             Ok(event) => events.push(event),
             Err(err) => {
@@ -608,6 +940,9 @@ pub(super) fn dispatch_board_archive_selected(
                     match api.event_submitter()?.submit_sdk_event(event).await {
                         Ok(response) => {
                             submission_store.write(|store| {
+                                if let Some(commit) = &response.commit {
+                                    store.record_card_display_commit(&operation_id, commit);
+                                }
                                 store.update_raw_operation_write_state(
                                     &operation_id,
                                     "accepted",

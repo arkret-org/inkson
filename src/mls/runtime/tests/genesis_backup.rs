@@ -283,12 +283,12 @@ fn build_mls_genesis_payload_has_required_fields() {
     assert!(
         payload["group_info_ref"]
             .as_str()
-            .is_some_and(|value| value.starts_with("ak:blob:sha256:"))
+            .is_some_and(|value| arkret_sdk::BlobRef::new(value.to_owned()).is_ok())
     );
     assert!(
         payload["ratchet_tree_ref"]
             .as_str()
-            .is_some_and(|value| value.starts_with("ak:blob:sha256:"))
+            .is_some_and(|value| arkret_sdk::BlobRef::new(value.to_owned()).is_ok())
     );
     assert!(payload.get("created_at").is_none());
 

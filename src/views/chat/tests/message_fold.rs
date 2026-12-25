@@ -608,9 +608,11 @@ fn chat_messages_fold_revision_chain_into_latest_message() {
             }
         }),
     ];
+    let cid = arkret_sdk::StreamCommitId::from_digest([1; 32]);
     let context = json!({"strand_id":events[0]["payload"]["strand_id"],"created_by":events[0]["actor_id"],"created_at":events[0]["created_at"]});
     for revision in &mut events[1..] {
         revision["payload"]["creation_context"] = context.clone();
+        revision["payload"]["expected_commit_id"] = json!(cid);
     }
     sign_chat_fixtures(&mut events);
 
@@ -742,9 +744,11 @@ fn message_revisions_follow_accepted_commit_order() {
             "payload": {"message_id": message_id, "content": {"kind": "ak.content.text", "body": "branch b"}}
         }),
     ];
+    let cid = arkret_sdk::StreamCommitId::from_digest([1; 32]);
     let context = json!({"strand_id":events[0]["payload"]["strand_id"],"created_by":events[0]["actor_id"],"created_at":events[0]["created_at"]});
     for revision in &mut events[1..] {
         revision["payload"]["creation_context"] = context.clone();
+        revision["payload"]["expected_commit_id"] = json!(cid);
     }
     sign_chat_fixtures(&mut events);
     let mut reversed = events.clone();
@@ -822,6 +826,8 @@ fn chat_messages_keep_folded_timeline_revision_over_older_backfill_create() {
         "created_by": events[1]["actor_id"],
         "created_at": events[1]["created_at"]
     });
+    events[2]["payload"]["expected_commit_id"] =
+        json!(arkret_sdk::StreamCommitId::from_digest([2; 32]));
     sign_chat_fixtures(&mut events);
 
     let messages = chat_messages_from_events_with_sidecar(
@@ -1301,6 +1307,7 @@ fn committed_create_revision_redaction_folds_in_any_arrival_order() {
     let create_id = create.event_id;
     let message_id = arkret_sdk::MessageId::from_event_id(&create_id);
     let context = json!({"strand_id":create_payload["strand_id"],"created_by":create.actor_id,"created_at":create.created_at});
+    let create_cid = arkret_sdk::StreamCommitId::from_digest([3; 32]);
     let committed = fixture::committed_event::verified_realm_items(
         realm.clone(),
         vec![
@@ -1313,6 +1320,7 @@ fn committed_create_revision_redaction_folds_in_any_arrival_order() {
                 json!({
                     "message_id": message_id,
                     "creation_context": context,
+                    "expected_commit_id": create_cid,
                     "content": {"kind": "ak.content.text", "body": "edited"}
                 }),
             ),

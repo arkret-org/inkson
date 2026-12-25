@@ -284,7 +284,7 @@ fn signed_floor_space_cut_requires_closed_structural_siblings_and_acyclic_parent
         json!({"object": collaboration_genesis(GENESIS_SALT)}),
         vec![(
             "ak.realm.profile".to_owned(),
-            json!({"schema": "ak.schema.realm_profile.v1", "title": "Tail"}),
+            json!({"expected_commit_id": null, "profile": {"schema": "ak.schema.realm_profile.v1", "title": "Tail"}}),
         )],
         "alice.example",
         DEVICE_ID,
@@ -417,7 +417,7 @@ fn signed_floor_genesis_rows_require_the_verified_genesis_commit_and_closed_valu
         json!({"object": genesis}),
         vec![(
             "ak.realm.profile".to_owned(),
-            json!({"schema": "ak.schema.realm_profile.v1", "title": "Tail"}),
+            json!({"expected_commit_id": null, "profile": {"schema": "ak.schema.realm_profile.v1", "title": "Tail"}}),
         )],
         "alice.example",
         DEVICE_ID,
@@ -916,6 +916,7 @@ fn signed_floor_rows_admit_bootstrap_facets_and_messages_of_earlier_strands() {
             "ak.strand.update".to_owned(),
             json!({
                 "strand_id": strand_id,
+                "expected_commit_id": probe[3].commit.commit_id,
                 "patch": {"metadata": {"op": "set", "value": {"title": "Renamed"}}}
             }),
         ),
@@ -951,7 +952,7 @@ fn signed_floor_rows_admit_bootstrap_facets_and_messages_of_earlier_strands() {
     value["media_service"] = json!({
         "service_id": "ak:did_core:web:station.example",
         "foci": [{
-            "focus_id": "call-focus",
+            "focus_handle": "call-focus",
             "focus_kind": "livekit",
             "token_endpoint": "https://station.example/token",
             "connect_url": "wss://station.example/rtc"
@@ -1751,13 +1752,13 @@ fn signed_floor_rows_admit_a_join_policy_and_its_restricted_join_rule() {
         rows
     };
     let claim_gate = json!({"gates": [{
-        "gate_id": "employee",
+        "gate_key": "employee",
         "kind": "claim_required",
         "required_claims": ["employee"],
         "trusted_issuer_ids": ["ak:did_core:web:issuer.example"]
     }], "combinator": "all"});
     let hard_only = json!({"gates": [{
-        "gate_id": "cooldown",
+        "gate_key": "cooldown",
         "kind": "cooldown",
         "min_interval_since_leave_ms": 86_400_000
     }], "combinator": "all"});
@@ -1846,7 +1847,11 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
             });
         }
         rows.push(match item.event.kind.as_str() {
-            "ak.realm.profile" => row(CurrentSelector::RealmProfile, commit, payload),
+            "ak.realm.profile" => row(
+                CurrentSelector::RealmProfile,
+                commit,
+                payload["profile"].clone(),
+            ),
             "ak.realm.settings.update" => row(
                 CurrentSelector::RealmSettings,
                 commit,
@@ -1926,7 +1931,7 @@ fn ordinary_bootstrap_entries(creator: &arkret_sdk::ActorId) -> Vec<(String, ser
     vec![
         (
             "ak.realm.profile".to_owned(),
-            json!({"schema": "ak.schema.realm_profile.v1", "title": "Bootstrap"}),
+            json!({"expected_commit_id": null, "profile": {"schema": "ak.schema.realm_profile.v1", "title": "Bootstrap"}}),
         ),
         (
             "ak.realm.settings.update".to_owned(),

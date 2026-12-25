@@ -69,7 +69,7 @@ pub fn prepare(handoff: &PendingAccountHandoff) -> anyhow::Result<PendingIdentit
     Ok(PendingIdentityAbandonment {
         request: arkret_sdk::IdentityAbandonmentRequestBody {
             request_id: arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()),
-            identity_creation_lease_id: target.lease_id,
+            identity_creation_lease_handle: target.lease_id,
             lease_fence: target.lease_fence,
             principal_id: target.principal_id,
             did_version_id: target.did_version_id,
@@ -86,7 +86,7 @@ pub async fn confirm(
         .ok_or_else(|| anyhow::anyhow!("fresh account handoff credential is unavailable"))?;
     let request = &pending.request;
     let target = target_from_handoff(handoff)?;
-    if request.identity_creation_lease_id != target.lease_id
+    if request.identity_creation_lease_handle != target.lease_id
         || request.lease_fence != target.lease_fence
         || request.principal_id != target.principal_id
         || request.did_version_id != target.did_version_id

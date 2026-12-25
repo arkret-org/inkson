@@ -95,7 +95,7 @@ class ReviewGateTests(unittest.TestCase):
     def test_retired_operation_requires_review(self):
         registry = gate.read(gate.OPERATION_REGISTRY_PATH)
         identifier = self.document["operations"][0]["operation_id"]
-        registry["operations"] = [row for row in registry["operations"] if row["operation_id"] != identifier]
+        registry["operations"] = [row for row in registry["operations"] if row["operation"] != identifier]
         with patch.object(gate, "read", return_value=registry):
             with self.assertRaisesRegex(AssertionError, "absent from the current registry"):
                 gate.verify_contract_bindings(self.document)

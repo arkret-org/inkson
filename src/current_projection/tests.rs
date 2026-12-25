@@ -216,7 +216,7 @@ fn mls_group_value() -> Value {
         "current_key_access_revision": "2",
         "covered_key_access_revision": "2",
         "public_tree_ref":
-            "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+            "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg"
     })
 }
 

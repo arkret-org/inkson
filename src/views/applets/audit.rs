@@ -128,7 +128,7 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
                     "applets.audit.receipt",
                     text(&outcome.effective_status),
                 ));
-                rows.push(row("applets.audit.install_id", &outcome.install_id));
+                rows.push(row("applets.audit.install_handle", &outcome.install_handle));
                 rows.push(row(
                     "applets.audit.registration",
                     outcome.registration_event_ref.to_string(),
@@ -174,7 +174,7 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
             ));
             rows.push(row("applets.audit.mode", text(&plan.revoke_mode)));
             for reference in &plan.planned_fence_refs {
-                rows.push(row("applets.audit.planned_revoke", reference.as_str()));
+                rows.push(row("applets.audit.planned_revoke", text(reference)));
             }
             for intent in &plan.capability_revocations {
                 rows.push(row(
@@ -219,8 +219,11 @@ fn receipt_lines(record: &AuditRecord) -> Vec<AuditLine> {
                         ),
                     ));
                 }
-                for reference in &outcome.local_effect_refs {
-                    rows.push(row("applets.audit.step", reference.as_str()));
+                for reference in &outcome.applied_fence_refs {
+                    rows.push(row("applets.audit.step", text(reference)));
+                }
+                for reference in &outcome.revoked_widget_token_ids {
+                    rows.push(row("applets.audit.step", text(reference)));
                 }
             } else {
                 rows.push(row(

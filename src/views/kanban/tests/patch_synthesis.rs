@@ -473,11 +473,13 @@ fn terminally_failed_card_update_never_overlays_the_projection() {
 
 #[test]
 fn authored_card_update_uses_the_closed_typed_patch_without_causal_coordinates() {
+    let cid = arkret_sdk::StreamCommitId::from_digest([7; 32]);
     let operation = build_card_detail_update_operation(
         TEST_REALM_ID,
         "ak:did_core:web:alice.example",
         "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ",
         json!({"metadata.title": {"$op": "set", "value": "new"}}),
+        Some(cid.clone()),
         None,
     )
     .unwrap();
@@ -486,6 +488,7 @@ fn authored_card_update_uses_the_closed_typed_patch_without_causal_coordinates()
         operation.payload()["strand_id"],
         "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ"
     );
+    assert_eq!(operation.payload()["expected_commit_id"], json!(cid));
     assert_eq!(
         operation.payload()["patch"]["metadata.title"]["value"],
         "new"
@@ -1237,7 +1240,6 @@ fn strand_projection_with_synthesis_content(
         board_space_id: None,
         list_space_id: None,
         rank: None,
-        assigned_actor_ids: Vec::new(),
         assigned_to_relations: Vec::new(),
         schema_refs: Vec::new(),
         rsvps: Vec::new(),
@@ -1468,6 +1470,7 @@ fn seed_strand_ids_are_valid_object_patch_targets() {
             "ak:did_core:web:acme.example:users:alice",
             strand_id,
             json!({"content": content_patch_value("demo description")}),
+            arkret_sdk::StreamCommitId::from_digest([8; 32]),
         )
         .expect("builds")
         .build("inkson");

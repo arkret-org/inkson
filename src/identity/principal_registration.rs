@@ -508,7 +508,7 @@ pub async fn complete_account_handoff_binding(
             .as_ref()
             .context("prepared registration omits identity creation")?;
         if prepared.principal_id != expected_principal_id
-            || registration.identity_creation_lease_id != checkpoint.lease_id
+            || registration.identity_creation_lease_handle != checkpoint.lease_id
             || registration.lease_fence != checkpoint.lease_fence
             || registration.pcr_genesis_unit != unit
             || registration.initial_session != initial
@@ -519,7 +519,7 @@ pub async fn complete_account_handoff_binding(
         prepared
     } else {
         let current_lease = arkret_sdk::IdentityCreationLease {
-            identity_creation_lease_id: checkpoint.lease_id.clone(),
+            identity_creation_lease_handle: checkpoint.lease_id.clone(),
             fence: checkpoint.lease_fence,
             state: handoff
                 .identity_creation_state

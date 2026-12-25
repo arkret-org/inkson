@@ -73,7 +73,7 @@ fn active_statement_matches_registered_payload_schema() {
     );
     assert_eq!(event.payload()["relationship"], "owner");
     assert_eq!(event.payload()["status"], "active");
-    assert!(!event.payload().contains_key("revokes_statement_id"));
+    assert!(!event.payload().contains_key("revokes_statement_handle"));
     // The organization proof is carried verbatim, not synthesized from the
     // local login session.
     assert_eq!(
@@ -132,12 +132,12 @@ fn revoked_statement_matches_registered_payload_schema() {
     .build("node");
 
     assert_eq!(event.payload()["status"], "revoked");
-    assert_eq!(event.payload()["revokes_statement_id"], "org-stmt-1");
+    assert_eq!(event.payload()["revokes_statement_handle"], "org-stmt-1");
     assert_registered_payload_valid(&event);
 }
 
 #[test]
-fn revoked_without_revokes_statement_id_is_rejected() {
+fn revoked_without_revokes_statement_handle_is_rejected() {
     let error = ak_ops::realm_organization_statement(
         REALM_ID,
         ACTOR,
@@ -150,15 +150,15 @@ fn revoked_without_revokes_statement_id_is_rejected() {
         direct_org_auth(),
         None,
     )
-    .expect_err("revoked must require revokes_statement_id");
+    .expect_err("revoked must require revokes_statement_handle");
     assert!(
-        error.to_string().contains("revokes_statement_id"),
+        error.to_string().contains("revokes_statement_handle"),
         "{error:#}"
     );
 }
 
 #[test]
-fn active_with_revokes_statement_id_is_rejected() {
+fn active_with_revokes_statement_handle_is_rejected() {
     let error = ak_ops::realm_organization_statement(
         REALM_ID,
         ACTOR,
@@ -171,9 +171,9 @@ fn active_with_revokes_statement_id_is_rejected() {
         direct_org_auth(),
         Some("org-stmt-1".to_owned()),
     )
-    .expect_err("active must not carry revokes_statement_id");
+    .expect_err("active must not carry revokes_statement_handle");
     assert!(
-        error.to_string().contains("revokes_statement_id"),
+        error.to_string().contains("revokes_statement_handle"),
         "{error:#}"
     );
 }

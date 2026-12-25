@@ -71,7 +71,7 @@ pub async fn sync_call_recovery(base: String, packet: Vec<u8>) -> Result<(), JsV
     if pending.covered_key_access_revision >= pending.current_key_access_revision {
         return Err("missing pending exclusion".into());
     }
-    let (first, checkpoint, participant_id, focus_id): (
+    let (first, checkpoint, participant_id, focus_handle): (
         CommittedEventFullView,
         arkret_models_crypto::MlsGroupStateRecord,
         arkret_wire::RtcParticipantId,
@@ -117,7 +117,7 @@ pub async fn sync_call_recovery(base: String, packet: Vec<u8>) -> Result<(), JsV
         &FrameKeyContext::Focus {
             scope_ref: parent_scope.as_ref().clone(),
             call_id: call_id.clone(),
-            focus_id,
+            focus_handle,
             epoch_id: next.epoch,
             participant_id,
             endpoint: arkret_wire::EndpointId::Device {
@@ -419,7 +419,7 @@ fn session(options: &Options) -> JoinedMediaSession {
     let now = arkret_canonical::Timestamp::now();
     JoinedMediaSession {
         backend_kind: "livekit".to_owned(),
-        focus_id: "fixture-focus".to_owned(),
+        focus_handle: "fixture-focus".to_owned(),
         connect_url: options.url.clone(),
         backend_token: options.token.clone(),
         participant_id: options.participant.clone(),

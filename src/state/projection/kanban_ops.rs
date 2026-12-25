@@ -30,8 +30,8 @@ enum LocalKanbanEvent {
     StrandUpdate(arkret_sdk::StrandPatchPayload),
     StrandMove(arkret_sdk::StrandMovePayload),
     StrandReorder(arkret_sdk::StrandReorderPayload),
-    StrandArchive(arkret_sdk::ObjectLifecyclePayload),
-    StrandRestore(arkret_sdk::ObjectLifecyclePayload),
+    StrandArchive(arkret_sdk::StrandStateTransitionPayload),
+    StrandRestore(arkret_sdk::StrandStateTransitionPayload),
     RsvpSet(arkret_sdk::RsvpSetPayload),
     RelationCreate(arkret_sdk::RelationCreatePayload),
     RelationTombstone(arkret_sdk::RelationTombstonePayload),
@@ -377,6 +377,7 @@ mod tests {
             arkret_sdk::DidCoreId::new("ak:did_core:web:principal.example").unwrap(),
             json!({
                 "strand_id": "ak:strand:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
+                "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([1; 32]),
                 "patch": {"metadata.title": {"$op": "set", "value": "Updated"}}
             }),
         )

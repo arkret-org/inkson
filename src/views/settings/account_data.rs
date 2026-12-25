@@ -220,9 +220,9 @@ fn watch_rules(
         PushCondition as Condition, PushRule, PushRuleAction as Action, PushRuleKind as Kind,
     };
     let mut rules = Vec::new();
-    let mut push = |rule_id: String, kind, conditions, actions| {
+    let mut push = |rule_key: String, kind, conditions, actions| {
         rules.push(PushRule {
-            rule_id,
+            rule_key,
             kind,
             enabled: true,
             evaluation_locus: "client".into(),

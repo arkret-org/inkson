@@ -311,9 +311,12 @@ pub fn build_action_approve_payload(
         .get("target")
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("agent action approval requires target"))?;
+    let request_id = non_empty_field(request, "request_id")
+        .map(|raw| arkret_sdk::RequestId::new(raw).map_err(anyhow::Error::msg))
+        .transpose()?;
     Ok(arkret_sdk::AgentActionApprovePayload {
-        approval_id: format!("ak:agent_approval:{}", crate::operation::uuid_v7()),
-        request_id: non_empty_field(request, "request_id"),
+        approval_handle: format!("ak:agent_approval:{}", crate::operation::uuid_v7()),
+        request_id,
         agent_id: arkret_sdk::DidCoreId::new(agent_id.to_owned())?,
         proposed_action: proposed_action.to_owned(),
         target: serde_json::from_value(target)?,
@@ -331,10 +334,13 @@ pub fn build_action_reject_payload(
     rejected_at: &str,
     reason: Option<&str>,
 ) -> anyhow::Result<arkret_sdk::AgentActionRejectPayload> {
-    let request_id = non_empty_field(request, "request_id")
-        .ok_or_else(|| anyhow::anyhow!("only an action request can be rejected"))?;
+    let request_id = arkret_sdk::RequestId::new(
+        non_empty_field(request, "request_id")
+            .ok_or_else(|| anyhow::anyhow!("only an action request can be rejected"))?,
+    )
+    .map_err(anyhow::Error::msg)?;
     Ok(arkret_sdk::AgentActionRejectPayload {
-        rejection_id: format!("ak:agent_rejection:{}", crate::operation::uuid_v7()),
+        rejection_handle: format!("ak:agent_rejection:{}", crate::operation::uuid_v7()),
         request_id,
         agent_id: arkret_sdk::DidCoreId::new(
             request

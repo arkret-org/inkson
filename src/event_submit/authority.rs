@@ -568,7 +568,7 @@ pub(super) fn founding_view(
                     })?,
                 );
             }
-            K::RealmProfile => row(S::RealmProfile, to_value(event.as_realm_profile()?)?),
+            K::RealmProfile => row(S::RealmProfile, to_value(event.as_realm_profile()?.profile)?),
             K::RealmSettingsUpdate => row(
                 S::RealmSettings,
                 to_value(event.as_realm_settings_update()?.settings)?,

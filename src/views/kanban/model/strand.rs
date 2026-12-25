@@ -58,12 +58,17 @@ pub(crate) fn strand_projection_labels(
 pub(crate) fn strand_projection_assignee(
     strand: &crate::state::projection_views::StrandProjectionView,
 ) -> Option<String> {
-    if strand.assigned_actor_ids.is_empty() {
+    let mut actors = Vec::new();
+    for relation in &strand.assigned_to_relations {
+        if !actors.contains(&relation.actor_id) {
+            actors.push(relation.actor_id.clone());
+        }
+    }
+    if actors.is_empty() {
         return None;
     }
     Some(
-        strand
-            .assigned_actor_ids
+        actors
             .iter()
             .map(crate::models::actor_presentation_id)
             .collect::<Vec<_>>()

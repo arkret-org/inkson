@@ -234,7 +234,7 @@ pub struct MediaJoinRequest {
     pub call_id: String,
     pub actor_id: String,
     pub device_id: String,
-    pub focus_id: String,
+    pub focus_handle: String,
     pub epoch_id: u64,
     pub desired_media: DesiredMedia,
     /// Stable media-service identities anchored by the realm's current
@@ -404,7 +404,7 @@ impl MediaGovernanceEvidence {
         {
             return Err(RtcClientError::TokenIssuerUnauthorised);
         }
-        if !media_service_payload_has_focus(&self.media_service_payload, &request.focus_id) {
+        if !media_service_payload_has_focus(&self.media_service_payload, &request.focus_handle) {
             return Err(RtcClientError::FocusMismatch);
         }
 
@@ -477,7 +477,7 @@ impl AuthorizedMediaJoin<'_> {
         let frame_context = FrameKeyContext::Focus {
             scope_ref: self.ids.scope.clone(),
             call_id: self.ids.call_id.clone(),
-            focus_id: self.request.focus_id.clone(),
+            focus_handle: self.request.focus_handle.clone(),
             epoch_id: self.request.epoch_id,
             participant_id,
             endpoint: arkret_wire::EndpointId::Device {
@@ -503,13 +503,14 @@ fn media_service_payload_service_id(payload: &Value) -> Option<&str> {
     payload.get("service_id").and_then(Value::as_str)
 }
 
-fn media_service_payload_has_focus(payload: &Value, focus_id: &str) -> bool {
+fn media_service_payload_has_focus(payload: &Value, focus_handle: &str) -> bool {
     payload
         .get("foci")
         .and_then(Value::as_array)
         .map(|foci| {
-            foci.iter()
-                .any(|focus| focus.get("focus_id").and_then(Value::as_str) == Some(focus_id))
+            foci.iter().any(|focus| {
+                focus.get("focus_handle").and_then(Value::as_str) == Some(focus_handle)
+            })
         })
         .unwrap_or(false)
 }
@@ -543,8 +544,8 @@ pub struct JoinedMediaSession {
     /// SFU backend type (`livekit` / `mediasoup` / …) — already checked
     /// against [`ALLOWED_FOCUS_TYPES`].
     pub backend_kind: String,
-    /// Authoritative focus id echoed by the token issuer.
-    pub focus_id: String,
+    /// Authoritative focus handle echoed by the token issuer.
+    pub focus_handle: String,
     /// Backend WebSocket connect URL (e.g. LiveKit `wss://…`).
     pub connect_url: String,
     /// Opaque backend join token (LiveKit JWT, etc.).
@@ -596,7 +597,7 @@ pub struct PerSenderFrameKeys {
     exporter: CallMlsExporter,
     scope: ScopeRef,
     call_id: CallId,
-    focus_id: String,
+    focus_handle: String,
     epoch_id: u64,
 }
 
@@ -608,14 +609,14 @@ impl PerSenderFrameKeys {
         exporter: CallMlsExporter,
         scope: ScopeRef,
         call_id: CallId,
-        focus_id: String,
+        focus_handle: String,
         epoch_id: u64,
     ) -> Self {
         Self {
             exporter,
             scope,
             call_id,
-            focus_id,
+            focus_handle,
             epoch_id,
         }
     }
@@ -655,7 +656,7 @@ impl PerSenderFrameKeys {
         let context = FrameKeyContext::Focus {
             scope_ref: self.scope.clone(),
             call_id,
-            focus_id: self.focus_id.clone(),
+            focus_handle: self.focus_handle.clone(),
             epoch_id: self.epoch_id,
             participant_id,
             endpoint,
@@ -724,7 +725,7 @@ pub(crate) async fn exchange_focus_credentials(
         arkret_wire::EndpointId::Device {
             device_id: ids.device_id.clone(),
         },
-        request.focus_id.clone(),
+        request.focus_handle.clone(),
         request
             .join_context
             .clone()
@@ -798,7 +799,7 @@ pub(crate) async fn install_focus_media(
         backend_token,
     } = credentials;
     if outcome.expires_at <= arkret_canonical::Timestamp::now()
-        || outcome.focus_id != request.focus_id
+        || outcome.focus_handle != request.focus_handle
         || outcome.call_id.as_str() != request.call_id
         || outcome.scope_ref != request.typed_ids()?.scope
         || outcome.actor_id != arkret_sdk::ActorId::account(request.account_id.clone())
@@ -820,7 +821,7 @@ pub(crate) async fn install_focus_media(
     Ok(JoinedMediaSession {
         actor_id: outcome.actor_id.clone(),
         backend_kind: "livekit".to_owned(),
-        focus_id: outcome.focus_id,
+        focus_handle: outcome.focus_handle,
         connect_url: outcome.connect_url,
         backend_token,
         participant_binding: outcome.participant_binding,
@@ -1213,7 +1214,7 @@ fn verify_controlled_capture_governance(
     if service_id != binding.service_id.as_str() {
         return Err(RtcClientError::TokenIssuerUnauthorised);
     }
-    if !media_service_payload_has_focus(&evidence.media_service_payload, &binding.focus_id) {
+    if !media_service_payload_has_focus(&evidence.media_service_payload, &binding.focus_handle) {
         return Err(RtcClientError::FocusMismatch);
     }
     evidence.verify_plaintext_media_authorization(service_id)

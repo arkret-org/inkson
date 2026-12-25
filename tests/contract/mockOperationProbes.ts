@@ -24,7 +24,7 @@ export const VALID_REQUEST_OPERATIONS = new Set([
 export async function operationProbe(operation: MockOperation, handler: Handler): Promise<ProbeRequest> {
   const archival = nativeReadProbe(operation);
   if (archival) return archival;
-  if (operation.operation_id === "ak.self.blob.resource.get.v1") return { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460" };
+  if (operation.operation_id === "ak.self.blob.resource.get.v1") return { method: "GET", url: "https://local.host/_arkret/self/blobs/ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg" };
   const additional = await additionalOperationProbe(operation, handler);
   if (additional) return additional;
   const directory = operation.path_template.startsWith("/_arkret/find/directory/");

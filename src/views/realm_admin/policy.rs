@@ -57,7 +57,7 @@ pub(crate) fn build_principal_admission_join_policy(
     }
     Ok(Some(JoinPolicyPayload {
         gates: vec![JoinPolicyGate::PrincipalAdmission {
-            gate_id: arkret_wire::JoinPolicyGateId::new("principal-admission")?,
+            gate_key: arkret_wire::JoinPolicyGateId::new("principal-admission")?,
             auto_resolve: Some(true),
             allowed_did_methods: (!methods.is_empty()).then_some(methods),
             allowed_principal_ids: (!allowed_ids.is_empty()).then_some(allowed_ids),

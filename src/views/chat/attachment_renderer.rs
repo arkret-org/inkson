@@ -1296,7 +1296,7 @@ mod demand_tests {
         let key = (
             1,
             arkret_sdk::EventId::from_digest(DigestSuite::Sha256, [1; 32]),
-            arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "44".repeat(32))).unwrap(),
+            arkret_sdk::BlobRef::from_sha256([0x44; 32]),
             arkret_sdk::ContentBlockKind::File,
         );
         requests.begin(&key);

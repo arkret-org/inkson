@@ -39,7 +39,7 @@ fn build_register_request_with_gateway(
     )?)
 }
 
-fn register_outcome(registration_id: &str) -> PushRegisterDeviceResponseBody {
+fn register_outcome(push_registration_handle: &str) -> PushRegisterDeviceResponseBody {
     PushRegisterDeviceResponseBody {
         revision: 1,
         accepted_event_id: arkret_wire::EventId::from_digest(
@@ -50,7 +50,8 @@ fn register_outcome(registration_id: &str) -> PushRegisterDeviceResponseBody {
             "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8".to_owned(),
         )
         .unwrap(),
-        registration_id: arkret_sdk::PushRegistrationId::new(registration_id).unwrap(),
+        push_registration_handle: arkret_sdk::PushRegistrationHandle::new(push_registration_handle)
+            .unwrap(),
         expires_at: None,
     }
 }
@@ -87,7 +88,7 @@ fn builds_persistable_registration_state() {
     let state = registration_state_from_response(&request, &response);
 
     assert_eq!(
-        state.registration_id.as_deref(),
+        state.push_registration_handle.as_deref(),
         Some("registration-test-inkson-001")
     );
     assert_eq!(state.device_id, "dev_inkson");
@@ -109,7 +110,7 @@ fn builds_unregister_request_from_existing_state() {
 
     assert_eq!(unregister.device_id, device_id);
     assert_eq!(
-        unregister.registration_id.as_str(),
+        unregister.push_registration_handle.as_str(),
         "registration-test-inkson-001"
     );
 }
@@ -171,12 +172,12 @@ fn blind_wakeup_payload_lint_rejects_stable_identifiers() {
 }
 
 #[test]
-fn push_status_label_treats_state_without_registration_id_as_registered() {
+fn push_status_label_treats_state_without_registration_handle_as_registered() {
     let request = build_register_request("dev_inkson").unwrap();
     let response = register_outcome("registration-test-inkson-001");
     let mut state = registration_state_from_response(&request, &response);
     // Local incomplete state is not a successful protocol response.
-    state.registration_id = None;
+    state.push_registration_handle = None;
 
     assert_eq!(push_status_label(Some(&state)), "registered");
     assert_eq!(push_status_label(None), "Not registered");

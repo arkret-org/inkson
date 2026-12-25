@@ -967,7 +967,7 @@ pub async fn join_native_call_media(
         call_id: request.call_id.to_string(),
         actor_id: account.principal_id.to_string(),
         device_id: device_id.to_string(),
-        focus_id: request.focus_id.clone(),
+        focus_handle: request.focus_handle.clone(),
         epoch_id: exporter.epoch(),
         desired_media: crate::media::rtc::DesiredMedia {
             audio: desired.audio.unwrap_or(false),

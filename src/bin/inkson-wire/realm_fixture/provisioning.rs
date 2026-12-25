@@ -112,7 +112,7 @@ impl Builder {
             capability_certificates: Vec::new(),
         };
         let endpoint_auth_bundle = arkret_wire::EndpointAuthBundleEntry {
-            endpoint_bundle_id: bundle.content_id()?,
+            endpoint_bundle_ref: bundle.content_ref()?,
             bundle,
         };
         let authorize = DeviceAuthorizePayload {
@@ -337,10 +337,10 @@ impl Builder {
             DigestSuite::Sha256,
         )?;
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_bundle_id: self
+            endpoint_bundle_ref: self
                 .identity
                 .endpoint_auth_bundle
-                .endpoint_bundle_id
+                .endpoint_bundle_ref
                 .clone(),
             event_id: event.event_id.clone(),
             actor: self.actor.clone(),

@@ -88,7 +88,7 @@ fn parse_message_body_recognizes_media_type_hint_fragment() {
 /// the SDK newtype rejects stays ordinary Markdown.
 #[test]
 fn parse_message_body_recognizes_markdown_blob_image() {
-    let target = format!("ak:blob:sha256:{}#image/png", "ab".repeat(32));
+    let target = format!("{}#image/png", arkret_sdk::BlobRef::from_sha256([0xab; 32]));
     let blocks = parse_message_body(&format!("![Launch image]({target})"));
     assert_eq!(blocks.len(), 1);
     match &blocks[0] {
@@ -421,7 +421,7 @@ fn markdown_preview_preserves_indentation_and_hard_break_spaces() {
 
 #[test]
 fn blob_images_in_literal_blocks_never_become_authenticated_image_requests() {
-    let image = format!("![image](ak:blob:sha256:{}#image/png)", "0".repeat(64));
+    let image = format!("![image]({}#image/png)", arkret_sdk::BlobRef::from_sha256([0; 32]));
     for source in [
         format!("```markdown\n{image}\n```"),
         format!("    {image}\n"),
@@ -486,7 +486,7 @@ fn unsupported_prosemirror_uses_the_literal_fallback() {
 #[test]
 fn long_text_marker_round_trips_as_a_typed_render_block() {
     let marker = encode_long_text_marker(
-        &format!("ak:blob:sha256:{}", "a".repeat(64)),
+        arkret_sdk::BlobRef::from_sha256([0xaa; 32]).as_str(),
         "fallback",
         "markdown",
     )

@@ -22,7 +22,7 @@ fn self_projection_fixture(
 }
 
 const FIXTURE_SIGNER_EVIDENCE_REF: &str =
-    "ak:signer_evidence:sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    "ak:signer_evidence:Aaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
 
 fn self_outcome_fixture(
     account: &arkret_sdk::AccountId,
@@ -32,7 +32,7 @@ fn self_outcome_fixture(
     serde_json::from_value(serde_json::json!({
         "device_keys": [{"account_id": account, "device_keys": {
             device.as_str(): {
-                "endpoint_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_id, "signer_evidence_id": FIXTURE_SIGNER_EVIDENCE_REF,
+                "endpoint_bundle_ref":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_ref, "signer_evidence_ref": FIXTURE_SIGNER_EVIDENCE_REF,
                 "trust_algorithms": [],
                 "device_projection": projection
             }
@@ -453,7 +453,7 @@ fn self_device_authoring_rejects_missing_endpoint_bundle_and_revoked_projection(
     missing_evidence["device_keys"][0]["device_keys"][device.as_str()]
         .as_object_mut()
         .unwrap()
-        .remove("endpoint_bundle_id");
+        .remove("endpoint_bundle_ref");
     assert!(
         serde_json::from_value::<arkret_models_crypto::KeysQueryResponseBody>(missing_evidence)
             .is_err()

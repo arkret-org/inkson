@@ -115,7 +115,10 @@ fn strand_archive_event(id: &str) -> arkret_sdk::Event {
         arkret_sdk::EventKind::StrandArchive.as_str(),
         4,
         "2026-06-28T02:00:00.000Z",
-        json!({ "target_ref": id }),
+        json!({
+            "strand_id": id,
+            "expected_commit_id": arkret_wire::StreamCommitId::from_digest([3; 32]),
+        }),
     );
     event.event_id = event
         .derive_event_id_with_digest_suite(arkret_sdk::DigestSuite::Sha256)
@@ -194,6 +197,7 @@ fn current_space_baseline_restores_prejoin_board_title_and_accepts_later_updates
             "kind": "ak.space.update",
             "body": {
                 "space_id": BOARD,
+                "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([1; 32]),
                 "patch": {
                     "title": {"$op": "set", "value": "Release board 2"}
                 }
@@ -347,7 +351,14 @@ fn accepted_space_events_replay_rebalance_parent_and_tombstone() {
             "ak.space.parent",
             json!({"space_id":LIST_B,"parent_space_id":null,"expected_parent_space_id":BOARD}),
         ),
-        (6, "ak.space.tombstone", json!({"space_id":LIST_A})),
+        (
+            6,
+            "ak.space.tombstone",
+            json!({
+                "space_id": LIST_A,
+                "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([4; 32])
+            }),
+        ),
     ] {
         let id = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [i; 32]);
         events.push(sdk_event(
@@ -453,7 +464,12 @@ fn current_only_lifecycle_wins_over_history_and_preserves_pending_restore() {
         StrandLifecycleState::Archived
     );
     ops.push(local_op("pending-restore", "2026-06-28T03:00:00.000Z", json!({
-        "kind": "ak.strand.restore", "write_state": "queued", "body": { "target_ref": strand_id }
+        "kind": "ak.strand.restore",
+        "write_state": "queued",
+        "body": {
+            "strand_id": strand_id,
+            "expected_commit_id": arkret_wire::StreamCommitId::from_digest([9; 32]),
+        }
     })));
     let (columns, ..) =
         project_board_with_projection_for_actor(&ops, &[], &[], BOARD, REALM, None, "", &entries);
@@ -848,7 +864,11 @@ fn local_space_update_rank_reorders_columns() {
             json!({
                 "kind": "ak.space.update",
                 "write_state": "queued",
-                "body": { "space_id": LIST_A, "patch": { "rank": { "$op": "set", "value": "r002" } } },
+                "body": {
+                    "space_id": LIST_A,
+                    "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([2; 32]),
+                    "patch": { "rank": { "$op": "set", "value": "r002" } }
+                },
             }),
         ));
         ops.push(local_op(
@@ -857,7 +877,11 @@ fn local_space_update_rank_reorders_columns() {
             json!({
                 "kind": "ak.space.update",
                 "write_state": "queued",
-                "body": { "space_id": LIST_B, "patch": { "rank": rank_entry.clone() } },
+                "body": {
+                    "space_id": LIST_B,
+                    "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([3; 32]),
+                    "patch": { "rank": rank_entry.clone() }
+                },
             }),
         ));
         let (columns, ..) = project_board(&ops, BOARD, REALM, None);
@@ -932,6 +956,7 @@ fn real_space_update_builder_rank_reorders_columns() {
             actor,
             space_id,
             json!({ "rank": rank }),
+            arkret_sdk::StreamCommitId::from_digest([5; 32]),
         )
         .unwrap()
         .build_sdk_event("inkson")

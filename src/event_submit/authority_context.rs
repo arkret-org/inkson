@@ -79,6 +79,195 @@ impl EventSubmitter {
         )
     }
 
+    pub(crate) async fn current_profile_commit_id(
+        &self,
+        realm_id: &str,
+    ) -> anyhow::Result<Option<arkret_wire::StreamCommitId>> {
+        if let Ok(row) = self
+            .configuration_row(realm_id, arkret_wire::CurrentSelector::RealmProfile)
+            .await
+        {
+            return Ok(row.map(|(id, _)| id));
+        }
+        let stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
+        };
+        let Some(head) = self.http.realm_state_snapshot_head(&stream_ref).await? else {
+            return Ok(None);
+        };
+        let snapshot = self
+            .http
+            .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+            .await?;
+        Ok(snapshot
+            .current_state_entries
+            .iter()
+            .find_map(|row| match row {
+                arkret_wire::CurrentState::Value {
+                    selector: arkret_wire::CurrentSelector::RealmProfile,
+                    revision,
+                    ..
+                } => Some(revision.commit_id.clone()),
+                _ => None,
+            }))
+    }
+
+    pub(crate) async fn current_space_commit_id(
+        &self,
+        realm_id: &str,
+        space_id: &str,
+    ) -> anyhow::Result<arkret_wire::StreamCommitId> {
+        let target_space = arkret_sdk::SpaceId::new(space_id.to_owned())?;
+        if let Ok(Some((id, _))) = self
+            .configuration_row(
+                realm_id,
+                arkret_wire::CurrentSelector::Space {
+                    space_id: target_space.clone(),
+                },
+            )
+            .await
+        {
+            return Ok(id);
+        }
+        let stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
+        };
+        let head = self
+            .http
+            .realm_state_snapshot_head(&stream_ref)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Realm state snapshot head is unavailable"))?;
+        let snapshot = self
+            .http
+            .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+            .await?;
+        snapshot
+            .current_state_entries
+            .iter()
+            .find_map(|row| match row {
+                arkret_wire::CurrentState::Value {
+                    selector: arkret_wire::CurrentSelector::Space { space_id },
+                    revision,
+                    ..
+                } if space_id == &target_space => Some(revision.commit_id.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| anyhow::anyhow!("Space current revision is unavailable for {space_id}"))
+    }
+
+    pub(crate) async fn current_strand_commit_id(
+        &self,
+        realm_id: &str,
+        strand_id: &str,
+    ) -> anyhow::Result<arkret_wire::StreamCommitId> {
+        let target_strand = arkret_sdk::StrandId::new(strand_id.to_owned())?;
+        if let Ok(Some((id, _))) = self
+            .configuration_row(
+                realm_id,
+                arkret_wire::CurrentSelector::Strand {
+                    strand_id: target_strand.clone(),
+                },
+            )
+            .await
+        {
+            return Ok(id);
+        }
+        let stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
+        };
+        let head = self
+            .http
+            .realm_state_snapshot_head(&stream_ref)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Realm state snapshot head is unavailable"))?;
+        let snapshot = self
+            .http
+            .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+            .await?;
+        snapshot
+            .current_state_entries
+            .iter()
+            .find_map(|row| match row {
+                arkret_wire::CurrentState::Value {
+                    selector: arkret_wire::CurrentSelector::Strand { strand_id },
+                    revision,
+                    ..
+                } if strand_id == &target_strand => Some(revision.commit_id.clone()),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!("Strand current revision is unavailable for {strand_id}")
+            })
+    }
+
+    pub(crate) async fn current_message_revision_commit_id(
+        &self,
+        realm_id: &str,
+        message_id: &arkret_sdk::MessageId,
+    ) -> anyhow::Result<arkret_wire::StreamCommitId> {
+        if let Ok(Some((id, _))) = self
+            .configuration_row(
+                realm_id,
+                arkret_wire::CurrentSelector::MessageRevision {
+                    message_id: message_id.clone(),
+                },
+            )
+            .await
+        {
+            return Ok(id);
+        }
+        let stream_ref = arkret_sdk::StreamRef::Realm {
+            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
+        };
+        if let Ok(Some(head)) = self.http.realm_state_snapshot_head(&stream_ref).await
+            && let Ok(snapshot) = self
+                .http
+                .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+                .await
+            && let Some(commit_id) =
+                snapshot
+                    .current_state_entries
+                    .iter()
+                    .find_map(|row| match row {
+                        arkret_wire::CurrentState::Value {
+                            selector: arkret_wire::CurrentSelector::MessageRevision { message_id: found },
+                            revision,
+                            ..
+                        } if found == message_id => Some(revision.commit_id.clone()),
+                        _ => None,
+                    })
+        {
+            return Ok(commit_id);
+        }
+        let scan = self
+            .http
+            .scan_commit_stream_to_head(stream_ref, None, 100)
+            .await?;
+        scan.committed_events
+            .iter()
+            .rev()
+            .find_map(|row| {
+                let event = row.reducer_input()?;
+                let matches_message = match event.kind {
+                    arkret_sdk::EventKind::MessageCreate => {
+                        arkret_sdk::MessageId::from_event_id(&event.event_id) == *message_id
+                    }
+                    arkret_sdk::EventKind::MessageRevise => {
+                        event.payload.get("message_id").and_then(serde_json::Value::as_str)
+                            == Some(message_id.as_str())
+                    }
+                    _ => false,
+                };
+                matches_message.then(|| row.commit().commit_id.clone())
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Message revision current commit is unavailable for {}",
+                    message_id.as_str()
+                )
+            })
+    }
+
     pub fn new(http: arkret_sdk::http_client::Client) -> Self {
         Self {
             http,

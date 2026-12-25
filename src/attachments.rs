@@ -333,14 +333,8 @@ impl AttachmentObject {
                     && prepared.content.referenced_blobs()? == [prepared.blob_ref.as_str()],
                 "prepared attachment differs from its frozen commitment"
             );
-            let suite = prepared
-                .blob_ref
-                .as_str()
-                .strip_prefix("ak:blob:")
-                .and_then(|r| r.split_once(':'))
-                .map(|(s, _)| s);
             anyhow::ensure!(
-                suite == Some(self.digest_suite.as_str()),
+                prepared.blob_ref.digest_suite_code().digest_suite() == self.digest_suite,
                 "attachment digest suite differs"
             );
             if let (Some(descriptor), Some(context)) = (&prepared.descriptor, &self.context) {
@@ -436,15 +430,8 @@ impl AttachmentObject {
                 .state_tree_ref
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("missing winning tree"))?;
-            let tree_suite =
-                arkret_models_kernel::mls_group_state_material::material_digest_from_ref(tree_ref)?
-                    .digest_suite()?;
             anyhow::ensure!(
-                tree_ref.as_str()
-                    == format!(
-                        "ak:blob:{}",
-                        arkret_sdk::canonical::digest(tree_suite, &tree)
-                    ),
+                tree_ref.matches_bytes(&tree),
                 "attachment checkpoint is not the winning tree"
             );
             let root = crate::mls::content_roots::resolve_root_context(
@@ -515,7 +502,7 @@ impl AttachmentObject {
         };
         let blob_ref = match &descriptor {
             Some(d) => d.blob_ref().clone(),
-            None => arkret_sdk::BlobRef::new(format!("ak:blob:{expected}"))?,
+            None => arkret_sdk::BlobRef::from_content_digest(expected)?,
         };
         let content = if self.long_text {
             let descriptor = descriptor

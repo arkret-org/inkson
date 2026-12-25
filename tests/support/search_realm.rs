@@ -225,7 +225,7 @@ pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {
             "schema":"ak.schema.policy.v1", "realm_id":&fixture.snapshot.realm_id,
             "policy_kind":"retention", "default_effect":"allow",
             "created_by":fixture.actor, "created_at":canonical::format_timestamp_canonical(at(6)),
-            "rules":[{"rule_id":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}]
+            "rules":[{"rule_key":"read","kind":"action","effect":"deny","actions":["ak.strand.read"]}]
         });
         match scenario {
             "allow" | "history_floor" => {
@@ -241,7 +241,7 @@ pub fn policy_cases() -> Vec<(&'static str, Fixture, Vec<PolicyCheck>)> {
                 }])
             }
             "equal_priority" => value["rules"].as_array_mut().unwrap().push(json!({
-                "rule_id":"also_allow","kind":"action","effect":"allow","actions":["ak.strand.read"]
+                "rule_key":"also_allow","kind":"action","effect":"allow","actions":["ak.strand.read"]
             })),
             "quarantine" => value["rules"][0]["effect"] = json!("quarantine"),
             "review" => value["rules"][0]["effect"] = json!("require_review"),
@@ -470,7 +470,7 @@ pub fn disclosure_cases() -> Vec<(&'static str, Vec<DisclosureStep>)> {
             "schema":"ak.schema.policy.v1", "realm_id":&fixture.snapshot.realm_id,
             "policy_kind":"retention", "default_effect":"allow",
             "created_by":fixture.actor, "created_at":canonical::format_timestamp_canonical(at(6)),
-            "rules":[{"rule_id":"read","kind":"action","effect":"allow","actions":["ak.strand.read"]}]
+            "rules":[{"rule_key":"read","kind":"action","effect":"allow","actions":["ak.strand.read"]}]
         })).unwrap();
         fixture.install_policy(&policy);
         fixture
@@ -655,9 +655,25 @@ impl Fixture {
             DidUrl::new("did:web:alice.example#ak:device:0196419b-0000-7000-8000-000000000001")
                 .unwrap(),
         );
-        let event = SignedEventFixtureBuilder::new("ak.message.revise", self.message.event.scope_ref.clone(), self.actor.clone(),
-            json!({"message_id":MessageId::from_event_id(&self.message.event.event_id),"creation_context":{"strand_id":self.message.event.payload["strand_id"],"created_by":self.message.event.actor_id,"created_at":self.message.event.created_at},"content":{"kind":"ak.content.text","format":"plain","body":"revised private realm needle"}}))
-            .with_created_at(at(6)).sign_verifiable(&signer).unwrap().expect_verifiable();
+        let event = SignedEventFixtureBuilder::new(
+            "ak.message.revise",
+            self.message.event.scope_ref.clone(),
+            self.actor.clone(),
+            json!({
+                "message_id": MessageId::from_event_id(&self.message.event.event_id),
+                "creation_context": {
+                    "strand_id": self.message.event.payload["strand_id"],
+                    "created_by": self.message.event.actor_id,
+                    "created_at": self.message.event.created_at
+                },
+                "expected_commit_id": self.message.commit.commit_id,
+                "content": {"kind": "ak.content.text", "format": "plain", "body": "revised private realm needle"}
+            }),
+        )
+        .with_created_at(at(6))
+        .sign_verifiable(&signer)
+        .unwrap()
+        .expect_verifiable();
         let previous = self
             .originals
             .iter()

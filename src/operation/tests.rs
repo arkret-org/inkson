@@ -501,11 +501,13 @@ fn chat_with_card_surface_still_has_one_discussion_primary() {
 #[test]
 fn strand_tracks_update_primary_uses_primary_patch_key() {
     let strand_id = "ak:strand:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";
+    let cid = arkret_sdk::StreamCommitId::from_digest([4; 32]);
     let op = ak_ops::strand_tracks_update_set_primary(
         "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo",
         "did:web:alice.example",
         strand_id,
         "discussion",
+        cid,
     )
     .expect("builds")
     .build("node");
@@ -524,6 +526,7 @@ fn strand_tracks_update_primary_uses_primary_patch_key() {
 #[test]
 fn strand_update_patch_uses_canonical_payload_patch() {
     let strand_id = "ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL";
+    let cid = arkret_sdk::StreamCommitId::from_digest([5; 32]);
     let op = ak_ops::strand_update_patch(
         "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo",
         "did:web:alice.example",
@@ -532,6 +535,7 @@ fn strand_update_patch_uses_canonical_payload_patch() {
             "metadata.title": { "$op": "set", "value": "Launch checklist" },
             "metadata.fields.due_at": { "$op": "set", "value": "2026-05-20" },
         }),
+        cid,
     )
     .expect("builds")
     .build("node");
@@ -552,6 +556,7 @@ fn strand_update_builders_match_registered_object_patch_schema() {
     let actor = "did:web:alice.example";
     let strand_id = "ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL";
 
+    let cid = arkret_sdk::StreamCommitId::from_digest([6; 32]);
     let events = [ak_ops::strand_update_patch(
         realm_id,
         actor,
@@ -560,6 +565,7 @@ fn strand_update_builders_match_registered_object_patch_schema() {
             "metadata.title": { "$op": "set", "value": "Launch checklist" },
             "metadata.fields.due_at": { "$op": "set", "value": "2026-05-20" },
         }),
+        cid,
     )
     .expect("builds")
     .build("node")];
@@ -608,8 +614,9 @@ fn object_patch_family_builders_match_registered_payload_schema() {
     let strand_id = "ak:strand:AQM8rE4gp8l4axkSbbb9_dkqwWE8ZPYHwFsC24o2mrIL";
     let space_id = "ak:space:ASc_XP_IqOBAY6GgbPMLFCeZmi0uBNaWvHazHgmn-B8K";
 
+    let cid = arkret_sdk::StreamCommitId::from_digest([7; 32]);
     let events = [
-        ak_ops::strand_tracks_update_set_primary(realm_id, actor, strand_id, "discussion")
+        ak_ops::strand_tracks_update_set_primary(realm_id, actor, strand_id, "discussion", cid.clone())
             .expect("builds")
             .build("node"),
         ak_ops::space_update_patch(
@@ -617,6 +624,7 @@ fn object_patch_family_builders_match_registered_payload_schema() {
             actor,
             space_id,
             json!({ "title": "Roadmap Board", "summary": "Q2 planning" }),
+            cid,
         )
         .expect("builds")
         .build("node"),
@@ -1066,55 +1074,81 @@ fn invite_helpers_emit_canonical_kinds() {
 #[test]
 fn space_lifecycle_helpers_emit_canonical_kinds() {
     let container_space_id = "ak:space:Af5YDKFhOiySm76T_pF7GQrzaF8vEejTcqTWpmnqGUid";
+    let archive_expected = arkret_sdk::StreamCommitId::from_digest([1; 32]);
     let archive = ak_ops::realm_archive(
         "ak:realm:AZ7DNT9vCENKLtcPIF0C8XeSO8NfAhWfKokXMXi127n4",
         "did:web:alice.example",
         container_space_id,
+        archive_expected.clone(),
     )
     .expect("builds")
     .build("node");
     assert_eq!(archive.kind().as_str(), "ak.space.archive");
     assert_eq!(archive.payload()["space_id"], container_space_id);
+    assert_eq!(
+        archive.payload()["expected_commit_id"],
+        archive_expected.as_str()
+    );
     assert_eq!(archive.local_target_ref(), Some(container_space_id));
+    assert_registered_payload_valid(&archive);
 
+    let restore_expected = arkret_sdk::StreamCommitId::from_digest([2; 32]);
     let restore = ak_ops::space_restore(
         "ak:realm:AZ7DNT9vCENKLtcPIF0C8XeSO8NfAhWfKokXMXi127n4",
         "did:web:alice.example",
         container_space_id,
+        restore_expected.clone(),
     )
     .expect("builds")
     .build("node");
     assert_eq!(restore.kind().as_str(), "ak.space.restore");
     assert_eq!(restore.payload()["space_id"], container_space_id);
+    assert_eq!(
+        restore.payload()["expected_commit_id"],
+        restore_expected.as_str()
+    );
     assert_eq!(restore.local_target_ref(), Some(container_space_id));
+    assert_registered_payload_valid(&restore);
 }
 
 #[test]
 fn strand_lifecycle_helpers_emit_canonical_kinds() {
     let strand_id = "ak:strand:ARkwFWDTPrObvpqVAL9kBsWkK8GrMr5FDO--3PcMFEwU";
+    let archive_expected = arkret_sdk::StreamCommitId::from_digest([3; 32]);
     let archive = ak_ops::strand_archive(
         "ak:realm:AXKJvMpMFIFTD9GYNEzOeImU-2ytvLCtsCq3Mrq9-Ci8",
         "did:web:alice.example",
         strand_id,
+        archive_expected.clone(),
     )
     .expect("builds")
     .build("node");
     assert_eq!(archive.kind().as_str(), "ak.strand.archive");
-    assert_eq!(archive.payload()["target_ref"], strand_id);
-    assert!(!archive.payload().contains_key("strand_id"));
+    assert_eq!(archive.payload()["strand_id"], strand_id);
+    assert_eq!(
+        archive.payload()["expected_commit_id"],
+        archive_expected.as_str()
+    );
+    assert!(!archive.payload().contains_key("target_ref"));
     assert_eq!(archive.local_target_ref(), Some(strand_id));
     assert_registered_payload_valid(&archive);
 
+    let restore_expected = arkret_sdk::StreamCommitId::from_digest([4; 32]);
     let restore = ak_ops::strand_restore(
         "ak:realm:AXKJvMpMFIFTD9GYNEzOeImU-2ytvLCtsCq3Mrq9-Ci8",
         "did:web:alice.example",
         strand_id,
+        restore_expected.clone(),
     )
     .expect("builds")
     .build("node");
     assert_eq!(restore.kind().as_str(), "ak.strand.restore");
-    assert_eq!(restore.payload()["target_ref"], strand_id);
-    assert!(!restore.payload().contains_key("strand_id"));
+    assert_eq!(restore.payload()["strand_id"], strand_id);
+    assert_eq!(
+        restore.payload()["expected_commit_id"],
+        restore_expected.as_str()
+    );
+    assert!(!restore.payload().contains_key("target_ref"));
     assert_eq!(restore.local_target_ref(), Some(strand_id));
     assert_registered_payload_valid(&restore);
 }
@@ -1122,6 +1156,7 @@ fn strand_lifecycle_helpers_emit_canonical_kinds() {
 #[test]
 fn message_revise_builder_uses_content_payload_schema() {
     let message_id = "ak:message:AfXCJ1DUe3g7MVHuVBpMsl89749WyrXAJP7EvoU9mwBH";
+    let cid = arkret_sdk::StreamCommitId::from_digest([8; 32]);
     let event = ak_ops::message_revise_content(
         "ak:realm:AXKJvMpMFIFTD9GYNEzOeImU-2ytvLCtsCq3Mrq9-Ci8",
         "did:web:alice.example",
@@ -1135,6 +1170,7 @@ fn message_revise_builder_uses_content_payload_schema() {
                 .unwrap(),
             created_at: "2026-09-08T00:00:00.000Z".parse().unwrap(),
         },
+        cid,
         arkret_sdk::ContentBlock::text("updated body"),
     )
     .expect("builds")

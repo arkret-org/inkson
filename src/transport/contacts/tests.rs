@@ -33,7 +33,7 @@ fn receipt_for(
             peer: serde_json::from_value(event.payload["peer"].clone()).unwrap(),
             revision: 1,
             predecessor_event_ref: None,
-            initial_contact_round_id: None,
+            initial_contact_round_digest: None,
             request_event_ref: event.event_id.clone(),
             producer_signer: producer,
             accepted_at: event.created_at,
@@ -78,7 +78,7 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
         payload["request_acceptance_receipt_digest"] =
             json!(receipt.computed_receipt_digest().unwrap());
         if kind == arkret_wire::event_kind_str::CONTACT_ACCEPTED {
-            payload["contact_round_id"] = json!(
+            payload["contact_round_digest"] = json!(
                 ContactRound::normal_from_request_receipt(&receipt)
                     .unwrap()
                     .compute_id()
@@ -89,8 +89,8 @@ pub(super) fn event(kind: &str) -> arkret_sdk::Event {
         if kind == arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE {
             payload["schema"] = json!("ak.schema.contact_scope_update.v1");
         }
-        payload["contact_round_id"] = json!(round_id());
-        payload["initial_contact_round_id"] = json!(round_id());
+        payload["contact_round_digest"] = json!(round_id());
+        payload["initial_contact_round_digest"] = json!(round_id());
         payload["revision"] = json!(2);
         payload["predecessor_event_id"] =
             json!(event(arkret_wire::event_kind_str::CONTACT_REQUESTED).event_id);

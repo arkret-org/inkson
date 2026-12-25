@@ -146,6 +146,8 @@ pub struct SpaceCreationView {
     #[serde(default)]
     pub members: Vec<String>,
     pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_id: Option<arkret_sdk::StreamCommitId>,
 }
 
 // (Move/Seal pipeline DTOs deleted; all writes now go through

@@ -269,7 +269,7 @@ fn parse_attachment_line(line: &str) -> Option<ContentBlock> {
 
 /// Recognise Markdown image lines emitted by rich editors when the image
 /// target is one of our authenticated blob refs:
-/// `![alt](ak:blob:sha256:...#image/png)`.
+/// `![alt](ak:blob:<44-char>#image/png)`.
 fn parse_markdown_blob_image_line(line: &str) -> Option<ContentBlock> {
     let line = line.trim();
     if !line.starts_with("![") || !line.ends_with(')') {
@@ -296,7 +296,7 @@ fn parse_markdown_blob_image_line(line: &str) -> Option<ContentBlock> {
 
 /// Map a blob ref to a [`ContentBlock`] using the extension hint that
 /// may be embedded after the last `.` or `/` in the ref. coland's
-/// canonical `ak:blob:<sha256>` form carries no extension, so the
+/// canonical `ak:blob:<44-char>` form carries no extension, so the
 /// classifier degrades gracefully into the generic `Attachment` block.
 fn classify_blob_ref(blob_ref: &str) -> ContentBlock {
     let lower = blob_ref.to_ascii_lowercase();

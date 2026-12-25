@@ -293,8 +293,8 @@ mod tests {
         );
         let record: arkret_models_crypto::DeviceKeyView = serde_json::from_value(
             serde_json::json!({
-                "endpoint_bundle_id":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_id, "signer_evidence_id":
-                    "ak:signer_evidence:sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "endpoint_bundle_ref":crate::test_support::committed_event::endpoint_anchor().endpoint_auth_bundle.endpoint_bundle_ref, "signer_evidence_ref":
+                    "ak:signer_evidence:Abu7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7",
                 "trust_algorithms": [],
                 "device_projection": {
                     "device_signing_key_did": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuVkhY7g94pVQyG98x",

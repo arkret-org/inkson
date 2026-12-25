@@ -146,7 +146,7 @@ impl RuleDraft {
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
         let value = PolicyRule {
-            rule_id: self.id.trim().into(),
+            rule_key: self.id.trim().into(),
             kind: PolicyRuleKind::Agent,
             effect: effect.clone(),
             agent_target: Some(target),
@@ -178,7 +178,7 @@ impl RuleDraft {
             "This editor cannot rewrite a different rule family"
         );
         let mut form = Self {
-            id: rule.rule_id.clone(),
+            id: rule.rule_key.clone(),
             priority: rule.priority.unwrap_or_default().to_string(),
             effect: serialized_enum(&rule.effect)?,
             operations: rule

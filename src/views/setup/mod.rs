@@ -41,6 +41,7 @@ struct SetupDraft {
     new_space_context_seen: Cage<String>,
     new_space_state: Cage<String>,
     new_space_created_id: Cage<String>,
+    new_space_commit_id: Cage<Option<arkret_sdk::StreamCommitId>>,
 }
 thread_local! {static DRAFTS:RefCell<BTreeMap<usize,(Weak<InksonContext>,SetupDraft)>>=const { RefCell::new(BTreeMap::new()) };}
 impl SetupDraft {
@@ -76,6 +77,7 @@ impl SetupDraft {
                 new_space_context_seen: owner.cage(String::new()),
                 new_space_state: owner.cage(tr("setup.state.draft")),
                 new_space_created_id: owner.cage(String::new()),
+                new_space_commit_id: owner.cage(None),
             };
             drafts.insert(key, (Rc::downgrade(context), draft));
             draft

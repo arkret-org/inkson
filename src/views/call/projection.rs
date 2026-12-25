@@ -68,7 +68,7 @@ pub(super) fn media_service_selection(
     let focus = descriptor
         .foci
         .first()
-        .map(|focus| focus.focus_id.to_string())
+        .map(|focus| focus.focus_handle.to_string())
         .unwrap_or_default();
     (vec![descriptor.service_id.to_string()], focus)
 }
@@ -270,7 +270,7 @@ pub(super) fn accepted_refresh_context(
                 != (arkret_wire::EndpointId::Device {
                     device_id: device.clone(),
                 })
-            || participant.focus_id.as_deref() != Some(focus)
+            || participant.focus_handle.as_deref() != Some(focus)
             || participant.participant_binding.is_none()
         {
             continue;

@@ -129,7 +129,7 @@ impl Exchange {
                 && initial
                     .next_prepare_input
                     .as_ref()
-                    .is_some_and(|known| known.contact_round_id == next.contact_round_id)
+                    .is_some_and(|known| known.contact_round_digest == next.contact_round_digest)
                 && ctx.state_store.read(|store| store
                     .direct_conversation_peer(direct.realm_id.as_str())
                     .as_ref()
@@ -163,7 +163,7 @@ impl Exchange {
             local,
             peer: peer.clone(),
             realm: direct.realm_id.clone(),
-            round: next.contact_round_id.clone(),
+            round: next.contact_round_digest.clone(),
             signer,
         })
     }
@@ -182,7 +182,7 @@ impl Exchange {
         };
         ensure!(
             request.realm_id == self.realm
-                && request.contact_round_id == self.round
+                && request.contact_round_digest == self.round
                 && me == &self.local
                 && other.account_id == self.peer,
             "challenge context changed"
@@ -227,7 +227,7 @@ async fn advance(
         let created = crate::clock::now_utc_canonical();
         let request = Request {
             realm_id: auth.realm.clone(),
-            contact_round_id: auth.round.clone(),
+            contact_round_digest: auth.round.clone(),
             reader: auth.local.clone(),
             peer,
             challenge: challenge()?,
@@ -529,7 +529,7 @@ pub(crate) fn revision_check(
                         let q = &value.core.request;
                         ensure!(
                             q.realm_id == request.realm_id
-                                && q.contact_round_id == request.contact_round_id
+                                && q.contact_round_digest == request.contact_round_digest
                                 && q.reader == *local
                                 && q.peer == *peer,
                             "introduction belongs to another comparison"
@@ -562,7 +562,7 @@ pub(crate) fn revision_check(
                         current.local == *local
                             && current.peer == peer.account_id
                             && current.realm == realm
-                            && current.round == request.contact_round_id,
+                            && current.round == request.contact_round_digest,
                         "comparison changed"
                     );
                     stamp.require_current(&worker)?;

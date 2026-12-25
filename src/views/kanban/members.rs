@@ -93,6 +93,8 @@ pub(super) fn strand_participant_ids(
             Some(
                 arkret_wire::event_kind_str::STRAND_UPDATE
                     | arkret_wire::event_kind_str::STRAND_TRACKS_UPDATE
+                    | arkret_wire::event_kind_str::STRAND_ARCHIVE
+                    | arkret_wire::event_kind_str::STRAND_RESTORE
             )
         ) {
             if body.is_some_and(|body| body.get("target_ref").is_some()) {

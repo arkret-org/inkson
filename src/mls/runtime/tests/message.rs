@@ -101,8 +101,7 @@ fn accepted_mls_base_current(
         epoch,
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
-        public_tree_ref: arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "33".repeat(32)))
-            .unwrap(),
+        public_tree_ref: arkret_sdk::BlobRef::from_sha256([0x33; 32]),
     }
 }
 
@@ -2068,11 +2067,12 @@ fn accepted_metadata_survives_later_messages_without_opening_its_view() {
         arkret_sdk::DigestSuite::Sha256,
         [62; 32],
     ));
+    let space_cid = arkret_sdk::StreamCommitId::from_digest([61; 32]);
     let mut unsigned = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
         "ak.space.update",
         scope.clone(),
         fixture::account_actor("did:web:alice.example"),
-        json!({"space_id":space,"patch":{"metadata":{"$op":"set","value":plaintext}}}),
+        json!({"space_id":space,"expected_commit_id":space_cid,"patch":{"metadata":{"$op":"set","value":plaintext}}}),
     )
     .build_unsigned()
     .unwrap();
@@ -2105,6 +2105,7 @@ fn accepted_metadata_survives_later_messages_without_opening_its_view() {
         .unwrap();
     let envelope = arkret_sdk::mls::encrypted_envelope_from_payload(&encrypted).unwrap();
     unsigned.payload = serde_json::from_value(json!({"space_id":space,
+        "expected_commit_id":space_cid,
         "patch":{"encrypted_metadata":{"$op":"set","value":envelope}}}))
     .unwrap();
     let account = fixture::authority(bob_actor);

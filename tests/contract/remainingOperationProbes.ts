@@ -7,7 +7,7 @@ type Handler = Parameters<typeof driveOnce>[0];
 type Request = Parameters<typeof driveOnce>[1];
 export const PRIVATE_SUBMIT = "https://local.host/_arkret/self/actor-private-events";
 export const BLOCKLIST_KEY = "ak.account.blocklist";
-export const AVATAR = "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
+export const AVATAR = "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg";
 export const DEVICE_ID = "ak:device:01964137-0000-7000-8000-0000000000a1";
 let fixture: any;
 export const remainingFixture = () => fixture ??= inksonWire<any>("mock-realm-fixture", { salt: 9, title: "Arkret Demo Realm", board: true });

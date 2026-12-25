@@ -254,7 +254,7 @@ pub async fn unregister_via_chime(
             Ok(response) => break response,
             Err(error) => {
                 if !pending
-                    .rebase_after_conflict(&error, Some(request.registration_id.as_str()))
+                    .rebase_after_conflict(&error, Some(request.push_registration_handle.as_str()))
                     .await
                 {
                     return Err(PushRegistrationError::Transport(error.to_string()));
@@ -431,7 +431,7 @@ impl PendingWrite {
                 .or_else(|| option_env!("INKSON_FLORIA_ID").map(str::to_owned))
                 .ok_or_else(|| anyhow::anyhow!("missing approved INKSON_FLORIA_ID"))?;
             let id = arkret_sdk::DidCoreId::new(configured)?;
-            let route = request.intent()?.push_route_id(&id)?;
+            let route = request.intent()?.push_route(&id)?;
             self.route.bind(route)?;
             Some(id)
         } else {
@@ -505,7 +505,7 @@ impl PendingWrite {
     async fn rebase_after_conflict(
         &mut self,
         error: &chime::PushRegistrationError,
-        registration_id: Option<&str>,
+        push_registration_handle: Option<&str>,
     ) -> bool {
         use arkret_wire::ServiceOperationId as Op;
         use arkret_wire::recovery::{Recovery, select};
@@ -521,9 +521,9 @@ impl PendingWrite {
             return false;
         };
         let mut evidence = std::collections::BTreeMap::new();
-        let op = match (registration_id, self.route.request_id.as_deref()) {
+        let op = match (push_registration_handle, self.route.request_id.as_deref()) {
             (Some(id), None) if !id.is_empty() => {
-                evidence.insert("registration_id".into(), serde_json::json!(id));
+                evidence.insert("push_registration_handle".into(), serde_json::json!(id));
                 Op::EdgePushDeviceRegistrationCommandUnregisterV1
             }
             (None, Some(id)) if !id.is_empty() => {

@@ -128,7 +128,7 @@ async fn join_via_api(
         exporter,
         parent,
         call_id.clone(),
-        session.focus_id.clone(),
+        session.focus_handle.clone(),
         session.epoch_id,
     );
     Ok((session, per_sender_keys))
@@ -282,7 +282,7 @@ pub(super) async fn admit_focus_leg(
             Some(arkret_sdk::CallFocus {
                 mode: arkret_sdk::CallMode::Sfu,
                 session_focus: Some(
-                    arkret_sdk::NonEmptyString::new(join.focus_id.clone())
+                    arkret_sdk::NonEmptyString::new(join.focus_handle.clone())
                         .map_err(|e| e.to_string())?,
                 ),
             }),
@@ -306,10 +306,10 @@ pub(super) async fn admit_focus_leg(
         actor_id: outcome.actor_id.clone(),
         endpoint: outcome.endpoint.clone(),
         joined_at: None,
-        foci_preferred: Some(vec![outcome.focus_id.clone()]),
+        foci_preferred: Some(vec![outcome.focus_handle.clone()]),
         participant_id: Some(outcome.participant_id.clone()),
         participant_binding: Some(outcome.participant_binding.clone()),
-        focus_id: Some(outcome.focus_id.clone()),
+        focus_handle: Some(outcome.focus_handle.clone()),
         media: Some(arkret_sdk::CallParticipantMedia {
             audio: Some(join.desired_media.audio),
             video: Some(join.desired_media.video),
@@ -351,7 +351,7 @@ pub(super) async fn submit_peer_leg(
                 .map_err(|e| e.to_string())?,
         },
         joined_at: None,
-        focus_id: None,
+        focus_handle: None,
         foci_preferred: None,
         participant_binding: None,
         participant_id: None,
@@ -575,7 +575,7 @@ fn focus_leg(session: &JoinedMediaSession) -> FocusLeg<'_> {
         actor: &session.actor_id,
         device: &session.device_id,
         participant: &session.participant_id,
-        focus: &session.focus_id,
+        focus: &session.focus_handle,
         audio: session.desired_media.audio,
         video: session.desired_media.video,
         screen: session.desired_media.screen,
@@ -733,7 +733,7 @@ pub(super) async fn renew_sfu_credentials(
                     if next.epoch_id != cut.group().epoch
                         || next.participant_id != session.participant_id
                         || next.connect_url != session.connect_url
-                        || next.focus_id != session.focus_id
+                        || next.focus_handle != session.focus_handle
                     {
                         return Err(
                             "renewed credentials differ from the established participant or focus"
@@ -845,7 +845,7 @@ pub(super) async fn renew_sfu_credentials(
         if next.epoch_id != session.epoch_id
             || next.participant_id != session.participant_id
             || next.connect_url != session.connect_url
-            || next.focus_id != session.focus_id
+            || next.focus_handle != session.focus_handle
         {
             return Err(
                 "renewed credentials differ from the established participant or focus".into(),

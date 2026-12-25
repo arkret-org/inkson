@@ -309,13 +309,13 @@ fn inkson_accepts_server_contract_payloads() {
 
     let push: inkson::models::PushRegisterDeviceResponseBody = serde_json::from_value(json!({
         "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
-        "registration_id": "registration-test-inkson-alice",
+        "push_registration_handle": "registration-test-inkson-alice",
         "revision": "1",
         "accepted_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
     }))
     .unwrap();
     assert_eq!(
-        push.registration_id.as_str(),
+        push.push_registration_handle.as_str(),
         "registration-test-inkson-alice"
     );
 
@@ -326,17 +326,18 @@ fn inkson_accepts_server_contract_payloads() {
     // The content-addressed `blob_ref` is the sole carrier of the content
     // digest. The closed upload outcome has no separate receipt or digest.
     let blob_digest = format!("sha256:{}", "ab".repeat(32));
+    let expected_blob_ref = arkret_sdk::BlobRef::from_sha256([0xab; 32]);
     let blob: inkson::models::BlobUploadResponseBody = serde_json::from_value(json!({
-        "blob_ref": format!("ak:blob:{blob_digest}"),
+        "blob_ref": expected_blob_ref.as_str(),
         "size_bytes": 23,
         "media_type": "application/octet-stream"
     }))
     .unwrap();
     assert_eq!(blob.size_bytes, 23);
-    assert_eq!(blob.blob_ref.as_str(), format!("ak:blob:{blob_digest}"));
+    assert_eq!(blob.blob_ref, expected_blob_ref);
     assert!(
         serde_json::from_value::<inkson::models::BlobUploadResponseBody>(json!({
-            "blob_ref": format!("ak:blob:{blob_digest}"),
+            "blob_ref": expected_blob_ref.as_str(),
             "size_bytes": 23,
             "content_digest": blob_digest
         }))

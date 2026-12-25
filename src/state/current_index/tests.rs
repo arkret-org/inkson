@@ -412,7 +412,7 @@ fn mls_group_row(realm: &str, revision: u64) -> CurrentState {
             "epoch":"1",
             "current_key_access_revision":"1",
             "covered_key_access_revision":"1",
-            "public_tree_ref":format!("ak:blob:sha256:{}", "3".repeat(64))
+            "public_tree_ref":arkret_sdk::BlobRef::from_sha256([0x33; 32])
         }
     }))
     .unwrap()

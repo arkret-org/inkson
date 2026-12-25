@@ -24,7 +24,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.audit.requested", "包请求的权限");
     dict.set("applets.audit.approved", "管理员批准的操作");
     dict.set("applets.audit.receipt", "服务器回执");
-    dict.set("applets.audit.install_id", "安装记录");
+    dict.set("applets.audit.install_handle", "安装记录");
     dict.set("applets.audit.registration", "注册原件引用");
     dict.set("applets.audit.epoch", "注册周期");
     dict.set("applets.audit.accepted_grant", "回执接纳的 Grant");

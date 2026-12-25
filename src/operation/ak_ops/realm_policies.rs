@@ -106,17 +106,17 @@ pub fn realm_media_service_set(
     actor: &str,
     mut update: RealmSettingsUpdatePayload,
     service_id: arkret_sdk::DidCoreId,
-    focus_id: &str,
+    focus_handle: &str,
     focus_kind: arkret_sdk::MediaBackendKind,
     token_endpoint: &str,
     connect_url: &str,
     recording_supported: bool,
     transcription_supported: bool,
 ) -> anyhow::Result<TypedOperationBuilder> {
-    let focus_id =
-        arkret_sdk::NonEmptyString::new(focus_id.trim().to_owned()).map_err(anyhow::Error::msg)?;
+    let focus_handle = arkret_sdk::NonEmptyString::new(focus_handle.trim().to_owned())
+        .map_err(anyhow::Error::msg)?;
     let focus = arkret_sdk::MediaServiceFocus {
-        focus_id,
+        focus_handle,
         focus_kind,
         region: None,
         token_endpoint: token_endpoint.trim().to_owned(),

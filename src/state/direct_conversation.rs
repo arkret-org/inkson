@@ -90,7 +90,7 @@ impl LocalStateStore {
                     && row.local_device == local.device_id
                     && matches!(row.start, DirectStart::Confirmed(_))
                     && r.realm_id == q.realm_id
-                    && r.contact_round_id == q.contact_round_id
+                    && r.contact_round_digest == q.contact_round_digest
                     && ((r.reader == q.reader && r.peer == q.peer)
                         || (r.reader == q.peer && r.peer == q.reader))
                     && arkret_signatures::contact_trust::verify_contact_comparison(&row.signed)
@@ -596,7 +596,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|item| item["vector_id"] == "ak.vector.contact.device_verification.v1")
+            .find(|item| item["vector"] == "ak.vector.contact.device_verification.v1")
             .unwrap()["samples"][0]["comparison"];
         let signed =
             arkret_models_collaboration::contact_trust::ContactComparison::from_canonical_bytes(
@@ -657,7 +657,7 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|item| item["vector_id"] == "ak.vector.contact.device_verification.v1")
+                    .find(|item| item["vector"] == "ak.vector.contact.device_verification.v1")
                     .unwrap()["samples"][0]["response"]["verification"];
                 let intro: ContactIntroduction = serde_json::from_value(response.clone()).unwrap();
                 let q = &intro.core.request;

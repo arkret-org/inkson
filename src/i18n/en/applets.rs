@@ -27,7 +27,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.audit.requested", "Package requested scopes");
     dict.set("applets.audit.approved", "Administrator approved actions");
     dict.set("applets.audit.receipt", "Server receipt");
-    dict.set("applets.audit.install_id", "Installation");
+    dict.set("applets.audit.install_handle", "Installation");
     dict.set("applets.audit.registration", "Registration original ref");
     dict.set("applets.audit.epoch", "Registration epoch");
     dict.set("applets.audit.accepted_grant", "Receipt accepted grant");

@@ -23,7 +23,7 @@ impl Builder {
                 .ok_or_else(|| anyhow::anyhow!("MLS public material missing"))?;
             let bytes = base64url_decode(encoded.as_str())?;
             ensure!(
-                format!("ak:blob:{}", canonical::sha256_digest(&bytes)) == reference.as_str(),
+                reference.matches_bytes(&bytes),
                 "MLS public material content address differs"
             );
             Ok(bytes)
@@ -90,10 +90,10 @@ impl Builder {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("fixture Event omits its producer proof"))?;
         let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-            endpoint_bundle_id: producer
+            endpoint_bundle_ref: producer
                 .identity
                 .endpoint_auth_bundle
-                .endpoint_bundle_id
+                .endpoint_bundle_ref
                 .clone(),
             event_id: event.event_id.clone(),
             actor: event.actor_id.clone(),
@@ -175,11 +175,22 @@ impl Builder {
                     },
                 )?;
             }
-            EventKind::RealmProfile => self.row(
-                full,
-                CurrentSelector::RealmProfile,
-                full.event.typed_payload::<event_spec::RealmProfile>()?,
-            )?,
+            EventKind::RealmProfile => {
+                let payload = full.event.typed_payload::<event_spec::RealmProfile>()?;
+                let current = self.rows.iter().find_map(|row| match row {
+                    CurrentState::Value {
+                        selector: CurrentSelector::RealmProfile,
+                        revision,
+                        ..
+                    } => Some(revision.commit_id.clone()),
+                    _ => None,
+                });
+                ensure!(
+                    current == payload.expected_commit_id,
+                    "fixture RealmProfile CAS mismatch"
+                );
+                self.row(full, CurrentSelector::RealmProfile, payload.profile)?
+            }
             EventKind::RealmSettingsUpdate=>{
                 let payload=full.event.typed_payload::<event_spec::RealmSettingsUpdate>()?;
                 self.row(full,CurrentSelector::RealmSettings,payload.settings)?;
@@ -278,20 +289,25 @@ impl Builder {
                 let selector = CurrentSelector::Space {
                     space_id: update.space_id.clone(),
                 };
-                let prior = self
+                let (prior, revision) = self
                     .rows
                     .iter()
                     .find_map(|row| match row {
                         CurrentState::Value {
                             selector: key,
                             value,
+                            revision,
                             ..
-                        } if key == &selector => Some(value),
+                        } if key == &selector => Some((value, revision)),
                         _ => None,
                     })
                     .ok_or_else(|| {
                         anyhow::anyhow!("fixture Space update requires its current value")
                     })?;
+                ensure!(
+                    revision.commit_id == update.expected_commit_id,
+                    "fixture Space update CAS mismatch"
+                );
                 let mut post = patch.apply_for_typed_target(prior, update.space_id.as_str())?;
                 post["updated_by"] = serde_json::to_value(&full.event.actor_id)?;
                 post["updated_at"] = json!(arkret_sdk::canonical::format_timestamp_canonical(

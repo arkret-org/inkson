@@ -17,8 +17,8 @@ fn definition_payload() -> Value {
     json!({"strand_id":STRAND,"track_name":"discussion","content":{
         "kind":"ak.content.poll","body":"Ship?","poll":{
             "kind":"disclosed","max_selection_count":1,"answers":[
-                {"id":"yes","text":{"kind":"ak.content.text","body":"Yes"}},
-                {"id":"no","text":{"kind":"ak.content.text","body":"No"}}
+                {"option_key":"yes","text":{"kind":"ak.content.text","body":"Yes"}},
+                {"option_key":"no","text":{"kind":"ak.content.text","body":"No"}}
             ]
         }
     }})
@@ -110,11 +110,21 @@ fn verified_page_with_edit(
             ),
             "revise" => (
                 "ak.message.revise",
-                json!({"message_id":target,"creation_context":context,"content":response_payload(&poll,"yes",None)["content"]}),
+                json!({
+                    "message_id": target,
+                    "creation_context": context,
+                    "expected_commit_id": rows[target_index].commit.commit_id,
+                    "content": response_payload(&poll, "yes", None)["content"]
+                }),
             ),
             "nonpoll" | "definition_revise" => (
                 "ak.message.revise",
-                json!({"message_id":target,"creation_context":context,"content":{"kind":"ak.content.text","body":"Vote withdrawn"}}),
+                json!({
+                    "message_id": target,
+                    "creation_context": context,
+                    "expected_commit_id": rows[target_index].commit.commit_id,
+                    "content": {"kind": "ak.content.text", "body": "Vote withdrawn"}
+                }),
             ),
             _ => ("ak.message.redact", json!({"message_id":target})),
         };

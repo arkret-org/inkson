@@ -230,9 +230,10 @@ fn real_checkpoint_restore_and_registered_kdf_bind_scope_epoch_account_and_devic
                     .is_err()
             );
             changed = descriptor.clone();
-            stream_mut(&mut changed).blob_ref =
-                arkret_sdk::BlobRef::new(format!("ak:blob:{}:{}", suite.as_str(), "44".repeat(32)))
-                    .unwrap();
+            stream_mut(&mut changed).blob_ref = match suite {
+                arkret_sdk::DigestSuite::Sha256 => arkret_sdk::BlobRef::from_sha256([0x44; 32]),
+                arkret_sdk::DigestSuite::Blake3 => arkret_sdk::BlobRef::from_blake3([0x44; 32]),
+            };
             assert!(
                 arkret_crypto::blob_aead::decrypt_stream(&ciphertext, &changed, &key, &resolve)
                     .is_err()

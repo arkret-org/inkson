@@ -348,7 +348,7 @@ mod tests {
                         "current_mls_commit_event_id":arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256,[2;32]),
                         "epoch":"2","current_key_access_revision":"2",
                         "covered_key_access_revision":if covered {"2"} else {"1"},
-                        "public_tree_ref":format!("ak:blob:sha256:{}","33".repeat(32))
+                        "public_tree_ref":arkret_sdk::BlobRef::from_sha256([0x33;32])
                     }
                 }]},
                 "baseline":{"snapshot_cursor":"ak:cursor:cw","cut_revision":1,

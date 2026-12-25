@@ -34,7 +34,7 @@ def operation_ids():
 
 def validate_error_surface():
     rows = read(SPEC_ARTIFACTS / "registry/operations-error-mapping.json")["operations"]
-    mapping = {row["operation_id"]: row for row in rows}
+    mapping = {row["operation"]: row for row in rows}
     for identifier in ("ak.edge.applet.ghost.read.resolve.v1", "ak.self.realm_actor.material.read.resolve.v1"):
         assert "not_found" in mapping[identifier]["operation_specific"], f"native non-enumerating error missing: {identifier}"
     assert "not_found" not in mapping["ak.self.consent.read.list.v1"]["operation_specific"], "an unavailable archive is not an absent Consent collection"
@@ -170,7 +170,7 @@ def validate(corpus, manifest, fixture_digest=None):
             assert query["realm_id"] == [body["actor_id"]["realm_ghost_id"]["realm_id"]], identifier
             original = creation["payload"]["external_ref"]
             assert body["external_ref"] == {
-                "protocol": original["protocol"], "instance_id": original["instance_id"],
+                "protocol": original["protocol"], "external_instance_id": original["external_instance_id"],
                 "external_id": original["external_user_id"],
             }, identifier
             assert all(query[key] == [value] for key, value in body["external_ref"].items()), identifier

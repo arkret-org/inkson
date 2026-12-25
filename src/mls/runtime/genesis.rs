@@ -596,10 +596,8 @@ pub fn build_mls_genesis_payload(
     summary: &InitialMlsCheckpointSummary,
     governance_binding: &arkret_sdk::MlsGovernanceBindingPayload,
 ) -> Result<arkret_sdk::MlsGenesisPayload, MlsRuntimeError> {
-    let group_info_digest = crate::canonical::sha256_digest(&summary.group_info_bytes);
-    let ratchet_tree_digest = crate::canonical::sha256_digest(&summary.ratchet_tree_bytes);
-    let group_info_ref = format!("ak:blob:{group_info_digest}");
-    let ratchet_tree_ref = format!("ak:blob:{ratchet_tree_digest}");
+    let group_info_ref = arkret_sdk::BlobRef::from_bytes(&summary.group_info_bytes);
+    let ratchet_tree_ref = arkret_sdk::BlobRef::from_bytes(&summary.ratchet_tree_bytes);
     if governance_binding
         .mls_group_id()
         .map_err(|error| MlsRuntimeError::Genesis(error.to_string()))?
@@ -614,12 +612,8 @@ pub fn build_mls_genesis_payload(
         cipher_suite: arkret_sdk::NonEmptyString::new(summary.cipher_suite.clone()).map_err(
             |error| MlsRuntimeError::Genesis(format!("invalid MLS cipher suite: {error}")),
         )?,
-        group_info_ref: arkret_sdk::BlobRef::new(group_info_ref).map_err(|error| {
-            MlsRuntimeError::Genesis(format!("invalid GroupInfo blob ref: {error}"))
-        })?,
-        ratchet_tree_ref: arkret_sdk::BlobRef::new(ratchet_tree_ref).map_err(|error| {
-            MlsRuntimeError::Genesis(format!("invalid ratchet-tree blob ref: {error}"))
-        })?,
+        group_info_ref,
+        ratchet_tree_ref,
         creator_leaf_authority: summary.creator_leaf_authority.clone(),
         governance_binding: governance_binding.clone(),
     };

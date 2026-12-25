@@ -129,6 +129,7 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
     device_id: &str,
     state_store: SharedStateStore,
     sidecar: Option<&SidecarTrackWriteContext>,
+    expected_commit_id: Option<arkret_sdk::StreamCommitId>,
     expected_synthesis_commit_id: Option<arkret_sdk::StreamCommitId>,
 ) -> Result<(EncryptedPatchPlan, EncryptedWriteMlsEvents), String> {
     let account_scope = crate::secure_key_store::active_device_seed_scope()
@@ -184,6 +185,7 @@ pub(super) async fn encrypt_private_card_detail_patch_values_for_effective_scope
         actor_id,
         strand_id,
         patch.clone(),
+        expected_commit_id.clone(),
         expected_synthesis_commit_id.clone(),
     )
     .map_err(|e| e.to_string())?
@@ -541,6 +543,19 @@ pub(super) async fn dispatch_card_detail_update(
                 return false;
             }
         };
+        let current_strand_commit = current
+            .authoring_basis
+            .as_ref()
+            .map(|revision| revision.commit_id.clone())
+            .or_else(|| {
+                state_store.read(|store| {
+                    super::drag_drop_controller::current_strand_commit_id_in_store(
+                        store,
+                        &realm_id,
+                        &current.id,
+                    )
+                })
+            });
         match encrypt_private_card_detail_patch_values_for_effective_scope(
             &api,
             patch,
@@ -550,6 +565,7 @@ pub(super) async fn dispatch_card_detail_update(
             &device_id,
             state_store.clone(),
             sidecar_track_write.as_ref(),
+            current_strand_commit,
             current
                 .synthesis_basis
                 .as_ref()
@@ -604,11 +620,25 @@ pub(super) async fn dispatch_card_detail_update(
         })
     }) {
         let prepared = async {
+            let expected_commit_id = current
+                .authoring_basis
+                .as_ref()
+                .map(|revision| revision.commit_id.clone())
+                .or_else(|| {
+                    state_store.read(|store| {
+                        super::drag_drop_controller::current_strand_commit_id_in_store(
+                            store,
+                            &realm_id,
+                            &current.id,
+                        )
+                    })
+                });
             let operation = build_card_detail_update_operation(
                 &realm_id,
                 &actor_id,
                 &current.id,
                 sealed_patch,
+                expected_commit_id,
                 current
                     .synthesis_basis
                     .as_ref()
@@ -751,6 +781,19 @@ pub(super) async fn dispatch_card_detail_update(
     let update_realm_id = realm_id.clone();
     let update_actor_id = actor_id.clone();
     let update_strand_id = current.id.clone();
+    let expected_commit_id = current
+        .authoring_basis
+        .as_ref()
+        .map(|revision| revision.commit_id.clone())
+        .or_else(|| {
+            state_store.read(|store| {
+                super::drag_drop_controller::current_strand_commit_id_in_store(
+                    store,
+                    &realm_id,
+                    &current.id,
+                )
+            })
+        });
     let expected_synthesis_commit_id = current
         .synthesis_basis
         .as_ref()
@@ -781,6 +824,7 @@ pub(super) async fn dispatch_card_detail_update(
             &update_actor_id,
             &update_strand_id,
             sealed_patch,
+            expected_commit_id.clone(),
             expected_synthesis_commit_id.clone(),
         ) {
             Ok(op) => {
@@ -969,6 +1013,7 @@ pub(super) fn build_card_detail_update_operation(
     actor_id: &str,
     strand_id: &str,
     patch: Value,
+    expected_commit_id: Option<arkret_sdk::StreamCommitId>,
     expected_synthesis_commit_id: Option<arkret_sdk::StreamCommitId>,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     let patch: arkret_sdk::Patch = serde_json::from_value(patch)?;
@@ -979,10 +1024,29 @@ pub(super) fn build_card_detail_update_operation(
             "tracks.synthesis.content" | "tracks.synthesis.encrypted_content"
         )
     });
-    let payload = if body_write {
+    let non_synthesis_write = patch.iter().any(|(path, _)| {
+        !matches!(
+            path.as_str(),
+            "tracks.synthesis.content" | "tracks.synthesis.encrypted_content"
+        )
+    });
+    let payload = if body_write && non_synthesis_write {
+        let expected_commit_id = expected_commit_id
+            .ok_or_else(|| anyhow::anyhow!("Strand current revision is required for card update"))?;
+        let payload = arkret_sdk::StrandPatchPayload {
+            strand_id: strand,
+            patch,
+            expected_commit_id: Some(expected_commit_id),
+            expected_synthesis_commit_id: Some(expected_synthesis_commit_id),
+        };
+        payload.validate()?;
+        payload
+    } else if body_write {
         arkret_sdk::StrandPatchPayload::for_synthesis(strand, patch, expected_synthesis_commit_id)?
     } else {
-        arkret_sdk::StrandPatchPayload::for_strand(strand, patch)?
+        let expected_commit_id = expected_commit_id
+            .ok_or_else(|| anyhow::anyhow!("Strand current revision is required for card update"))?;
+        arkret_sdk::StrandPatchPayload::for_strand(strand, patch, expected_commit_id)?
     };
     crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(
         realm_id, actor_id, payload,

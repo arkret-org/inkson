@@ -83,6 +83,7 @@ impl super::SetupDraft {
         let _new_space_context_seen = self.new_space_context_seen;
         let new_space_state = self.new_space_state;
         let new_space_created_id = self.new_space_created_id;
+        let new_space_commit_id = self.new_space_commit_id;
         let principal_id = context
             .active_account
             .get_untracked()
@@ -158,6 +159,7 @@ impl super::SetupDraft {
                                                         projection_body,
                                                     ));
                                                     new_space_created_id.revise(|value|{*value=space.space_id.clone();});
+                                                    new_space_commit_id.revise(|value|{*value=space.commit_id.clone();});
                                                     new_space_state.revise(|value|{*value=SpaceStatusStrings::fill(
                                                         &strings.created,
                                                         &[
@@ -231,6 +233,7 @@ impl super::SetupDraft {
         let _new_space_context_seen = self.new_space_context_seen;
         let new_space_state = self.new_space_state;
         let new_space_created_id = self.new_space_created_id;
+        let new_space_commit_id = self.new_space_commit_id;
         let principal_id = context
             .active_account
             .get_untracked()
@@ -251,6 +254,7 @@ impl super::SetupDraft {
                 let actor = principal_id_for_archive.clone();
                 let space_id = new_space_created_id.get();
                 let realm_id = new_space_realm_id.get();
+                let expected_commit_id = new_space_commit_id.get();
                 new_space_state.revise(|value| {
                     *value = tr("setup.space.state.submitting_archive");
                 });
@@ -265,15 +269,21 @@ impl super::SetupDraft {
                                     &realm_id,
                                     &actor,
                                     EventKind::SpaceArchive,
+                                    expected_commit_id,
                                 )
                                 .await
                                 {
-                                    Ok(()) => new_space_state.revise(|value| {
-                                        *value = SpaceStatusStrings::fill(
-                                            &strings.archived,
-                                            &[("id", short_protocol_id(&space_id))],
-                                        );
-                                    }),
+                                    Ok(commit_id) => {
+                                        if commit_id.is_some() {
+                                            new_space_commit_id.revise(|value| *value = commit_id);
+                                        }
+                                        new_space_state.revise(|value| {
+                                            *value = SpaceStatusStrings::fill(
+                                                &strings.archived,
+                                                &[("id", short_protocol_id(&space_id))],
+                                            );
+                                        });
+                                    }
                                     Err(error) => new_space_state.revise(|value| {
                                         *value = SpaceStatusStrings::fill(
                                             &strings.archive_failed,
@@ -332,6 +342,7 @@ impl super::SetupDraft {
         let _new_space_context_seen = self.new_space_context_seen;
         let new_space_state = self.new_space_state;
         let new_space_created_id = self.new_space_created_id;
+        let new_space_commit_id = self.new_space_commit_id;
         let principal_id = context
             .active_account
             .get_untracked()
@@ -352,6 +363,7 @@ impl super::SetupDraft {
                 let actor = principal_id_for_restore.clone();
                 let space_id = new_space_created_id.get();
                 let realm_id = new_space_realm_id.get();
+                let expected_commit_id = new_space_commit_id.get();
                 new_space_state.revise(|value| {
                     *value = tr("setup.space.state.submitting_restore");
                 });
@@ -366,15 +378,21 @@ impl super::SetupDraft {
                                     &realm_id,
                                     &actor,
                                     EventKind::SpaceRestore,
+                                    expected_commit_id,
                                 )
                                 .await
                                 {
-                                    Ok(()) => new_space_state.revise(|value| {
-                                        *value = SpaceStatusStrings::fill(
-                                            &strings.restored,
-                                            &[("id", short_protocol_id(&space_id))],
-                                        );
-                                    }),
+                                    Ok(commit_id) => {
+                                        if commit_id.is_some() {
+                                            new_space_commit_id.revise(|value| *value = commit_id);
+                                        }
+                                        new_space_state.revise(|value| {
+                                            *value = SpaceStatusStrings::fill(
+                                                &strings.restored,
+                                                &[("id", short_protocol_id(&space_id))],
+                                            );
+                                        });
+                                    }
                                     Err(error) => new_space_state.revise(|value| {
                                         *value = SpaceStatusStrings::fill(
                                             &strings.restore_failed,
@@ -433,6 +451,7 @@ impl super::SetupDraft {
         let _new_space_context_seen = self.new_space_context_seen;
         let new_space_state = self.new_space_state;
         let new_space_created_id = self.new_space_created_id;
+        let new_space_commit_id = self.new_space_commit_id;
         let principal_id = context
             .active_account
             .get_untracked()
@@ -453,6 +472,7 @@ impl super::SetupDraft {
                 let actor = principal_id_for_tombstone.clone();
                 let space_id = new_space_created_id.get();
                 let realm_id = new_space_realm_id.get();
+                let commit_id = new_space_commit_id.get();
                 new_space_state.revise(|value| {
                     *value = tr("setup.space.state.submitting_tombstone");
                 });
@@ -467,15 +487,19 @@ impl super::SetupDraft {
                                     &realm_id,
                                     &actor,
                                     EventKind::SpaceTombstone,
+                                    commit_id,
                                 )
                                 .await
                                 {
-                                    Ok(()) => new_space_state.revise(|value| {
-                                        *value = SpaceStatusStrings::fill(
-                                            &strings.tombstoned,
-                                            &[("id", short_protocol_id(&space_id))],
-                                        );
-                                    }),
+                                    Ok(_) => {
+                                        new_space_commit_id.revise(|value| *value = None);
+                                        new_space_state.revise(|value| {
+                                            *value = SpaceStatusStrings::fill(
+                                                &strings.tombstoned,
+                                                &[("id", short_protocol_id(&space_id))],
+                                            );
+                                        });
+                                    }
                                     Err(error) => new_space_state.revise(|value| {
                                         *value = SpaceStatusStrings::fill(
                                             &strings.tombstone_failed,

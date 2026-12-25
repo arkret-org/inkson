@@ -1180,7 +1180,7 @@ mod tests {
         let bootstrap = arkret_sdk::DevicePairingBootstrap {
             station_base_url: "https://station.example".to_owned(),
             device_pairing_request_id: arkret_sdk::DevicePairingRequestId::new(
-                "device_pairing_request:0196419b-0000-7000-8000-0000000000aa".to_owned(),
+                "ak:device_pairing_request:0196419b-0000-7000-8000-0000000000aa".to_owned(),
             )
             .unwrap(),
             pairing_code: arkret_sdk::DevicePairingCode::new("7H2K9M4Q".to_owned()).unwrap(),

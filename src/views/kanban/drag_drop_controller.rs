@@ -205,7 +205,7 @@ struct QueuedCardCreateRecord<'a> {
 #[serde(untagged)]
 enum QueuedLifecycleBody {
     Space(arkret_sdk::SpaceStateTransitionPayload),
-    Strand(arkret_sdk::ObjectLifecyclePayload),
+    Strand(arkret_sdk::StrandStateTransitionPayload),
 }
 
 /// Queued op-log record written by the lifecycle dispatchers and the board
@@ -551,6 +551,7 @@ mod dispatch;
 #[cfg(test)]
 use dispatch::full_board_archive_children;
 pub(super) use dispatch::{
+    current_space_commit_id_in_store, current_strand_commit_id_in_store,
     dispatch_board_archive_cascade, dispatch_space_container_lifecycle, dispatch_strand_lifecycle,
     dispatch_strand_position_move, space_container_state_from_projection,
     strand_lifecycle_from_projection,

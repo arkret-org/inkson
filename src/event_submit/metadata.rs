@@ -849,6 +849,7 @@ mod tests {
         let strand_id = arkret_sdk::StrandId::from_event_id(&event_id);
         let payload: arkret_sdk::StrandPatchPayload = serde_json::from_value(serde_json::json!({
             "strand_id": strand_id,
+            "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([0x44; 32]),
             "patch": {
                 "schema_refs": {"$op":"set", "value":["ak.schema.calendar_event.v1"]},
                 "metadata.fields.calendar": {"$op":"set", "value": {

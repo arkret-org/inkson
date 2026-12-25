@@ -20,7 +20,9 @@ fn confirmed_space_rank_survives_current_lag_without_replaying_history() {
         40_001,
         "ak.space.update",
         json!({
-            "space_id":board,"patch":{"rank":{"$op":"set","value":"A"}}
+            "space_id": board,
+            "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([10; 32]),
+            "patch": {"rank": {"$op": "set", "value": "A"}}
         }),
     );
     accepted.payload["write_state"] = json!("accepted");
@@ -680,11 +682,14 @@ fn current_assignments_preserve_station_identity_and_exclude_tombstones_and_old_
     let inventory = kanban_inventory_from_current(&view, Some(&board))
         .unwrap()
         .unwrap();
-    assert_eq!(inventory.strands[0].assigned_actor_ids.len(), 2);
+    assert_eq!(inventory.strands[0].assigned_to_relations.len(), 2);
     assert!(
-        actors[..2]
-            .iter()
-            .all(|actor| inventory.strands[0].assigned_actor_ids.contains(actor))
+        actors[..2].iter().all(|actor| {
+            inventory.strands[0]
+                .assigned_to_relations
+                .iter()
+                .any(|relation| &relation.actor_id == actor)
+        })
     );
     let (columns, ..) = project_board_with_current_inventory_for_actor(
         &[stale],

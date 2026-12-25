@@ -2,7 +2,7 @@
 //!
 //! Inkson ships a Media classifier already (`media.rs`); this module adds the
 //! protocol-level send paths so blob references survive in event payloads
-//! with the spec's content-hash typed-id (`ak:blob:sha256:<hex>`).
+//! with the spec's content-addressed reference (`ak:blob:<44-char>`).
 //!
 //! The actual upload bytes go to the Station's
 //! `ak.self.blob.command.upload.v1` endpoint; this module covers client-side
@@ -15,7 +15,7 @@
 //! `ak.blob.stream_aead.v1` (XChaCha20-Poly1305 streaming AEAD).
 //! The encrypted composer path is not yet connected. Its caller must freeze
 //! a fresh SDK `AttachmentContentKeySalt`, resolve one authorized winning
-//! MLS checkpoint, and derive through the registered `ak.blob-content-key-v1`
+//! MLS checkpoint, and derive through the registered `ak.blob.content_key.v1`
 //! Context before passing the key to the codec. Retrying the same object must
 //! preserve its salt, descriptor and ciphertext. The wire envelope is the
 //! SDK's [`arkret_models_crypto::EncryptedAttachment`], whose serde shape is exactly

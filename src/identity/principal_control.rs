@@ -98,7 +98,7 @@ mod tests {
                 "device_public_key_did": "did:key:z6MkvMW3tjuvW6PqYiX8dLRNwZWyGhxe3biRDjA4ZPiBaFaJ",
                 "device_key_algorithm": arkret_sdk::FoundingDeviceKeyAlgorithm::Ed25519,
                 "device_key_purpose": "event_signing_and_mls_identity",
-                "hpke_key": "z6LSDeviceHpkeKey",
+                "hpke_key": "z6LSbysY2xFMRpGMhb7tFTLMpeuPRaqaWM1yECx2AtzE3KCc",
                 "hpke_key_algorithm": arkret_sdk::FoundingDeviceHpkeKeyAlgorithm::X25519,
                 "algorithms": ["ak.hpke_x25519_aead_chacha20poly1305.v1"],
                 "founding_authorize_payload_digest": format!("sha256:{}", "b".repeat(64))

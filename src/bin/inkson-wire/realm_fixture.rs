@@ -539,7 +539,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
         );
         let (info, tree) = group.public_group_state_bytes()?;
         let mut save_blob = |bytes: Vec<u8>| -> Result<BlobRef> {
-            let reference = BlobRef::new(format!("ak:blob:{}", canonical::sha256_digest(&bytes)))?;
+            let reference = BlobRef::from_bytes(&bytes);
             builder.public_blobs.insert(
                 reference.to_string(),
                 Base64UrlString::new(base64url_encode(bytes)).map_err(anyhow::Error::msg)?,
@@ -1040,7 +1040,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
         );
         results.push(match fact {
             Some(fact) => SignerKeyResolution::HistoricalResolved {
-                endpoint_bundle_id: fact.endpoint_bundle_id.clone(),
+                endpoint_bundle_ref: fact.endpoint_bundle_ref.clone(),
                 selector: selector.clone(),
                 key: fact.key.clone(),
                 accepted_at: fact.accepted_at,
@@ -1052,8 +1052,8 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
     }
     let required = results
         .iter()
-        .filter_map(SignerKeyResolution::endpoint_bundle_id)
-        .filter(|id| !input.request.known_endpoint_bundle_ids.contains(id))
+        .filter_map(SignerKeyResolution::endpoint_bundle_ref)
+        .filter(|id| !input.request.known_endpoint_bundle_refs.contains(id))
         .collect::<std::collections::BTreeSet<_>>();
     let endpoint_auth_bundles = required
         .into_iter()
@@ -1061,7 +1061,7 @@ pub(super) fn signer_keys(input: Value) -> Result<Value> {
             std::iter::once(&fixture.identity)
                 .chain(fixture.invite_recipient.iter().map(|p| &p.identity))
                 .map(|i| &i.endpoint_auth_bundle)
-                .find(|e| &e.endpoint_bundle_id == id)
+                .find(|e| &e.endpoint_bundle_ref == id)
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("fixture endpoint authorization missing"))
         })
@@ -1551,9 +1551,9 @@ pub(super) fn push_command(unregister: bool) -> Result<Value> {
         "push_key":"provider-token"
     }))?;
     let revoke: PushUnregisterDeviceIntent =
-        serde_json::from_value(json!({"registration_id":"push_e2e_registration_0001"}))?;
+        serde_json::from_value(json!({"push_registration_handle":"push_e2e_registration_0001"}))?;
     let push_gateway_id = DidCoreId::new("ak:did_core:web:push.example".to_owned())?;
-    let push_route = registration.push_route_id(&push_gateway_id)?;
+    let push_route = registration.push_route(&push_gateway_id)?;
     let account_id = owner.identity.account_id;
     let device_id = arkret_wire::DeviceId::new(config.device_id.clone())?;
     let route = if unregister {

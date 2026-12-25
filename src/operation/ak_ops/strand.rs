@@ -30,13 +30,14 @@ pub fn strand_tracks_update(
     actor: &str,
     strand_id: &str,
     patch: serde_json::Value,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let patch = patch_from_value(strand_id, patch)?;
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandTracksUpdate>(
             realm_id,
             actor,
-            strand_tracks_update_payload(strand_id, patch)?,
+            strand_tracks_update_payload(strand_id, patch, expected_commit_id)?,
         )
         .target_ref(strand_id),
     )
@@ -94,6 +95,7 @@ pub fn strand_tracks_update_enable(
     actor: &str,
     strand_id: &str,
     track: &str,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     anyhow::ensure!(
         STANDARD_STRAND_TRACKS.contains(&track),
@@ -101,7 +103,7 @@ pub fn strand_tracks_update_enable(
     );
     let key = format!("tracks.{track}.enabled");
     let patch = json!({ key: { "$op": "set", "value": true } });
-    strand_tracks_update(realm_id, actor, strand_id, patch)
+    strand_tracks_update(realm_id, actor, strand_id, patch, expected_commit_id)
 }
 
 /// Disable one standard track on a Strand (`G-21`), rejecting illegal
@@ -112,6 +114,7 @@ pub fn strand_tracks_update_disable(
     strand_id: &str,
     track: &str,
     currently_enabled_tracks: &[&str],
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     anyhow::ensure!(
         STANDARD_STRAND_TRACKS.contains(&track),
@@ -131,7 +134,7 @@ pub fn strand_tracks_update_disable(
         (format!("tracks.{track}.primary")): { "$op": "set", "value": false },
         (format!("tracks.{other}.primary")): { "$op": "set", "value": true }
     });
-    strand_tracks_update(realm_id, actor, strand_id, patch)
+    strand_tracks_update(realm_id, actor, strand_id, patch, expected_commit_id)
 }
 
 /// Switch primary atomically while both tracks are active.
@@ -140,6 +143,7 @@ pub fn strand_tracks_update_set_primary(
     actor: &str,
     strand_id: &str,
     track: &str,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     anyhow::ensure!(
         STANDARD_STRAND_TRACKS.contains(&track),
@@ -149,25 +153,29 @@ pub fn strand_tracks_update_set_primary(
         "tracks.discussion.primary": { "$op": "set", "value": track == "discussion" },
         "tracks.synthesis.primary": { "$op": "set", "value": track == "synthesis" }
     });
-    strand_tracks_update(realm_id, actor, strand_id, patch)
+    strand_tracks_update(realm_id, actor, strand_id, patch, expected_commit_id)
 }
 
 /// Build a `ak.strand.archive` operation. Spec: `strand-and-message.md §3`
-/// and `common-fields.md §5.1`; payload shape is the
-/// `object_lifecycle_payload` from
-/// `artifacts/schemas/event-payload.schema.json`, which requires
-/// `target_ref`. SDK reducer rejects with
-/// `strand_not_active` when source state is not `active`.
+/// and `common-fields.md §5.1`; payload shape is
+/// `strand_state_transition_payload` from
+/// `artifacts/schemas/event-payload.schema.json`, requiring `strand_id` and
+/// `expected_commit_id`. SDK reducer rejects with `strand_not_active` when
+/// source state is not `active`.
 pub fn strand_archive(
     realm_id: &str,
     actor: &str,
     strand_id: &str,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
+    let payload = arkret_sdk::StrandStateTransitionPayload {
+        strand_id: strand_id_value(strand_id)?,
+        expected_commit_id,
+        reason: None,
+    };
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandArchive>(
-            realm_id,
-            actor,
-            arkret_sdk::ObjectLifecyclePayload::new(strand_id_value(strand_id)?.as_str()),
+            realm_id, actor, payload,
         )
         .target_ref(strand_id),
     )
@@ -175,18 +183,22 @@ pub fn strand_archive(
 
 /// Build a `ak.strand.restore` operation. Reverses [`strand_archive`]
 /// (`archived -> active`). SDK reducer rejects with `strand_not_archived`
-/// when source state is not `archived`. Payload shape mirrors the
-/// archive op (spec `object_lifecycle_payload`).
+/// when source state is not `archived`. Payload shape uses
+/// `strand_state_transition_payload`.
 pub fn strand_restore(
     realm_id: &str,
     actor: &str,
     strand_id: &str,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
+    let payload = arkret_sdk::StrandStateTransitionPayload {
+        strand_id: strand_id_value(strand_id)?,
+        expected_commit_id,
+        reason: None,
+    };
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandRestore>(
-            realm_id,
-            actor,
-            arkret_sdk::ObjectLifecyclePayload::new(strand_id_value(strand_id)?.as_str()),
+            realm_id, actor, payload,
         )
         .target_ref(strand_id),
     )
@@ -201,13 +213,14 @@ pub fn strand_update_patch(
     actor: &str,
     strand_id: &str,
     patch: serde_json::Value,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<TypedOperationBuilder> {
     let patch = patch_from_value(strand_id, patch)?;
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(
             realm_id,
             actor,
-            strand_object_patch_payload(strand_id, patch)?,
+            strand_object_patch_payload(strand_id, patch, expected_commit_id)?,
         )
         .target_ref(strand_id),
     )
@@ -322,15 +335,17 @@ mod tests {
 
     #[test]
     fn track_configuration_and_strand_content_have_distinct_patch_paths() {
+        let cid = arkret_sdk::StreamCommitId::from_digest([9; 32]);
         let title = json!({"metadata.title": {"$op": "set", "value": "Title"}});
         let enabled = json!({"tracks.synthesis.enabled": {"$op": "set", "value": true}});
-        assert!(strand_tracks_update(REALM, ACTOR, STRAND, title).is_err());
-        assert!(strand_update_patch(REALM, ACTOR, STRAND, enabled).is_err());
+        assert!(strand_tracks_update(REALM, ACTOR, STRAND, title, cid.clone()).is_err());
+        assert!(strand_update_patch(REALM, ACTOR, STRAND, enabled, cid).is_err());
     }
 
     #[test]
     fn strand_track_updates_reject_illegal_zero_track_combination() {
-        let enabled = strand_tracks_update_enable(REALM, ACTOR, STRAND, "synthesis")
+        let cid = arkret_sdk::StreamCommitId::from_digest([9; 32]);
+        let enabled = strand_tracks_update_enable(REALM, ACTOR, STRAND, "synthesis", cid.clone())
             .unwrap()
             .build_sdk_event("inkson")
             .unwrap();
@@ -343,16 +358,24 @@ mod tests {
                 ACTOR,
                 STRAND,
                 "discussion",
-                &["discussion", "synthesis"]
+                &["discussion", "synthesis"],
+                cid.clone(),
             )
             .is_ok()
         );
         // Disabling the only remaining enabled track must fail closed.
         assert!(
-            strand_tracks_update_disable(REALM, ACTOR, STRAND, "discussion", &["discussion"])
-                .is_err()
+            strand_tracks_update_disable(
+                REALM,
+                ACTOR,
+                STRAND,
+                "discussion",
+                &["discussion"],
+                cid.clone(),
+            )
+            .is_err()
         );
         // Unknown track name must fail closed.
-        assert!(strand_tracks_update_set_primary(REALM, ACTOR, STRAND, "unknown").is_err());
+        assert!(strand_tracks_update_set_primary(REALM, ACTOR, STRAND, "unknown", cid).is_err());
     }
 }

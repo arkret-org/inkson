@@ -288,8 +288,7 @@ fn current(
         .unwrap(),
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
-        public_tree_ref: arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "33".repeat(32)))
-            .unwrap(),
+        public_tree_ref: arkret_sdk::BlobRef::from_sha256([0x33; 32]),
     }
 }
 

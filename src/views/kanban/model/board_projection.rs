@@ -72,7 +72,12 @@ fn op_strand_target_id(record: &RawOperationRecord) -> Option<String> {
     let body = op_body(record);
     if matches!(
         op_kind(record).as_deref(),
-        Some(event_kind_str::STRAND_UPDATE | event_kind_str::STRAND_TRACKS_UPDATE)
+        Some(
+            event_kind_str::STRAND_UPDATE
+                | event_kind_str::STRAND_TRACKS_UPDATE
+                | event_kind_str::STRAND_ARCHIVE
+                | event_kind_str::STRAND_RESTORE
+        )
     ) {
         if body.is_some_and(|body| body.get("target_ref").is_some())
             || record.payload.get("target_ref").is_some()
@@ -222,7 +227,6 @@ fn strand_view_from_create_op(
         board_space_id: placement.as_ref().map(|p| p.board_space_id.to_string()),
         list_space_id: placement.as_ref().map(|p| p.target_space_id.to_string()),
         rank: placement.map(|p| p.rank),
-        assigned_actor_ids: Vec::new(),
         assigned_to_relations: Vec::new(),
         fields,
         // The accepted Event establishes the schedule source. A queued draft

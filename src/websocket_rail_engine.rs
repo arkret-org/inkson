@@ -205,9 +205,9 @@ where
             return (WebSocketCloseCode::GoingAway, reconnect);
         }
         if let Some(command) = connection.next_command() {
-            let id = command.channel_id().map(ToOwned::to_owned);
-            if matches!(&command, WebSocketClientFrame::Close { channel_id, .. }
-                if state.channel(channel_id).is_none_or(|c| c.closed))
+            let id = command.channel_key().map(ToOwned::to_owned);
+            if matches!(&command, WebSocketClientFrame::Close { channel_key, .. }
+                if state.channel(channel_key).is_none_or(|c| c.closed))
             {
                 continue;
             }
@@ -278,11 +278,11 @@ where
             }
         };
         let frame = match ingress.decode_server_frame_for_channels(text.as_bytes(), |id| {
-            state.channel(id).map(|channel| channel.operation_id)
+            state.channel(id).map(|channel| channel.operation)
         }) {
             Ok(frame) => frame,
             Err(error) => {
-                if let Some(id) = generic.channel_id()
+                if let Some(id) = generic.channel_key()
                     && state.channel(id).is_some()
                 {
                     connection.refuse(id, "channel payload schema mismatch");
@@ -296,7 +296,7 @@ where
             }
         };
         if state.observe_server(&frame).is_err() {
-            if let Some(id) = frame.channel_id()
+            if let Some(id) = frame.channel_key()
                 && state.channel(id).is_some()
             {
                 connection.refuse(id, "channel operation or state mismatch");
@@ -309,14 +309,14 @@ where
         }
         match &frame {
             WebSocketServerFrame::Challenge {
-                connection_id,
+                connection_nonce,
                 nonce,
                 ..
             } => {
                 // Only the server knows the elapsed lifetime of its challenge.
                 let received = web_time::Instant::now();
                 let Some(auth) =
-                    authenticate_frame(connector, base_url, connection_id, nonce).await
+                    authenticate_frame(connector, base_url, connection_nonce, nonce).await
                 else {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 };
@@ -335,7 +335,7 @@ where
             }
             WebSocketServerFrame::ReauthRequired { nonce, .. } => {
                 let received = web_time::Instant::now();
-                let Some(connection_id) = state.connection_id() else {
+                let Some(connection_nonce) = state.connection_nonce() else {
                     return (WebSocketCloseCode::ProtocolError, reconnect);
                 };
                 connection.set_ready(false);
@@ -353,7 +353,7 @@ where
                     return (WebSocketCloseCode::Normal, reconnect);
                 }
                 let Some(auth) =
-                    authenticate_frame(&fresh_connector, base_url, connection_id, nonce).await
+                    authenticate_frame(&fresh_connector, base_url, connection_nonce, nonce).await
                 else {
                     return (WebSocketCloseCode::PolicyViolation, reconnect);
                 };
@@ -393,9 +393,9 @@ where
                         .min(crate::clock::now_utc() + jiff::SignedDuration::from_secs(30)),
                 );
             }
-            WebSocketServerFrame::Ping { ping_id, .. } => {
+            WebSocketServerFrame::Ping { ping_nonce, .. } => {
                 let pong = WebSocketClientFrame::Pong {
-                    ping_id: ping_id.clone(),
+                    ping_nonce: ping_nonce.clone(),
                 };
                 if state.observe_client(&pong).is_err()
                     || send_client_frame(socket, &pong).await.is_err()
@@ -444,7 +444,7 @@ async fn send_client_frame<S: WebSocketSocket>(
 async fn authenticate_frame(
     connector: &InksonWebSocketConnector,
     base_url: &str,
-    connection_id: &str,
+    connection_nonce: &str,
     nonce: &str,
 ) -> Option<WebSocketClientFrame> {
     let session_grant = connector.session_grant().await.ok()?;
@@ -456,7 +456,7 @@ async fn authenticate_frame(
     };
     let dpop_proof = connector.sign_auth_proof(&request).await.ok()?;
     Some(WebSocketClientFrame::Authenticate {
-        connection_id: connection_id.to_owned(),
+        connection_nonce: connection_nonce.to_owned(),
         session_grant,
         dpop_proof,
     })

@@ -21,7 +21,7 @@ const registry = JSON.parse(readFileSync(resolve(registryRoot, "error-code-regis
 };
 const mapping = JSON.parse(readFileSync(resolve(registryRoot, "operations-error-mapping.json"), "utf8")) as {
   rules: { universal_codes: string };
-  operations: Array<{ operation_id: string; operation_specific: string[] }>;
+  operations: Array<{ operation: string; operation_specific: string[] }>;
 };
 const descriptor = registry.codes.filter((entry) => entry.code === "not_found" && entry.status === "active");
 
@@ -58,7 +58,7 @@ test("Unapproved stream scans emit a uniform registered not_found Problem while 
   expect(descriptor).toHaveLength(1);
   const code = descriptor[0];
   expect(code.http_status).toBe(404);
-  const operationMapping = mapping.operations.filter((entry) => entry.operation_id === OPERATION);
+  const operationMapping = mapping.operations.filter((entry) => entry.operation === OPERATION);
   expect(operationMapping).toHaveLength(1);
   expect(operationMapping[0].operation_specific).toContain("not_found");
   expect(mapping.rules.universal_codes.match(/[a-z][a-z0-9_]+/g)).toContain("capability_denied");

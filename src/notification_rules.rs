@@ -90,7 +90,7 @@ mod tests {
             crate::sync_engine::apply_account_data_entries(&mut open(), &[event], &authority)
                 .unwrap();
         };
-        let mute = json!({"rules":[{"rule_id":"mute","kind":"override","enabled":true,"evaluation_locus":"client","conditions":[],"actions":["dont_notify"]}]});
+        let mute = json!({"rules":[{"rule_key":"mute","kind":"override","enabled":true,"evaluation_locus":"client","conditions":[],"actions":["dont_notify"]}]});
         for (revision, (secret, doc)) in [
             (7, mute.clone()),
             (7, json!({"rules":[{}]})),

@@ -57,11 +57,7 @@ fn actor(principal_did: &str) -> arkret_sdk::ActorId {
 }
 
 fn blob_ref(bytes: &[u8]) -> arkret_sdk::BlobRef {
-    arkret_sdk::BlobRef::new(format!(
-        "ak:blob:{}",
-        arkret_sdk::canonical::sha256_digest(bytes)
-    ))
-    .unwrap()
+    arkret_sdk::BlobRef::from_bytes(bytes)
 }
 
 /// Local MLS cryptographic material, not a claim of native backup publication.

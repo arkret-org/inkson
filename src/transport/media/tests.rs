@@ -60,7 +60,7 @@ fn current() -> Vec<CurrentState> {
             settings["media_service"] = json!({
                 "service_id": "ak:did_core:web:media.example",
                 "foci": [{
-                    "focus_id": "focus-a", "focus_kind": "arkret_native",
+                    "focus_handle": "focus-a", "focus_kind": "arkret_native",
                     "token_endpoint": "https://media.example/token",
                     "connect_url": "wss://media.example/rtc"
                 }],
@@ -78,7 +78,7 @@ fn current() -> Vec<CurrentState> {
                 "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
                 "current_mls_commit_event_id":event_id(12),"epoch":"3",
                 "current_key_access_revision":"2","covered_key_access_revision":"2",
-                "public_tree_ref":format!("ak:blob:sha256:{}", "11".repeat(32))}),
+                "public_tree_ref":arkret_sdk::BlobRef::from_sha256([0x11; 32])}),
         ),
     ]
 }
@@ -407,7 +407,7 @@ fn recording_current_winner_and_revision_are_fenced_between_real_snapshot_reads(
             0 => value["current_mls_commit_event_id"] = json!(event_id(13)),
             1 => value["epoch"] = json!("4"),
             2 => value["genesis_event_id"] = json!(event_id(14)),
-            3 => value["public_tree_ref"] = json!(format!("ak:blob:sha256:{}", "22".repeat(32))),
+            3 => value["public_tree_ref"] = json!(arkret_sdk::BlobRef::from_sha256([0x22; 32])),
             4 => *source_revision = revision(9),
             _ => unreachable!(),
         }

@@ -165,8 +165,8 @@ impl SharedConnection {
             }
             let id = crate::operation::uuid_v7();
             let open = WebSocketClientFrame::Open {
-                channel_id: id.clone(),
-                operation_id: operation,
+                channel_key: id.clone(),
+                operation,
                 parameters,
             };
             open.validate()?;
@@ -203,8 +203,8 @@ impl SharedConnection {
                     .position(|command| !matches!(command, WebSocketClientFrame::Open { .. }))?;
                 q.commands.remove(index)?
             };
-            if let WebSocketClientFrame::Open { channel_id, .. } = &command
-                && let Some(c) = q.channels.get_mut(channel_id)
+            if let WebSocketClientFrame::Open { channel_key, .. } = &command
+                && let Some(c) = q.channels.get_mut(channel_key)
             {
                 c.sent = true;
             }
@@ -221,10 +221,10 @@ impl SharedConnection {
             c.frames.clear();
             c.abandoned = true;
             if !c.sent {
-                q.commands.retain(|f| !matches!(f, WebSocketClientFrame::Open { channel_id, .. } if channel_id == id));
+                q.commands.retain(|f| !matches!(f, WebSocketClientFrame::Open { channel_key, .. } if channel_key == id));
                 q.channels.remove(id);
             } else if !c.closed {
-                q.commands.push_back(WebSocketClientFrame::Close { channel_id: id.to_owned(), reason: WebSocketCloseReason::ClientRequest });
+                q.commands.push_back(WebSocketClientFrame::Close { channel_key: id.to_owned(), reason: WebSocketCloseReason::ClientRequest });
             }
         });
     }
@@ -249,7 +249,7 @@ impl SharedConnection {
     }
     pub fn publish(&self, frame: WebSocketServerFrame) -> garth::Result<()> {
         let id = frame
-            .channel_id()
+            .channel_key()
             .ok_or_else(|| {
                 garth::Error::Protocol("connection frame cannot enter a channel queue".to_owned())
             })?

@@ -55,16 +55,78 @@ fn probe_default_strand(
                 if !needed() { return; }
                 let result = crate::transport::auth::with_authed_sdk_client(
                     &base, context.token.get_untracked(), |http| {
+                        let context = context.clone();
                         let realm = realm.clone();
-                        async move { crate::transport::realm_read::list_realm_strands(&http, &realm).await }
+                        async move {
+                            let mut realm_default_strand_id = context.state_store.read(|store| {
+                                store
+                                    .realm_tree_projection(&realm)
+                                    .as_ref()
+                                    .and_then(default_discussion_strand_id)
+                                    .and_then(|id| arkret_sdk::StrandId::new(id).ok())
+                                    .or_else(|| {
+                                        store
+                                            .realm_current_state_entries(&realm)
+                                            .iter()
+                                            .find_map(|row| match row {
+                                                arkret_wire::CurrentState::Value {
+                                                    selector:
+                                                        arkret_wire::CurrentSelector::RealmSettings,
+                                                    value,
+                                                    ..
+                                                } => value
+                                                    .get("default_strand_id")
+                                                    .and_then(Value::as_str)
+                                                    .and_then(|id| {
+                                                        arkret_sdk::StrandId::new(id.to_owned())
+                                                            .ok()
+                                                    }),
+                                                _ => None,
+                                            })
+                                    })
+                            });
+                            if realm_default_strand_id.is_none()
+                                && let Ok(realm_id) = arkret_sdk::RealmId::new(realm.clone())
+                            {
+                                let stream_ref = arkret_sdk::StreamRef::Realm { realm_id };
+                                if let Ok(Some(head)) =
+                                    http.realm_state_snapshot_head(&stream_ref).await
+                                    && let Ok(snapshot) = http
+                                        .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+                                        .await
+                                {
+                                    realm_default_strand_id = snapshot
+                                        .current_state_entries
+                                        .iter()
+                                        .find_map(|row| match row {
+                                            arkret_wire::CurrentState::Value {
+                                                selector:
+                                                    arkret_wire::CurrentSelector::RealmSettings,
+                                                value,
+                                                ..
+                                            } => value
+                                                .get("default_strand_id")
+                                                .and_then(Value::as_str)
+                                                .and_then(|id| {
+                                                    arkret_sdk::StrandId::new(id.to_owned()).ok()
+                                                }),
+                                            _ => None,
+                                        });
+                                }
+                            }
+                            let strands =
+                                crate::transport::realm_read::list_realm_strands(&http, &realm)
+                                    .await?;
+                            Ok((realm_default_strand_id, strands))
+                        }
                     },
                 ).await;
                 if !needed() { return; }
                 let hint = match result {
-                    Ok(strands) => {
-                        if let Some(default) =
-                            strands.iter().find(|strand| strand.is_default_strand)
-                        {
+                    Ok((realm_default_strand_id, strands)) => {
+                        if let Some(default) = strands.iter().find(|strand| {
+                            Some(&strand.strand_id) == realm_default_strand_id.as_ref()
+                        }) {
                             context.state_store.write(|store| {
                                 let mut projection = store.load().realm_tree_projections.get(&realm)
                                     .and_then(Value::as_object).cloned().unwrap_or_default();

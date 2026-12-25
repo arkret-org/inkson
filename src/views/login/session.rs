@@ -242,7 +242,7 @@ pub(super) fn pending_handoff_from_authority(
         bound_principal_did,
     ) = match disposition {
         AccountHandoffDisposition::IdentityCreationActive(lease) => (
-            Some(lease.identity_creation_lease_id.clone()),
+            Some(lease.identity_creation_lease_handle.clone()),
             Some(lease.fence),
             Some(lease.expires_at),
             Some(lease.state),

@@ -79,21 +79,22 @@ fn direction(prestate: &ContactPrestateResponseBody) -> anyhow::Result<Direction
     );
     if let Some(active) = active {
         anyhow::ensure!(
-            head.first_round_id.as_ref() == Some(&active.first_round_id)
-                && head.current_round_id.as_ref() == Some(&active.current_round_id),
+            head.first_contact_round_digest.as_ref() == Some(&active.first_contact_round_digest)
+                && head.current_contact_round_digest.as_ref()
+                    == Some(&active.current_contact_round_digest),
             "active Contact differs from its direction head"
         );
     }
     if let Some(closed) = closed {
         anyhow::ensure!(
-            closed.first_round_id == head.first_round_id,
+            closed.first_contact_round_digest == head.first_contact_round_digest,
             "closed Contact changed its first identity"
         );
     }
     Ok(Direction {
         revision: head.revision + 1,
         predecessor: Some(head.head_event_id.clone()),
-        first: head.first_round_id.clone(),
+        first: head.first_contact_round_digest.clone(),
     })
 }
 
@@ -126,7 +127,7 @@ pub(super) async fn submit_command(
     let Direction {
         revision,
         predecessor: predecessor_event_ref,
-        first: initial_contact_round_id,
+        first: initial_contact_round_digest,
     } = direction(&state)?;
     macro_rules! intent {
         ($spec:ty, $payload:expr) => {
@@ -153,7 +154,7 @@ pub(super) async fn submit_command(
             );
             let introduction_evidence_digest =
                 arkret_sdk::Hash::new(arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                    "ak.contact.introduction-evidence.v1",
+                    "ak.contact.introduction_evidence.v1",
                     &introduction,
                 )?)?;
             introduction_evidence = Some(*introduction);
@@ -161,7 +162,7 @@ pub(super) async fn submit_command(
                 event_spec::ContactRequested,
                 arkret_sdk::ContactRequestedPayload {
                     trust_domain_id,
-                    initial_contact_round_id,
+                    initial_contact_round_digest,
                     revision,
                     predecessor_event_ref,
                     peer,
@@ -196,16 +197,16 @@ pub(super) async fn submit_command(
                     request_acceptance_receipt_digest: digest.clone(),
                 };
                 round.validate_canonical_order()?;
-                let contact_round_id = round.compute_id()?;
+                let contact_round_digest = round.compute_id()?;
                 intent!(
                     event_spec::ContactAccepted,
                     arkret_sdk::ContactAcceptedPayload {
                         trust_domain_id,
-                        initial_contact_round_id,
+                        initial_contact_round_digest,
                         revision,
                         predecessor_event_ref,
                         peer,
-                        contact_round_id,
+                        contact_round_digest,
                         request_event_ref: request,
                         request_acceptance_receipt_digest: digest,
                         granted_to_peer_scopes: default_contact_scopes(),
@@ -216,7 +217,7 @@ pub(super) async fn submit_command(
                     event_spec::ContactRejected,
                     arkret_sdk::ContactRejectedPayload {
                         trust_domain_id,
-                        initial_contact_round_id,
+                        initial_contact_round_digest,
                         revision,
                         predecessor_event_ref,
                         peer,
@@ -237,9 +238,9 @@ pub(super) async fn submit_command(
                 ContactScopeUpdatePayload {
                     schema: ContactScopeUpdateSchema::V1,
                     trust_domain_id,
-                    initial_contact_round_id: active.first_round_id,
+                    initial_contact_round_digest: active.first_contact_round_digest,
                     peer,
-                    contact_round_id: active.current_round_id,
+                    contact_round_digest: active.current_contact_round_digest,
                     revision,
                     predecessor_event_ref: predecessor_event_ref
                         .ok_or_else(|| anyhow::anyhow!("missing scope predecessor"))?,
@@ -255,9 +256,9 @@ pub(super) async fn submit_command(
                 event_spec::ContactTombstone,
                 arkret_sdk::ContactTombstonedPayload {
                     trust_domain_id,
-                    initial_contact_round_id: active.first_round_id,
+                    initial_contact_round_digest: active.first_contact_round_digest,
                     peer,
-                    contact_round_id: active.current_round_id,
+                    contact_round_digest: active.current_contact_round_digest,
                     revision,
                     predecessor_event_ref: predecessor_event_ref
                         .ok_or_else(|| anyhow::anyhow!("missing tombstone predecessor"))?,

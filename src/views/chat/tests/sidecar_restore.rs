@@ -108,14 +108,14 @@ fn encrypted_poll_sidecar_is_not_a_formal_v1_poll() {
             "max_selection_count": 1,
             "answers": [
                 {
-                    "id": "opt-0",
+                    "option_key": "opt-0",
                     "text": {
                         "kind": "ak.content.text",
                         "body": "Now"
                     }
                 },
                 {
-                    "id": "opt-1",
+                    "option_key": "opt-1",
                     "text": {
                         "kind": "ak.content.text",
                         "body": "After backup"

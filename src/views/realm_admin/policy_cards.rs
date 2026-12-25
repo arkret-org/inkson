@@ -218,7 +218,7 @@ fn read_media_defaults(
                     Some((
                         parsed.service_id.to_string(),
                         focus
-                            .map(|f| f.focus_id.as_str().to_owned())
+                            .map(|f| f.focus_handle.as_str().to_owned())
                             .unwrap_or_else(|| "primary".to_owned()),
                         focus.map(|f| f.token_endpoint.clone()).unwrap_or_default(),
                         focus.map(|f| f.connect_url.clone()).unwrap_or_default(),

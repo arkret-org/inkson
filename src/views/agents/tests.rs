@@ -98,7 +98,7 @@ mod agent_tests {
     #[test]
     fn build_action_reject_payload_carries_reason_without_controller_mirror() {
         let request = serde_json::json!({
-            "request_id": "ak:agent-action-request:0198",
+            "request_id": "ak:request:01964137-0000-7000-8000-000000000001",
             "agent_id": "ak:did_core:web:agents.example:summary",
         });
         let payload = serde_json::to_value(
@@ -106,17 +106,20 @@ mod agent_tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(payload["request_id"], "ak:agent-action-request:0198");
+        assert_eq!(
+            payload["request_id"],
+            "ak:request:01964137-0000-7000-8000-000000000001"
+        );
         assert!(payload.get("controller_id").is_none());
         assert_eq!(payload["rejected_at"], "2026-06-26T00:00:00.000Z");
         assert_eq!(payload["reason"], "needs review");
-        assert!(!payload["rejection_id"].as_str().unwrap().is_empty());
+        assert!(!payload["rejection_handle"].as_str().unwrap().is_empty());
     }
 
     #[test]
     fn build_action_reject_payload_refuses_a_draft_target() {
         let draft = serde_json::json!({
-            "draft_id": "draft-001",
+            "draft_handle": "draft-001",
             "agent_id": "ak:did_core:web:agents.example:summary",
         });
         assert!(build_action_reject_payload(&draft, "2026-06-26T00:00:00.000Z", None).is_err());

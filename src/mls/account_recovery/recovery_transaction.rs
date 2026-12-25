@@ -308,7 +308,7 @@ async fn prepare_verified_pcr_policy_recovery(
         .authority_set_policy
         .authorization_rules
         .iter()
-        .find(|rule| rule.rule_id == "recovery_unlock")
+        .find(|rule| rule.rule_key == "recovery_unlock")
         .ok_or_else(|| anyhow::anyhow!("verified recovery method has no publication authority"))?;
     if recovery_rule.min_signature_count != 1
         || !recovery_rule

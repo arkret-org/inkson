@@ -23,14 +23,14 @@ pub fn build_unregister_request(
         .account_id
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("missing push account"))?;
-    let registration_id = state
-        .registration_id
+    let push_registration_handle = state
+        .push_registration_handle
         .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("missing push registration ID"))?;
+        .ok_or_else(|| anyhow::anyhow!("missing push registration handle"))?;
     Ok(build_unregister_device_request(
         account_id,
         device_id,
-        registration_id,
+        push_registration_handle,
     )?)
 }
 

@@ -720,7 +720,7 @@ fn blocklist_payload_round_trip_keeps_sdk_closed_types() {
 #[test]
 fn avatar_blob_ref_reads_and_tombstones_client_ui() {
     let blob_ref =
-        "ak:blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        "ak:blob:AQEjRWeJq83vASNFZ4mrze8BI0VniavN7wEjRWeJq83v";
     let body = json!({"theme": "light", "avatar_blob_ref": blob_ref});
     assert_eq!(body["avatar_blob_ref"], blob_ref);
     assert_eq!(
@@ -741,7 +741,7 @@ fn avatar_blob_ref_reads_and_tombstones_client_ui() {
     let weird = json!({"avatar_blob_ref": 42});
     assert_eq!(avatar_blob_ref_from_client_ui(&weird), None);
 
-    let malformed = json!({"avatar_blob_ref": "ak:blob:sha256:not-a-digest"});
+    let malformed = json!({"avatar_blob_ref": "ak:blob:not-a-digest"});
     assert_eq!(avatar_blob_ref_from_client_ui(&malformed), None);
 }
 
@@ -750,7 +750,7 @@ fn client_ui_patches_preserve_unrelated_fields() {
     let mut body = json!({
         "theme": "light",
         "language": "en",
-        "avatar_blob_ref": "ak:blob:sha256:old",
+        "avatar_blob_ref": "ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "recent_realm_ids": ["ak:realm:one"],
         "sidebar_collapsed": true,
         "per_realm_view": {"ak:realm:one": "kanban"},
@@ -761,7 +761,7 @@ fn client_ui_patches_preserve_unrelated_fields() {
 
     assert_eq!(body["theme"], "night");
     assert_eq!(body["language"], "en");
-    assert_eq!(body["avatar_blob_ref"], "ak:blob:sha256:old");
+    assert_eq!(body["avatar_blob_ref"], "ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     assert_eq!(body["recent_realm_ids"], json!(["ak:realm:one"]));
     assert_eq!(body["sidebar_collapsed"], true);
     assert_eq!(body["per_realm_view"]["ak:realm:one"], "kanban");
@@ -773,7 +773,7 @@ fn client_ui_avatar_tombstone_and_language_patch_preserve_other_preferences() {
     let mut body = json!({
         "theme": "system",
         "language": "en",
-        "avatar_blob_ref": "ak:blob:sha256:old",
+        "avatar_blob_ref": "ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "recent_realm_ids": ["ak:realm:one"]
     });
 

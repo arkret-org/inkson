@@ -74,7 +74,7 @@ const mockCommitId = (value: unknown): string => {
 const mockMlsGroupId = (scope: string): string =>
   createHash("sha256").update(`ak.mls.group_id.v1\0${scope}`).digest("base64url");
 const DEMO_BLOB_REF =
-  "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
+  "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg";
 const DEMO_AVATAR_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 type SpaceContainerProjection = {
@@ -93,13 +93,15 @@ type StrandProjection = {
   title?: string;
   summary?: string;
   state: string;
-  default_strand: boolean;
   board_space_id?: string;
   list_space_id?: string;
   rank?: string;
-  assigned_actor_ids?: Array<{
-    kind: "account";
-    account_id: { principal_id: string; station_id: string };
+  assigned_to_relations?: Array<{
+    relation_id: string;
+    actor_id: {
+      kind: "account";
+      account_id: { principal_id: string; station_id: string };
+    };
   }>;
   fields?: Record<string, unknown>;
 };
@@ -325,7 +327,7 @@ const mockErrorRegistry = JSON.parse(readFileSync(resolve(mockErrorRegistryRoot,
 };
 const mockOperationErrorMapping = JSON.parse(readFileSync(resolve(mockErrorRegistryRoot, "operations-error-mapping.json"), "utf8")) as {
   rules: { universal_codes: string };
-  operations: Array<{ operation_id: string; operation_specific: string[] }>;
+  operations: Array<{ operation: string; operation_specific: string[] }>;
 };
 const universalMockErrorCodes = new Set(
   mockOperationErrorMapping.rules.universal_codes.split("any of: ")[1]?.split(". These ")[0]?.split(", ") ?? [],
@@ -340,7 +342,7 @@ function activeMockErrorDescriptor(code: string): MockErrorDescriptor {
 const snapshotUnavailableDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("realm_state_snapshot_unavailable");
   for (const operationId of snapshotReadOperations) {
-    const operations = mockOperationErrorMapping.operations.filter((operation) => operation.operation_id === operationId);
+    const operations = mockOperationErrorMapping.operations.filter((operation) => operation.operation === operationId);
     if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.code)) {
       throw new Error(`snapshot unavailable is not registered for ${operationId}`);
     }
@@ -352,7 +354,7 @@ const watchReadOperationId = "ak.self.current_state.read.exact.v1";
 const realmStreamsOperationId = "ak.self.realm_stream.read.list.v1";
 const realmStreamsNotFoundDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("not_found");
-  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation_id === realmStreamsOperationId);
+  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation === realmStreamsOperationId);
   // client-sync section 4.1 and the operation's error mapping require the
   // same non-enumerating not_found for absent and invisible Realms.
   if (operations.length !== 1) throw new Error("Realm stream enumeration must have one current error mapping");
@@ -360,7 +362,7 @@ const realmStreamsNotFoundDescriptor = (() => {
 })();
 const watchPreconditionDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("failed_precondition");
-  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation_id === "ak.self.events.command.submit.v1");
+  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation === "ak.self.events.command.submit.v1");
   if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.code)) {
     throw new Error("Watch CAS refusal must be registered for self Event submission");
   }
@@ -368,7 +370,7 @@ const watchPreconditionDescriptor = (() => {
 })();
 function watchReadErrorDescriptor(code: string): MockErrorDescriptor {
   const descriptor = activeMockErrorDescriptor(code);
-  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation_id === watchReadOperationId);
+  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation === watchReadOperationId);
   // strand-and-message §8.3 mandates these exact current-read failures in
   // addition to the protected-operation failure surface.
   if (operations.length !== 1 || !(universalMockErrorCodes.has(code)
@@ -381,7 +383,7 @@ function watchReadErrorDescriptor(code: string): MockErrorDescriptor {
 const committedEventNotFoundDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("not_found");
   const operationId = "ak.self.committed_event.resource.get.v1";
-  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation_id === operationId);
+  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation === operationId);
   if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.code)) {
     throw new Error(`committed Event not_found is not registered for ${operationId}`);
   }
@@ -389,7 +391,7 @@ const committedEventNotFoundDescriptor = (() => {
 })();
 const streamScanNotFoundDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("not_found");
-  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation_id === streamScanOperationId);
+  const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation === streamScanOperationId);
   if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.code)) {
     throw new Error(`stream scan not_found is not registered for ${streamScanOperationId}`);
   }
@@ -397,7 +399,7 @@ const streamScanNotFoundDescriptor = (() => {
 })();
 const streamScanCapabilityDeniedDescriptor = (() => {
   const descriptor = activeMockErrorDescriptor("capability_denied");
-  const operations = mockOperationErrorMapping.operations.filter((operation) => operation.operation_id === streamScanOperationId);
+  const operations = mockOperationErrorMapping.operations.filter((operation) => operation.operation === streamScanOperationId);
   if (operations.length !== 1 || !universalMockErrorCodes.has(descriptor.code)) {
     throw new Error(`stream scan capability denial is not registered for ${streamScanOperationId}`);
   }
@@ -745,7 +747,7 @@ export function validateMockTransportResponse(operation: MockOperationInventoryR
   if (operation.method === "HEAD") {
     if (body !== undefined && body !== "") throw new Error("mock HEAD response forbids a body");
     if (status >= 400) {
-      const mapping = mockOperationErrorMapping.operations.find(entry => entry.operation_id === operation.operation_id);
+      const mapping = mockOperationErrorMapping.operations.find(entry => entry.operation === operation.operation_id);
       if (!mapping || !mockErrorRegistry.codes.some(entry => entry.status === "active" && entry.http_status === status
         && (universalMockErrorCodes.has(entry.code) || mapping.operation_specific.includes(entry.code)))) throw new Error("mock HEAD response violates operation error status");
     } else if (!contract) throw new Error("mock HEAD response violates undeclared success status");
@@ -849,7 +851,7 @@ export function validateMockResponseForOperation(
     }
     validateRegisteredMockProblem(status, value, contentType, accountRevision ? revisionMembers : []);
     const descriptor = mockErrorRegistry.codes.find(entry => entry.type_uri === problem.type && entry.status === "active")!;
-    const mappings = mockOperationErrorMapping.operations.filter(entry => entry.operation_id === operation.operation_id);
+    const mappings = mockOperationErrorMapping.operations.filter(entry => entry.operation === operation.operation_id);
     if (typeof problem.reason_code === "string" && (mappings.length !== 1 || !mappings[0].operation_specific.includes(problem.reason_code))) {
       throw new Error(`mock response violates operation reason_code mapping for ${operation.operation_id}`);
     }
@@ -1160,7 +1162,7 @@ export async function mockArkretApi(
       request_event_id: f.request.signed_event.event_id,
       ...(accepted || ceremonyState === "terminal" ? { response_event_id: response.signed_event.event_id } : {}),
       ...(ceremonyState === "terminal" ? { tombstone_event_id: acceptedCommands.tombstone.signed_event.event_id } : {}),
-      ...(accepted ? { next_prepare_input: { contact_round_id: f.round.contact_round_id,
+      ...(accepted ? { next_prepare_input: { contact_round_digest: f.round.contact_round_digest,
         revision: ceremonyState === "updated" ? 3 : 2, predecessor_event_id: last.signed_event.event_id } } : {}),
       granted_to_peer_scopes: scopes, granted_by_peer_scopes: byPeer,
       bidirectional_scopes: scopes.filter((scope: string) => byPeer.includes(scope)),
@@ -1180,14 +1182,14 @@ export async function mockArkretApi(
       acceptance_receipt_digest: canonicalSha256(f.request.request_receipt),
     }};
     const last = (acceptedCommands.tombstone ?? acceptedCommands.scope_update ?? acceptedCommands.response ?? acceptedCommands.reject).signed_event;
-    const round = f.round.contact_round_id;
+    const contactDigest = f.round.contact_round_digest;
     const head = { revision: last.payload.revision, head_event_id: last.event_id };
     if (ceremonyState === "rejected" || ceremonyState === "terminal") {
-      const first = ceremonyState === "terminal" ? { first_round_id: round } : {};
+      const first = ceremonyState === "terminal" ? { first_contact_round_digest: contactDigest } : {};
       return { ...query, state: "closed", own_direction_head: { ...head, ...first },
         closed_fact: { closed_at_revision: head.revision, closed_event_id: head.head_event_id, ...first } };
     }
-    const ids = { first_round_id: round, current_round_id: round };
+    const ids = { first_contact_round_digest: contactDigest, current_contact_round_digest: contactDigest };
     return { ...query, state: "active", own_direction_head: { ...head, ...ids },
       active_relationship: { ...ids, granted_to_peer_scopes: last.payload.granted_to_peer_scopes,
         granted_by_peer_scopes: f.request.signed_event.payload.granted_to_peer_scopes } };
@@ -1414,11 +1416,12 @@ export async function mockArkretApi(
       },
       series_id: "ak:backup_series:019a6aa0-0000-7000-8000-000000000003",
       series_sequence: 0,
-      contents: [{ item_kind: "private_account_state", secret_id: "e2e-preseeded-state" }],
+      contents: [{ item_kind: "private_account_state", secret_key: "e2e-preseeded-state" }],
     });
   }
-  const lifecycleCommits = new Map<string, { request: string; commit: Record<string, any> }>();
+  const lifecycleCommits = new Map<string, { request: string; commit: Record<string, any>; event: Record<string, any> }>();
   let agentHead = demoNative.managed_agent.runtime_authorization.commit;
+  let agentStatusCommitId = String(demoNative.managed_agent.genesis.commit.commit_id);
   const personalAgents = new Map<string, Record<string, unknown>>();
   const personalAgentKeyStates = new Map<string, Record<string, unknown>>();
   const personalAgentGrants = new Map<string, Array<Record<string, unknown>>>();
@@ -1726,11 +1729,15 @@ export async function mockArkretApi(
           summary:
             "Finalize external processor wording before launch checklist can move.",
           state: "active",
-          default_strand: false,
           board_space_id: DEMO_BOARD_SPACE,
           list_space_id: DEMO_TODO_LIST,
           rank: "U",
-          assigned_actor_ids: [accountActorIdFor(accountPrincipalCoreId)],
+          assigned_to_relations: [
+            {
+              relation_id: "ak:relation:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+              actor_id: accountActorIdFor(accountPrincipalCoreId),
+            },
+          ],
           fields: {
             labels: ["legal", "beta"],
             due_at: "May 08",
@@ -1747,11 +1754,15 @@ export async function mockArkretApi(
           summary:
             "Waiting on discussion-scoped feedback from support and docs reviewers.",
           state: "active",
-          default_strand: false,
           board_space_id: DEMO_BOARD_SPACE,
           list_space_id: DEMO_PROGRESS_LIST,
           rank: "U",
-          assigned_actor_ids: [accountActorIdFor("ak:did_core:web:bob.example")],
+          assigned_to_relations: [
+            {
+              relation_id: "ak:relation:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC",
+              actor_id: accountActorIdFor("ak:did_core:web:bob.example"),
+            },
+          ],
           fields: { labels: ["copy", "support"], due_at: "May 10" },
         },
         {
@@ -1761,11 +1772,15 @@ export async function mockArkretApi(
           summary:
             "Projection detected a stale column head after an offline move.",
           state: "active",
-          default_strand: false,
           board_space_id: DEMO_BOARD_SPACE,
           list_space_id: DEMO_DONE_LIST,
           rank: "U",
-          assigned_actor_ids: [accountActorIdFor("ak:did_core:web:carol.example")],
+          assigned_to_relations: [
+            {
+              relation_id: "ak:relation:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD",
+              actor_id: accountActorIdFor("ak:did_core:web:carol.example"),
+            },
+          ],
           fields: { labels: ["security", "reviewed"], due_at: "May 01" },
         },
         {
@@ -1775,11 +1790,15 @@ export async function mockArkretApi(
           summary:
             "Only visible after the Board selector switches projection scope.",
           state: "active",
-          default_strand: false,
           board_space_id: DEMO_SECOND_BOARD_SPACE,
           list_space_id: DEMO_SECOND_LIST,
           rank: "U",
-          assigned_actor_ids: [accountActorIdFor("ak:did_core:web:dana.example")],
+          assigned_to_relations: [
+            {
+              relation_id: "ak:relation:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE",
+              actor_id: accountActorIdFor("ak:did_core:web:dana.example"),
+            },
+          ],
           fields: { labels: ["planning"], due_at: "May 12" },
         },
       ];
@@ -1925,7 +1944,7 @@ export async function mockArkretApi(
           || strands.some(strand => strand.strand_id === row.selector.strand_id)) continue;
         strands.push({ strand_id: row.selector.strand_id, realm_id: realmId,
           state: row.value.state, title: row.value.metadata?.title,
-          summary: row.value.metadata?.summary, default_strand: row.selector.strand_id === demoNative.ids.chat_general });
+          summary: row.value.metadata?.summary });
       }
       return json(route, {
         total_count: strands.length,
@@ -1964,10 +1983,14 @@ export async function mockArkretApi(
           return json(route, { status: "duplicate", commit: previous.commit });
         }
         const action = lifecycle.kind.split(".").at(-1);
-        if (lifecycle.payload.previous_status !== agent.lifecycle || agent.lifecycle === "deactivated" ||
+        if ((action === "deactivate" && lifecycle.payload.expected_status !== agent.lifecycle) ||
+          agent.lifecycle === "deactivated" ||
           (action === "resume" && agent.lifecycle !== "paused") || (action === "pause" && agent.lifecycle !== "active")) {
           const reason = agent.lifecycle === "deactivated" ? "agent_deactivated" : agent.lifecycle === "paused" ? "agent_paused" : "reducer_projection_failed";
           return mockProblem(route, "failed_precondition", "Agent lifecycle precondition failed", reason);
+        }
+        if (lifecycle.payload.expected_commit_id !== agentStatusCommitId) {
+          return mockProblem(route, "cas_conflict", "Agent status revision changed");
         }
         const outcome = inksonWire<{status: string; commit: Record<string, any>}>("mock-realm-submit", {
           fixture: null, request: body, agent_previous: agentHead,
@@ -1975,7 +1998,9 @@ export async function mockArkretApi(
           device_id: currentDeviceId,
         });
         agentHead = outcome.commit;
-        lifecycleCommits.set(lifecycle.event_id, { request: canonicalJson(body), commit: outcome.commit });
+        agentStatusCommitId = String(outcome.commit.commit_id);
+        keys.control_commit_id = agentStatusCommitId;
+        lifecycleCommits.set(lifecycle.event_id, { request: canonicalJson(body), commit: outcome.commit, event: lifecycle });
         agent.lifecycle = action === "deactivate" ? "deactivated" : action === "pause" ? "paused" : "active";
         agent.updated_at = outcome.commit.committed_at;
         if (action === "deactivate") {
@@ -2184,10 +2209,6 @@ export async function mockArkretApi(
           title: object.metadata?.title,
           summary: object.metadata?.summary,
           state: object.state ?? "active",
-          default_strand: accepted.fixture.snapshot.current_state_entries.some(
-            (row: Record<string, any>) => row.selector.kind === "realm_settings"
-              && row.value?.default_strand_id === strandId,
-          ),
           board_space_id: position?.selector.board_space_id,
           list_space_id: position?.value.list_space_id,
           rank: position?.value.rank,
@@ -2255,7 +2276,7 @@ export async function mockArkretApi(
           created_at: "2026-09-19T00:00:00.000Z",
           not_before: new Date(starts).toISOString(),
           expires_at: new Date(starts + 15_000).toISOString(),
-          rules: [{ rule_id: "read", kind: "action", effect: "deny", actions: ["ak.strand.read"],
+          rules: [{ rule_key: "read", kind: "action", effect: "deny", actions: ["ak.strand.read"],
             resources: [{ kind: "strand", realm_id: DEMO_REALM, resource_ref: demoNative.ids.review }] }],
         };
         policyDemo = nativeRealm(9, "Arkret Demo Realm", true, false, false, true, false, policy);
@@ -2707,6 +2728,26 @@ export async function mockArkretApi(
       >;
       const requestedRealm =
         String((requestBody.stream_ref as Record<string, unknown>).realm_id);
+      if (requestedRealm === CURRENT_ASSISTANT_PCR && options.seedDefaultActiveAgent !== false) {
+        const afterPosition = typeof requestBody.after_position === "number" ? requestBody.after_position : null;
+        const limit = typeof requestBody.limit === "number" ? requestBody.limit : 100;
+        const all = [
+          demoNative.managed_agent.genesis,
+          demoNative.managed_agent.provision,
+          demoNative.managed_agent.runtime_authorization,
+          ...Array.from(lifecycleCommits.values()).map(({ event, commit }) => ({
+            commit,
+            event_disclosure: { status: "disclosed" },
+            event,
+          })),
+        ].filter((row: any) => afterPosition === null || row.commit.stream_position > afterPosition);
+        const page = all.slice(0, limit);
+        return json(route, {
+          committed_events: page,
+          has_more: all.length > page.length,
+          ...(all.length > page.length ? { next_after_position: page.at(-1)!.commit.stream_position } : {}),
+        });
+      }
       const fixture = nativeFixtures.get(requestedRealm);
       if (!fixture || !nativeReadable(fixture)) return json(route, {
         type: streamScanNotFoundDescriptor.type_uri,
@@ -2957,7 +2998,7 @@ export async function mockArkretApi(
             granted_by_peer_scopes: ["direct_message", "invite"],
             bidirectional_scopes: ["direct_message", "invite"],
             next_prepare_input: {
-              contact_round_id:
+              contact_round_digest:
                 "sha256:1111111111111111111111111111111111111111111111111111111111111111",
               version: 2,
               predecessor_event_id:
@@ -3212,9 +3253,9 @@ export async function mockArkretApi(
               // The self face carries the Station-verified projection. The
               // origin attestation and its proof stay on the peer face and
               // never reach a client.
-              signer_evidence_id:
-                "ak:signer_evidence:sha256:3f3c1d4dd0b7f0f0b8f2f1f0a9c8b7a6958473625140f0e1d2c3b4a596877869",
-              endpoint_bundle_id: entry.endpoint_bundle_id,
+              signer_evidence_ref:
+                "ak:signer_evidence:AT88HU3Qt_DwuPLx8KnIt6aVhHNiUUDw4dLDtKWWh3hp",
+              endpoint_bundle_ref: entry.endpoint_bundle_ref,
               trust_algorithms: original.payload.algorithms,
               device_projection: {
                   device_signing_key_did: original.payload.device_public_key_did,
@@ -3476,7 +3517,7 @@ export async function mockArkretApi(
       expect(request.target_proof.account_id).toEqual(request.candidate_pop.account_id);
       return json(route, {
         device_pairing_request_id:
-          "device_pairing_request:01964137-0000-7000-8000-0000000000c1",
+          "ak:device_pairing_request:01964137-0000-7000-8000-0000000000c1",
         pairing_code: "7H2K9M4Q",
         gate_audience_uri: url.origin,
         server_nonce: "Y290ZXN0LXNlcnZlci1wYWlyaW5nLW5vbmNl",
@@ -3491,7 +3532,7 @@ export async function mockArkretApi(
       return json(route, {
         station_base_url: url.origin,
         device_pairing_request_id:
-          "device_pairing_request:01964137-0000-7000-8000-0000000000c1",
+          "ak:device_pairing_request:01964137-0000-7000-8000-0000000000c1",
         pairing_code: "7H2K9M4Q",
         new_device_public_key: {
           kty: "OKP",
@@ -3602,7 +3643,7 @@ export async function mockArkretApi(
         revision: Number(registration.event.payload.expected_server_revision) + 1,
         accepted_event_id: registration.event.event_id,
         push_target_id: "ak:pseudonym:push:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        registration_id: "push_e2e_registration_0001",
+        push_registration_handle: "push_e2e_registration_0001",
         expires_at: "2099-01-01T00:00:00.000Z",
       });
     }
@@ -4027,7 +4068,7 @@ function mimiProviderDirectory() {
       base_url: "https://local.host/_arkret/open/mimi",
       provider_id: "mimi://mimi.example.com",
       endpoints: features.map((endpointId) => ({
-        endpoint_id: endpointId,
+        endpoint_kind: endpointId,
         relative_path: `/_arkret/open/mimi/${endpointId.replaceAll("_", "-")}`,
       })),
       features,

@@ -150,7 +150,7 @@ test("HEAD validates representation headers and forbids a body for success and f
   const get = await driveOnce(captured.handler(), { method: "GET", url: address });
   expect(Number(head?.headers?.["content-length"])).toBe((get?.body as Buffer).length);
   expect(head?.headers?.["content-type"]).toBe(get?.contentType);
-  const absent = await driveOnce(captured.handler(), { method: "HEAD", url: `https://local.host/_arkret/self/blobs/ak:blob:sha256:${"0".repeat(64)}` });
+  const absent = await driveOnce(captured.handler(), { method: "HEAD", url: "https://local.host/_arkret/self/blobs/ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
   expect(absent?.status).toBe(404); expect(absent?.body).toBeUndefined();
   const operation = mockOperations().find(item => item.operation_id === "ak.self.blob.resource.head.v1")!;
   expect(() => validateMockTransportResponse(operation, { status: 404, json: { old: true } })).toThrow("forbids a body");
@@ -190,7 +190,7 @@ test("Blob GET and HEAD agree on known bytes and unknown references", async () =
   const head = await driveOnce(captured.handler(), { method: "HEAD", url });
   expect(get?.status).toBe(200); expect(head?.status).toBe(200);
   expect(Number(head?.headers?.["content-length"])).toBe(Buffer.byteLength(get?.body as Buffer));
-  const unknown = url.replace(AVATAR, `ak:blob:sha256:${"0".repeat(64)}`);
+  const unknown = url.replace(AVATAR, "ak:blob:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   expect((await driveOnce(captured.handler(), { method: "GET", url: unknown }))?.status).toBe(404);
   const missing = await driveOnce(captured.handler(), { method: "HEAD", url: unknown });
   expect(missing?.status).toBe(404); expect(missing?.body).toBeUndefined();

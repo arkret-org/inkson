@@ -97,7 +97,7 @@ fn negotiated_capacity_and_sent_owner_wait_for_remote_retirement() {
         assert!(!connection.can_open(&signal()));
         connection
             .publish(WebSocketServerFrame::Closed {
-                channel_id: id,
+                channel_key: id,
                 reason: WebSocketClosedReason::ClientRequest,
             })
             .unwrap();
@@ -135,7 +135,7 @@ async fn all_three_rails_wait_for_close_ack_before_healthy_rollover() {
         assert!(connection.next_command().is_none());
         connection
             .publish(WebSocketServerFrame::Closed {
-                channel_id: id,
+                channel_key: id,
                 reason: WebSocketClosedReason::ClientRequest,
             })
             .unwrap();
@@ -200,7 +200,7 @@ fn consumers_own_opens_and_dropping_unsent_channel_cancels_only_that_open() {
     assert!(matches!(
         c.next_command(),
         Some(WebSocketClientFrame::Open {
-            operation_id: WebSocketOperationId::CommittedEventStreamSubscribe,
+            operation: WebSocketOperationId::CommittedEventStreamSubscribe,
             ..
         })
     ));
@@ -222,7 +222,7 @@ fn invalid_resume_preserves_api_semantics_and_only_reopens_its_selector() {
     connection.next_command();
     connection
         .publish(WebSocketServerFrame::ChannelError {
-            channel_id: stream.id.clone(),
+            channel_key: stream.id.clone(),
             error: arkret_wire::WebSocketTransportError::new(
                 arkret_wire::ErrorCode::StreamResyncRequired,
                 "invalid committed stream cursor",
@@ -328,8 +328,8 @@ async fn verify_http_handoff(kind: AccountSubscribeFrameKind) {
     .unwrap();
     assert!(cancelled.load(Ordering::SeqCst));
     let WebSocketClientFrame::Open {
-        channel_id,
-        operation_id: _,
+        channel_key,
+        operation: _,
         parameters,
     } = command
     else {
@@ -341,7 +341,7 @@ async fn verify_http_handoff(kind: AccountSubscribeFrameKind) {
     );
     connection
         .publish(WebSocketServerFrame::Opened {
-            channel_id: channel_id.clone(),
+            channel_key: channel_key.clone(),
         })
         .unwrap();
     let frame = Box::new(
@@ -353,12 +353,12 @@ async fn verify_http_handoff(kind: AccountSubscribeFrameKind) {
     connection
         .publish(if kind == AccountSubscribeFrameKind::Delta {
             WebSocketServerFrame::Data {
-                channel_id: channel_id.clone(),
+                channel_key: channel_key.clone(),
                 payload: WebSocketDataPayload::Account(frame),
             }
         } else {
             WebSocketServerFrame::ChannelControl {
-                channel_id: channel_id.clone(),
+                channel_key: channel_key.clone(),
                 payload: WebSocketChannelControlPayload::Account(frame),
             }
         })
@@ -377,7 +377,7 @@ async fn verify_http_handoff(kind: AccountSubscribeFrameKind) {
         usize::from(kind == AccountSubscribeFrameKind::Delta)
     );
     assert!(matches!(connection.next_command(),
-        Some(WebSocketClientFrame::Close { channel_id: closed, .. }) if closed == channel_id));
+        Some(WebSocketClientFrame::Close { channel_key: closed, .. }) if closed == channel_key));
     assert!(connection.next_command().is_none());
 }
 
@@ -427,16 +427,16 @@ async fn initial_catchup_checkpoint_keeps_its_consumer_until_catchup_complete() 
     })
     .await
     .unwrap();
-    let WebSocketClientFrame::Open { channel_id, .. } = command else {
+    let WebSocketClientFrame::Open { channel_key, .. } = command else {
         panic!("open required")
     };
     connection
         .publish(WebSocketServerFrame::Opened {
-            channel_id: channel_id.clone(),
+            channel_key: channel_key.clone(),
         })
         .unwrap();
     let control = |kind: &str, cursor: &str| WebSocketServerFrame::ChannelControl {
-        channel_id: channel_id.clone(),
+        channel_key: channel_key.clone(),
         payload: WebSocketChannelControlPayload::Account(Box::new(
             serde_json::from_value(serde_json::json!({"kind":kind, "cursor":cursor})).unwrap(),
         )),
@@ -447,7 +447,7 @@ async fn initial_catchup_checkpoint_keeps_its_consumer_until_catchup_complete() 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !connection.with(|q| {
             q.channels
-                .get(&channel_id)
+                .get(&channel_key)
                 .is_some_and(|c| c.frames.is_empty())
         }) {
             tokio::task::yield_now().await;
@@ -474,7 +474,7 @@ async fn initial_catchup_checkpoint_keeps_its_consumer_until_catchup_complete() 
     assert_eq!(batch.cursor, "ak:cursor:initial-complete");
     assert!(batch.frames.is_empty());
     assert!(
-        matches!(connection.next_command(), Some(WebSocketClientFrame::Close {channel_id: closed, ..}) if closed == channel_id)
+        matches!(connection.next_command(), Some(WebSocketClientFrame::Close {channel_key: closed, ..}) if closed == channel_key)
     );
 }
 
@@ -562,12 +562,12 @@ fn channel_backlog_preserves_other_queues_and_releases_global_accounting() {
     for channel in [&signal, &event] {
         connection
             .publish(WebSocketServerFrame::Opened {
-                channel_id: channel.id.clone(),
+                channel_key: channel.id.clone(),
             })
             .unwrap();
     }
     let heartbeat = |id: &str| WebSocketServerFrame::ChannelControl {
-        channel_id: id.to_owned(),
+        channel_key: id.to_owned(),
         payload: WebSocketChannelControlPayload::Heartbeat(WebSocketChannelHeartbeat::Heartbeat),
     };
     connection.publish(heartbeat(&event.id)).unwrap();
@@ -578,7 +578,7 @@ fn channel_backlog_preserves_other_queues_and_releases_global_accounting() {
     assert!(connection.pop(&event.id).unwrap().is_some());
     assert!(connection.with(|q| q.pending_bytes == 0 && q.pending_frames == 0 && !q.closed));
     assert!(
-        matches!(connection.next_command(), Some(WebSocketClientFrame::Close { channel_id, .. }) if channel_id == signal.id)
+        matches!(connection.next_command(), Some(WebSocketClientFrame::Close { channel_key, .. }) if channel_key == signal.id)
     );
 }
 
@@ -593,11 +593,11 @@ fn reauth_pause_does_not_hide_a_close_behind_a_pending_open() {
     let signal_id = signal.id.clone();
     drop(signal);
     assert!(
-        matches!(connection.next_command(), Some(WebSocketClientFrame::Close {channel_id,..}) if channel_id==signal_id)
+        matches!(connection.next_command(), Some(WebSocketClientFrame::Close {channel_key,..}) if channel_key==signal_id)
     );
     assert!(connection.next_command().is_none());
     connection.set_ready(true);
     assert!(
-        matches!(connection.next_command(), Some(WebSocketClientFrame::Open {channel_id,..}) if channel_id==event.id)
+        matches!(connection.next_command(), Some(WebSocketClientFrame::Open {channel_key,..}) if channel_key==event.id)
     );
 }

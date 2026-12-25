@@ -14,8 +14,8 @@ fn plaintext_item(
 ) -> anyhow::Result<SecretStorageSecret> {
     Ok(SecretStorageSecret {
         item_kind: item.item_kind,
-        secret_id: item
-            .secret_id
+        secret_key: item
+            .secret_key
             .clone()
             .ok_or_else(|| anyhow::anyhow!("A secret backup requires a secret identifier"))?,
         secret_base64url: Base64UrlString::new(B64.encode(secret)).map_err(anyhow::Error::msg)?,
@@ -29,7 +29,7 @@ fn public_content_item(item: &SecretStorageSecret) -> anyhow::Result<SecretStora
         item_kind: item.item_kind,
         key_ref: item.core_key_ref()?,
         capture_segment: None,
-        secret_id: Some(item.secret_id.clone()),
+        secret_key: Some(item.secret_key.clone()),
         root_ref: None,
         root_context: None,
     })

@@ -781,7 +781,7 @@ fn server_identity_creation_states_ignore_local_returning_candidates() {
             .unwrap();
     let active = AccountHandoffDisposition::IdentityCreationActive(Box::new(
         arkret_sdk::IdentityCreationLease {
-            identity_creation_lease_id: "lease-fixture".to_owned(),
+            identity_creation_lease_handle: "lease-fixture".to_owned(),
             fence: 1,
             state: arkret_sdk::IdentityCreationLeaseState::Active,
             expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15),

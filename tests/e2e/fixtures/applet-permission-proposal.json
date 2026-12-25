@@ -21,7 +21,7 @@
     ],
     "created_at": "2026-07-12T00:00:00.000Z",
     "schema": "ak.schema.applet_package.v1",
-    "package_id": "design-fixture-package",
+    "package_handle": "design-fixture-package",
     "claimed_profiles": [
       "ak.profile.applet_service.v1"
     ],
@@ -57,12 +57,12 @@
       "mls_join_requested": false
     },
     "expires_at": "2026-12-31T00:00:00.000Z",
-    "package_digest": "sha256:4baf8f7d9feceec1f8568e02d9a4db495375127ad0c78614e1e3bd7ca0f20f8c",
+    "package_digest": "sha256:88551277841a6f3bee7af8370afd3d1d27de0152a8b63472ee2bdd372f32e410",
     "registration_epoch": "sha256:8359ba923a3b7d4beb4af3ca5ea3fe953dacaca681d5b73f68e2e7e564f421a0",
     "proof": {
       "verification_method": "did:webvh:z6mkfixture:controller.example#device-1",
       "created_at": "2026-07-12T00:00:00.000Z",
-      "signature": "sEIWgwTzIJK2Z3Ez7yK_s_eu-3UxgPx-_xSuUBINaJsVRqB9EZWdLvHFuoWqC_em5y-NpNc2h48rr4MfrXhqDQ"
+      "signature": "21PnmxWHaIQik_SdETElh_8sArMRCgHHwR8AZiDyCtiNC1esonc_u8OLIxyxoZBGGqstJo7UzjWkVMuvRaYCDQ"
     }
   },
   "registration_epoch_evidence": {

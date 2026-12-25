@@ -472,7 +472,7 @@ fn projected_member_profiles_reject_roster_rows_carrying_display_fields() {
                 "membership": "join",
                 "display_name": "Alice",
                 "display_profile": {
-                    "avatar_blob_ref": "ak:blob:sha256:01015dc8af66d01f557ea63f13538f1964848840a350c5311d1efc8ad138bb91"
+                    "avatar_blob_ref": "ak:blob:AQEBXcivZtAfVX6mPxNTjxlkhIhAo1DFMR0e_IrROLuR"
                 }
             }]
         }),

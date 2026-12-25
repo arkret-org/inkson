@@ -352,7 +352,7 @@ mod tests {
         assert!(winner.check_successor(&replacement).is_err());
         replacement = winner.clone();
         replacement.avatar_blob_ref =
-            Some(arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "ab".repeat(32))).unwrap());
+            Some(arkret_sdk::BlobRef::from_sha256([0xab; 32]));
         assert!(winner.check_successor(&replacement).is_err());
         replacement = winner.clone();
         replacement
@@ -378,7 +378,7 @@ mod tests {
         let path = directory.path().join("standard.json");
         let mut record = fixture();
         record.avatar_blob_ref =
-            Some(arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "cd".repeat(32))).unwrap());
+            Some(arkret_sdk::BlobRef::from_sha256([0xcd; 32]));
         let secrets = std::sync::Arc::new(garth::MemorySecureKeyStore::new());
         crate::secure_key_store::UserLocalStore::new(
             record.authority.clone(),

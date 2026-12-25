@@ -114,7 +114,6 @@ pub(crate) fn kanban_inventory_from_current(
                     board_space_id: None,
                     list_space_id: None,
                     rank: None,
-                    assigned_actor_ids: Vec::new(),
                     assigned_to_relations: Vec::new(),
                     schedule_revision_source: None,
                     rsvps: Vec::new(),
@@ -200,11 +199,6 @@ pub(crate) fn kanban_inventory_from_current(
         strand
             .assigned_to_relations
             .sort_by(|left, right| left.relation_id.cmp(&right.relation_id));
-        for relation in &strand.assigned_to_relations {
-            if !strand.assigned_actor_ids.contains(&relation.actor_id) {
-                strand.assigned_actor_ids.push(relation.actor_id.clone());
-            }
-        }
     }
     Ok(Some(KanbanCurrentInventory {
         realm_stream_position: view.realm_stream_position,

@@ -153,7 +153,7 @@ test("applet permissions are explicit unverified package choices and never imply
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await proposal.screenshot({path:info.outputPath("applet-permission-choices-mobile.png")});
-  await manifest.fill(JSON.stringify({...material,applet_package:{...material.applet_package,package_id:"different-package"}}));
+  await manifest.fill(JSON.stringify({...material,applet_package:{...material.applet_package,package_handle:"different-package"}}));
   await expect(proposal.getByRole("checkbox").first()).not.toBeChecked();
   await manifest.fill("{}");await expect(panel.locator(".applet-permission-choice")).toHaveCount(0);
   expect(writes).toBe(0);

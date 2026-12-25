@@ -1040,7 +1040,8 @@ mod tests {
 
     #[test]
     fn applet_install_material_rejects_incomplete_json_and_url_kinds() {
-        let json = super::ManifestInputKind::Json("{\"package_id\":\"package:demo\"}".to_owned());
+        let json =
+            super::ManifestInputKind::Json("{\"package_handle\":\"package:demo\"}".to_owned());
         assert!(applet_install_material_from_manifest(&json).is_none());
 
         let url = super::ManifestInputKind::Url("https://x/manifest.json".to_owned());
@@ -1172,7 +1173,7 @@ mod tests {
                     .to_owned(),
             )
         );
-        let json = "{\"package_id\":\"package:demo\",\"namespace\":\"bridge.demo\"}";
+        let json = "{\"package_handle\":\"package:demo\",\"namespace\":\"bridge.demo\"}";
         assert_eq!(
             classify_manifest_input(json),
             ManifestInputKind::Json(json.to_owned())

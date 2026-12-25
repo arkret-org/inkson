@@ -61,7 +61,7 @@ fn empty_anchor_set_fails_closed() {
         call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
         actor_id: "ak:did_core:web:alice.example".to_owned(),
         device_id: "ak:device:01904100-0000-7000-8000-000000000005".to_owned(),
-        focus_id: "fra-1".to_owned(),
+        focus_handle: "fra-1".to_owned(),
         epoch_id: 7,
         desired_media: DesiredMedia::audio_video(),
         media_service_ids: Vec::new(),
@@ -268,7 +268,7 @@ fn governed_join_request(governance_evidence: Option<MediaGovernanceEvidence>) -
         call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
         actor_id: "ak:did_core:web:alice.example".to_owned(),
         device_id: "ak:device:01904100-0000-7000-8000-000000000005".to_owned(),
-        focus_id: "fra-1".to_owned(),
+        focus_handle: "fra-1".to_owned(),
         epoch_id: 7,
         desired_media: DesiredMedia::audio_video(),
         media_service_ids: vec!["ak:did_core:web:media.example".to_owned()],
@@ -287,7 +287,7 @@ fn media_governance_evidence(
         "ice_configuration_url": "https://media.example/_arkret/self/calls/ice-configurations/resolve",
         "foci": [
             {
-                "focus_id": "fra-1",
+                "focus_handle": "fra-1",
                 "type": "livekit",
                 "token_endpoint": "https://media.example/_arkret/self/calls/media-tokens/issue"
             }
@@ -302,7 +302,7 @@ fn media_governance_evidence(
     let plaintext_visible_services = media_service_decryption_allowed.then(|| {
         vec![arkret_sdk::PlaintextVisibleService::new(
             crate::mls_api_helpers::principal_core_id("did:web:media.example").unwrap(),
-            "media_service",
+            arkret_sdk::ServiceKind::MediaService,
             vec![PlaintextDataClassKind::MediaPlaintext],
             vec!["video_transcoding".to_owned()],
             arkret_sdk::PlaintextServiceVisibility::PrivatePlaintext,
@@ -356,7 +356,7 @@ fn classify_protocol_error_reads_wire_prefix() {
 fn frame_key_label_matches_spec() {
     assert_eq!(
         arkret_crypto::sframe::FRAME_KEY_LABEL,
-        "ak.rtc-frame-key-v1"
+        "ak.rtc.frame_key.v1"
     );
     assert_eq!(MEDIA_TOKEN_TTL_MAX_SECS, 600);
 }
@@ -428,7 +428,7 @@ fn call_mls_exporter_derives_real_frame_key_from_snapshot() {
         },
         call_id: CallId::new("ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned())
             .unwrap(),
-        focus_id: "fra-1".to_owned(),
+        focus_handle: "fra-1".to_owned(),
         epoch_id: exporter.epoch(),
         participant_id: arkret_wire::RtcParticipantId::new(
             "ak:rtc_participant:0198c2f4-0000-7000-8000-000000000001".to_owned(),
@@ -666,8 +666,7 @@ fn verify_media_rotation(surviving_actor: &str) {
         epoch: 0,
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
-        public_tree_ref: arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "44".repeat(32)))
-            .unwrap(),
+        public_tree_ref: arkret_sdk::BlobRef::from_sha256([0x44; 32]),
     };
     alice_group
         .install_accepted_commit(&accepted_commit, &base_current)
@@ -718,7 +717,7 @@ fn verify_media_rotation(surviving_actor: &str) {
             realm_id: realm_id.clone(),
         },
         call_id: call_id.clone(),
-        focus_id: focus_id.clone(),
+        focus_handle: focus_id.clone(),
         epoch_id: epoch,
         participant_id: arkret_wire::RtcParticipantId::new(ALICE_IDENTITY.to_owned()).unwrap(),
         endpoint: arkret_wire::EndpointId::Device {
@@ -759,7 +758,7 @@ fn verify_media_rotation(surviving_actor: &str) {
             realm_id: realm_id.clone(),
         },
         call_id: call_id.clone(),
-        focus_id: focus_id.clone(),
+        focus_handle: focus_id.clone(),
         epoch_id: epoch,
         participant_id: arkret_wire::RtcParticipantId::new(BOB_IDENTITY.to_owned()).unwrap(),
         endpoint: arkret_wire::EndpointId::Device {
@@ -995,7 +994,7 @@ fn verify_media_rotation(surviving_actor: &str) {
             realm_id: realm_id.clone(),
         },
         call_id: call_id.clone(),
-        focus_id: focus_id.clone(),
+        focus_handle: focus_id.clone(),
         epoch_id: epoch + 1,
         participant_id: arkret_wire::RtcParticipantId::new(ALICE_IDENTITY.to_owned()).unwrap(),
         endpoint: arkret_wire::EndpointId::Device {
@@ -1060,7 +1059,7 @@ fn sample_capture_dek_binding(mls_epoch: u64) -> CaptureDekBinding {
             realm_id: RealmId::new(format!("ak:realm:{suffix}")).unwrap(),
         },
         call_id: CallId::new("ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz").unwrap(),
-        focus_id: "fra-1".to_owned(),
+        focus_handle: "fra-1".to_owned(),
         recording_id: arkret_wire::CallRecordingId::new("rec-0807-seg-1").unwrap(),
         start_event_id: arkret_wire::EventId::new(format!("ak:event:{suffix}")).unwrap(),
         start_commit_id: arkret_wire::StreamCommitId::new(format!("ak:stream_commit:{suffix}"))

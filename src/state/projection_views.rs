@@ -87,8 +87,6 @@ pub struct StrandProjectionView {
     #[serde(default)]
     pub rank: Option<String>,
     #[serde(default)]
-    pub assigned_actor_ids: Vec<arkret_sdk::ActorId>,
-    #[serde(default)]
     pub assigned_to_relations: Vec<AssignedToRelationProjectionView>,
     #[serde(default)]
     /// Open profile field projection keyed by profile-defined field name.
@@ -175,7 +173,6 @@ impl From<arkret_sdk::StrandView> for StrandProjectionView {
                 .list_space_id
                 .map(|space_id| space_id.as_str().to_owned()),
             rank: row.rank,
-            assigned_actor_ids: row.assigned_actor_ids.into_value(),
             assigned_to_relations: row
                 .assigned_to_relations
                 .into_iter()

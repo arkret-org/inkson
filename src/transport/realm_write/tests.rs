@@ -60,7 +60,10 @@ fn latest_alias_payload_ignores_unrelated_events() {
         REALM_ID,
         ACTOR_ID,
         arkret_sdk::DigestSuite::Sha256,
-        arkret_sdk::RealmProfile::new("Engineering").unwrap(),
+        arkret_sdk::RealmProfilePayload::new(
+            None,
+            arkret_sdk::RealmProfile::new("Engineering").unwrap(),
+        ),
     )
     .unwrap();
     let latest = latest_realm_alias_payload(&[
@@ -82,16 +85,18 @@ fn realm_profile_replacement_is_a_closed_typed_event() {
         REALM_ID,
         ACTOR_ID,
         arkret_sdk::DigestSuite::Sha256,
+        None,
         arkret_sdk::RealmProfile::new("Platform").unwrap(),
     )
     .unwrap();
     let authored = crate::operation::author_for_test(&replacement);
     assert_eq!(authored.kind, arkret_sdk::EventKind::RealmProfile);
-    let profile = serde_json::from_value::<arkret_sdk::RealmProfile>(Value::Object(
+    let payload = serde_json::from_value::<arkret_sdk::RealmProfilePayload>(Value::Object(
         authored.payload.clone().into_iter().collect(),
     ))
     .unwrap();
-    assert_eq!(profile.title, "Platform");
+    assert!(payload.expected_commit_id.is_none());
+    assert_eq!(payload.profile.title, "Platform");
 
     arkret_event_draft::validate_event_payload(
         &authored.kind,
@@ -102,14 +107,17 @@ fn realm_profile_replacement_is_a_closed_typed_event() {
 
 #[test]
 fn realm_profile_update_ui_emits_the_same_closed_replacement_carrier() {
+    let cid = arkret_sdk::StreamCommitId::from_digest([7; 32]);
     let update = build_realm_profile_update_event(
         REALM_ID,
         ACTOR_ID,
         arkret_sdk::DigestSuite::Sha256,
+        Some(cid.clone()),
         arkret_sdk::RealmProfile::new("Product").unwrap(),
     )
     .unwrap();
     let event = crate::operation::author_for_test(&update);
     assert_eq!(event.kind, arkret_sdk::EventKind::RealmProfile);
-    assert_eq!(event.payload["title"], serde_json::json!("Product"));
+    assert_eq!(event.payload["expected_commit_id"], serde_json::json!(cid));
+    assert_eq!(event.payload["profile"]["title"], serde_json::json!("Product"));
 }

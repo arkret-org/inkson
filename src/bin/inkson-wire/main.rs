@@ -210,11 +210,11 @@ fn contact_request_sign(input: Value) -> Result<Value> {
         granted_to_peer_scopes: input.granted_to_peer_scopes,
         introduction_evidence_digest: arkret_sdk::Hash::new(
             arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                "ak.contact.introduction-evidence.v1",
+                "ak.contact.introduction_evidence.v1",
                 &input.introduction_evidence,
             )?,
         )?,
-        initial_contact_round_id: None,
+        initial_contact_round_digest: None,
         message: input
             .message
             .map(|message| message.trim().to_owned())
@@ -322,7 +322,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
     anyhow::ensure!(
         payload.revision == 1
             && payload.predecessor_event_ref.is_none()
-            && payload.initial_contact_round_id.is_none()
+            && payload.initial_contact_round_digest.is_none()
             && payload.trust_domain_id.as_str() == "ak:trust_domain:server.local"
             && !payload.granted_to_peer_scopes.is_empty(),
         "invalid initial Contact direction"
@@ -330,7 +330,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
     anyhow::ensure!(
         payload.introduction_evidence_digest.as_str()
             == arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                "ak.contact.introduction-evidence.v1",
+                "ak.contact.introduction_evidence.v1",
                 &introduction
             )?,
         "introduction evidence mismatch"
@@ -352,7 +352,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
             trust_domain_id: arkret_sdk::TrustDomainId::new("ak:trust_domain:server.local")?,
             revision: 1,
             predecessor_event_ref: None,
-            initial_contact_round_id: None,
+            initial_contact_round_digest: None,
             request_event_ref: event.event_id.clone(),
             producer_signer: producer,
             accepted_at,

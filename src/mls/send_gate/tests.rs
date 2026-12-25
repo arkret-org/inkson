@@ -24,8 +24,7 @@ fn current(epoch: u64, current_revision: u64, covered: u64) -> arkret_wire::MlsG
         epoch,
         current_key_access_revision: current_revision,
         covered_key_access_revision: covered,
-        public_tree_ref: arkret_sdk::BlobRef::new(format!("ak:blob:sha256:{}", "33".repeat(32)))
-            .unwrap(),
+        public_tree_ref: arkret_sdk::BlobRef::from_sha256([0x33; 32]),
     }
 }
 
@@ -217,6 +216,7 @@ fn only_message_content_and_encrypted_reactions_are_gated() {
         json!({
             "message_id": arkret_sdk::MessageId::from_event_id(&event(3)),
             "creation_context": {"strand_id":STRAND,"created_by":actor(),"created_at":"2026-05-22T10:00:00.000Z"},
+            "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([3; 32]),
             "content": {"kind": "ak.content.text", "body": "revised"}
         }),
         Some(ApplicationBody::Plaintext),
@@ -278,6 +278,7 @@ fn encrypted_message_revise_and_reaction_preserve_all_epoch_references() {
         } else {
             payload["message_id"] = json!(arkret_sdk::MessageId::from_event_id(&event(3)));
             payload["creation_context"] = json!({"strand_id":STRAND,"created_by":actor(),"created_at":"2026-05-22T10:00:00.000Z"});
+            payload["expected_commit_id"] = json!(arkret_sdk::StreamCommitId::from_digest([3; 32]));
         }
         let body = ApplicationBody::Encrypted(vec![envelope.clone(), envelope]);
         assert_payload_body(kind, payload, Some(body.clone()));
@@ -373,9 +374,10 @@ fn metadata_create_and_patch_use_sdk_objects_and_whole_envelopes() {
         } else {
             STRAND
         };
+        let cid = arkret_sdk::StreamCommitId::from_digest([5; 32]);
         let envelope = encrypted(kind.as_str());
         let mut payload =
-            json!({"patch": {"encrypted_metadata": {"$op": "set", "value": envelope}}});
+            json!({"expected_commit_id": cid, "patch": {"encrypted_metadata": {"$op": "set", "value": envelope}}});
         payload[target] = json!(id);
         assert_payload_body(
             kind.clone(),
@@ -387,7 +389,7 @@ fn metadata_create_and_patch_use_sdk_objects_and_whole_envelopes() {
         } else {
             "metadata.title"
         };
-        let mut plain = json!({"patch": {}});
+        let mut plain = json!({"expected_commit_id": cid, "patch": {}});
         plain["patch"][plain_path] = json!({"$op": "set", "value": "new"});
         plain[target] = json!(id);
         assert_payload_body(kind.clone(), plain, Some(ApplicationBody::Plaintext));
@@ -396,7 +398,7 @@ fn metadata_create_and_patch_use_sdk_objects_and_whole_envelopes() {
         } else {
             json!({"schema_refs": []})
         };
-        let mut structural = json!({"patch": structural_patch});
+        let mut structural = json!({"expected_commit_id": cid, "patch": structural_patch});
         structural[target] = json!(id);
         assert_payload_body(kind, structural, None);
     }
@@ -435,7 +437,10 @@ fn metadata_patches_reject_malformed_mixed_and_partial_envelopes() {
             json!({"encrypted_metadata.ciphertext": {"$op": "set", "value": "AA"}}),
             mixed,
         ] {
-            let mut payload = json!({"patch": patch});
+            let mut payload = json!({
+                "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([5; 32]),
+                "patch": patch
+            });
             payload[target] = json!(id);
             assert_payload_rejected(kind.clone(), payload);
         }

@@ -847,8 +847,12 @@ test("agent deactivation submits controller-signed lifecycle without revoke bund
     realm_id: CURRENT_ASSISTANT_PCR,
   });
   expect(body.event.payload).toMatchObject({
-    transition: "deactivate", previous_status: "active", reason: "controller_deactivated",
+    expected_status: "active",
+    expected_commit_id: expect.stringMatching(/^ak:stream_commit:[A-Za-z0-9_-]{44}$/),
+    reason: "controller_deactivated",
   });
+  expect(body.event.payload.transition).toBeUndefined();
+  expect(body.event.payload.previous_status).toBeUndefined();
   const outcome = await response.json();
   expect(outcome).toMatchObject({ status: "committed", commit: { event_id: body.event.event_id } });
   await expect(agentLastOperation(page)).toHaveText("Agent deactivated permanently.");

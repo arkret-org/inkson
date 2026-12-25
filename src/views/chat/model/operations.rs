@@ -155,10 +155,18 @@ pub(crate) fn chat_message_revise_operation(
     actor: &str,
     event_id: &str,
     creation_context: arkret_wire::MessageCreationContext,
+    expected_commit_id: arkret_sdk::StreamCommitId,
     body: &str,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     let content = chat_content_block_for_body(body)?;
-    chat_message_revise_operation_with_content(realm_id, actor, event_id, creation_context, content)
+    chat_message_revise_operation_with_content(
+        realm_id,
+        actor,
+        event_id,
+        creation_context,
+        expected_commit_id,
+        content,
+    )
 }
 
 pub(crate) fn chat_message_revise_operation_with_content(
@@ -166,6 +174,7 @@ pub(crate) fn chat_message_revise_operation_with_content(
     actor: &str,
     event_id: &str,
     creation_context: arkret_wire::MessageCreationContext,
+    expected_commit_id: arkret_sdk::StreamCommitId,
     content: arkret_sdk::ContentBlock,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     // Route through the SDK-typed `message_revise_payload` builder rather than a
@@ -177,6 +186,7 @@ pub(crate) fn chat_message_revise_operation_with_content(
         actor,
         event_id,
         creation_context,
+        expected_commit_id,
         content,
     )?
     .build_sdk_event("inkson")

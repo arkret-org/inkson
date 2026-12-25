@@ -160,12 +160,12 @@ pub(crate) fn verified_recovery_fixture() -> (
             "scope_ref": {"kind": "realm", "realm_id": realm_id},
             "authority_set_policy": {
                 "schema": "ak.schema.authority_set_policy.v1",
-                "authority_set_id": "ak.authority_set.principal_control.v1",
+                "authority_set": "ak.authority_set.principal_control.v1",
                 "policy_kind": "principal_control",
                 "scope_ref": {"kind": "realm", "realm_id": realm_id},
                 "source_commit_id": commit_id,
                 "authorization_rules": [{
-                    "rule_id": "recovery_unlock",
+                    "rule_key": "recovery_unlock",
                     "issuer_role": "identity_recovery",
                     "allowed_actions": ["ak.device.reanchor"],
                     "issuers": [{"verification_method": recovery_method}],

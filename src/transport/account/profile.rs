@@ -192,11 +192,18 @@ pub async fn update_profile(
                 "accepted account profile and durable authoring evidence select different principal-control realms"
             );
         }
+        let expected_commit_id = resolve_actor_profile_commit_id(
+            submitter.http(),
+            &principal_control_realm_id,
+            &profile_id,
+        )
+        .await?;
         crate::operation::ak_ops::account_profile_update(
             &principal_control_realm_id,
             &account,
             profile_id,
             patch,
+            expected_commit_id,
         )?
     } else {
         let display_name = display_name
@@ -245,6 +252,62 @@ pub async fn update_profile(
         anyhow::bail!("Profile Event did not return an accepted StreamCommit");
     };
     Ok(commit)
+}
+
+async fn resolve_actor_profile_commit_id(
+    http: &arkret_sdk::http_client::Client,
+    principal_control_realm_id: &arkret_sdk::RealmId,
+    profile_id: &arkret_sdk::ActorProfileId,
+) -> anyhow::Result<arkret_sdk::StreamCommitId> {
+    let stream_ref = arkret_wire::StreamRef::Realm {
+        realm_id: principal_control_realm_id.clone(),
+    };
+    if let Ok(scan) = http
+        .scan_commit_stream_to_head(stream_ref.clone(), None, 100)
+        .await
+    {
+        if let Some(commit_id) =
+            scan.committed_events
+                .iter()
+                .rev()
+                .find_map(|row| {
+                    let event = row.reducer_input()?;
+                    let matches_profile = match event.kind {
+                        arkret_sdk::EventKind::ActorProfileCreate => {
+                            arkret_sdk::ActorProfileId::from_event_id(&event.event_id)
+                                == *profile_id
+                        }
+                        arkret_sdk::EventKind::ActorProfileUpdate => {
+                            event.payload.get("actor_profile_id").and_then(Value::as_str)
+                                == Some(profile_id.as_str())
+                        }
+                        _ => false,
+                    };
+                    matches_profile.then(|| row.commit().commit_id.clone())
+                })
+        {
+            return Ok(commit_id);
+        }
+    }
+    let head = http
+        .realm_state_snapshot_head(&stream_ref)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("PCR snapshot head unavailable for profile update"))?;
+    let snapshot = http
+        .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+        .await?;
+    snapshot
+        .current_state_entries
+        .iter()
+        .find_map(|row| match row {
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::ActorProfile { actor_profile_id },
+                revision,
+                ..
+            } if actor_profile_id == profile_id => Some(revision.commit_id.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow::anyhow!("ActorProfile current revision is unavailable"))
 }
 
 pub async fn respond_contact(

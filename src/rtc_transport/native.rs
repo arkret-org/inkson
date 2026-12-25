@@ -440,7 +440,7 @@ mod tests {
         };
         JoinedMediaSession {
             backend_kind: "livekit".to_owned(),
-            focus_id: "fra-1".to_owned(),
+            focus_handle: "fra-1".to_owned(),
             connect_url: "wss://livekit.example".to_owned(),
             backend_token: "jwt".to_owned(),
             participant_id: "ak:rtc_participant:self".to_owned(),

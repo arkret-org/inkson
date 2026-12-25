@@ -360,7 +360,7 @@ mod tests {
         let snapshot = ClientLocalState {
             notification_projection: vec![value.clone()].into(),
             notification_push_rules: Some(chime::parse_push_rules(&serde_json::json!({"rules":[{
-                "rule_id":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
+                "rule_key":"alert","kind":"content","enabled":true,"evaluation_locus":"client",
                 "conditions":[{"kind":"contains_keyword","keywords":["urgent"]}],"actions":["notify"]
             }]})).unwrap()),
             ..Default::default()

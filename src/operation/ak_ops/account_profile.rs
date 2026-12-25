@@ -25,6 +25,7 @@ pub fn account_profile_update(
     account_id: &arkret_sdk::AccountId,
     profile_id: arkret_sdk::ActorProfileId,
     patch: arkret_sdk::Patch,
+    expected_commit_id: arkret_sdk::StreamCommitId,
 ) -> anyhow::Result<crate::operation::LocalOperation> {
     TypedOperationBuilder::new_for_station::<arkret_sdk::event_spec::ActorProfileUpdate>(
         principal_control_realm_id.as_str(),
@@ -33,7 +34,7 @@ pub fn account_profile_update(
         arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload {
             actor_profile_id: profile_id,
             patch,
-            expected_commit_id: None,
+            expected_commit_id,
         },
     )
     .build_sdk_event("inkson")

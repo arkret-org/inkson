@@ -90,7 +90,7 @@ mod send_probe_presentation_tests {
             "current_mls_commit_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
             "cipher_suite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519", "epoch": "4",
             "current_key_access_revision": "2", "covered_key_access_revision": "2",
-            "public_tree_ref": "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+            "public_tree_ref": "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg"
         })).unwrap();
         let probe = crate::mls::send_gate::decide_mls_send_gate(Ok(Some(current.clone())), None);
         assert_eq!(
@@ -1030,7 +1030,7 @@ async fn submit_private_sidecar_message(
     let (local_operation_id, message_id, event_id, status) = if let Some(accepted) = resumed {
         accepted
     } else {
-        let (request_context, exchange_id, metadata_bytes) = if solo {
+        let (request_context, exchange_handle, metadata_bytes) = if solo {
             (None, None, None)
         } else {
             let request_context = match prior
@@ -1047,17 +1047,19 @@ async fn submit_private_sidecar_message(
                     addressed.clone(),
                 )?,
             };
-            let exchange_id = prior
+            let exchange_handle = prior
                 .as_ref()
-                .and_then(|pending| pending.exchange_id.clone())
+                .and_then(|pending| pending.exchange_handle.clone())
                 .unwrap_or_else(uuid_v7);
-            let binding =
-                garth::sidecar_send::request_binding(exchange_id.clone(), request_context.clone())?;
+            let binding = garth::sidecar_send::request_binding(
+                exchange_handle.clone(),
+                request_context.clone(),
+            )?;
             let mut metadata = arkret_sdk::MessageMetadata::default();
             garth::sidecar_exchange::set_binding(&mut metadata, &binding)?;
             (
                 Some(request_context),
-                Some(exchange_id),
+                Some(exchange_handle),
                 Some(serde_json::to_vec(&metadata)?),
             )
         };
@@ -1084,7 +1086,7 @@ async fn submit_private_sidecar_message(
             controller_account_id: authority.clone(),
             sidecar_id: view.sidecar.id.clone(),
             source_strand_id: journal_strand.to_owned(),
-            exchange_id,
+            exchange_handle,
             request_context,
             message_id: message_id.clone(),
             local_operation_id: local_operation_id.clone(),

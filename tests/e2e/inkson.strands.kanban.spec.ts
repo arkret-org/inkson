@@ -764,11 +764,13 @@ test("a card sends its archive action from the small icon in its top corner", as
   // The native fixture projects card creation and placement. Capture the
   // archive command at the HTTP boundary to verify the button independently.
   let target: string | undefined;
+  let expectedCommitId: string | undefined;
   await page.route("**/_arkret/self/events", async route => {
     const request = route.request();
     const event = request.method() === "POST" ? submittedEvent(request.postDataJSON()) : undefined;
     if (event?.kind === "ak.strand.archive") {
-      target = event.payload.target_ref;
+      target = event.payload.strand_id;
+      expectedCommitId = event.payload.expected_commit_id;
       await route.abort();
     } else {
       await route.fallback();
@@ -776,6 +778,7 @@ test("a card sends its archive action from the small icon in its top corner", as
   });
   await archive.click();
   await expect.poll(() => target).toMatch(/^ak:strand:/);
+  expect(expectedCommitId).toMatch(/^ak:stream_commit:[A-Za-z0-9_-]{44}$/);
   await expect(byClass(page, "card-detail-modal")).toHaveCount(0);
 });
 

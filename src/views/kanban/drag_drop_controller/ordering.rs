@@ -200,11 +200,20 @@ pub(in super::super) fn submit_column_rename(
         });
         return;
     }
+    let Some(expected_commit_id) = state_store
+        .read(|store| super::current_space_commit_id_in_store(store, &realm_id, &column_id))
+    else {
+        board_status.revise(|value| {
+            *value = "List rename failed: Space current revision is unavailable".to_owned();
+        });
+        return;
+    };
     let op = match crate::operation::ak_ops::space_update_patch(
         &realm_id,
         &actor_id,
         &column_id,
         json!({ "title": title }),
+        expected_commit_id,
     ) {
         Ok(builder) => match builder.build_sdk_event("inkson") {
             Ok(event) => event,

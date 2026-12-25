@@ -259,6 +259,7 @@ fn build_space_lifecycle_event_archive_matches_event_schema() {
         TEST_REALM_ID,
         TEST_ACTOR_ID,
         EventKind::SpaceArchive,
+        Some(arkret_sdk::StreamCommitId::from_digest([1; 32])),
     )
     .expect("build_space_lifecycle_event(archive) succeeds");
     let envelope = wire_envelope(envelope);
@@ -273,6 +274,7 @@ fn build_space_lifecycle_event_restore_matches_event_schema() {
         TEST_REALM_ID,
         TEST_ACTOR_ID,
         EventKind::SpaceRestore,
+        Some(arkret_sdk::StreamCommitId::from_digest([2; 32])),
     )
     .expect("build_space_lifecycle_event(restore) succeeds");
     let envelope = wire_envelope(envelope);
@@ -287,6 +289,7 @@ fn build_space_lifecycle_event_tombstone_matches_event_schema() {
         TEST_REALM_ID,
         TEST_ACTOR_ID,
         EventKind::SpaceTombstone,
+        Some(arkret_sdk::StreamCommitId::from_digest([3; 32])),
     )
     .expect("build_space_lifecycle_event(tombstone) succeeds");
     let envelope = wire_envelope(envelope);

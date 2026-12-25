@@ -828,7 +828,7 @@ mod tests {
             arkret_sdk::Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
         assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary.clone();
-        changed.contents[0].secret_id = Some("different_secret".into());
+        changed.contents[0].secret_key = Some("different_secret".into());
         assert!(!backup_matches_summary(&body, &changed));
         let mut changed = summary.clone();
         changed.retention = Some(serde_json::Map::new());
@@ -874,7 +874,7 @@ mod tests {
             series_sequence: 0,
             contents: vec![
                 serde_json::from_value(
-                    serde_json::json!({"item_kind":"recovery_key_share","secret_id":"share"}),
+                    serde_json::json!({"item_kind":"recovery_key_share","secret_key":"share"}),
                 )
                 .unwrap(),
             ],
@@ -1006,7 +1006,7 @@ mod tests {
             series_sequence: 0,
             contents: vec![
                 serde_json::from_value(
-                    serde_json::json!({"item_kind":"recovery_key_share","secret_id":"share"}),
+                    serde_json::json!({"item_kind":"recovery_key_share","secret_key":"share"}),
                 )
                 .unwrap(),
             ],
@@ -1046,12 +1046,12 @@ mod tests {
                 "scope_ref": {"kind": "realm", "realm_id": realm_id},
                 "authority_set_policy": {
                     "schema": "ak.schema.authority_set_policy.v1",
-                    "authority_set_id": "ak.authority_set.principal_control.v1",
+                    "authority_set": "ak.authority_set.principal_control.v1",
                     "policy_kind": "principal_control",
                     "scope_ref": {"kind": "realm", "realm_id": realm_id},
                     "source_commit_id": commit_id,
                     "authorization_rules": [{
-                        "rule_id": "identity_recovery",
+                        "rule_key": "identity_recovery",
                         "issuer_role": "identity_recovery",
                         "allowed_actions": ["ak.device.reanchor"],
                         "issuers": [{"verification_method": verification_method}],

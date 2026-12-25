@@ -30,16 +30,9 @@ pub struct StagedMlsCommit {
 
 impl StagedMlsCommit {
     pub(crate) fn public_refs(&self) -> Result<(arkret_sdk::BlobRef, arkret_sdk::BlobRef), String> {
-        let reference = |bytes: &[u8]| {
-            arkret_sdk::BlobRef::new(format!(
-                "ak:blob:{}",
-                crate::canonical::sha256_digest(bytes)
-            ))
-            .map_err(|e| e.to_string())
-        };
         Ok((
-            reference(&self.public_material.0)?,
-            reference(&self.public_material.1)?,
+            arkret_sdk::BlobRef::from_bytes(&self.public_material.0),
+            arkret_sdk::BlobRef::from_bytes(&self.public_material.1),
         ))
     }
 }

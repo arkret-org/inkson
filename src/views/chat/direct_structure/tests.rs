@@ -65,6 +65,11 @@ fn sample_write(action: &str) -> StructureWrite {
         topic.clone(),
         arkret_sdk::Space::new(topic.clone(), realm, "topic", "Topic", actor),
     );
+    let mut space_revisions = std::collections::BTreeMap::new();
+    space_revisions.insert(
+        topic.clone(),
+        arkret_sdk::StreamCommitId::from_digest([9; 32]),
+    );
     StructureWrite {
         action: action.into(),
         title: "Title".into(),
@@ -72,6 +77,7 @@ fn sample_write(action: &str) -> StructureWrite {
         topic: topic.to_string(),
         topic_target: topic.to_string(),
         view,
+        space_revisions,
     }
 }
 
@@ -136,4 +142,13 @@ fn direct_structure_rejects_missing_current_and_preserves_topic_on_reorder() {
         payload.payload()["patch"]["topic"]["value"]["space_id"],
         write.topic
     );
+
+    for action in ["rename_chat", "reorder_topic", "rename_topic_target", "delete_topic_target"] {
+        let mut ok_write = sample_write(action);
+        let built = builder_for(&ok_write, &realm, actor).unwrap().intent().unwrap();
+        assert!(built.payload().get("expected_commit_id").is_some());
+        ok_write.view.chat_revisions.clear();
+        ok_write.space_revisions.clear();
+        assert!(builder_for(&ok_write, &realm, actor).is_err());
+    }
 }

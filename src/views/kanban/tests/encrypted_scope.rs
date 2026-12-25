@@ -152,6 +152,7 @@ fn encrypted_scope_blocks_plaintext_strand_update_payload() {
                 "body": "private description"
             }},
         }),
+        arkret_sdk::StreamCommitId::from_digest([1; 32]),
     )
     .expect("builds")
     .build("inkson");
@@ -195,6 +196,7 @@ fn private_body_original_survives_without_an_operation_tail_or_author_plaintext(
     let strand = "ak:strand:AbQHDTvS4ZELwYOPkH_Rdpweaio8GKWhHTHvvDJIAgzZ";
     let plaintext =
         json!({"kind":"ak.content.text","format":"markdown","body":"retained private body"});
+    let strand_cid = arkret_sdk::StreamCommitId::from_digest([2; 32]);
     let mut unsigned = arkret_test_kit::signed_event::SignedEventFixtureBuilder::new(
         "ak.strand.update",
         scope.clone(),
@@ -202,6 +204,7 @@ fn private_body_original_survives_without_an_operation_tail_or_author_plaintext(
         arkret_sdk::StrandPatchPayload::for_strand(
             strand.parse().unwrap(),
             serde_json::from_value(json!({"content":{"$op":"set","value":plaintext}})).unwrap(),
+            strand_cid.clone(),
         )
         .unwrap()
         .to_value()
@@ -241,6 +244,7 @@ fn private_body_original_survives_without_an_operation_tail_or_author_plaintext(
             strand.parse().unwrap(),
             serde_json::from_value(json!({"encrypted_content":{"$op":"set","value":envelope}}))
                 .unwrap(),
+            strand_cid,
         )
         .unwrap()
         .to_value()
@@ -366,6 +370,7 @@ fn unknown_scope_security_blocks_plaintext_private_content_fail_closed() {
                 "body": "private description"
             }},
         }),
+        arkret_sdk::StreamCommitId::from_digest([3; 32]),
     )
     .expect("builds")
     .build("inkson");
@@ -454,6 +459,7 @@ async fn encrypted_scope_allows_encrypted_strand_update_patch_value() {
         json!({
             "encrypted_content": {"$op": "set", "value": encrypted_payload},
         }),
+        arkret_sdk::StreamCommitId::from_digest([4; 32]),
     )
     .expect("builds")
     .build("inkson");
@@ -1177,6 +1183,7 @@ fn kanban_structural_intents_proceed_but_unprepared_private_bodies_are_blocked()
         "ak:did_core:web:alice.example",
         "ak:space:Af1Pi9BryFSPKbIS5B4pB9_rXFtOAL3hL4MoyX6i-uCE",
         json!({ "rank": "r000" }),
+        arkret_sdk::StreamCommitId::from_digest([5; 32]),
     )
     .expect("builds")
     .build("inkson");
@@ -1197,6 +1204,7 @@ fn kanban_structural_intents_proceed_but_unprepared_private_bodies_are_blocked()
                 "body": "private description"
             }},
         }),
+        arkret_sdk::StreamCommitId::from_digest([6; 32]),
     )
     .expect("builds")
     .build("inkson");
@@ -1215,6 +1223,7 @@ fn encrypted_scope_allows_strand_summary_metadata_update() {
         json!({
             "metadata.summary": {"$op": "set", "value": "metadata summary"},
         }),
+        arkret_sdk::StreamCommitId::from_digest([7; 32]),
     )
     .expect("builds")
     .build("inkson");

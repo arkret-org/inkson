@@ -105,7 +105,7 @@ fn long_text_projection_derives_markdown_from_media_type() {
                 "kind": "ak.content.long_text",
                 "body": "# fallback",
                 "body_kind": "prefix",
-                "blob_ref": format!("ak:blob:sha256:{}", "a".repeat(64)),
+                "blob_ref": arkret_sdk::BlobRef::from_sha256([0xaa; 32]),
                 "size_bytes": 262_145,
                 "media_type": "text/markdown"
             }

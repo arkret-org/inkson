@@ -212,9 +212,9 @@ pub fn draft_approval_panel(
                     .to_owned()
             };
             let request = string("request_id");
-            let draft_id = string("draft_id");
+            let draft_handle = string("draft_handle");
             let id = if request.is_empty() {
-                draft_id
+                draft_handle
             } else {
                 request
             };

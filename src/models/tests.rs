@@ -202,7 +202,7 @@ fn contact_list_sidebar_fixture_decodes_direct_chat_targets() {
             }},
             "state": "accepted",
             "next_prepare_input": {
-                "contact_round_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "contact_round_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "revision": 2,
                 "predecessor_event_id": "ak:event:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
             },
@@ -226,7 +226,7 @@ fn contact_list_sidebar_fixture_decodes_direct_chat_targets() {
                 },
                 "display_name": "Bob Helper",
                 "agent_slug": "helper",
-                "avatar_blob_ref": "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+                "avatar_blob_ref": "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg",
                 "direct_conversation": {
                     "realm_id": "ak:realm:Ab8b2glgQEo48OSA-g8P4SfHSFLwgN1jG8Jv-AlcdVnI",
                     "main_strand_id": "ak:strand:AQAG6N7vDa1nxssksTCIdqNm-FTDJoKuBrHIclJ7FBy0",
@@ -321,7 +321,7 @@ fn contact_row_invite_gate_uses_directional_contact_scopes() {
         ),
         tombstone_event_ref: None,
         next_prepare_input: Some(arkret_sdk::contact_operations::ContactNextPrepareInput {
-            contact_round_id: arkret_sdk::Hash::new(
+            contact_round_digest: arkret_sdk::Hash::new(
                 "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             )
             .unwrap(),

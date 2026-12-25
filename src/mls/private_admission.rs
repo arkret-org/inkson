@@ -221,7 +221,7 @@ pub async fn membership_grant(
     let (target, signer) = participant(http, &scope).await?;
     let now = crate::clock::now_utc();
     let mut grant = MlsJoinKeypackageGrant {
-        admission_id: crate::operation::uuid_v7(),
+        admission_token: crate::operation::uuid_v7(),
         join_event_ref: event.event_id.clone(),
         join_event_envelope_digest: arkret_wire::Hash::new(
             arkret_sdk::canonical::canonical_sha256(event)?,

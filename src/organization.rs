@@ -168,7 +168,7 @@ pub fn prepare_organization_inception(
 
 /// Inputs for assembling + signing a `ak.realm.organization` statement (D3).
 pub struct OrganizationStatementInput {
-    pub statement_id: String,
+    pub statement_handle: String,
     pub realm_id: String,
     pub organization_id: DidCoreId,
     /// Exact resolvable DID whose control method signs this statement.
@@ -180,7 +180,7 @@ pub struct OrganizationStatementInput {
     pub control_scopes: Vec<RealmOrganizationControlScope>,
     pub issued_at: arkret_canonical::Timestamp,
     /// REQUIRED when `status == Revoked`; MUST be absent for `Active`.
-    pub revokes_statement_id: Option<String>,
+    pub revokes_statement_handle: Option<String>,
 }
 
 /// Assemble a [`RealmOrganizationPayload`] and sign its `authorization.proof`
@@ -218,20 +218,20 @@ pub fn sign_organization_statement(
     if input.control_scopes.is_empty() {
         anyhow::bail!("ak.realm.organization control_scopes must not be empty");
     }
-    match (input.status, &input.revokes_statement_id) {
+    match (input.status, &input.revokes_statement_handle) {
         (RealmOrganizationStatus::Revoked, None) => {
-            anyhow::bail!("ak.realm.organization revoked status requires revokes_statement_id");
+            anyhow::bail!("ak.realm.organization revoked status requires revokes_statement_handle");
         }
         (RealmOrganizationStatus::Active, Some(_)) => {
             anyhow::bail!(
-                "ak.realm.organization active status must not carry revokes_statement_id"
+                "ak.realm.organization active status must not carry revokes_statement_handle"
             );
         }
         _ => {}
     }
 
     let payload = RealmOrganizationPayload {
-        statement_id: input.statement_id.clone(),
+        statement_handle: input.statement_handle.clone(),
         organization_id: input.organization_id.clone(),
         relationship: input.relationship,
         status: input.status,
@@ -239,8 +239,8 @@ pub fn sign_organization_statement(
         issued_at: input.issued_at,
         not_before: None,
         expires_at: None,
-        supersedes_statement_id: None,
-        revokes_statement_id: input.revokes_statement_id.clone(),
+        supersedes_statement_handle: None,
+        revokes_statement_handle: input.revokes_statement_handle.clone(),
         stream_commit_ref: None,
         organization_policy_ref: None,
         authorization: RealmOrganizationAuthorization {
@@ -311,7 +311,7 @@ mod tests {
         let control_key = SigningKey::from_bytes(&[3u8; 32]);
         let (organization_id, did) = organization_identity("did:webvh:zOrg1:example.test");
         let input = OrganizationStatementInput {
-            statement_id: "org-stmt-1".to_owned(),
+            statement_handle: "org-stmt-1".to_owned(),
             realm_id: "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo".to_owned(),
             organization_id,
             verification_method: format!("{did}#did-key-1"),
@@ -320,7 +320,7 @@ mod tests {
             status: RealmOrganizationStatus::Active,
             control_scopes: vec![RealmOrganizationControlScope::OfficialBadge],
             issued_at: crate::clock::now_utc(),
-            revokes_statement_id: None,
+            revokes_statement_handle: None,
         };
         let signed = sign_organization_statement(&input, &control_key).expect("sign");
 
@@ -349,7 +349,7 @@ mod tests {
         let control_key = SigningKey::from_bytes(&[9u8; 32]);
         let (organization_id, did) = organization_identity("did:webvh:zOrg1:example.test");
         let input = OrganizationStatementInput {
-            statement_id: "org-stmt-2".to_owned(),
+            statement_handle: "org-stmt-2".to_owned(),
             realm_id: "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo".to_owned(),
             organization_id,
             verification_method: format!("{did}#did-key-1"),
@@ -358,7 +358,7 @@ mod tests {
             status: RealmOrganizationStatus::Revoked,
             control_scopes: vec![RealmOrganizationControlScope::OfficialBadge],
             issued_at: crate::clock::now_utc(),
-            revokes_statement_id: None,
+            revokes_statement_handle: None,
         };
         assert!(sign_organization_statement(&input, &control_key).is_err());
     }
@@ -369,7 +369,7 @@ mod tests {
         let (organization_id, _) = organization_identity("did:webvh:zOrg1:example.test");
         let (_, did) = organization_identity("did:webvh:zOrg2:example.test");
         let input = OrganizationStatementInput {
-            statement_id: "org-stmt-3".to_owned(),
+            statement_handle: "org-stmt-3".to_owned(),
             realm_id: "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo".to_owned(),
             organization_id,
             verification_method: format!("{did}#did-key-1"),
@@ -378,7 +378,7 @@ mod tests {
             status: RealmOrganizationStatus::Active,
             control_scopes: vec![RealmOrganizationControlScope::OfficialBadge],
             issued_at: crate::clock::now_utc(),
-            revokes_statement_id: None,
+            revokes_statement_handle: None,
         };
         assert!(sign_organization_statement(&input, &control_key).is_err());
     }

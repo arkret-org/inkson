@@ -177,7 +177,7 @@ impl PollCard {
             .answers
             .iter()
             .map(|answer| PollOption {
-                id: answer.id.clone(),
+                id: answer.option_key.clone(),
                 label: answer.text.body.clone(),
             })
             .collect();
@@ -228,7 +228,7 @@ pub fn build_poll_create_op_scoped(
         .enumerate()
         .map(
             |(idx, label)| arkret_models_collaboration::events_payloads::PollAnswer {
-                id: format!("opt-{idx}"),
+                option_key: format!("opt-{idx}"),
                 text: arkret_sdk::ContentBlock::text(label.trim()),
             },
         )
@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(block["poll"]["max_selection_count"], 1);
         let answers = block["poll"]["answers"].as_array().unwrap();
         assert_eq!(answers.len(), 2);
-        assert_eq!(answers[0]["id"], "opt-0");
+        assert_eq!(answers[0]["option_key"], "opt-0");
         assert_eq!(answers[0]["text"]["kind"], "ak.content.text");
         assert_eq!(answers[0]["text"]["body"], "yes");
         // The wire message id is `retype(event_id)`: it exists once the poll
@@ -541,8 +541,8 @@ mod tests {
                 "kind": "disclosed",
                 "max_selection_count": 2,
                 "answers": [
-                    {"id": "yes", "text": {"kind": "ak.content.text", "body": "Yes"}},
-                    {"id": "no", "text": {"kind": "ak.content.text", "body": "No"}}
+                    {"option_key": "yes", "text": {"kind": "ak.content.text", "body": "Yes"}},
+                    {"option_key": "no", "text": {"kind": "ak.content.text", "body": "No"}}
                 ]
             }
         });

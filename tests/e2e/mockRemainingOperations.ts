@@ -179,7 +179,7 @@ export function remainingOperationMock(context: Context) {
     if (operation === "ak.self.blob.resource.head.v1") {
       const reference = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
       const encoded = reference ? context.demo.public_blobs?.[reference] : undefined;
-      const avatar = "ak:blob:sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
+      const avatar = "ak:blob:AUMc7WkWoqIaFW44cBr-VbvX-Ilp-7_FbX_gmdR_JlRg";
       if (!reference || (!encoded && reference !== avatar)) {
         await route.fulfill({ status: 404, contentType: "application/problem+json" }); return true;
       }

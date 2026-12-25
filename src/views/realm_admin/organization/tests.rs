@@ -13,7 +13,7 @@ fn revocation_form_preserves_the_literal_through_signing_and_the_event_builder()
     for literal in [" prior ", " ", " État "] {
         let revokes = revocation_statement_id(true, literal.to_owned()).unwrap();
         let input = OrganizationStatementInput {
-            statement_id: "current-statement".to_owned(),
+            statement_handle: "current-statement".to_owned(),
             realm_id: realm_id.to_owned(),
             organization_id: organization_id.clone(),
             organization_did: organization_did.clone(),
@@ -22,13 +22,13 @@ fn revocation_form_preserves_the_literal_through_signing_and_the_event_builder()
             status: RealmOrganizationStatus::Revoked,
             control_scopes: vec![RealmOrganizationControlScope::OfficialBadge],
             issued_at: crate::clock::now_utc(),
-            revokes_statement_id: revokes.clone(),
+            revokes_statement_handle: revokes.clone(),
         };
         let signed = sign_organization_statement(&input, &control_key).unwrap();
         let operation = crate::operation::ak_ops::realm_organization_statement(
             realm_id,
             "did:web:alice.example",
-            &input.statement_id,
+            &input.statement_handle,
             &organization_id,
             input.relationship,
             input.status,
@@ -39,7 +39,7 @@ fn revocation_form_preserves_the_literal_through_signing_and_the_event_builder()
         )
         .unwrap()
         .build("node");
-        assert_eq!(operation.payload()["revokes_statement_id"], literal);
+        assert_eq!(operation.payload()["revokes_statement_handle"], literal);
         let built: RealmOrganizationPayload =
             serde_json::from_value(serde_json::to_value(operation.payload()).unwrap()).unwrap();
         let signing_bytes = arkret_models_kernel::events_payloads::realm::realm_organization_statement_signing_bytes(&arkret_sdk::RealmId::new(realm_id.to_owned()).unwrap(),&built).unwrap();

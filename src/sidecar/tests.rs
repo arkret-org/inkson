@@ -195,7 +195,7 @@ fn private_plaintext_request_cannot_expose_exchange_metadata() {
 pub(super) fn request_binding() -> arkret_sdk::SidecarEventExchangeBinding {
     arkret_sdk::SidecarEventExchangeBinding {
         schema: arkret_sdk::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.to_owned(),
-        exchange_id: "exchange-01964137000000000008".to_owned(),
+        exchange_handle: "exchange-01964137000000000008".to_owned(),
         role: arkret_sdk::SidecarExchangeRole::Request,
         request_event_id: None,
         completes_exchange: None,
@@ -433,7 +433,7 @@ fn exchange_pending_submission(session: &HostedSidecarState) -> PendingSidecarSu
         controller_account_id: controller_account(),
         sidecar_id: session.sidecar_id.clone(),
         source_strand_id: session.source_strand_id.clone(),
-        exchange_id: Some("exchange-01964137000000000008".to_owned()),
+        exchange_handle: Some("exchange-01964137000000000008".to_owned()),
         request_context: Some(exchange_request_context(session)),
         message_id: "msg:019f0000-0000-7000-8000-0000000000aa".to_owned(),
         local_operation_id: "op:019f0000-0000-7000-8000-0000000000ab".to_owned(),
@@ -478,7 +478,7 @@ fn pending_sidecar_submission_is_client_local_and_reused_for_retry() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(reloaded.exchange_id, pending.exchange_id);
+    assert_eq!(reloaded.exchange_handle, pending.exchange_handle);
     assert_eq!(reloaded.request_context, pending.request_context);
     let key = pending_sidecar_submission_key(EXCHANGE_ACCOUNT, &session.source_strand_id, &intent);
     store.save_plain_local_data(key, "{".to_owned());

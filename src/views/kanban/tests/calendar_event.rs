@@ -170,6 +170,7 @@ fn calendar_location_uses_the_shared_metadata_encryption_boundary_once() {
         "ak:did_core:web:alice.example",
         TEST_CALENDAR_STRAND_ID,
         patch,
+        Some(arkret_sdk::StreamCommitId::from_digest([9; 32])),
         None,
     )
     .unwrap();
@@ -466,7 +467,6 @@ fn calendar_projection_reads_schedule_and_plain_location() {
         board_space_id: None,
         list_space_id: None,
         rank: Some("U".to_owned()),
-        assigned_actor_ids: Vec::new(),
         assigned_to_relations: Vec::new(),
         fields,
         schema_refs: vec![arkret_sdk::SchemaId::CALENDAR_EVENT_V1.to_owned()],
@@ -637,7 +637,6 @@ fn locally_accepted_rsvp_does_not_supply_missing_schedule_current() {
         board_space_id: None,
         list_space_id: None,
         rank: None,
-        assigned_actor_ids: Vec::new(),
         assigned_to_relations: Vec::new(),
         fields: Default::default(),
         schema_refs: Vec::new(),

@@ -263,7 +263,7 @@ pub(crate) fn export_epoch_root(
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, context)?;
     Ok(arkret_models_crypto::ContentRootBackupEntry {
         item_kind: arkret_models_crypto::ContentRootItemKind::ContentEpochRoot,
-        secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
+        secret_key: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
         root_context: context.clone(),
         root_ref,
         root_base64url: root,
@@ -681,11 +681,7 @@ mod tests {
             epoch: root.root_context.epoch,
             current_key_access_revision: 1,
             covered_key_access_revision: 1,
-            public_tree_ref: arkret_sdk::BlobRef::new(format!(
-                "ak:blob:{}",
-                arkret_sdk::canonical::sha256_digest(b"public tree selector fixture")
-            ))
-            .unwrap(),
+            public_tree_ref: arkret_sdk::BlobRef::from_bytes(b"public tree selector fixture"),
         };
         validate_retained_authoring_root(&group, &current, &root).unwrap();
         let mut different_epoch = current.clone();

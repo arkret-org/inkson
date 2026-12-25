@@ -117,7 +117,9 @@ fn current_space_name_wins_over_historical_create_and_update() {
     let create = accepted_board_create_record();
     let mut update = create.clone();
     update.payload = json!({"kind": "ak.space.update", "write_state": "synced", "body": {
-        "space_id": PENDING_TEST_SPACE, "patch": {"title": {"$op": "set", "value": "Old name"}}
+        "space_id": PENDING_TEST_SPACE,
+        "expected_commit_id": arkret_sdk::StreamCommitId::from_digest([1; 32]),
+        "patch": {"title": {"$op": "set", "value": "Old name"}}
     }});
     let views = space_container_views_from_projection_and_ops(
         &[],
@@ -720,7 +722,13 @@ fn historical_create_or_restore_cannot_reactivate_a_terminal_board() {
         parent_space_id: None,
     };
     let mut restore = raw[0].clone();
-    restore.payload = json!({"kind": "ak.space.restore", "body": {"space_id": PENDING_TEST_SPACE}});
+    restore.payload = json!({
+        "kind": "ak.space.restore",
+        "body": {
+            "space_id": PENDING_TEST_SPACE,
+            "expected_commit_id": arkret_wire::StreamCommitId::from_digest([1; 32])
+        }
+    });
     let views = space_container_views_from_projection_and_ops(
         &[metadata],
         &[raw[0].clone(), restore],
@@ -841,10 +849,6 @@ fn lifecycle_projection_builds_persisted_board_columns_and_cards() {
         board_space_id: Some(board_id.to_owned()),
         list_space_id: Some(list_id.to_owned()),
         rank: Some("U".to_owned()),
-        assigned_actor_ids: vec![
-            crate::mls_api_helpers::local_account_actor_id("ak:did_core:web:alice.example")
-                .unwrap(),
-        ],
         assigned_to_relations: vec![
             crate::state::projection_views::AssignedToRelationProjectionView {
                 relation_id: "ak:relation:ASc_XP_IqOBAY6GgbPMLFCeZmi0uBNaWvHazHgmn-B8K".to_owned(),
@@ -1276,7 +1280,6 @@ fn non_spec_projection_paths_expose_no_strand_content() {
         board_space_id: None,
         list_space_id: None,
         rank: None,
-        assigned_actor_ids: Vec::new(),
         assigned_to_relations: Vec::new(),
         schema_refs: Vec::new(),
         rsvps: Vec::new(),

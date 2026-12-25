@@ -44,7 +44,7 @@ async fn send(
 fn matches_pair(signed: &ContactComparison, q: &Request) -> bool {
     let previous = &signed.core.request;
     previous.realm_id == q.realm_id
-        && previous.contact_round_id == q.contact_round_id
+        && previous.contact_round_digest == q.contact_round_digest
         && ((previous.reader == q.reader && previous.peer == q.peer)
             || (previous.reader == q.peer && previous.peer == q.reader))
 }
@@ -83,7 +83,7 @@ pub(super) async fn advance_control(
                 reader: auth.local.clone(),
                 peer,
                 realm_id: auth.realm.clone(),
-                contact_round_id: auth.round.clone(),
+                contact_round_digest: auth.round.clone(),
                 challenge: challenge()?,
                 expires_at: now + jiff::SignedDuration::from_mins(5),
             };
@@ -141,7 +141,7 @@ pub(super) async fn advance_control(
             ensure!(
                 core.candidate == auth.local
                     && q.realm_id == auth.realm
-                    && q.contact_round_id == auth.round
+                    && q.contact_round_digest == auth.round
                     && q.reader.account_id == auth.peer,
                 "wrong candidate or contact"
             );

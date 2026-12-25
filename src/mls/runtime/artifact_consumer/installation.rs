@@ -65,22 +65,8 @@ pub(crate) async fn install_accepted_transition(
                 ))
                 .map_err(|error| error.to_string())?;
             let (info, tree) = group.public_group_state_bytes().map_err(describe)?;
-            if payload.group_info_ref.as_str()
-                != format!(
-                    "ak:blob:{}",
-                    arkret_sdk::canonical::digest(
-                        arkret_models_kernel::mls_group_state_material::material_digest_from_ref(&payload.group_info_ref).map_err(describe)?.digest_suite().map_err(describe)?,
-                        &info
-                    )
-                )
-                || payload.ratchet_tree_ref.as_str()
-                    != format!(
-                        "ak:blob:{}",
-                        arkret_sdk::canonical::digest(
-                            arkret_models_kernel::mls_group_state_material::material_digest_from_ref(&payload.ratchet_tree_ref).map_err(describe)?.digest_suite().map_err(describe)?,
-                            &tree
-                        )
-                    )
+            if !payload.group_info_ref.matches_bytes(&info)
+                || !payload.ratchet_tree_ref.matches_bytes(&tree)
             {
                 return Err(
                     "accepted Genesis public material differs from local private state".into(),

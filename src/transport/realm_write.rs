@@ -174,6 +174,7 @@ pub async fn create_space_under_realm(
         owner: actor_id.to_owned(),
         members: vec![actor_id.to_owned()],
         state: "active".to_owned(),
+        commit_id: accepted.commit.map(|commit| commit.commit_id),
     })
 }
 
@@ -190,7 +191,8 @@ pub async fn change_space_lifecycle(
     realm_id: &str,
     actor_id: &str,
     kind: EventKind,
-) -> anyhow::Result<()> {
+    expected_commit_id: Option<arkret_sdk::StreamCommitId>,
+) -> anyhow::Result<Option<arkret_sdk::StreamCommitId>> {
     let actor_id = actor_id.trim();
     let space_id = space_id.trim();
     let realm_id = realm_id.trim();
@@ -199,9 +201,19 @@ pub async fn change_space_lifecycle(
             "actor_id, space_id and realm_id are all required for {kind}"
         ));
     }
-    let event = build_space_lifecycle_event(space_id, realm_id, actor_id, kind)?;
-    submitter.submit_sdk_event(&event).await?;
-    Ok(())
+    let expected_commit_id = match (&kind, expected_commit_id) {
+        (
+            EventKind::SpaceArchive | EventKind::SpaceRestore | EventKind::SpaceTombstone,
+            Some(commit_id),
+        ) => Some(commit_id),
+        (EventKind::SpaceArchive | EventKind::SpaceRestore | EventKind::SpaceTombstone, None) => {
+            Some(submitter.current_space_commit_id(realm_id, space_id).await?)
+        }
+        _ => None,
+    };
+    let event = build_space_lifecycle_event(space_id, realm_id, actor_id, kind, expected_commit_id)?;
+    let accepted = submitter.submit_sdk_event(&event).await?;
+    Ok(accepted.commit.map(|commit| commit.commit_id))
 }
 
 /// Member-state FSM transition (kick / ban / unban / leave) on the
@@ -283,7 +295,14 @@ pub async fn update_realm_metadata(
         optional_profile_string(fields.get("avatar_blob_ref"), "avatar_blob_ref")?
             .map(arkret_sdk::BlobRef::new)
             .transpose()?;
-    let event = build_realm_profile_update_event(realm_id, actor_id, digest_suite, profile)?;
+    let expected_commit_id = submitter.current_profile_commit_id(realm_id).await?;
+    let event = build_realm_profile_update_event(
+        realm_id,
+        actor_id,
+        digest_suite,
+        expected_commit_id,
+        profile,
+    )?;
     submitter.submit_sdk_event(&event).await
 }
 
@@ -377,8 +396,10 @@ pub async fn update_space_metadata(
     actor_id: &str,
     patch: Value,
 ) -> anyhow::Result<EventSubmissionProgress> {
-    let event = ak_ops::space_update_patch(realm_id, actor_id, space_id, patch)?
-        .build_sdk_event("inkson")?;
+    let expected_commit_id = submitter.current_space_commit_id(realm_id, space_id).await?;
+    let event =
+        ak_ops::space_update_patch(realm_id, actor_id, space_id, patch, expected_commit_id)?
+            .build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await
 }
 
@@ -549,7 +570,12 @@ pub async fn tombstone_realm(
     successor_realm_id: arkret_sdk::RealmId,
     reason: String,
 ) -> anyhow::Result<EventSubmissionProgress> {
+    let expected_lifecycle_commit_id = submitter
+        .current_lifecycle(realm_id)
+        .await?
+        .expected_commit_id;
     let payload = arkret_sdk::RealmTombstonePayload {
+        expected_lifecycle_commit_id,
         reason,
         successor_realm_id,
         replacement_event_id: None,
@@ -645,7 +671,7 @@ pub async fn set_realm_media_service(
     realm_id: &str,
     actor_id: &str,
     service_id: arkret_sdk::DidCoreId,
-    focus_id: &str,
+    focus_handle: &str,
     focus_kind: arkret_sdk::MediaBackendKind,
     token_endpoint: &str,
     connect_url: &str,
@@ -657,7 +683,7 @@ pub async fn set_realm_media_service(
         actor_id,
         submitter.current_settings(realm_id).await?,
         service_id,
-        focus_id,
+        focus_handle,
         focus_kind,
         token_endpoint,
         connect_url,
@@ -922,16 +948,32 @@ pub async fn set_strand_track(
     enable: Option<bool>,
     currently_enabled_tracks: &[&str],
 ) -> anyhow::Result<EventSubmissionProgress> {
+    let expected_commit_id = submitter
+        .current_strand_commit_id(realm_id, strand_id)
+        .await?;
     let builder = match enable {
-        Some(true) => ak_ops::strand_tracks_update_enable(realm_id, actor_id, strand_id, track)?,
+        Some(true) => ak_ops::strand_tracks_update_enable(
+            realm_id,
+            actor_id,
+            strand_id,
+            track,
+            expected_commit_id,
+        )?,
         Some(false) => ak_ops::strand_tracks_update_disable(
             realm_id,
             actor_id,
             strand_id,
             track,
             currently_enabled_tracks,
+            expected_commit_id,
         )?,
-        None => ak_ops::strand_tracks_update_set_primary(realm_id, actor_id, strand_id, track)?,
+        None => ak_ops::strand_tracks_update_set_primary(
+            realm_id,
+            actor_id,
+            strand_id,
+            track,
+            expected_commit_id,
+        )?,
     };
     let event = builder.build_sdk_event("inkson")?;
     submitter.submit_sdk_event(&event).await

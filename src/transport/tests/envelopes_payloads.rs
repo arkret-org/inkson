@@ -85,9 +85,10 @@ fn space_bootstrap_events_use_canonical_create_and_facet_kinds() {
         create.payload["object"]["genesis_salt"],
         test_genesis_salt().as_str()
     );
-    assert_eq!(events[1].payload["schema"], "ak.schema.realm_profile.v1");
-    assert_eq!(events[1].payload["title"], "Engineering");
-    assert_eq!(events[1].payload["summary"], "Roadmap work");
+    assert_eq!(events[1].payload.get("expected_commit_id"), Some(&serde_json::Value::Null));
+    assert_eq!(events[1].payload["profile"]["schema"], "ak.schema.realm_profile.v1");
+    assert_eq!(events[1].payload["profile"]["title"], "Engineering");
+    assert_eq!(events[1].payload["profile"]["summary"], "Roadmap work");
     assert_eq!(
         create.payload["object"]["governance_station_id"],
         crate::test_support::STATION_ID
@@ -255,6 +256,7 @@ fn outgoing_payload_schema_gate_accepts_sdk_object_patch_payload() {
     let payload = arkret_sdk::StrandPatchPayload::for_strand(
         arkret_sdk::StrandId::new(strand_id).unwrap(),
         patch,
+        arkret_sdk::StreamCommitId::from_digest([9; 32]),
     )
     .unwrap();
     let event = TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandUpdate>(

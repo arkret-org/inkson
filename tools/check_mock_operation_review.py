@@ -29,7 +29,7 @@ def implemented_ids():
 
 def verify_contract_bindings(document):
     assert set(document) == {"operations"}, "review has redundant or unknown root fields"
-    registry = {row["operation_id"]: row for row in read(OPERATION_REGISTRY_PATH)["operations"]}
+    registry = {row["operation"]: row for row in read(OPERATION_REGISTRY_PATH)["operations"]}
     source = (REPO / "tests/contract/mockOperationCoverage.ts").read_text(encoding="utf-8")
     expected = set(re.findall(r'"(ak\.[^"\n]+)"', source)) - {"ak.self.realm_join.command.prepare.v1", "ak.self.realm_join.read.preview.v1"}
     implemented, native = implemented_ids(), native_ids()

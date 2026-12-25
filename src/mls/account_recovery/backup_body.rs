@@ -46,7 +46,7 @@ fn account_secret_index(secret: &[u8; 32], generation: u64) -> SecretStorageCont
     SecretStorageContentIndex {
         item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
         capture_segment: None,
-        secret_id: Some(format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.{generation}")),
+        secret_key: Some(format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.{generation}")),
         key_ref: Some(arkret_models_crypto::core_item_key_ref_mls_account_secret(
             secret,
         )),
@@ -310,7 +310,7 @@ fn account_secret_keybag(
                     secret: item.secret_base64url.to_string(),
                 });
             } else if item.item_kind == SecretStorageItemKind::AccountDataNamespaceKey {
-                let slot = match item.secret_id.as_str() {
+                let slot = match item.secret_key.as_str() {
                     crate::account_data::NAMESPACE_SECRET_ID => 0,
                     crate::account_data::PRODUCTIVITY_NAMESPACE_SECRET_ID => 1,
                     _ => continue,
@@ -371,7 +371,7 @@ pub(super) fn account_secret_items(
             raw_account_secret(&item.secret)?;
             Ok(SecretStorageSecret {
                 item_kind: MLS_ACCOUNT_SECRET_ITEM_KIND,
-                secret_id: format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.{}", item.version),
+                secret_key: format!("{MLS_ACCOUNT_SECRET_SECRET_ID}.{}", item.version),
                 secret_base64url: arkret_wire::Base64UrlString::new(item.secret.clone())
                     .map_err(anyhow::Error::msg)?,
                 secret_generation: Some(item.version),
@@ -388,7 +388,7 @@ pub(super) fn account_secret_items(
     {
         items.push(SecretStorageSecret {
             item_kind: SecretStorageItemKind::AccountDataNamespaceKey,
-            secret_id: id.to_owned(),
+            secret_key: id.to_owned(),
             secret_base64url: arkret_wire::Base64UrlString::new(B64.encode(namespace_keys[index]))
                 .map_err(anyhow::Error::msg)?,
             secret_generation: None,

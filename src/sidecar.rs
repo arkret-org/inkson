@@ -648,7 +648,7 @@ impl SidecarPrivacyGate {
                     cached_sidecar_exchange_projections(store, &local.account_id, realm)
                 {
                     for projection in projections {
-                        private_identifiers.insert(projection.exchange_id.clone());
+                        private_identifiers.insert(projection.exchange_handle.clone());
                         if !projection.user_facing_response_event_ids.is_empty()
                             && let Some(track) = projection.source_track_ref.as_ref()
                         {
@@ -766,7 +766,7 @@ fn is_sidecar_private_identifier_key(key: &str) -> bool {
     matches!(
         key,
         "sidecar_id"
-            | "exchange_id"
+            | "exchange_handle"
             | "request_binding"
             | "control_plaintext"
             | "private_history"

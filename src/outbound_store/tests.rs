@@ -796,7 +796,7 @@ async fn recovery_select_classifier_and_durable_queues_cover_timeout_rejection_a
     let mut revoke_req = push_req.clone();
     revoke_req.remove("request_id");
     revoke_req.insert(
-        "registration_id".into(),
+        "push_registration_handle".into(),
         serde_json::json!("caOSi12F2U7vk9o1-SJPGw"),
     );
     assert_eq!(

@@ -37,23 +37,23 @@ fn queued_hints(
         ))
         .unwrap()
         .unwrap();
-    let Some(WebSocketClientFrame::Open { channel_id, .. }) = connection.next_command() else {
+    let Some(WebSocketClientFrame::Open { channel_key, .. }) = connection.next_command() else {
         panic!("expected the real channel open");
     };
     connection
         .publish(WebSocketServerFrame::Opened {
-            channel_id: channel_id.clone(),
+            channel_key: channel_key.clone(),
         })
         .unwrap();
     for frame in frames {
         let frame = if frame.committed_event().is_some() {
             WebSocketServerFrame::Data {
-                channel_id: channel_id.clone(),
+                channel_key: channel_key.clone(),
                 payload: WebSocketDataPayload::Events(Box::new(frame)),
             }
         } else {
             WebSocketServerFrame::ChannelControl {
-                channel_id: channel_id.clone(),
+                channel_key: channel_key.clone(),
                 payload: WebSocketChannelControlPayload::Events(Box::new(frame)),
             }
         };
@@ -136,7 +136,10 @@ fn burst_fixture() -> (Vec<CommittedEventView>, arkret_sdk::RealmStateSnapshot) 
         withheld(0, None).commit().require_realm_id().unwrap().clone(),
         (1..20).map(|number| (
             arkret_sdk::EventKind::RealmProfile.as_str().to_owned(),
-            serde_json::json!({"schema":"ak.schema.realm_profile.v1","title":format!("Profile {number}")}),
+            serde_json::json!({
+                "expected_commit_id": null,
+                "profile": {"schema":"ak.schema.realm_profile.v1","title":format!("Profile {number}")}
+            }),
         )).collect(),
         "alice.example", "ak:device:0196419b-0000-7000-8000-000000000001",
     );
@@ -169,7 +172,7 @@ fn burst_fixture() -> (Vec<CommittedEventView>, arkret_sdk::RealmStateSnapshot) 
         (
             arkret_sdk::CurrentSelector::RealmProfile,
             &latest.commit,
-            serde_json::to_value(&latest.event.payload).unwrap(),
+            serde_json::to_value(&latest.event.payload).unwrap()["profile"].clone(),
         ),
     ] {
         snapshot
@@ -315,9 +318,9 @@ fn content_burst_fixture_with(
         item.commit.previous_commit_ref = Some(previous);
         if item.event.kind == arkret_sdk::EventKind::MessageCreate {
             let fact = arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact {
-                endpoint_bundle_id: crate::test_support::committed_event::endpoint_anchor()
+                endpoint_bundle_ref: crate::test_support::committed_event::endpoint_anchor()
                     .endpoint_auth_bundle
-                    .endpoint_bundle_id
+                    .endpoint_bundle_ref
                     .clone(),
                 event_id: item.event.event_id.clone(),
                 actor: item.event.actual_signer().clone(),
@@ -994,10 +997,10 @@ pub(super) fn http_for_account_observed(
                         .queries
                         .into_iter()
                         .map(|selector| SignerKeyResolution::HistoricalResolved {
-                            endpoint_bundle_id:
+                            endpoint_bundle_ref:
                                 crate::test_support::committed_event::endpoint_anchor()
                                     .endpoint_auth_bundle
-                                    .endpoint_bundle_id
+                                    .endpoint_bundle_ref
                                     .clone(),
                             selector,
                             key: serde_json::from_value(key.clone()).unwrap(),
