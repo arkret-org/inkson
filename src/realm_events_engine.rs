@@ -386,7 +386,7 @@ fn holder_pcr_root_authorization(
     let payload = event
         .typed_payload::<arkret_wire::event_spec::RealmCreate>()
         .map_err(protocol)?;
-    if bundle.realm_id != *realm
+    if bundle.current_assertion.realm_id != *realm
         || event.realm_id().as_ref() != Some(realm)
         || event.kind != arkret_sdk::EventKind::RealmCreate
         || event.scope_ref != arkret_sdk::ScopeRef::RealmGenesis
@@ -934,7 +934,7 @@ fn validate_signed_floor_rows(
         realm_id: realm_id.clone(),
     };
     let genesis_commit = &bundle.genesis_commit;
-    if bundle.realm_id != *realm_id
+    if bundle.current_assertion.realm_id != *realm_id
         || signed_head.stream_ref != realm_stream
         || genesis_commit.stream_ref != realm_stream
         || genesis_commit.stream_position != 0

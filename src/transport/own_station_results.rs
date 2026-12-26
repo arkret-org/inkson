@@ -125,7 +125,7 @@ pub(crate) async fn consent_current_authority(
         .await?;
     client.check_session()?;
     anyhow::ensure!(
-        bundle.realm_id == *registered_pcr
+        bundle.current_assertion.realm_id == *registered_pcr
             && bundle.genesis_event == original.event
             && bundle.genesis_commit == original.commit,
         "Consent authority chain differs from the registered PCR original"

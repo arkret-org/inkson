@@ -418,7 +418,7 @@ pub(crate) async fn resolve_mls_governance_station(
                 .resolve_authority(&request)
                 .await?;
             ensure!(
-                bundle.realm_id == *realm_id,
+                bundle.current_assertion.realm_id == *realm_id,
                 "MLS authority belongs to another Realm"
             );
             let keys =

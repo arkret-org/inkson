@@ -56,6 +56,7 @@ fn collaboration_fixture_realm_id() -> arkret_sdk::RealmId {
         DEVICE_ID,
     )
     .0
+    .current_assertion
     .realm_id
 }
 
@@ -289,7 +290,7 @@ fn signed_floor_space_cut_requires_closed_structural_siblings_and_acyclic_parent
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let snapshot = snapshot_at(
         &bundle,
         &items,
@@ -422,7 +423,7 @@ fn signed_floor_genesis_rows_require_the_verified_genesis_commit_and_closed_valu
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let stream_ref = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
@@ -799,7 +800,7 @@ fn signed_floor_genesis_admits_both_collaboration_purposes_only() {
             "alice.example",
             DEVICE_ID,
         );
-        let realm_id = bundle.realm_id.clone();
+        let realm_id = bundle.current_assertion.realm_id.clone();
         let stream_ref = StreamRef::Realm {
             realm_id: realm_id.clone(),
         };
@@ -1051,7 +1052,7 @@ fn signed_floor_call_state_preserves_creation_and_rejects_invalid_current_or_str
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
         stream_ref: commit.stream_ref.clone(),
@@ -1106,7 +1107,7 @@ fn signed_floor_rsvp_keeps_closed_entry_and_stream_binding() {
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
         stream_ref: commit.stream_ref.clone(),
@@ -1166,7 +1167,7 @@ fn signed_floor_agent_interaction_keeps_closed_modes_and_stream_binding() {
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
         stream_ref: commit.stream_ref.clone(),
@@ -1586,7 +1587,7 @@ fn signed_floor_reactions_require_message_identity_without_a_body_row() {
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
         stream_ref: commit.stream_ref.clone(),
@@ -1641,7 +1642,7 @@ fn signed_floor_pin_entries_are_closed_and_scope_bound() {
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
         stream_ref: commit.stream_ref.clone(),
@@ -1726,7 +1727,7 @@ fn signed_floor_rows_admit_a_join_policy_and_its_restricted_join_rule() {
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let head_commit = &items.last().unwrap().commit;
     let head = arkret_wire::CommitStreamHead {
         stream_ref: head_commit.stream_ref.clone(),
@@ -1829,7 +1830,7 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
                 "controller_actor_id": bundle.genesis_event.actor_id,
                 "controller_epoch": 0,
                 "authority_generation": "0",
-            "authority_event_id": bundle.realm_id.event_id(),
+            "authority_event_id": bundle.current_assertion.realm_id.event_id(),
             }),
         ),
     ];
@@ -1979,7 +1980,7 @@ fn creator_current_cut_replay_forks_authority_before_genesis_scan() {
             "alice.example",
             DEVICE_ID,
         );
-    let realm = bundle.realm_id.clone();
+    let realm = bundle.current_assertion.realm_id.clone();
     let request = arkret_sdk::RealmAuthorityBundleRequestBody {
         realm_id: realm.clone(),
         nonce: bundle.current_assertion.nonce.clone(),
@@ -2576,7 +2577,7 @@ async fn five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_out
         "alice.example",
         DEVICE_ID,
     );
-    let realm = &bundle.realm_id;
+    let realm = &bundle.current_assertion.realm_id;
     let mut snapshot = snapshot_at(
         &bundle,
         &items,
@@ -2668,7 +2669,7 @@ async fn signed_snapshot_current_staging_is_atomic_and_cut_bound() {
             "alice.example",
             DEVICE_ID,
         );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let request = arkret_sdk::RealmAuthorityBundleRequestBody {
         realm_id: realm_id.clone(),
         nonce: bundle.current_assertion.nonce.clone(),
@@ -2889,7 +2890,7 @@ fn signed_floor_policy_values_preserve_omissions_and_reject_invalid_current() {
                 "alice.example",
                 DEVICE_ID,
             );
-        let realm_id = bundle.realm_id.clone();
+        let realm_id = bundle.current_assertion.realm_id.clone();
         let rows = coland_bootstrap_rows(&bundle, &items);
         let head = bundle.current_assertion.realm_stream_head.clone();
         validate_signed_floor_rows(
@@ -2964,7 +2965,7 @@ fn signed_realm_floor_accepts_complete_relation_and_rejects_domain_or_scope_drif
         "alice.example",
         DEVICE_ID,
     );
-    let realm_id = bundle.realm_id.clone();
+    let realm_id = bundle.current_assertion.realm_id.clone();
     let accepted = items.last().unwrap();
     let head = bundle.current_assertion.realm_stream_head.clone();
     let mut rows = coland_bootstrap_rows(&bundle, &items[..items.len() - 1]);
@@ -3061,12 +3062,12 @@ fn snapshot_at(
     created_at: arkret_canonical::Timestamp,
 ) -> arkret_sdk::RealmStateSnapshot {
     let stream_ref = StreamRef::Realm {
-        realm_id: bundle.realm_id.clone(),
+        realm_id: bundle.current_assertion.realm_id.clone(),
     };
     let head = prefix.last().unwrap();
     arkret_sdk::RealmStateSnapshot {
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-        realm_id: bundle.realm_id.clone(),
+        realm_id: bundle.current_assertion.realm_id.clone(),
         governance_generation: 0,
         visible_stream_heads: vec![arkret_wire::CommitStreamHead {
             stream_ref: stream_ref.clone(),

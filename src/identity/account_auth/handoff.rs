@@ -260,7 +260,7 @@ pub async fn persist_prepared_identity_creation_request(
         .ok_or_else(|| anyhow::anyhow!("prepared request omits identity creation"))?;
     let key = prepared_identity_creation_request_secret_key(
         &registration.control_proof.account_subject,
-        &request.principal_id,
+        &registration.control_proof.principal_id,
         &registration.identity_creation_lease_handle,
     );
     let canonical = String::from_utf8(arkret_sdk::canonical::canonical_json_bytes(request)?)?;

@@ -857,7 +857,6 @@ fn authority_bundle_with_nonce(input: Value, nonce: Base64UrlString) -> Result<V
         &authority.signing_key,
     )?;
     let bundle = arkret_wire::RealmAuthorityBundle {
-        realm_id: fixture.snapshot.realm_id.clone(),
         genesis_event: genesis.event.clone(),
         genesis_commit: genesis.commit.clone(),
         producer_signer_fact: None,
@@ -1469,8 +1468,12 @@ pub(super) fn verify_agent_provision(input: Value) -> Result<Value> {
     let fixture = Builder::new(&serde_json::from_value(
         json!({"salt":9,"title":"Arkret Demo Realm"}),
     )?)?;
+    let principal_control_realm_id = request.principal_control_realm_id();
     fixture.verify_provision(request, &[1; 32], &default_device())?;
-    Ok(json!({"controller_account_id":fixture.identity.account_id}))
+    Ok(json!({
+        "controller_account_id": fixture.identity.account_id,
+        "principal_control_realm_id": principal_control_realm_id
+    }))
 }
 
 pub(super) fn pairing_create(input: Value) -> Result<Value> {

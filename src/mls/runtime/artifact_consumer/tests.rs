@@ -551,6 +551,7 @@ pub(crate) fn recovery_realm_id() -> arkret_sdk::RealmId {
         "ak:device:0196419b-0000-7000-8000-000000000001",
     )
     .0
+    .current_assertion
     .realm_id
 }
 

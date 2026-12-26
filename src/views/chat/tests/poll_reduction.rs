@@ -136,7 +136,7 @@ fn verified_page_with_edit(
         }
         (bundle, keys, rows) = make(entries);
     }
-    let realm = bundle.realm_id.clone();
+    let realm = bundle.current_assertion.realm_id.clone();
     if foreign_last_station {
         let mut actor = rows[2].event.actor_id.as_account_id().unwrap().clone();
         actor.station_id = arkret_sdk::DidCoreId::new(REMOTE_STATION_ID).unwrap();
@@ -522,7 +522,7 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
             "alice.example",
             DEVICE,
         );
-        let realm = bundle.realm_id.clone();
+        let realm = bundle.current_assertion.realm_id.clone();
         let visible = vec![serde_json::to_value(&rows[0].event).unwrap()];
         let mut committed = vec![CommittedEventView::Full(
             arkret_sdk::CommittedEventFullView {
@@ -601,7 +601,7 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
             "alice.example",
             DEVICE,
         );
-        let realm = bundle.realm_id.clone();
+        let realm = bundle.current_assertion.realm_id.clone();
         let visible = vec![serde_json::to_value(&rows[0].event).unwrap()];
         let mut committed = vec![CommittedEventView::Full(
             arkret_sdk::CommittedEventFullView {
@@ -689,7 +689,7 @@ fn closes_at_auto_closes_on_first_strictly_later_stream_commit_and_blocks_expire
         let nonce = bundle.current_assertion.nonce.clone();
         station.reassert_for_nonce(&mut bundle, nonce.clone(), fixture_time(100));
 
-        let realm = bundle.realm_id.clone();
+        let realm = bundle.current_assertion.realm_id.clone();
         let actor = rows[0].event.actor_id.clone();
         let visible = vec![serde_json::to_value(&rows[0].event).unwrap()];
         let committed = vec![

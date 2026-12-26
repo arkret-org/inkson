@@ -1253,6 +1253,7 @@ async fn account_response_projects_client_events_and_decodes_realm_payloads() {
         "ak:device:0196419b-0000-7000-8000-000000000001",
     )
     .0
+    .current_assertion
     .realm_id;
     let accepted = crate::test_support::committed_event::verified_realm_items(
         realm_seed,
@@ -1482,6 +1483,7 @@ fn realm_subscribe_frames_ingest_into_raw_operations_and_dedupe() {
         "ak:device:0196419b-0000-7000-8000-000000000001",
     )
     .0
+    .current_assertion
     .realm_id;
     let object = arkret_sdk::Space::create_object(
         realm_id.clone(),
@@ -1549,6 +1551,7 @@ fn membership_events_ingest_into_raw_operations() {
         "ak:device:0196419b-0000-7000-8000-000000000001",
     )
     .0
+    .current_assertion
     .realm_id;
     let mut store = temp_store("membership-events");
     let events = crate::test_support::committed_event::verified_realm_items(

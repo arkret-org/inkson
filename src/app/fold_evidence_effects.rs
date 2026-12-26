@@ -514,7 +514,7 @@ mod timeline_evidence_tests {
             crate::state::LocalStateStore::with_path(directory.path().join("evidence.json"));
         store.switch_active_account(&account).unwrap();
         let event = &rows[0].event;
-        store.upsert_raw_operation(event.event_id.to_string(), Some(bundle.realm_id.to_string()), serde_json::json!({
+        store.upsert_raw_operation(event.event_id.to_string(), Some(bundle.current_assertion.realm_id.to_string()), serde_json::json!({
             "event":event,"event_id":event.event_id,"session_grant":"fixture-sensitive-grant","private_material":"fixture-sensitive-private-material"
         }));
         let before = store.load();
@@ -522,7 +522,7 @@ mod timeline_evidence_tests {
             &store,
             &account.authority,
             &account.device_id,
-            &bundle.realm_id,
+            &bundle.current_assertion.realm_id,
             Some(&event.event_id),
         );
         assert_eq!(evidence["raw_message_count"], 1);
@@ -548,7 +548,7 @@ mod timeline_evidence_tests {
                 &store,
                 &other,
                 &account.device_id,
-                &bundle.realm_id,
+                &bundle.current_assertion.realm_id,
                 Some(&event.event_id)
             ),
             serde_json::json!({"error":"account_mismatch"})

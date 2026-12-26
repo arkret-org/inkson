@@ -166,7 +166,7 @@ fn burst_fixture() -> (Vec<CommittedEventView>, arkret_sdk::RealmStateSnapshot) 
             origin,
             serde_json::json!({
                 "controller_actor_id":bundle.genesis_event.actor_id,"controller_epoch":0,
-                "authority_generation":"0","authority_event_id":bundle.realm_id.event_id()
+                "authority_generation":"0","authority_event_id":bundle.current_assertion.realm_id.event_id()
             }),
         ),
         (
@@ -226,7 +226,7 @@ fn content_burst_fixture_with(
         device,
     );
     let mut strand = arkret_models_collaboration::objects::strand::Strand::new_create(
-        origin.realm_id.clone(),
+        origin.current_assertion.realm_id.clone(),
         "Content fixture",
         origin.genesis_event.actor_id.clone(),
     );
@@ -256,7 +256,7 @@ fn content_burst_fixture_with(
         entries.push((
             "ak.member.state".to_owned(),
             serde_json::json!({
-                "realm_id": origin.realm_id, "member_actor_id": origin.genesis_event.actor_id,
+                "realm_id": origin.current_assertion.realm_id, "member_actor_id": origin.genesis_event.actor_id,
                 "membership":"join", "reason":"creator_membership"
             }),
         ));

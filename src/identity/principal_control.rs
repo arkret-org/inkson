@@ -22,7 +22,7 @@ fn holder_root_from_verified_bundle(
         serde_json::from_value(serde_json::to_value(&bundle.genesis_event.payload)?)?;
     genesis.object.validate()?;
     anyhow::ensure!(
-        &bundle.realm_id == realm
+        &bundle.current_assertion.realm_id == realm
             && bundle.genesis_event.realm_id().as_ref() == Some(realm)
             && genesis.object.purpose == arkret_sdk::RealmPurpose::PrincipalControl
             && bundle.genesis_event.actor_id == arkret_sdk::ActorId::account(holder.clone()),
@@ -118,7 +118,7 @@ mod tests {
             "alice.example",
             "ak:device:01904100-0000-7000-8000-000000000003",
         );
-        let realm = bundle.realm_id.clone();
+        let realm = bundle.current_assertion.realm_id.clone();
         assert_eq!(
             holder_root_from_verified_bundle(&bundle, &realm, &holder).unwrap(),
             bundle.genesis_event.event_id

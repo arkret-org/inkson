@@ -317,7 +317,7 @@ mod tests {
             "alice.example",
             "ak:device:0196419b-0000-7000-8000-000000000001",
         );
-        let realm = bundle.realm_id.clone();
+        let realm = bundle.current_assertion.realm_id.clone();
         let request = StrandWatchTarget {
             realm_id: realm.clone(),
             strand_id: strand.clone(),
@@ -396,7 +396,7 @@ mod tests {
         // Shape fixture for observation checks, not authenticated origin proof.
         arkret_sdk::RealmStateSnapshot {
             snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([3; 32]),
-            realm_id: bundle.realm_id.clone(),
+            realm_id: bundle.current_assertion.realm_id.clone(),
             governance_generation: bundle.current_assertion.current_generation,
             visible_stream_heads: vec![bundle.current_assertion.realm_stream_head.clone()],
             current_state_entries: vec![],

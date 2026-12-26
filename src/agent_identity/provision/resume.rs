@@ -218,9 +218,7 @@ async fn resume_ceremony_inner(
         next.authored = Some(AuthoredProvision {
             controller_realm_id: evidence.principal_control_realm_id,
             commit: AgentProvisionRequestBody {
-                agent_id,
                 did: arkret_wire::DidKey::new(did.as_str()).map_err(anyhow::Error::msg)?,
-                principal_control_realm_id: genesis.require_realm_id()?,
                 slug: record.slug.clone(),
                 requested_scope: record.requested_scope.clone(),
                 provision_event: provision,

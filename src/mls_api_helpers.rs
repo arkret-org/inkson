@@ -463,11 +463,8 @@ mod tests {
         record: &arkret_sdk::MlsKeyPackageRecord,
         _kid: &str,
     ) -> arkret_sdk::KeyPackageClaimRecord {
-        let (principal_id, device_id) = match &record.endpoint {
-            arkret_sdk::MlsEndpointIdentity::HumanDevice {
-                principal_id,
-                device_id,
-            } => (principal_id.clone(), device_id.clone()),
+        let device_id = match &record.endpoint {
+            arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => device_id.clone(),
             arkret_sdk::MlsEndpointIdentity::RealmDevice { .. }
             | arkret_sdk::MlsEndpointIdentity::AgentRuntime { .. } => {
                 panic!("test fixture requires a human-device record")
@@ -487,9 +484,7 @@ mod tests {
             claim_id: "ak:keypackage_claim:01964137-0000-7000-8000-000000000003".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
-            principal_id: Some(principal_id),
             device_id: Some(device_id),
-            agent_id: None,
             agent_verification_method: None,
             keypackage: record.keypackage.clone(),
             capabilities: record.capabilities.clone(),
@@ -579,7 +574,6 @@ mod tests {
         let mut claim = claim_for(&record, method.as_str());
         claim.device_id = None;
         claim.device_authorize_event_id = None;
-        claim.agent_id = Some(principal.clone());
         claim.agent_verification_method = Some(method.clone());
         let authorization_ref =
             arkret_sdk::EventId::new("ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc")

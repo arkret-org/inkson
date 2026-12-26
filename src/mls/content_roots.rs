@@ -592,8 +592,13 @@ mod tests {
             crate::test_support::committed_event::fixture_time(100),
             bundle.current_assertion.nonce.clone(),
         );
-        let strategy =
-            content_strategy_from_authority(&bundle.realm_id, &bundle, &freshness, &keys).unwrap();
+        let strategy = content_strategy_from_authority(
+            &bundle.current_assertion.realm_id,
+            &bundle,
+            &freshness,
+            &keys,
+        )
+        .unwrap();
         assert_eq!(strategy.1, bundle.genesis_event.event_id);
         assert_eq!(
             strategy.0,
@@ -607,7 +612,7 @@ mod tests {
         assert!(content_strategy_from_authority(&seed, &bundle, &freshness, &keys).is_err());
         assert!(
             content_strategy_from_authority(
-                &bundle.realm_id,
+                &bundle.current_assertion.realm_id,
                 &bundle,
                 &freshness,
                 &arkret_identity::RealmAuthorityKeyMap::new(),
@@ -620,8 +625,13 @@ mod tests {
                 .unwrap(),
         );
         assert!(
-            content_strategy_from_authority(&bundle.realm_id, &bundle, &wrong_nonce, &keys)
-                .is_err()
+            content_strategy_from_authority(
+                &bundle.current_assertion.realm_id,
+                &bundle,
+                &wrong_nonce,
+                &keys
+            )
+            .is_err()
         );
         let mut altered = bundle.clone();
         altered
@@ -629,14 +639,26 @@ mod tests {
             .payload
             .insert("unsigned_strategy".into(), serde_json::json!(true));
         assert!(
-            content_strategy_from_authority(&bundle.realm_id, &altered, &freshness, &keys).is_err()
+            content_strategy_from_authority(
+                &bundle.current_assertion.realm_id,
+                &altered,
+                &freshness,
+                &keys
+            )
+            .is_err()
         );
         let expired = arkret_identity::RealmAuthorityFreshness::new(
             bundle.current_assertion.expires_at,
             bundle.current_assertion.nonce.clone(),
         );
         assert!(
-            content_strategy_from_authority(&bundle.realm_id, &bundle, &expired, &keys).is_err()
+            content_strategy_from_authority(
+                &bundle.current_assertion.realm_id,
+                &bundle,
+                &expired,
+                &keys
+            )
+            .is_err()
         );
     }
 

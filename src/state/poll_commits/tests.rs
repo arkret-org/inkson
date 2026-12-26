@@ -39,7 +39,7 @@ fn history_sources_and_controls_survive_late_pages_reopen_and_rollback() {
     // This is a signed stream/transaction test, not disclosure admission.
     // The server suite separately binds grant requests and current readers.
     items[0].event.as_mls_history_request().unwrap();
-    let realm = bundle.realm_id.clone();
+    let realm = bundle.current_assertion.realm_id.clone();
     let stream = arkret_sdk::StreamRef::Realm {
         realm_id: realm.clone(),
     };
@@ -403,7 +403,7 @@ fn accepted_structure_originals_survive_checkpoint_reopen_and_replay() {
         "bob.example",
         "ak:device:0196419b-0000-7000-8000-000000000001",
     );
-    let realm = bundle.realm_id.clone();
+    let realm = bundle.current_assertion.realm_id.clone();
     let request = arkret_sdk::RealmAuthorityBundleRequestBody {
         realm_id: realm.clone(),
         nonce: bundle.current_assertion.nonce.clone(),
@@ -561,7 +561,7 @@ fn direct_chat_unread_uses_signed_stream_positions_and_survives_reopen() {
         "bob.example",
         "ak:device:0196419b-0000-7000-8000-000000000001",
     );
-    let realm = bundle.realm_id.clone();
+    let realm = bundle.current_assertion.realm_id.clone();
     let request = arkret_sdk::RealmAuthorityBundleRequestBody {
         realm_id: realm.clone(),
         nonce: bundle.current_assertion.nonce.clone(),

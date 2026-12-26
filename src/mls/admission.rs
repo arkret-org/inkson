@@ -278,7 +278,7 @@ fn validate_claim_receipt_for_admission(
     // The receipt names the requester as a complete account; it is compared as
     // one value, never by principal alone.
     if claim.claim_attestation.requester_actor_id.as_account_id() != Some(authority)
-        || claim.claim_attestation.actor_id.signing_principal_id() != claim.principal_id.as_ref()
+        || claim.claim_attestation.actor_id != claim.actor_id
         || &claim.claim_attestation.intended_scope != effective_scope
         || claim.claim_attestation.claim_request_token.as_str() != claim_request_token
     {
@@ -526,11 +526,8 @@ mod tests {
         record: &arkret_sdk::MlsKeyPackageRecord,
         device_authorize_event_id: &str,
     ) -> arkret_sdk::KeyPackageClaimRecord {
-        let (principal_id, device_id) = match &record.endpoint {
-            arkret_sdk::MlsEndpointIdentity::HumanDevice {
-                principal_id,
-                device_id,
-            } => (principal_id.clone(), device_id.clone()),
+        let device_id = match &record.endpoint {
+            arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => device_id.clone(),
             _ => panic!("test fixture requires a human-device record"),
         };
         let expires_at = crate::test_support::fixture_expiry(
@@ -547,9 +544,7 @@ mod tests {
             claim_id: "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
-            principal_id: Some(principal_id),
             device_id: Some(device_id),
-            agent_id: None,
             agent_verification_method: None,
             keypackage: record.keypackage.clone(),
             capabilities: record.capabilities.clone(),

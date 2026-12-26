@@ -536,6 +536,7 @@ fn message_encrypt_carries_metadata_plaintext_on_the_same_epoch() {
     let group_state_ref = state
         .mls_group_state_ref_for_scope(&effective_scope, &snapshot.group_id, snapshot.epoch)
         .unwrap();
+    let metadata = br#"{"fields":{"x_jira_status":"ready"}}"#.as_slice();
     let encrypted = encrypt_message_with_device_snapshot(
         &mut state,
         &secure,
@@ -547,7 +548,7 @@ fn message_encrypt_carries_metadata_plaintext_on_the_same_epoch() {
         group_state_ref,
         br#"{"kind":"ak.content.text","body":"routed"}"#,
         Some(arkret_sdk::MESSAGE_METADATA_MLS_CONTENT_TYPE),
-        Some(br#"{"fields":{"jira_status":"ready"}}"#.as_slice()),
+        Some(metadata),
         None,
         None,
     )
@@ -561,15 +562,21 @@ fn message_encrypt_carries_metadata_plaintext_on_the_same_epoch() {
         )
         .is_none()
     );
+    assert!(
+        super::super::message::validate_message_plaintext(
+            &state,
+            realm,
+            encrypted.metadata.as_ref().unwrap(),
+            br#"{"fields":{"jira_status":"ready"}}"#,
+        )
+        .is_none()
+    );
     for (payload, plaintext) in [
         (
             &encrypted.content,
             br#"{"kind":"ak.content.text","body":"routed"}"#.as_slice(),
         ),
-        (
-            encrypted.metadata.as_ref().unwrap(),
-            br#"{"fields":{"jira_status":"ready"}}"#.as_slice(),
-        ),
+        (encrypted.metadata.as_ref().unwrap(), metadata),
     ] {
         let echoed = decrypt_application_payload_for_effective_scope_internal(
             &state,

@@ -385,7 +385,7 @@ async fn admit_next(
                 verification_method,
                 agent_key_authorize_event_id,
             }) =>
-                claim.agent_id.as_ref() == Some(agent_id)
+                claim.actor_id.signing_principal_id() == Some(agent_id)
                     && claim.agent_verification_method.as_ref() == Some(verification_method)
                     && claim.agent_key_authorize_event_id.as_ref()
                         == Some(agent_key_authorize_event_id),

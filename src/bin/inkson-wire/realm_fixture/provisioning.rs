@@ -493,9 +493,7 @@ impl Builder {
             genesis_event.event_id.clone(),
         )?;
         let request = AgentProvisionRequestBody {
-            agent_id: agent_id.clone(),
             did: arkret_wire::DidKey::new(did.as_str()).map_err(anyhow::Error::msg)?,
-            principal_control_realm_id: pcr.clone(),
             slug: "assistant".to_owned(),
             requested_scope: requested_scope.clone(),
             provision_event: arkret_wire::EventAdmissionSubmission::new(provision.event.clone()),

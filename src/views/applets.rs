@@ -434,7 +434,7 @@ impl AppletPage {
                                                        stream_ref: commit.stream_ref.clone(), stream_position: commit.stream_position,
                                                    };
                                                    let issuer_authority_basis = applet_capability_issuer_basis(Some(crate::state::PersistedRealmAuthorityBasis {
-                                                       realm_id: authority.realm_id.clone(),
+                                                       realm_id: authority.current_assertion.realm_id.clone(),
                                                        current_service_id: authority.current_assertion.current_service_id.clone(),
                                                        current_generation: authority.current_assertion.current_generation,
                                                        genesis_ref: committed_ref(&authority.genesis_event, &authority.genesis_commit),

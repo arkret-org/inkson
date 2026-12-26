@@ -1414,7 +1414,7 @@ pub(crate) async fn setup() -> (
     };
     let mut snapshot = arkret_sdk::RealmStateSnapshot {
         snapshot_id: arkret_sdk::RealmSnapshotId::from_digest([0; 32]),
-        realm_id: bundle.realm_id.clone(),
+        realm_id: bundle.current_assertion.realm_id.clone(),
         governance_generation: 0,
         visible_stream_heads: vec![arkret_sdk::CommitStreamHead {
             stream_ref: create.commit.stream_ref.clone(),
@@ -1436,7 +1436,7 @@ pub(crate) async fn setup() -> (
                 revision: revision.clone(),
                 value: serde_json::to_value(arkret_sdk::Strand::discussion(
                     strand,
-                    bundle.realm_id.clone(),
+                    bundle.current_assertion.realm_id.clone(),
                     "Search",
                     actor.clone(),
                 ))

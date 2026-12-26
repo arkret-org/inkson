@@ -204,7 +204,7 @@ impl super::TransportClient {
             anyhow::ensure!(
                 viewer == account
                     && body.preview.realm_id == credential.realm_id
-                    && body.authority_bundle.realm_id == credential.realm_id
+                    && body.authority_bundle.current_assertion.realm_id == credential.realm_id
                     && body.preview.governance_generation
                         == body.authority_bundle.current_assertion.current_generation
                     && body.authority_bundle.current_assertion.expires_at > crate::clock::now_utc(),

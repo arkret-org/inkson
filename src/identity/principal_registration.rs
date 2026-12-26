@@ -507,7 +507,7 @@ pub async fn complete_account_handoff_binding(
             .identity_creation
             .as_ref()
             .context("prepared registration omits identity creation")?;
-        if prepared.principal_id != expected_principal_id
+        if registration.control_proof.principal_id != expected_principal_id
             || registration.identity_creation_lease_handle != checkpoint.lease_id
             || registration.lease_fence != checkpoint.lease_fence
             || registration.pcr_genesis_unit != unit

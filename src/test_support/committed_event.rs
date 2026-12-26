@@ -464,7 +464,6 @@ pub(crate) fn verified_realm_fixture_from_genesis(
     )
     .unwrap();
     let bundle = RealmAuthorityBundle {
-        realm_id: realm_id.clone(),
         genesis_event: genesis,
         genesis_commit,
         producer_signer_fact: None,
@@ -473,7 +472,7 @@ pub(crate) fn verified_realm_fixture_from_genesis(
         current_assertion: assertion,
     };
     arkret_sdk::RealmAuthorityBundleRequestBody {
-        realm_id: bundle.realm_id.clone(),
+        realm_id: bundle.current_assertion.realm_id.clone(),
         nonce: bundle.current_assertion.nonce.clone(),
     }
     .validate()

@@ -34,7 +34,7 @@ fn accepted_encrypted_poll_is_counted_only_after_receiver_aead() {
         "alice.example",
         alice_device,
     );
-    let realm = bundle.realm_id.clone();
+    let realm = bundle.current_assertion.realm_id.clone();
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: realm.clone(),
     };

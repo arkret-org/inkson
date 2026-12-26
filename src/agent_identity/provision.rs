@@ -143,7 +143,7 @@ impl ProvisionCeremony {
                 .map_err(anyhow::Error::msg)?;
         if let (Some(locked_realm), Some(authored)) = (&sidecar_locked_realm, &self.authored) {
             anyhow::ensure!(
-                locked_realm != &authored.commit.principal_control_realm_id
+                locked_realm != &authored.commit.principal_control_realm_id()
                     && locked_realm != &authored.controller_realm_id,
                 "Sidecar runtime key requested_scope cannot target a principal control Realm"
             );
@@ -158,7 +158,7 @@ impl ProvisionCeremony {
             let birth: arkret_models_kernel::events_payloads::realm::RealmCreatePayload =
                 serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
             let initial_scope = arkret_signatures::agent::agent_requested_scope_digest(
-                &commit.agent_id,
+                commit.agent_id()?,
                 &self.authority.principal_id,
                 &self.requested_scope,
             )?;
@@ -188,11 +188,10 @@ impl ProvisionCeremony {
                 outcome.controller_account_id == self.authority
                     && outcome.agent_account_id.principal_id == outcome.agent_id
                     && outcome.agent_account_id.station_id == self.authority.station_id
-                    && outcome.did.as_str() == did.as_str()
                     && outcome.initial_resolution == initial_resolution(&did)
-                    && outcome.agent_id == authored.commit.agent_id
+                    && &outcome.agent_id == authored.commit.agent_id()?
                     && outcome.principal_control_realm_id
-                        == authored.commit.principal_control_realm_id,
+                        == authored.commit.principal_control_realm_id(),
                 "complete ceremony changed its immutable coordinates"
             );
         }

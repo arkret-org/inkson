@@ -3400,7 +3400,10 @@ export async function mockArkretApi(
       if (previous !== undefined && previous !== frozen) {
         return mockProblem(route, "duplicate_conflict", "Agent provision changed on retry");
       }
-      const { controller_account_id } = inksonWire<{controller_account_id: unknown}>("mock-agent-provision-verify", body);
+      const { controller_account_id, principal_control_realm_id: principalControlRealmId } =
+        inksonWire<{ controller_account_id: unknown; principal_control_realm_id: string }>(
+          "mock-agent-provision-verify", body,
+        );
       if (canonicalJson(controller_account_id) !== canonicalJson(accountId)) {
         return mockProblem(route, "param_invalid", "Agent controller differs from Account");
       }
@@ -3409,12 +3412,8 @@ export async function mockArkretApi(
       }
       const agentDid = body.did;
       const agentId = didCoreId(agentDid);
-      const principalControlRealmId = body.principal_control_realm_id;
       const head = "sha256:" + createHash("sha256").update(agentDid).digest("hex");
       const resolution = { did: agentDid, method_history_head: head, version_id: "synthetic-did-" + head };
-      if (typeof principalControlRealmId !== "string" || body.agent_id !== agentId) {
-        return mockProblem(route, "param_invalid", "invalid provision coordinates");
-      }
       provisionRequests.set(key, frozen);
       managedPcrRealmIds.add(principalControlRealmId);
       const provisionEvent =
@@ -3457,10 +3456,9 @@ export async function mockArkretApi(
         personalAgentGrants.set(agentId, []);
       }
       return json(route, {
-        status: "complete",
         agent_id: agentId,
+        initial_resolution: resolution,
         principal_control_realm_id: principalControlRealmId,
-        did: agentDid, initial_resolution: resolution,
         agent_account_id: { principal_id: agentId, station_id: CURRENT_STATION_ID },
         controller_account_id: accountId,
         station_base_url: url.origin,
