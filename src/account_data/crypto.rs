@@ -160,62 +160,6 @@ pub(crate) async fn account_secret_generations_for_backup(
     Ok(selected)
 }
 
-/// Re-encrypt each original value at its current signed CAS revision. A race
-/// with another device is retried against the authoritative current value.
-pub(crate) async fn migrate_account_data_core_generation(
-    submitter: &crate::event_submit::EventSubmitter,
-    store: &dyn crate::secure_key_store::SecureKeyStore,
-    authority: &arkret_sdk::AccountId,
-) -> anyhow::Result<()> {
-    use crate::transport::account::AccountDataMergeDecision;
-    let latest = crate::mls::runtime::load_account_mls_secret(store, authority)?
-        .ok_or_else(|| anyhow::anyhow!("account secret is unavailable"))?;
-    let raw = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(latest.secret.as_bytes())?);
-    let new_secret = <&[u8; 32]>::try_from(raw.as_slice())
-        .map_err(|_| anyhow::anyhow!("invalid account secret"))?;
-    let new_ref = arkret_models_crypto::core_item_key_ref_mls_account_secret(new_secret);
-    let actor = arkret_sdk::ActorId::account(authority.clone());
-    for entry in encrypted_account_data_entries(submitter.http()).await? {
-        let key = entry.account_data_key;
-        crate::transport::account::update_account_data_with_conditional_merge(
-            submitter,
-            &key,
-            |snapshot| {
-                let Some(entry) = snapshot.entry.as_ref() else {
-                    return Ok(AccountDataMergeDecision::Delete);
-                };
-                let envelope: arkret_models_crypto::AccountDataEncryptedValue =
-                    serde_json::from_value(entry.content.clone())?;
-                if envelope.key_ref == new_ref {
-                    return Ok(AccountDataMergeDecision::KeepCurrent);
-                }
-                let old = crate::mls::runtime::load_account_mls_secret_by_ref(
-                    store,
-                    authority,
-                    &envelope.key_ref,
-                )?
-                .ok_or_else(|| {
-                    anyhow::anyhow!("missing recovery material for account data {key}")
-                })?;
-                let old = zeroize::Zeroizing::new(URL_SAFE_NO_PAD.decode(old.as_bytes())?);
-                let old_secret = <&[u8; 32]>::try_from(old.as_slice())
-                    .map_err(|_| anyhow::anyhow!("invalid old account secret"))?;
-                let value = arkret_sdk::account_data_crypto::open_account_data_value(
-                    old_secret, &actor, &key, &envelope,
-                )?;
-                let new = arkret_sdk::account_data_crypto::seal_account_data_value(
-                    new_secret, &actor, &key, &value,
-                )?;
-                Ok(AccountDataMergeDecision::Replace(serde_json::to_value(
-                    new,
-                )?))
-            },
-        )
-        .await?;
-    }
-    Ok(())
-}
-
 /// Seal `plaintext` for `account_data_key` under the account authority's secret.
 ///
 /// The envelope AAD binds the complete Station account actor and `account_data_key`, so a value
