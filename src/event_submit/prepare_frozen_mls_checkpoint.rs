@@ -378,24 +378,32 @@ impl EventSubmitter {
             let authority_client = self.authority_client().await?;
             check()?;
             let check_send = &check;
+            let mut transport_fault = false;
             let delay = match outbound
-                .submit_next_checked(&authority_client, &options, |request| async move {
-                    check_send().map_err(|error| error.to_string())?;
-                    crate::runtime::boxed_future_from(|| {
-                        self.ensure_creator_quarantine_replay_fence(&request)
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?;
-                    crate::runtime::boxed_future_from(|| {
-                        self.ensure_queued_application_send_gate(&request)
-                    })
-                    .await
-                    .map_err(|error| error.to_string())?;
-                    check_send().map_err(|error| error.to_string())?;
-                    crate::runtime::boxed_future_from(|| self.verify_queued_publication(request))
+                .submit_next_checked_observed(
+                    &authority_client,
+                    &options,
+                    |request| async move {
+                        check_send().map_err(|error| error.to_string())?;
+                        crate::runtime::boxed_future_from(|| {
+                            self.ensure_creator_quarantine_replay_fence(&request)
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?;
+                        crate::runtime::boxed_future_from(|| {
+                            self.ensure_queued_application_send_gate(&request)
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?;
+                        check_send().map_err(|error| error.to_string())?;
+                        crate::runtime::boxed_future_from(|| {
+                            self.verify_queued_publication(request)
+                        })
                         .await
                         .map_err(|error| error.to_string())
-                })
+                    },
+                    |error| transport_fault = matches!(error, garth::Error::Http(_)),
+                )
                 .await
                 .map_err(anyhow::Error::from)?
             {
@@ -453,6 +461,7 @@ impl EventSubmitter {
                 }
                 OutboundEngineOutcome::Retry { item, delay } if item.event_id() == &event_id => {
                     if retry_scope == InteractiveRetryScope::RealmBootstrap
+                        && !transport_fault
                         && !is_retryable_authority_item(&item)
                         && !crate::api_error::is_realm_bootstrap_temporarily_unavailable_detail(
                             item.last_error.as_deref(),

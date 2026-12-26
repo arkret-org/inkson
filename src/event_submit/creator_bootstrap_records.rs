@@ -194,27 +194,35 @@ impl EventSubmitter {
         let options = arkret_sdk::http_client::ClientRequestOptions::new()
             .request_id(staged.event_id().to_string());
         use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody as Request;
+        // A lost HTTP response leaves the founding outcome unknown. Only the
+        // exact staged request may be retried, after the queue's backoff.
+        let mut transport_fault = false;
         let outcome = engine
-            .submit_next_checked(&client, &options, |request| async move {
-                self.ensure_creator_quarantine_replay_fence(&request)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let slots = match &request {
-                    Request::OrdinaryRealmBootstrap(unit) => unit.events.as_slice(),
-                    Request::DirectConversationFounding(unit) => unit.events.as_slice(),
-                    _ => return Err("expected founding request".into()),
-                };
-                for slot in slots {
-                    let decision =
-                        queued_event_generation_decision(&slot.event).map_err(|e| e.to_string())?;
-                    if decision != GenerationFenceDecision::Current {
-                        return Err("founder signing generation changed".into());
+            .submit_next_checked_observed(
+                &client,
+                &options,
+                |request| async move {
+                    self.ensure_creator_quarantine_replay_fence(&request)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let slots = match &request {
+                        Request::OrdinaryRealmBootstrap(unit) => unit.events.as_slice(),
+                        Request::DirectConversationFounding(unit) => unit.events.as_slice(),
+                        _ => return Err("expected founding request".into()),
+                    };
+                    for slot in slots {
+                        let decision = queued_event_generation_decision(&slot.event)
+                            .map_err(|e| e.to_string())?;
+                        if decision != GenerationFenceDecision::Current {
+                            return Err("founder signing generation changed".into());
+                        }
                     }
-                }
-                self.verify_queued_publication(request)
-                    .await
-                    .map_err(|e| e.to_string())
-            })
+                    self.verify_queued_publication(request)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                |error| transport_fault = matches!(error, garth::Error::Http(_)),
+            )
             .await?;
         match outcome {
             OutboundEngineOutcome::Committed { item, .. }
@@ -230,7 +238,8 @@ impl EventSubmitter {
                     .clone()
                     .context("missing founding operation")?;
                 if delay > arkret_retry::SPEC_RETRY_WINDOW
-                    || !(is_retryable_authority_item(&item)
+                    || !(transport_fault
+                        || is_retryable_authority_item(&item)
                         || crate::api_error::is_realm_bootstrap_temporarily_unavailable_detail(
                             item.last_error.as_deref(),
                         ))

@@ -968,3 +968,239 @@ fn verify_account_secret_rejects_multiple_series_without_a_pointer_projection() 
 
     assert!(verify_active_backup_series(&payload, BackupKind::SecretStorage.as_str()).is_err());
 }
+
+fn summary_from_backup(body: &Value) -> arkret_sdk::KeyBackupSummary {
+    let typed: arkret_sdk::KeyBackup = serde_json::from_value(body.clone()).unwrap();
+    arkret_sdk::KeyBackupSummary {
+        backup_id: typed.backup_id,
+        actor_id: typed.actor_id,
+        device_id: typed.signature_proof.device_id,
+        backup_kind: typed.backup_kind,
+        backup_version: arkret_wire::NonEmptyString::new(typed.backup_version).unwrap(),
+        series_id: typed.series_id,
+        series_sequence: typed.series_sequence,
+        supersedes_id: typed.supersedes_id,
+        supersedes_digest: typed.supersedes_digest,
+        ciphertext_digest: typed.ciphertext_digest,
+        encryption: arkret_models_crypto::KeyBackupSummaryEncryption {
+            recipient_method: typed.encryption.recipient_method,
+            recipient_key_ref: typed.encryption.recipient_key_ref,
+        },
+        contents: typed.contents,
+        replaced_by_backup_id: None,
+        retention: typed.retention,
+        expires_at: typed.expires_at,
+        created_at: typed.created_at,
+        updated_at: typed.updated_at,
+    }
+}
+
+fn deposit_summary(index: u32) -> arkret_sdk::KeyBackupSummary {
+    let mut base = summary_from_backup(&recovery_hpke_backup());
+    let uuid = format!("01964137-2000-7000-8000-{index:012x}");
+    base.backup_id = arkret_sdk::BackupId::new(format!("ak:backup:{uuid}")).unwrap();
+    base.series_id = arkret_sdk::BackupSeriesId::new(format!("ak:backup_series:{uuid}")).unwrap();
+    base.backup_kind = arkret_sdk::BackupKind::ContentEpochRootDeposit;
+    base.series_sequence = 0;
+    base.supersedes_id = None;
+    base.supersedes_digest = None;
+    base
+}
+
+#[tokio::test]
+async fn fetch_mls_restore_payload_handles_fresh_registration_and_multi_series_cross_page_recovery()
+{
+    use std::io::{Read, Write};
+
+    // Case 1: Fresh registration (absent secret_storage pointer, zero deposits) completes in 1
+    // request.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url = format!("http://{}/", listener.local_addr().unwrap());
+    let empty_state: arkret_sdk::BackupActiveSeriesState =
+        serde_json::from_value(current_series(vec![])).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut req = Vec::new();
+        while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+            let mut buf = [0u8; 1024];
+            let n = socket.read(&mut buf).unwrap();
+            assert!(n > 0);
+            req.extend_from_slice(&buf[..n]);
+        }
+        let first_line = String::from_utf8_lossy(&req)
+            .lines()
+            .next()
+            .unwrap()
+            .to_owned();
+        let target = first_line.split_whitespace().nth(1).unwrap();
+        let (path, raw_q) = target.split_once('?').unwrap();
+        assert_eq!(path, "/_arkret/self/keys/backups");
+        let parsed = arkret_models_crypto::KeysBackupsListParameters::from_query_pairs(
+            url::form_urlencoded::parse(raw_q.as_bytes()),
+        )
+        .unwrap();
+        match parsed {
+            arkret_models_crypto::KeysBackupsListParameters::Account(q) => {
+                assert_eq!(
+                    q.backup_kind,
+                    Some(arkret_sdk::BackupKind::ContentEpochRootDeposit)
+                );
+                assert_eq!(q.series_id, None);
+                assert_eq!(q.limit, Some(200));
+            }
+            _ => panic!("expected Account query"),
+        }
+        let body = serde_json::to_vec(&arkret_sdk::KeysBackupsPage {
+            backups: vec![],
+            active_series: empty_state,
+            next_cursor: None,
+            has_more: false,
+        })
+        .unwrap();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        socket.write_all(&body).unwrap();
+    });
+
+    let api = crate::transport::TransportClient::unauthenticated(&base_url).unwrap();
+    let fresh = super::restore::fetch_mls_restore_payload(&api, ACTOR)
+        .await
+        .unwrap();
+    server.join().unwrap();
+    let fresh_page: arkret_sdk::KeysBackupsPage = serde_json::from_value(fresh).unwrap();
+    assert!(fresh_page.backups.is_empty());
+    assert!(garth::mls::backup_selection::active_series_id(&fresh_page.active_series).is_none());
+
+    // Case 2: Multi-series account with 5,000 superseded envelopes (exceeding 4,096 budget if
+    // scanned) plus cross-page content_epoch_root_deposit items and an active secret_storage
+    // series.
+    let listener2 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base_url2 = format!("http://{}/", listener2.local_addr().unwrap());
+    let active_state: arkret_sdk::BackupActiveSeriesState =
+        serde_json::from_value(current_series(vec![active_series_pointer(
+            "secret_storage",
+            ACTIVE_SECRET_STORAGE_SERIES,
+        )]))
+        .unwrap();
+    let dep1 = deposit_summary(1);
+    let dep2 = deposit_summary(2);
+    let mut active_env = recovery_hpke_backup();
+    active_env["series_id"] = serde_json::json!(ACTIVE_SECRET_STORAGE_SERIES);
+    let active_summary = summary_from_backup(&active_env);
+    let cursor_token = arkret_wire::Cursor::new("ak:cursor:b3RoZXI").unwrap();
+
+    let server2 = std::thread::spawn({
+        let dep1 = dep1.clone();
+        let dep2 = dep2.clone();
+        let active_summary = active_summary.clone();
+        let cursor_token = cursor_token.clone();
+        move || {
+            let superseded_count = 5000usize;
+            assert!(superseded_count > 4096);
+            for step in 0..3 {
+                let (mut socket, _) = listener2.accept().unwrap();
+                let mut req = Vec::new();
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let mut buf = [0u8; 1024];
+                    let n = socket.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    req.extend_from_slice(&buf[..n]);
+                }
+                let first_line = String::from_utf8_lossy(&req)
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_owned();
+                let target = first_line.split_whitespace().nth(1).unwrap();
+                let (_, raw_q) = target.split_once('?').unwrap();
+                let parsed = arkret_models_crypto::KeysBackupsListParameters::from_query_pairs(
+                    url::form_urlencoded::parse(raw_q.as_bytes()),
+                )
+                .unwrap();
+                let page = match (step, parsed) {
+                    (0, arkret_models_crypto::KeysBackupsListParameters::Account(q)) => {
+                        assert_eq!(
+                            q.backup_kind,
+                            Some(arkret_sdk::BackupKind::ContentEpochRootDeposit)
+                        );
+                        assert_eq!(q.cursor, None);
+                        arkret_sdk::KeysBackupsPage {
+                            backups: vec![dep1.clone()],
+                            active_series: active_state.clone(),
+                            next_cursor: Some(cursor_token.clone()),
+                            has_more: true,
+                        }
+                    }
+                    (1, arkret_models_crypto::KeysBackupsListParameters::Account(q)) => {
+                        assert_eq!(
+                            q.backup_kind,
+                            Some(arkret_sdk::BackupKind::ContentEpochRootDeposit)
+                        );
+                        assert_eq!(q.cursor, Some(cursor_token.clone()));
+                        arkret_sdk::KeysBackupsPage {
+                            backups: vec![dep2.clone()],
+                            active_series: active_state.clone(),
+                            next_cursor: None,
+                            has_more: false,
+                        }
+                    }
+                    (2, arkret_models_crypto::KeysBackupsListParameters::Account(q)) => {
+                        assert_eq!(q.backup_kind, Some(arkret_sdk::BackupKind::SecretStorage));
+                        assert_eq!(
+                            q.series_id.as_ref().map(|s| s.as_str()),
+                            Some(ACTIVE_SECRET_STORAGE_SERIES)
+                        );
+                        assert_eq!(q.cursor, None);
+                        arkret_sdk::KeysBackupsPage {
+                            backups: vec![active_summary.clone()],
+                            active_series: active_state.clone(),
+                            next_cursor: None,
+                            has_more: false,
+                        }
+                    }
+                    other => panic!("unexpected query step: {other:?}"),
+                };
+                let body = serde_json::to_vec(&page).unwrap();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                socket.write_all(&body).unwrap();
+            }
+        }
+    });
+
+    let api2 = crate::transport::TransportClient::unauthenticated(&base_url2).unwrap();
+    let restored = super::restore::fetch_mls_restore_payload(&api2, ACTOR)
+        .await
+        .unwrap();
+    server2.join().unwrap();
+    let restored_page: arkret_sdk::KeysBackupsPage = serde_json::from_value(restored).unwrap();
+    assert_eq!(
+        restored_page
+            .backups
+            .iter()
+            .map(|b| (&b.backup_id, b.backup_kind))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                &dep1.backup_id,
+                arkret_sdk::BackupKind::ContentEpochRootDeposit
+            ),
+            (
+                &dep2.backup_id,
+                arkret_sdk::BackupKind::ContentEpochRootDeposit
+            ),
+            (
+                &active_summary.backup_id,
+                arkret_sdk::BackupKind::SecretStorage
+            ),
+        ]
+    );
+}

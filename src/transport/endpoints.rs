@@ -184,6 +184,21 @@ impl KeysEndpoints<'_> {
     }
 }
 
+// A server hint is a floor. Stop if the next exact retry would outlive
+// the request or the local budget, including after a suspended browser wakes.
+pub(super) fn pending_claim_delay(
+    schedule: &mut arkret_retry::RetrySchedule,
+    hint: arkret_sdk::http_client::RetryHint,
+    remaining: std::time::Duration,
+) -> Option<std::time::Duration> {
+    if schedule.exhausted() || hint == arkret_sdk::http_client::RetryHint::MalformedOrOverflow {
+        return None;
+    }
+    let delay =
+        schedule.next_delay_with_hint(hint.delay_ms().map(std::time::Duration::from_millis));
+    (delay < remaining).then_some(delay)
+}
+
 impl MlsEndpoints<'_> {
     /// Fetch one unverified 0332 removal-targets projection from this member's
     /// Account Station over the authenticated session. Callers MUST verify the
@@ -516,7 +531,8 @@ impl MlsEndpoints<'_> {
         // A remote claim is relayed durably. Replay the exact frozen body
         // until its result arrives; re-signing or minting a new request would
         // reserve a different KeyPackage on every retry.
-        let deadline = crate::clock::now_utc() + jiff::SignedDuration::from_secs(30);
+        let deadline =
+            (crate::clock::now_utc() + jiff::SignedDuration::from_secs(30)).min(body.expires_at);
         let outcome = if let Some(view) = sidecar {
             use arkret_models_collaboration::sidecar_operations::{
                 SidecarEnsureHttpBody, SidecarEnsureJournalEntry, SidecarEnsureResponseBody,
@@ -556,17 +572,28 @@ impl MlsEndpoints<'_> {
                 .pop()
                 .ok_or_else(|| anyhow::anyhow!("Sidecar omitted claimed endpoint"))?
         } else {
+            let mut schedule = arkret_retry::RetrySchedule::arkret_default();
             loop {
                 match self.transport.http().keypackages_claim(&body).await {
                     Ok(outcome) => break outcome,
                     Err(error)
-                        if source_id.as_str() != destination_id
-                            && error.error_code()
-                                == Some(arkret_sdk::ErrorCode::FailedPrecondition)
-                            && crate::clock::now_utc() < deadline =>
+                        if error.error_code()
+                            == Some(arkret_sdk::ErrorCode::TemporarilyUnavailable) =>
                     {
-                        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(500))
-                            .await;
+                        let remaining_ms = deadline
+                            .as_millisecond()
+                            .saturating_sub(crate::clock::now_utc().as_millisecond());
+                        let Some(delay) = pending_claim_delay(
+                            &mut schedule,
+                            error.retry_hint(),
+                            std::time::Duration::from_millis(remaining_ms.max(0) as u64),
+                        ) else {
+                            return Err(error.into());
+                        };
+                        crate::runtime_helpers::sleep_for(delay).await;
+                        if crate::clock::now_utc() >= deadline {
+                            return Err(error.into());
+                        }
                     }
                     Err(error) => return Err(error.into()),
                 }

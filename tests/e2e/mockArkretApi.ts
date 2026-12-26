@@ -3749,8 +3749,16 @@ export async function mockArkretApi(
       route.request().method() === "GET"
     ) {
       const backupClass = url.searchParams.get("backup_kind");
-      const backups = Array.from(keyBackups.values()).filter((backup) =>
-        backupClass ? backup.backup_kind === backupClass : true,
+      const seriesId = url.searchParams.get("series_id");
+      if (backupClass && backupClass !== "secret_storage" && backupClass !== "content_epoch_root_deposit") {
+        return mockProblem(route, "invalid_request", "unsupported backup kind", {
+          reason_code: "query_invalid",
+        });
+      }
+      const backups = Array.from(keyBackups.values()).filter(
+        (backup) =>
+          (backupClass ? backup.backup_kind === backupClass : true) &&
+          (seriesId ? backup.series_id === seriesId : true),
       );
       return json(route, {
         backups,
@@ -3767,6 +3775,8 @@ export async function mockArkretApi(
                 current_commit_id: mockCommitId({ account_id: accountId, backup_kind: "secret_storage" }),
                 series_pointer_revision: "1",
                 series_tail_mutation_revision: "0",
+                retained_superseded_series_ids: [],
+                superseded_retention_revision: "0",
               }
             : { state: "absent" },
         },

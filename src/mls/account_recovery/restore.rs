@@ -201,43 +201,40 @@ fn backup_actor(body: &Value) -> Result<arkret_sdk::ActorId> {
     .map_err(|error| anyhow!("invalid backup actor_id: {error}"))
 }
 
-/// Fetch metadata only for the two currently active series. Each page is
-/// bounded by the wire contract; the aggregate has a separate client budget.
-/// An interrupted or changing listing is never returned as a complete restore.
+/// Fetch bounded Account metadata pages for independent content-root deposits
+/// and the Station's authoritative active secret-storage series, skipping
+/// retained superseded secret-storage series via server-side filter pushdown.
+/// Never return an interrupted or changing listing as a complete restore.
 pub async fn fetch_mls_restore_payload(
     api: &crate::transport::TransportClient,
     actor_id: &str,
 ) -> Result<Value> {
     use arkret_sdk::{BackupKind, KeyBackupsListQuery};
-    let discovery = api
-        .list_key_backups_page(&KeyBackupsListQuery {
-            series_id: None,
-            backup_kind: None,
-            cursor: None,
-            limit: Some(1),
-        })
-        .await?;
-    let current = discovery.active_series;
-    if current.account_id.principal_id != crate::mls_api_helpers::principal_core_id(actor_id)? {
-        return Err(anyhow!("backup discovery account binding mismatch"));
-    }
+
+    let expected_principal = crate::mls_api_helpers::principal_core_id(actor_id)?;
+    let mut current: Option<arkret_sdk::BackupActiveSeriesState> = None;
     let mut backups = Vec::new();
     let mut bytes = 0usize;
+    let mut count = 0usize;
+
     for kind in [
-        BackupKind::SecretStorage,
         BackupKind::ContentEpochRootDeposit,
+        BackupKind::SecretStorage,
     ] {
         let series_id = match kind {
+            BackupKind::ContentEpochRootDeposit => None,
             BackupKind::SecretStorage => {
-                let Some(id) = garth::mls::backup_selection::active_series_id(&current) else {
+                let state = current
+                    .as_ref()
+                    .expect("deposit listing establishes active_series state");
+                let Some(id) = garth::mls::backup_selection::active_series_id(state) else {
                     continue;
                 };
                 Some(id.clone())
             }
-            BackupKind::ContentEpochRootDeposit => None,
         };
         let mut query = KeyBackupsListQuery {
-            series_id,
+            series_id: series_id.clone(),
             backup_kind: Some(kind),
             cursor: None,
             limit: Some(200),
@@ -245,18 +242,45 @@ pub async fn fetch_mls_restore_payload(
         let mut seen = std::collections::BTreeSet::new();
         loop {
             let page = api.list_key_backups_page(&query).await?;
-            if page.active_series != current {
-                return Err(anyhow!(
-                    "backup state changed during recovery discovery; retry"
-                ));
+            match &current {
+                None => {
+                    if page.active_series.account_id.principal_id != expected_principal {
+                        return Err(anyhow!("backup discovery account binding mismatch"));
+                    }
+                    current = Some(page.active_series.clone());
+                }
+                Some(expected) if &page.active_series != expected => {
+                    return Err(anyhow!(
+                        "backup state changed during recovery discovery; retry"
+                    ));
+                }
+                Some(_) => {}
+            }
+            if page.has_more != page.next_cursor.is_some() {
+                return Err(anyhow!("inconsistent backup listing continuation"));
             }
             bytes = bytes.saturating_add(serde_json::to_vec(&page)?.len());
-            if bytes > 8 * 1024 * 1024 || backups.len() + page.backups.len() > 4096 {
+            count = count.saturating_add(page.backups.len());
+            if bytes > 8 * 1024 * 1024 || count > 4096 {
                 return Err(anyhow!(
-                    "active backup series exceeds this device's recovery metadata budget"
+                    "backup inventory exceeds this device's recovery metadata budget"
                 ));
             }
-            backups.extend(page.backups);
+            for entry in page.backups {
+                if entry.backup_kind != kind {
+                    return Err(anyhow!(
+                        "backup listing returned an entry outside the requested backup_kind"
+                    ));
+                }
+                if let Some(expected_series) = &series_id
+                    && &entry.series_id != expected_series
+                {
+                    return Err(anyhow!(
+                        "backup listing returned an entry outside the requested active series"
+                    ));
+                }
+                backups.push(entry);
+            }
             let Some(cursor) = page.next_cursor else {
                 break;
             };
@@ -266,9 +290,10 @@ pub async fn fetch_mls_restore_payload(
             query.cursor = Some(cursor);
         }
     }
+    let active_series = current.ok_or_else(|| anyhow!("backup discovery returned no pages"))?;
     Ok(serde_json::to_value(arkret_sdk::KeysBackupsPage {
         backups,
-        active_series: current,
+        active_series,
         next_cursor: None,
         has_more: false,
     })?)
