@@ -404,12 +404,15 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
             // Recovery after the group was committed but the keystore deletion was interrupted.
             if state.read(|store| store.installed_single_use_claim(request.claim_id.as_str())) {
                 let durable = &request;
-                if let arkret_sdk::RecipientMlsDurableSigner::Device {
-                    recipient_account_id,
-                    recipient_device_id,
-                    ..
-                } = &durable.recipient
-                {
+                if let (
+                    Some(recipient_account_id),
+                    arkret_sdk::EndpointId::Device {
+                        device_id: recipient_device_id,
+                    },
+                ) = (
+                    durable.recipient_actor_id.as_account_id(),
+                    &durable.recipient_endpoint,
+                ) {
                     let secrets = crate::secure_key_store::default_secure_key_store("inkson");
                     if let Err(error) = super::super::retire_installed_key_package(
                         secrets.as_ref(),

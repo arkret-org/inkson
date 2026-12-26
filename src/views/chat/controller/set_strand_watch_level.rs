@@ -9,12 +9,11 @@ impl ChatController {
         request: crate::watch_observation::StrandWatchTarget,
         level: Option<arkret_sdk::StrandWatchLevel>,
     ) {
+        let Some(confirmed) = self.strand_watch_current.get_untracked().clone() else {
+            return;
+        };
         if self.strand_watch_pending.get_untracked()
-            || self
-                .strand_watch_current
-                .get_untracked()
-                .as_ref()
-                .is_none_or(|current| current.validate_for_request(&request).is_err())
+            || confirmed.validate_for_request(&request).is_err()
         {
             return;
         }
@@ -44,18 +43,18 @@ impl ChatController {
                 .revise(|value| *value = next_value);
         };
         super::super::task::dispatch(async move {
-            let result =
-                crate::transport::auth::with_authed_sdk_client(
-                    &base_url,
-                    api_token.clone(),
-                    |http| {
-                        let request = request.clone();
-                        async move {
-                            crate::transport::strand_watch::write(&http, &request, level).await
-                        }
-                    },
-                )
-                .await;
+            let result = crate::transport::auth::with_authed_sdk_client(
+                &base_url,
+                api_token.clone(),
+                |http| {
+                    let request = request.clone();
+                    async move {
+                        crate::transport::strand_watch::write(&http, &request, &confirmed, level)
+                            .await
+                    }
+                },
+            )
+            .await;
             self.finish_strand_watch_write(ticket, target, result);
         });
     }

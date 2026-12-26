@@ -754,7 +754,9 @@ async fn publish_fresh_local_mls_key_package_batch(
         records,
     } = pending;
     if owner.actor_id.as_account_id() != Some(authority)
-        || body.device_id.as_ref() != Some(device_id)
+        || body.actor_id != owner.actor_id
+        || body.endpoint.device_id() != Some(device_id)
+        || body.agent_key_authorize_event_id.is_some()
         || records.is_empty()
     {
         return Err("Wrong account or device in pending upload".into());

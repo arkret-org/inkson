@@ -59,8 +59,8 @@ pub(crate) fn claimed_mls_key_package(
     record
 }
 
-/// Issue the portable proof for tests that construct a device claim from real MLS bytes.
-pub(crate) fn device_claim_attestation(
+/// Issue the portable proof for tests that construct an Account claim from real MLS bytes.
+pub(crate) fn account_claim_attestation(
     package: &arkret_sdk::MlsKeyPackageRecord,
     claim_id: &str,
     authorization_ref: &str,
@@ -73,9 +73,6 @@ pub(crate) fn device_claim_attestation(
     let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(
         fixture["existing_member_leaf_allocation"]["first_outcome"]["claims"][0]["claim_attestation"].clone(),
     ).unwrap();
-    let arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } = &package.endpoint else {
-        panic!("fixture requires a device KeyPackage")
-    };
     let bytes = arkret_sdk::base64url_decode(package.keypackage.as_bytes()).unwrap();
     let leaf = arkret_sdk::mls::author_leaf_from_key_package_bytes(&bytes, 0).unwrap();
     proof.endpoint_bundle_ref =
@@ -88,10 +85,25 @@ pub(crate) fn device_claim_attestation(
         station.to_string().replacen("ak:did_core:", "did:", 1)
     ))
     .unwrap();
-    proof.endpoint = arkret_wire::EndpointId::Device {
-        device_id: device_id.clone(),
-    };
     proof.authorization_event_ref = arkret_sdk::EventId::new(authorization_ref).unwrap();
+    proof.endpoint = match &package.endpoint {
+        arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => {
+            arkret_wire::EndpointId::Device {
+                device_id: device_id.clone(),
+            }
+        }
+        arkret_sdk::MlsEndpointIdentity::AgentRuntime {
+            verification_method,
+            agent_key_authorize_event_id,
+            ..
+        } => {
+            assert_eq!(agent_key_authorize_event_id, &proof.authorization_event_ref);
+            arkret_wire::EndpointId::AgentRuntime {
+                verification_method: verification_method.clone(),
+            }
+        }
+        _ => panic!("fixture requires an Account KeyPackage"),
+    };
     proof.claim_id = arkret_wire::KeypackageClaimId::new(claim_id).unwrap();
     proof.keypackage_ref =
         arkret_sdk::NonEmptyString::new(package.keypackage_ref.to_string()).unwrap();

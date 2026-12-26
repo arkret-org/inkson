@@ -707,11 +707,12 @@ mod tests {
     }
 
     #[test]
-    fn mls_send_refusal_refreshes_on_top_level_epoch_mismatch() {
+    fn mls_send_refusal_refreshes_on_registered_epoch_mismatch() {
         let envelope = Problem::from_code(
             arkret_wire::ReasonCode::EPOCH_MISMATCH,
             "frozen epoch is superseded",
         );
+        assert_eq!(envelope.code(), "failed_precondition");
         assert_eq!(
             mls_send_refusal(&api_error(envelope)),
             Some(garth::MlsSendRefusal::EpochMismatch)

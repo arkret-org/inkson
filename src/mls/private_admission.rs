@@ -626,13 +626,13 @@ pub(crate) async fn freeze_sidecar_claim(
         .current_permissions
         .iter()
         .flatten()
-        .find(|agent| Some(&agent.agent_account_id.principal_id) == body.target_agent_id.as_ref())
+        .find(|agent| Some(&agent.agent_account_id) == body.target_agent_account_id.as_ref())
         .context("Agent left the Sidecar audience")?;
     let key = local(&scope)?.secret_key(&slot(
         "sidecar-claim",
         &(
             &body.intended_scope,
-            &body.target_agent_id,
+            &body.target_agent_account_id,
             &body.target_agent_key_authorize_event_id,
             device_authorize_event_id,
             recipient.admission_generation,

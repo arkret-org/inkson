@@ -213,6 +213,8 @@ pub struct LocalStateStore {
     /// Process-only fence for rebuilding the non-serialized private Contact
     /// projection once per hydrated Account. Never persisted or sent on wire.
     contact_remarks_restored_for: Option<arkret_sdk::AccountId>,
+    /// Account-scoped repair notice. Never persist rejected plaintext.
+    pub(crate) dnd_repair_for: Option<arkret_sdk::AccountId>,
     pub(crate) read_cursor_refresh_requested: bool,
     /// Ephemeral UI demand, not a second current-state or head cache.
     product_current_demand: Arc<Mutex<Option<ProductCurrentDemand>>>,
@@ -322,6 +324,7 @@ impl Clone for LocalStateStore {
             account_backend: Mutex::new(self.account_backend.lock().unwrap().clone()),
             cached_account_key: self.cached_account_key.clone(),
             contact_remarks_restored_for: self.contact_remarks_restored_for.clone(),
+            dnd_repair_for: self.dnd_repair_for.clone(),
             read_cursor_refresh_requested: self.read_cursor_refresh_requested,
             product_current_demand: Arc::clone(&self.product_current_demand),
             current_view: Arc::clone(&self.current_view),
@@ -390,6 +393,7 @@ impl Default for LocalStateStore {
             account_backend: Mutex::new(None),
             cached_account_key: None,
             contact_remarks_restored_for: None,
+            dnd_repair_for: None,
             read_cursor_refresh_requested: false,
             product_current_demand: Arc::new(Mutex::new(None)),
             current_view: Arc::new(Mutex::new(None)),

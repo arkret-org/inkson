@@ -128,6 +128,43 @@ impl AuditRecord {
 }
 
 impl InksonOutboundStore {
+    /// A definitive plan refusal releases only this exact pending request.
+    /// A concurrent receipt or newly confirmed installation survives.
+    pub(crate) async fn discard_rejected_install(
+        &self,
+        authority: &AccountId,
+        request: &AppletInstallRequestBody,
+    ) -> garth::Result<()> {
+        if self.account_id().is_some_and(|owner| owner != authority) {
+            return Err(garth::Error::Storage(
+                "Applet audit belongs to another Account vault".into(),
+            ));
+        }
+        let original = serde_json::to_value(request)
+            .map_err(|error| garth::Error::Storage(error.to_string()))?;
+        self.mutate_state(|state| {
+            if let Some(index) = state.applet_audits.iter().position(|row| {
+                &row.authority == authority
+                    && row.key() == request.plan_digest.as_str()
+                    && matches!(&row.attempt, AuditAttempt::Install { outcome: None, .. })
+            }) {
+                let AuditAttempt::Install { request: saved, .. } =
+                    &state.applet_audits[index].attempt
+                else {
+                    unreachable!("filtered to pending installs");
+                };
+                if serde_json::to_value(saved)
+                    .map_err(|error| garth::Error::Storage(error.to_string()))?
+                    == original
+                {
+                    state.applet_audits.remove(index);
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) async fn applet_audits(
         &self,
         authority: &AccountId,

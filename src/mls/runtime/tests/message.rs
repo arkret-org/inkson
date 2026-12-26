@@ -1052,11 +1052,13 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
         claim_request_token: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
         keypackage_ref: arkret_sdk::NonEmptyString::new(package.keypackage_ref.to_string())
             .unwrap(),
-        recipient: arkret_sdk::RecipientMlsDurableSigner::Device {
-            recipient_account_id: account.clone(),
-            recipient_device_id: device.clone(),
-            device_verification_method: method.clone(),
+        recipient_actor_id: arkret_sdk::ActorId::account(account.clone()),
+        recipient_endpoint: arkret_sdk::EndpointId::Device {
+            device_id: device.clone(),
         },
+        authorization_event_id: "ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape"
+            .parse()
+            .unwrap(),
         recipient_id: account.station_id.clone(),
         effective_scope: delivery.effective_scope.clone(),
         mls_epoch: joined.epoch(),

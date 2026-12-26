@@ -240,6 +240,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Enable sound alerts before testing.",
     );
     dict.set("settings.notifications.dnd_mode", "Do not disturb mode");
+    dict.set(
+        "settings.notifications.dnd_repair",
+        "Couldn’t apply the synced Do Not Disturb schedule. Review the settings and save again.",
+    );
     dict.set("settings.notifications.dnd", " Do not disturb");
     dict.set("settings.notifications.dnd_off", "Off");
     dict.set("settings.notifications.dnd_now", "Now");

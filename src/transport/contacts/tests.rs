@@ -292,6 +292,8 @@ async fn terminal_success_failure_and_permission_denial_are_not_retried() {
         Ok(failed),
         Err(problem(403, "forbidden")),
         Err(problem(409, "failed_precondition")),
+        Err(problem(409, "contact_scope_stale")),
+        Err(problem(409, "contact_lineage_conflict")),
     ] {
         let response = RefCell::new(Some(response));
         let _ = drive_contact_commit(

@@ -376,8 +376,10 @@ fn local_state_store_persists_canonical_read_cursor_outcome() {
         winner_sequence: 1,
         realm_id: arkret_sdk::RealmId::new("ak:realm:AV56KkeEaMSR4caEiVYFp1MtJk3sQ_Zn0VETrzEWQlU3")
             .unwrap(),
-        device_id: arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001")
-            .unwrap(),
+        endpoint: arkret_sdk::EndpointId::Device {
+            device_id: arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001")
+                .unwrap(),
+        },
         read_scope: read_scope_for_cursor(
             "ak:realm:AV56KkeEaMSR4caEiVYFp1MtJk3sQ_Zn0VETrzEWQlU3",
             None,
@@ -503,7 +505,7 @@ fn local_state_store_ingests_read_cursor_update_to_device() {
                 "principal_id":"ak:did_core:web:alice.example",
                 "station_id":"ak:did_core:web:test-server.example"
             }},
-            "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+            "endpoint": {"kind":"device","device_id": "ak:device:01904100-0000-7000-8000-000000000001"},
             "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
             "read_scope": {
                 "kind": "strand",
@@ -582,7 +584,7 @@ fn local_state_store_accepts_server_read_cursor_winner_with_lower_hlc() {
                     "principal_id":"ak:did_core:web:alice.example",
                     "station_id":"ak:did_core:web:test-server.example"
                 }},
-                "device_id": "ak:device:01904100-0000-7000-8000-000000000001",
+                "endpoint": {"kind":"device","device_id": "ak:device:01904100-0000-7000-8000-000000000001"},
                 "realm_id": "ak:realm:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1",
                 "read_scope": {
                     "kind": "strand",

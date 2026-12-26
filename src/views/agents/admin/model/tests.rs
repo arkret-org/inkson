@@ -177,7 +177,8 @@ fn keyed_authorizations()
 -> Vec<arkret_models_kernel::governance::agent_artifacts::AgentKeyAuthorizationState> {
     vec![
         arkret_models_kernel::governance::agent_artifacts::AgentKeyAuthorizationState {
-            key_id: arkret_sdk::NonEmptyString::new("runtime-key-1").unwrap(),
+            key_id: arkret_wire::AgentKeyId::new("runtime-key-1").unwrap(),
+            runtime_installation_id: None,
             verification_method: arkret_sdk::DidUrl::new(
                 "did:web:agents.example:summary#runtime-key-1",
             )

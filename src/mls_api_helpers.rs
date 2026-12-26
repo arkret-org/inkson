@@ -281,27 +281,33 @@ fn build_mls_keypackage_claim_request_with_requester(
     let source_id = arkret_sdk::DidCoreId::new(source_id.trim().to_owned())?;
     let destination_id = arkret_sdk::DidCoreId::new(destination_id.trim().to_owned())?;
     let target_core_id = principal_core_id(target_principal_id)?;
-    let (target_agent_id, target_agent_verification_method, target_agent_key_authorize_event_id) =
-        match target_agent {
-            Some(arkret_sdk::MlsEndpointIdentity::AgentRuntime {
-                agent_id,
-                verification_method,
-                agent_key_authorize_event_id,
-            }) => {
-                anyhow::ensure!(
-                    *agent_id == target_core_id && target_device_ids.is_empty(),
-                    "Agent claim selector does not match the requested peer"
-                );
-                (
-                    Some(agent_id.clone()),
-                    Some(verification_method.clone()),
-                    Some(agent_key_authorize_event_id.clone()),
-                )
-            }
-            Some(_) => anyhow::bail!("Agent claim selector requires a runtime endpoint"),
-            None => (None, None, None),
-        };
-    let target_account_id = target_agent_id
+    let (
+        target_agent_account_id,
+        target_agent_verification_method,
+        target_agent_key_authorize_event_id,
+    ) = match target_agent {
+        Some(arkret_sdk::MlsEndpointIdentity::AgentRuntime {
+            agent_id,
+            verification_method,
+            agent_key_authorize_event_id,
+        }) => {
+            anyhow::ensure!(
+                *agent_id == target_core_id && target_device_ids.is_empty(),
+                "Agent claim selector does not match the requested peer"
+            );
+            (
+                Some(arkret_sdk::AccountId::new(
+                    agent_id.clone(),
+                    destination_id.clone(),
+                )),
+                Some(verification_method.clone()),
+                Some(agent_key_authorize_event_id.clone()),
+            )
+        }
+        Some(_) => anyhow::bail!("Agent claim selector requires a runtime endpoint"),
+        None => (None, None, None),
+    };
+    let target_account_id = target_agent_account_id
         .is_none()
         .then(|| arkret_sdk::AccountId::new(target_core_id, destination_id.clone()));
     let requester_account_id = Some(arkret_sdk::AccountId::new(
@@ -341,7 +347,7 @@ fn build_mls_keypackage_claim_request_with_requester(
         expires_at: signed_at + jiff::SignedDuration::from_mins(5),
         target_device_ids,
         target_keypackage_ref: None,
-        target_agent_id,
+        target_agent_account_id,
         target_agent_verification_method,
         target_agent_key_authorize_event_id,
         timeout_ms: Some(30_000),
@@ -408,7 +414,7 @@ fn build_mls_keypackage_claim_request_with_requester(
         expires_at: unsigned.expires_at,
         target_device_ids: unsigned.target_device_ids,
         target_keypackage_ref: unsigned.target_keypackage_ref,
-        target_agent_id: unsigned.target_agent_id,
+        target_agent_account_id: unsigned.target_agent_account_id,
         target_agent_verification_method: unsigned.target_agent_verification_method,
         target_agent_key_authorize_event_id: unsigned.target_agent_key_authorize_event_id,
         timeout_ms: unsigned.timeout_ms,
@@ -463,36 +469,25 @@ mod tests {
         record: &arkret_sdk::MlsKeyPackageRecord,
         _kid: &str,
     ) -> arkret_sdk::KeyPackageClaimRecord {
-        let device_id = match &record.endpoint {
-            arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => device_id.clone(),
-            arkret_sdk::MlsEndpointIdentity::RealmDevice { .. }
-            | arkret_sdk::MlsEndpointIdentity::AgentRuntime { .. } => {
-                panic!("test fixture requires a human-device record")
-            }
-        };
         let expires_at = crate::test_support::fixture_expiry(
             record.created_at,
             arkret_wire::ProtocolTimeToleranceScenario::MlsClaim,
         );
+        let claim_attestation = crate::test_support::account_claim_attestation(
+            record,
+            "ak:keypackage_claim:01964137-0000-7000-8000-000000000003",
+            "ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc",
+            expires_at,
+        );
         arkret_sdk::KeyPackageClaimRecord {
-            claim_attestation: crate::test_support::device_claim_attestation(
-                record,
-                "ak:keypackage_claim:01964137-0000-7000-8000-000000000003",
-                "ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc",
-                expires_at,
-            ),
+            endpoint: claim_attestation.endpoint.clone(),
+            authorization_event_id: claim_attestation.authorization_event_ref.clone(),
+            claim_attestation,
             claim_id: "ak:keypackage_claim:01964137-0000-7000-8000-000000000003".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
-            device_id: Some(device_id),
-            agent_verification_method: None,
             keypackage: record.keypackage.clone(),
             capabilities: record.capabilities.clone(),
-            device_authorize_event_id: Some(
-                arkret_sdk::EventId::new("ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc")
-                    .unwrap(),
-            ),
-            agent_key_authorize_event_id: None,
             expires_at,
             revocation_status: None,
             last_resort: None,
@@ -552,34 +547,30 @@ mod tests {
     }
 
     #[test]
-    fn agent_claim_is_preserved_as_a_agent_endpoint() {
+    fn agent_claim_is_preserved_as_an_agent_endpoint() {
         let principal =
             principal_core_id("did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG").unwrap();
-        let device =
-            arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000002".to_owned())
-                .unwrap();
-        let identity = arkret_sdk::ArkretMlsIdentity::new_test_human_device(
-            arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                principal.clone(),
-                arkret_sdk::DidCoreId::new("ak:did_core:web:station.example".to_owned()).unwrap(),
-            )),
-            device,
-        )
-        .unwrap();
-        let record = identity.key_package_record().unwrap();
         let method = arkret_sdk::DidUrl::new(
             "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#runtime-key",
         )
         .unwrap();
-        let mut claim = claim_for(&record, method.as_str());
-        claim.device_id = None;
-        claim.device_authorize_event_id = None;
-        claim.agent_verification_method = Some(method.clone());
         let authorization_ref =
             arkret_sdk::EventId::new("ak:event:AR4gvLBB1qlq1zRAQHvDYQrKit2SLLNUPBG8C1idlQAc")
                 .unwrap();
-        claim.agent_key_authorize_event_id = Some(authorization_ref.clone());
-
+        let identity = arkret_sdk::ArkretMlsIdentity::new_test_agent(
+            arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
+                principal.clone(),
+                arkret_sdk::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+            )),
+            method.clone(),
+            authorization_ref.clone(),
+            arkret_sdk::ArkretMlsSigner::from_ed25519_signing_key(
+                ed25519_dalek::SigningKey::from_bytes(&[73; 32]),
+            ),
+        )
+        .unwrap();
+        let record = identity.key_package_record().unwrap();
+        let claim = claim_for(&record, method.as_str());
         let converted = keypackage_claim_record_to_mls_record(&claim).unwrap();
         assert_eq!(
             converted.endpoint,

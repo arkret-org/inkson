@@ -295,7 +295,7 @@ impl AgentAdminController {
         api_token: String,
         id: String,
         key_state: KeyState,
-        key_id: arkret_wire::NonEmptyString,
+        key_id: arkret_wire::AgentKeyId,
     ) {
         let owner = self.owner.clone();
         let Self {

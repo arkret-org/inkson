@@ -477,8 +477,7 @@ pub(super) fn submit_strand_position_move(
                 Err(err) if crate::event_submit::is_durably_queued_error(err.inner()) => {}
                 Err(err) => {
                     let err_text = err.display();
-                    let cas_conflict = err_text.contains("cas_conflict");
-                    let card_state = if cas_conflict {
+                    let card_state = if crate::api_error::is_commit_revision_mismatch(err.inner()) {
                         CardState::Conflict
                     } else {
                         CardState::SoftFailed

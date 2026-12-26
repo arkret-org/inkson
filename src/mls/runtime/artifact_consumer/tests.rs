@@ -103,11 +103,13 @@ fn consume_command() -> arkret_sdk::RecipientMlsDurableReceipt {
         claim_request_token: arkret_sdk::Base64UrlString::new("Y2xhaW0tcmVxdWVzdC1pZC0x").unwrap(),
         keypackage_ref: arkret_sdk::NonEmptyString::new(format!("sha256:{}", "33".repeat(32)))
             .unwrap(),
-        recipient: arkret_sdk::RecipientMlsDurableSigner::Device {
-            recipient_account_id: authority(),
-            recipient_device_id: device_id(),
-            device_verification_method: method.clone(),
+        recipient_actor_id: arkret_sdk::ActorId::account(authority()),
+        recipient_endpoint: arkret_sdk::EndpointId::Device {
+            device_id: device_id(),
         },
+        authorization_event_id: "ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape"
+            .parse()
+            .unwrap(),
         recipient_id: authority().station_id,
         effective_scope: arkret_sdk::ScopeRef::Realm {
             realm_id: realm_id(),
@@ -248,11 +250,16 @@ async fn full_roster_checkpoint_and_conflict_survive_restart() {
     consume.effective_scope = scope.clone();
     consume.mls_epoch = 0;
     consume.recipient_id = account.station_id.clone();
-    consume.recipient = arkret_sdk::RecipientMlsDurableSigner::Device {
-        recipient_account_id: account,
-        recipient_device_id: profile.device_id.clone(),
-        device_verification_method: arkret_sdk::DidUrl::new("did:web:bob.example#device").unwrap(),
+    consume.recipient_actor_id = arkret_sdk::ActorId::account(account);
+    consume.recipient_endpoint = arkret_sdk::EndpointId::Device {
+        device_id: profile.device_id.clone(),
     };
+    consume.signature.kid = arkret_sdk::NonEmptyString::new(
+        arkret_sdk::DidUrl::new("did:web:bob.example#device")
+            .unwrap()
+            .to_string(),
+    )
+    .unwrap();
     let mut stage = crate::mls::checkpoint_port::CheckpointPort {
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),

@@ -153,6 +153,10 @@ pub(crate) fn apply_account_data_entries(
             continue;
         }
         if account_data_key == AccountDataKey::DND_SCHEDULE {
+            if entry.payload.get("tombstone").and_then(Value::as_bool) == Some(true) {
+                store.set_notification_dnd_settings(None);
+                continue;
+            }
             match crate::account_data::decrypt_account_data_entry(
                 authority,
                 account_data_key,
@@ -162,14 +166,17 @@ pub(crate) fn apply_account_data_entries(
                     let mut current = store.notification_dnd_settings();
                     match chime::apply_dnd_update(&mut current, &content) {
                         Ok(()) => store.set_notification_dnd_settings(current),
-                        Err(rejection) => tracing::warn!(
-                            code = rejection.wire_code(),
-                            reason = %rejection.reason,
-                            "sync engine: ignoring invalid ak.dnd_schedule; retaining the last valid setting"
-                        ),
+                        Err(rejection) => {
+                            store.dnd_repair_for = Some(authority.clone());
+                            tracing::warn!(
+                                code = rejection.wire_code(),
+                                "sync engine: ignoring invalid ak.dnd_schedule; retaining the last valid setting"
+                            );
+                        }
                     }
                 }
                 Err(error) => {
+                    store.dnd_repair_for = Some(authority.clone());
                     tracing::warn!("sync engine: ignoring undecryptable ak.dnd_schedule: {error}")
                 }
             }

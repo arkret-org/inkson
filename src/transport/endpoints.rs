@@ -305,8 +305,7 @@ impl MlsEndpoints<'_> {
         let body = arkret_models_crypto::KeyPackagesUploadRequestBody {
             endpoint_auth_bundles: vec![bundle],
             actor_id: first.actor_id.clone(),
-            device_id: Some(device_id),
-            agent_verification_method: None,
+            endpoint: arkret_wire::EndpointId::Device { device_id },
             agent_key_authorize_event_id: None,
             keypackages,
         };
@@ -320,8 +319,8 @@ impl MlsEndpoints<'_> {
         owner: &arkret_wire::MlsJoinSigner,
     ) -> anyhow::Result<arkret_sdk::KeyPackagesUploadResponseBody> {
         let device = body
-            .device_id
-            .as_ref()
+            .endpoint
+            .device_id()
             .ok_or_else(|| anyhow::anyhow!("missing upload device"))?;
         let signer = crate::event_signer::active_signer()
             .ok_or_else(|| anyhow::anyhow!("no active device signer"))?;
@@ -378,7 +377,10 @@ impl MlsEndpoints<'_> {
         }
         let body = arkret_models_crypto::KeyPackagesRevokeRequestBody {
             keypackage_refs,
-            device_id: device_id.clone(),
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: device_id.clone(),
+            },
+            agent_key_authorize_event_id: None,
             reason: None,
         };
         self.transport

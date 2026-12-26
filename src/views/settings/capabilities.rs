@@ -464,8 +464,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                             )
                                         }),
                                         Err(error) => {
-                                            if relinquish_failure_requires_refresh(&error.display())
-                                            {
+                                            if crate::api_error::is_commit_revision_mismatch(
+                                                error.inner(),
+                                            ) {
                                                 refresh.revise(|value| {
                                                     *value = value.wrapping_add(1);
                                                 });
@@ -606,10 +607,6 @@ fn relinquish_failure_hint(error_text: &str) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-fn relinquish_failure_requires_refresh(error_text: &str) -> bool {
-    error_text.contains("cas_conflict")
 }
 
 #[cfg(test)]
@@ -836,10 +833,31 @@ mod tests {
     }
 
     #[test]
-    fn cas_conflict_requires_refresh_before_another_confirmation() {
-        assert!(relinquish_failure_requires_refresh(
-            "server rejected event: cas_conflict"
-        ));
-        assert!(!relinquish_failure_requires_refresh("dependency_pending"));
+    fn only_a_confirmed_commit_mismatch_refreshes_the_grant_before_reconfirmation() {
+        use crate::api_error::is_commit_revision_mismatch;
+        let refusal = |code| {
+            anyhow::Error::new(crate::api_error::TransportClientError {
+                status: reqwest::StatusCode::CONFLICT,
+                error: arkret_sdk::Problem::from_code(code, "commit_revision_mismatch"),
+            })
+        };
+        assert!(is_commit_revision_mismatch(&refusal(
+            "commit_revision_mismatch"
+        )));
+        assert!(!is_commit_revision_mismatch(&refusal("cas_conflict")));
+        assert!(!is_commit_revision_mismatch(&refusal(
+            "failed_precondition"
+        )));
+        assert!(!is_commit_revision_mismatch(&anyhow::anyhow!(
+            "commit_revision_mismatch"
+        )));
+        let rejected = crate::ephemeral::ensure_authority_accepted(
+            arkret_wire::AuthoritySubmitResponseBody::Rejected {
+                status: arkret_wire::AuthorityRejectionStatus::Rejected,
+                reason_code: arkret_wire::ReasonCode::COMMIT_REVISION_MISMATCH.to_owned(),
+            },
+        )
+        .unwrap_err();
+        assert!(is_commit_revision_mismatch(&rejected));
     }
 }

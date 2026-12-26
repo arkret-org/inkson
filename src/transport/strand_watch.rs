@@ -220,13 +220,58 @@ async fn read_once(
     Ok(current)
 }
 
+fn confirmed_watch_payload(
+    request: &StrandWatchTarget,
+    confirmed: &StrandWatchObservation,
+    current: &StrandWatchObservation,
+    level: Option<StrandWatchLevel>,
+) -> anyhow::Result<StrandWatchSetPayload> {
+    use StrandWatchObservation::{Current, NeverWritten};
+    confirmed
+        .validate_for_request(request)
+        .map_err(anyhow::Error::msg)?;
+    // The stream can advance for unrelated writes. Only the watched row and
+    // its governing generation are the user's confirmation basis.
+    let unchanged = match (confirmed, current) {
+        (
+            NeverWritten {
+                governance_generation: a,
+                ..
+            },
+            NeverWritten {
+                governance_generation: b,
+                ..
+            },
+        ) => a == b,
+        (
+            Current {
+                governance_generation: a,
+                current_state: left,
+                ..
+            },
+            Current {
+                governance_generation: b,
+                current_state: right,
+                ..
+            },
+        ) => a == b && left == right,
+        _ => false,
+    };
+    anyhow::ensure!(
+        unchanged,
+        "watch revision or authority changed; refresh and confirm again"
+    );
+    payload_from_current(request, current, level)
+}
+
 pub(crate) async fn write(
     http: &arkret_sdk::http_client::Client,
     request: &StrandWatchTarget,
+    confirmed: &StrandWatchObservation,
     level: Option<StrandWatchLevel>,
 ) -> anyhow::Result<StrandWatchObservation> {
     let before = read(http, request).await?;
-    let payload = payload_from_current(request, &before, level)?;
+    let payload = confirmed_watch_payload(request, confirmed, &before, level)?;
     let operation =
         crate::operation::TypedOperationBuilder::new::<arkret_sdk::event_spec::StrandWatchSet>(
             request.realm_id.as_str(),
@@ -335,6 +380,49 @@ mod tests {
             }
         };
         (request, serde_json::from_value(current).unwrap(), bundle)
+    }
+
+    #[test]
+    fn watch_write_requires_reconfirmation_on_handoff_clear_or_public_flag_change() {
+        let (request, confirmed, _) = observation(Some(json!({"level":"all","level_public":true})));
+        let prepare = |current: &StrandWatchObservation| {
+            confirmed_watch_payload(&request, &confirmed, current, Some(StrandWatchLevel::Muted))
+        };
+        assert!(prepare(&confirmed).is_ok());
+        let mut changed = confirmed.clone();
+        if let StrandWatchObservation::Current {
+            governance_generation,
+            ..
+        } = &mut changed
+        {
+            *governance_generation += 1;
+        }
+        assert!(prepare(&changed).is_err());
+        let mut advanced = confirmed.clone();
+        if let StrandWatchObservation::Current { stream_head, .. } = &mut advanced {
+            stream_head.stream_position += 1;
+            stream_head.commit_id = arkret_sdk::StreamCommitId::from_digest([9; 32]);
+        }
+        assert!(prepare(&advanced).is_ok());
+        if let StrandWatchObservation::Current {
+            current_state,
+            stream_head,
+            ..
+        } = &mut advanced
+        {
+            current_state.revision.commit_id = stream_head.commit_id.clone();
+            current_state.revision.stream_position = stream_head.stream_position;
+        }
+        assert!(prepare(&advanced).is_err());
+        for value in [
+            serde_json::Value::Null,
+            json!({"level":"all","level_public":false}),
+        ] {
+            let mut changed = serde_json::to_value(&confirmed).unwrap();
+            changed["current_state"]["value"] = value;
+            let current = serde_json::from_value(changed).unwrap();
+            assert!(prepare(&current).is_err());
+        }
     }
 
     #[test]

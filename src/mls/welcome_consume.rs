@@ -90,11 +90,13 @@ pub(crate) fn sign_welcome_consume(
     garth::mls::signed_welcome_consume(
         delivery,
         outcome,
-        arkret_sdk::RecipientMlsDurableSigner::Device {
-            recipient_account_id: authority.clone(),
-            recipient_device_id: device_id.clone(),
-            device_verification_method: method.clone(),
-        },
+        (
+            arkret_wire::ActorId::account(authority.clone()),
+            arkret_wire::EndpointId::Device {
+                device_id: device_id.clone(),
+            },
+            method.clone(),
+        ),
         station,
         joined_epoch,
         crate::clock::now_utc(),
@@ -187,11 +189,15 @@ mod tests {
 pub(crate) fn recipient_fence(
     request: &arkret_sdk::RecipientMlsDurableReceipt,
 ) -> anyhow::Result<crate::transport::auth::AuthoringSessionFence> {
-    let arkret_sdk::RecipientMlsDurableSigner::Device {
-        recipient_account_id,
-        recipient_device_id,
-        ..
-    } = &request.recipient
+    let (
+        Some(recipient_account_id),
+        arkret_sdk::EndpointId::Device {
+            device_id: recipient_device_id,
+        },
+    ) = (
+        request.recipient_actor_id.as_account_id(),
+        &request.recipient_endpoint,
+    )
     else {
         anyhow::bail!("Account Device receipt required")
     };

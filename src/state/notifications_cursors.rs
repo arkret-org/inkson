@@ -102,6 +102,9 @@ impl LocalStateStore {
             outcome.winner_sequence > 0,
             "invalid read cursor winner sequence"
         );
+        let arkret_sdk::EndpointId::Device { device_id } = &outcome.endpoint else {
+            anyhow::bail!("human read cursor has a non-device endpoint");
+        };
         let marker = ReadMarkerRecord {
             winner_sequence: outcome.winner_sequence,
             body: ReadMarkerBody {
@@ -111,7 +114,7 @@ impl LocalStateStore {
                 position: outcome.position,
             },
             actor: actor.to_string(),
-            device_id: outcome.device_id.to_string(),
+            device_id: device_id.to_string(),
             updated_at: outcome.updated_at,
         };
         let key = read_cursor_key(&marker.body.realm_id, &marker.body.read_scope);
@@ -555,6 +558,7 @@ impl LocalStateStore {
     ) {
         self.ensure_cached_loaded();
         self.cached.notification_dnd_settings = settings;
+        self.dnd_repair_for = None;
         let _ = self.flush();
     }
 }

@@ -10,7 +10,7 @@
 //! A receiver's typed refusal or a verified durable MLS current result can
 //! establish missing coverage; a moving stream head cannot. The receiver
 //! reports it with `failed_precondition` / `epoch_update_required`. A
-//! top-level `epoch_mismatch` is a different state: a covering
+//! `failed_precondition` / `epoch_mismatch` is a different state: a covering
 //! Commit already exists, so this module does nothing for it and the sender
 //! refreshes its group and re-encrypts a new request instead.
 //!

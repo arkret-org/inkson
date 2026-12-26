@@ -156,7 +156,10 @@ pub(crate) fn leaf_authority_hint_from_claim(
         actor_id: claim.actor_id.clone(),
         signature_key,
         endpoint,
-        device_authorize_event_id: claim.device_authorize_event_id.clone(),
+        device_authorize_event_id: claim
+            .endpoint
+            .device_id()
+            .map(|_| claim.authorization_event_id.clone()),
     })
 }
 

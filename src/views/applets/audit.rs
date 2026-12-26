@@ -19,6 +19,29 @@ pub(super) async fn freeze(candidate: AuditRecord) -> anyhow::Result<AuditRecord
     Ok(store.freeze_applet_audit(candidate).await?)
 }
 
+pub(super) async fn send_install(
+    submitter: &crate::event_submit::EventSubmitter,
+    authority: &AccountId,
+    request: &AppletInstallRequestBody,
+) -> anyhow::Result<arkret_models_applet::AppletInstallResponseBody> {
+    let result = submitter
+        .http()
+        .applet_install(
+            request.plan_digest.as_str(),
+            &submitter.verify_publication(request.clone())?,
+        )
+        .await;
+    if let Err(arkret_sdk::http_client::Error::Api { status, error, .. }) = &result
+        && AppletFailure::from_problem(*status, error, arkret_wire::RetryHint::Absent)
+            == AppletFailure::Conflict
+    {
+        InksonOutboundStore::open(authority, OutboundLane::Standard)?
+            .discard_rejected_install(authority, request)
+            .await?;
+    }
+    Ok(result?)
+}
+
 pub(super) async fn submit(
     base: &str,
     token: String,
@@ -32,15 +55,7 @@ pub(super) async fn submit(
         match &mut record.attempt {
             AuditAttempt::Observed { .. } => anyhow::bail!("observed selectors are read-only"),
             AuditAttempt::Install { request, outcome } => {
-                *outcome = Some(
-                    submitter
-                        .http()
-                        .applet_install(
-                            request.plan_digest.as_str(),
-                            &submitter.verify_publication(request.as_ref().clone())?,
-                        )
-                        .await?,
-                );
+                *outcome = Some(send_install(&submitter, &record.authority, request).await?);
             }
             AuditAttempt::Revoke {
                 idempotency_key,
@@ -736,6 +751,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
                                         } else {
                                             "applets.audit.received"
                                         }),
+                                        Err(err) if failure(&err) == AppletFailure::Conflict => {
+                                            tr("applets.feedback.preview_required")
+                                        }
                                         Err(_) => tr("applets.audit.retryable"),
                                     }
                                 });

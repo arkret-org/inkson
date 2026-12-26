@@ -814,7 +814,9 @@ fn encrypt_signal_payload_with_reserved_nonce_in_store(
     let binding = arkret_wire::SignalAeadBinding {
         scope_ref: &header.scope_ref,
         sender_actor_id: &header.sender_actor_id,
-        sender_device_id: Some(&header.sender_device_id),
+        sender_endpoint: &arkret_wire::EndpointId::Device {
+            device_id: header.sender_device_id.clone(),
+        },
         authority_commit_id: &header.authority_commit_id,
 
         signal_class: header.signal_class,
@@ -893,7 +895,9 @@ fn seal_signal_envelope_with_signer(
     let mut envelope = arkret_wire::SignalEnvelope {
         scope_ref: header.scope_ref,
         sender_actor_id: header.sender_actor_id,
-        sender_device_id: Some(header.sender_device_id),
+        sender_endpoint: arkret_wire::EndpointId::Device {
+            device_id: header.sender_device_id,
+        },
         authority_commit_id: header.authority_commit_id,
 
         signal_class: header.signal_class,

@@ -641,10 +641,12 @@ fn direct_chat_unread_uses_signed_stream_positions_and_survives_reopen() {
             arkret_sdk::ReadCursorMarker {
                 winner_sequence: 1,
                 realm_id: realm.clone(),
-                device_id: arkret_sdk::DeviceId::new(
-                    "ak:device:0196419b-0000-7000-8000-000000000001",
-                )
-                .unwrap(),
+                endpoint: arkret_sdk::EndpointId::Device {
+                    device_id: arkret_sdk::DeviceId::new(
+                        "ak:device:0196419b-0000-7000-8000-000000000001",
+                    )
+                    .unwrap(),
+                },
                 read_scope: read_scope_for_cursor(realm.as_str(), Some(chats[0].as_str())),
                 position: serde_json::from_value(serde_json::json!({
                     "event_id": items[0].event.event_id,

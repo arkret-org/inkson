@@ -114,7 +114,7 @@ impl garth::signal::SignalDecryptor for MlsSignalDecryptor {
     ) -> garth::Result<Vec<u8>> {
         #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
         self.observed_gate.set("sender_revocation");
-        if let Some(device_id) = &envelope.sender_device_id
+        if let Some(device_id) = envelope.sender_endpoint.device_id()
             && crate::identity::device_directory::known_device_revoked(
                 &envelope.sender_actor_id.to_string(),
                 device_id.as_str(),

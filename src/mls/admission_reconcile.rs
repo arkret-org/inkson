@@ -291,7 +291,7 @@ async fn submit_mls_admission_for_invitee(
         )?;
         session.check_session_identity()?;
     }
-    let invitee_device_id = claim.device_id.clone();
+    let invitee_device_id = claim.endpoint.device_id().cloned();
     let authored_commit = admission_submitter
         .author_for_direct_submission(&admission.commit)
         .await?;

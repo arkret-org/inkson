@@ -554,7 +554,8 @@ impl Builder {
         let authorize_payload = AgentKeyAuthorizePayload {
             endpoint_capability_certificate: Some(certificate),
             agent_id: agent_id.clone(),
-            key_id: NonEmptyString::new("runtime-key-1").map_err(anyhow::Error::msg)?,
+            runtime_installation_id: runtime_claim.runtime_installation_id.clone(),
+            key_id: arkret_wire::AgentKeyId::new("runtime-key-1").map_err(anyhow::Error::msg)?,
             public_key,
             accountable_principal_id: controller.principal_id.clone(),
             agent_key_scope: requested_scope.clone(),

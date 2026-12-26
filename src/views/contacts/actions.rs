@@ -145,7 +145,18 @@ pub(crate) fn run_contact_action(
                     .map(|_| ())
                 }
             };
-            if stamp.is_current(&context) && result.is_ok() {
+            // Refresh stale grants without resubmitting a signed Contact intent.
+            // A lineage conflict cannot replace the last confirmed direction.
+            let stale_scope = result.as_ref().is_err_and(|error| {
+                crate::api_error::api_error_status_and_envelope(error.inner()).is_some_and(
+                    |(status, problem)| {
+                        status.as_u16() == problem.status
+                            && garth::admission_precondition_reason(problem)
+                                == Some(arkret_wire::ReasonCode::ContactScopeStale)
+                    },
+                )
+            });
+            if stamp.is_current(&context) && (result.is_ok() || stale_scope) {
                 context
                     .contact_refresh
                     .revise(|revision| *revision = revision.wrapping_add(1));

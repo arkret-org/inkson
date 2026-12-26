@@ -113,7 +113,7 @@ fn keypackage_claim_request_carries_required_capabilities() {
     assert!(agent_body.target_account_id.is_none());
     assert!(agent_body.target_device_ids.is_empty());
     assert_eq!(
-        agent_body.target_agent_id.as_ref().unwrap().as_str(),
+        agent_body.target_agent_account_id.as_ref().unwrap().principal_id.as_str(),
         "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG"
     );
     assert_eq!(

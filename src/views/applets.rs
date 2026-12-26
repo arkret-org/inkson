@@ -173,14 +173,16 @@ fn now_ms() -> i64 {
     crate::clock::now_utc_millis().as_millisecond()
 }
 fn failure(error: &ApiCallError) -> AppletFailure {
-    let status = crate::api_error::api_error_status_and_envelope(error.inner())
-        .map(|(status, _)| status.as_u16());
-    AppletFailure::classify(
-        if error.is_auth_expired() {
-            Some(401)
-        } else {
-            status
-        },
+    if error.is_auth_expired() {
+        return AppletFailure::Permission;
+    }
+    let Some((status, problem)) = crate::api_error::api_error_status_and_envelope(error.inner())
+    else {
+        return AppletFailure::Other;
+    };
+    AppletFailure::from_problem(
+        status.as_u16(),
+        problem,
         crate::api_error::retry_hint(error.inner()),
     )
 }
@@ -639,7 +641,7 @@ impl AppletPage {
                                                        attempt: crate::outbound_store::applet_audit::AuditAttempt::Install { request: Box::new(body), outcome: None },
                                                    }).await?;
                                                    let crate::outbound_store::applet_audit::AuditAttempt::Install { request, .. } = &record.attempt else { anyhow::bail!("wrong Applet audit operation"); };
-                                                   let outcome = submitter.http().applet_install(request.plan_digest.as_str(), &submitter.verify_publication(request.as_ref().clone())?).await?;
+                                                   let outcome = audit::send_install(&submitter, &record.authority, request).await?;
                                                    let mut record = record;
                                                    if let crate::outbound_store::applet_audit::AuditAttempt::Install { outcome: saved, .. } = &mut record.attempt { *saved = Some(outcome.clone()); }
                                                    let store = crate::outbound_store::InksonOutboundStore::open(&record.authority, crate::outbound_store::OutboundLane::Standard)?;
@@ -657,6 +659,10 @@ impl AppletPage {
                                                            install_approve_actions.revise(|value|{*value=String::new();});
                                                            ghost_mode.revise(|value| *value = "off".into());
                                                            install_preview.revise(|value|{*value=None;});
+                                                   }
+                                                   Err(err) if failure(&err) == AppletFailure::Conflict => {
+                                                       install_preview.revise(|value| *value = None);
+                                                       install_status.revise(|value| *value = Some(AppletInstallFeedback::PreviewRequired));
                                                    }
                                                    Err(err) => install_status.revise(|value|{*value=Some(AppletInstallFeedback::InstallFailed(std::sync::Arc::new(err)));}),
                                                }

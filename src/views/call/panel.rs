@@ -1473,22 +1473,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                     && f.session_focus.is_none()
                             }) && roster.iter().any(|p| {
                                 p.actor_id == delivery.invitation.inviter_actor_id
-                                    && match (&p.endpoint, &delivery.envelope.sender_device_id) {
-                                        (
-                                            arkret_wire::EndpointId::Device { device_id },
-                                            Some(sender),
-                                        ) => device_id == sender,
-                                        (
-                                            arkret_wire::EndpointId::AgentRuntime {
-                                                verification_method,
-                                            },
-                                            None,
-                                        ) => {
-                                            *verification_method
-                                                == delivery.envelope.proof.verification_method
-                                        }
-                                        _ => false,
-                                    }
+                                    && p.endpoint == delivery.envelope.sender_endpoint
                             }) =>
                         {
                             true

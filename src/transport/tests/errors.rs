@@ -44,7 +44,7 @@ fn rejected_refresh_proof_requires_login_but_an_ordinary_proof_error_does_not_re
 fn decodes_canonical_problem_details() {
     let body = serde_json::to_vec(
         &arkret_sdk::Problem::new(
-            "conflict",
+            "commit_revision_mismatch",
             StatusCode::CONFLICT.as_u16(),
             "revision mismatch",
         )
@@ -54,7 +54,8 @@ fn decodes_canonical_problem_details() {
     )
     .unwrap();
     let decoded = decode_arkret_error(StatusCode::CONFLICT, &body);
-    assert_eq!(decoded.diagnostic_code(), "conflict");
+    assert_eq!(decoded.code(), "failed_precondition");
+    assert_eq!(decoded.diagnostic_code(), "commit_revision_mismatch");
     assert_eq!(decoded.detail, "revision mismatch");
     assert_eq!(decoded.retry_after_ms(), Some(250));
     assert_eq!(decoded.extensions["scope"], "repo");

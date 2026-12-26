@@ -63,6 +63,61 @@ mod tests {
     use crate::state::LocalStateStore;
 
     #[test]
+    fn invalid_decrypted_dnd_never_replaces_a_verified_schedule() {
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::new()),
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let open = || LocalStateStore::with_path(directory.path().join("state.json"));
+        let mut store = open();
+        let authority = crate::test_support::authority("did:web:dnd.example");
+        let actor = arkret_sdk::ActorId::account(authority.clone());
+        let key = arkret_wire::AccountDataKey::DND_SCHEDULE;
+        crate::mls::runtime::store_account_mls_secret(
+            crate::secure_key_store::default_secure_key_store("inkson").as_ref(),
+            &authority,
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7u8; 32]),
+        )
+        .unwrap();
+        let valid = json!({"dnd":{"enabled":true,"schedule":{"timezone":"Etc/UTC","all_day":true,"periods":[]},"exceptions":[]}});
+        let expected = chime::parse_dnd_settings(&valid).unwrap();
+        for (revision, doc) in [
+            valid["dnd"].clone(),
+            valid.clone(),
+            json!({"dnd":valid["dnd"],"extra":true}),
+            json!({"dnd":{"enabled":false}}),
+            valid["dnd"].clone(),
+            valid.clone(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let encrypted = arkret_sdk::account_data_crypto::seal_account_data_value(
+                &[7; 32], &actor, key, &doc,
+            )
+            .unwrap();
+            let event: arkret_sdk::Event = serde_json::from_value(json!({
+                "event_id":"ak:event:AcsFZ3o2tOdN3EFpNceeLV-aI3jZkB9S34_4YIwJ5DLy",
+                "kind":"ak.account_data.set",
+                "scope_ref":{"kind":"realm","realm_id":"ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"},
+                "actor_id":actor,
+                "created_at":"2026-09-27T00:00:00.000Z",
+                "payload":{"key":key,"expected_server_revision":revision.to_string(),"encrypted_payload":encrypted}
+            })).unwrap();
+            crate::sync_engine::apply_account_data_entries(&mut store, &[event], &authority)
+                .unwrap();
+            assert_eq!(
+                store.dnd_repair_for.as_ref(),
+                (doc != valid).then_some(&authority)
+            );
+            assert_eq!(
+                open().notification_dnd_settings().as_ref(),
+                (revision > 0).then_some(&expected)
+            );
+        }
+    }
+
+    #[test]
     fn invalid_push_updates_preserve_durable_mute_until_authorized_delete() {
         let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
             std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::new()),

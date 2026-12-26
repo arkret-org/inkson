@@ -53,7 +53,14 @@ pub(super) fn notifications(scope: &Scope, context: Rc<InksonContext>) -> View {
         .map(|account| account.authority.clone());
     let edited_enabled = scope.cage(None::<bool>);
     let edited_all_day = scope.cage(None::<bool>);
-    let feedback = scope.cage(String::new());
+    let repair = context.state_store.read(|store| {
+        editor_account.is_some() && store.dnd_repair_for.as_ref() == editor_account.as_ref()
+    });
+    let feedback = scope.cage(if repair {
+        context.tr("settings.notifications.dnd_repair")
+    } else {
+        String::new()
+    });
     let sound = scope.cage(
         context
             .state_store

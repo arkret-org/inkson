@@ -227,16 +227,34 @@ pub fn rate_limited_retry_after(error: &anyhow::Error) -> Option<u64> {
     super::retry_floor_ms(error)
 }
 
+pub(crate) fn is_commit_revision_mismatch(error: &anyhow::Error) -> bool {
+    if let Some((status, problem)) = api_error_status_and_envelope(error) {
+        return status.as_u16() == problem.status
+            && garth::admission_precondition_reason(problem)
+                == Some(arkret_wire::ReasonCode::CommitRevisionMismatch);
+    }
+    crate::ephemeral::authority_rejected_for_reason(
+        error,
+        arkret_wire::ReasonCode::COMMIT_REVISION_MISMATCH,
+    )
+}
+
 /// The current MLS send-gate refusal carried by one Station answer, if any.
 ///
 /// Classification is by the typed registered identity only:
-/// top-level `epoch_mismatch` means refresh the group and re-encrypt a new
+/// `failed_precondition` + `epoch_mismatch` means refresh the group and re-encrypt a new
 /// request; `failed_precondition` + `epoch_update_required` means pause until a
 /// covering Commit lands. Problem detail text is never consulted, and a
 /// key-access consumption refusal (`mls_governance_binding_stale`) is neither.
 pub(crate) fn mls_send_refusal(error: &anyhow::Error) -> Option<garth::MlsSendRefusal> {
-    let (_, envelope) = api_error_status_and_envelope(error)?;
-    garth::MlsSendRefusal::from_problem(envelope)
+    if let Some((status, envelope)) = api_error_status_and_envelope(error) {
+        return (status.as_u16() == envelope.status)
+            .then(|| garth::MlsSendRefusal::from_problem(envelope))
+            .flatten();
+    }
+    garth::MlsSendRefusal::from_rejection_reason(crate::ephemeral::authority_rejection_reason(
+        error,
+    )?)
 }
 
 /// The governance Station refused an `ak.agent.action_approve` confirmation

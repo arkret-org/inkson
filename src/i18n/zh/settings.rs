@@ -256,6 +256,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "请先开启声音提醒再测试。",
     );
     dict.set("settings.notifications.dnd_mode", "免打扰模式");
+    dict.set(
+        "settings.notifications.dnd_repair",
+        "无法应用同步的免打扰日程。请检查当前设置并重新保存。",
+    );
     dict.set("settings.notifications.dnd", " 免打扰");
     dict.set("settings.notifications.dnd_off", "关闭");
     dict.set("settings.notifications.dnd_now", "现在");

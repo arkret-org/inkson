@@ -23,10 +23,14 @@ fn to_device_sender_dedup_key(
             device_message_id.as_str()
         ),
         arkret_sdk::DeviceMessageSender::Agent {
-            sender_agent_id, ..
+            sender_agent_account_id,
+            sender_agent_verification_method,
+            ..
         } => format!(
-            "agent:{}|{}",
-            sender_agent_id.as_str(),
+            "agent:{}|{}|{}|{}",
+            sender_agent_account_id.principal_id.as_str(),
+            sender_agent_account_id.station_id.as_str(),
+            sender_agent_verification_method.as_str(),
             device_message_id.as_str()
         ),
         arkret_sdk::DeviceMessageSender::Station { sender_station_id } => {
@@ -328,13 +332,13 @@ mod dedup_key_tests {
             ),
             (
                 serde_json::json!({
-                "sender_agent_id": "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
+                "sender_agent_account_id": {"principal_id":"ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG","station_id":"ak:did_core:webvh:z6mkfixturestation"},
                 "sender_agent_verification_method":
                     "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1",
                 "sender_agent_key_authorize_event_id":
                     "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
                 }),
-                "agent:ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG|ak:device_message:0196419b-0000-7000-8000-000000000071",
+                "agent:ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG|ak:did_core:webvh:z6mkfixturestation|did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1|ak:device_message:0196419b-0000-7000-8000-000000000071",
             ),
             (
                 serde_json::json!({
@@ -365,7 +369,7 @@ mod dedup_key_tests {
         .unwrap();
         let sender = |method: &str, event_id: &str| {
             serde_json::from_value::<arkret_sdk::DeviceMessageSender>(serde_json::json!({
-                "sender_agent_id": "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG",
+                "sender_agent_account_id": {"principal_id":"ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG","station_id":"ak:did_core:webvh:z6mkfixturestation"},
                 "sender_agent_verification_method": method,
                 "sender_agent_key_authorize_event_id": event_id
             }))
@@ -373,6 +377,22 @@ mod dedup_key_tests {
         };
 
         assert_eq!(
+            to_device_sender_dedup_key(
+                &sender(
+                    "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1",
+                    "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
+                ),
+                &message_id
+            ),
+            to_device_sender_dedup_key(
+                &sender(
+                    "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1",
+                    "ak:event:ASeIBHNVQyeIcU4aBIt2t2BF_ikuVMH0kNru_HgO_gG1"
+                ),
+                &message_id
+            )
+        );
+        assert_ne!(
             to_device_sender_dedup_key(
                 &sender(
                     "did:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG#agent-key-1",

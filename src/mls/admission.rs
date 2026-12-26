@@ -526,32 +526,25 @@ mod tests {
         record: &arkret_sdk::MlsKeyPackageRecord,
         device_authorize_event_id: &str,
     ) -> arkret_sdk::KeyPackageClaimRecord {
-        let device_id = match &record.endpoint {
-            arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => device_id.clone(),
-            _ => panic!("test fixture requires a human-device record"),
-        };
         let expires_at = crate::test_support::fixture_expiry(
             record.created_at,
             arkret_wire::ProtocolTimeToleranceScenario::MlsClaim,
         );
+        let claim_attestation = crate::test_support::account_claim_attestation(
+            record,
+            "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a",
+            device_authorize_event_id,
+            expires_at,
+        );
         arkret_sdk::KeyPackageClaimRecord {
-            claim_attestation: crate::test_support::device_claim_attestation(
-                record,
-                "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a",
-                device_authorize_event_id,
-                expires_at,
-            ),
+            endpoint: claim_attestation.endpoint.clone(),
+            authorization_event_id: claim_attestation.authorization_event_ref.clone(),
+            claim_attestation,
             claim_id: "ak:keypackage_claim:01904100-0000-7000-8000-00000000000a".to_owned(),
             keypackage_ref: record.keypackage_ref.as_str().to_owned(),
             actor_id: record.actor_id.clone(),
-            device_id: Some(device_id),
-            agent_verification_method: None,
             keypackage: record.keypackage.clone(),
             capabilities: record.capabilities.clone(),
-            device_authorize_event_id: Some(
-                arkret_sdk::EventId::new(device_authorize_event_id.to_owned()).unwrap(),
-            ),
-            agent_key_authorize_event_id: None,
             expires_at,
             revocation_status: None,
             last_resort: None,
@@ -591,9 +584,9 @@ mod tests {
                 .map(|value| arkret_sdk::NonEmptyString::new(value).unwrap())
                 .collect(),
             expires_at: claim.expires_at,
-            target_device_ids: claim.device_id.clone().into_iter().collect(),
+            target_device_ids: claim.endpoint.device_id().cloned().into_iter().collect(),
             target_keypackage_ref: None,
-            target_agent_id: None,
+            target_agent_account_id: None,
             target_agent_verification_method: None,
             target_agent_key_authorize_event_id: None,
             timeout_ms: None,

@@ -294,6 +294,7 @@ impl LocalStateStore {
             account_backend: Mutex::new(None),
             cached_account_key: None,
             contact_remarks_restored_for: None,
+            dnd_repair_for: None,
             read_cursor_refresh_requested: false,
             product_current_demand: Arc::new(Mutex::new(None)),
             current_view: Arc::new(Mutex::new(None)),
