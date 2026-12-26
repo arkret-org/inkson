@@ -560,10 +560,19 @@ fn returning_session_errors_preserve_retry_setup_and_security_boundaries() {
         arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
         arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
     ] {
-        assert!(matches!(
-            classify_returning_session_exchange_error(api_exchange_error(503, code)),
-            ReturningSessionExchangeError::Fatal(_)
-        ));
+        let problem = crate::api_error::replay_fixture(code);
+        assert_eq!(problem.diagnostic_code(), code);
+        for status in [problem.status, 503] {
+            let error = garth::Error::Api {
+                status,
+                error: Box::new(problem.clone()),
+                retry_after: None,
+            };
+            assert!(matches!(
+                classify_returning_session_exchange_error(error),
+                ReturningSessionExchangeError::Fatal(_)
+            ));
+        }
     }
     for status in [429, 503] {
         assert!(matches!(

@@ -716,15 +716,8 @@ async fn empty_checkpoint_publishes_connection_only_after_durable_save_under_ori
 }
 
 fn terminal_refresh_refusal() -> anyhow::Error {
-    let mut problem = arkret_sdk::Problem::from_code(
-        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
-        "refresh refused",
-    );
-    problem.extensions.insert(
-        "session_grant_id".into(),
-        json!("ak:session_grant:019a0000-0000-7000-8000-000000000001"),
-    );
-    problem.extensions.insert("state".into(), json!("revoked"));
+    let problem =
+        crate::api_error::replay_fixture(arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL);
     anyhow::Error::new(garth::Error::Api {
         status: 409,
         error: Box::new(problem),

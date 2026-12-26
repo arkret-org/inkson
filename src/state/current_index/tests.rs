@@ -133,6 +133,7 @@ async fn signal_product_material_is_cleared_when_installed_governance_advances()
         owner_actions: vec![],
         profile_actions: vec![],
         agent: None,
+        applet: None,
     };
     assert!(!store.signal_product_cut_current(&material).await.unwrap());
     store

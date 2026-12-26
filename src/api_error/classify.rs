@@ -170,8 +170,7 @@ pub fn is_terminal_session_grant_refresh_error(error: &anyhow::Error) -> bool {
 }
 
 fn terminal_session_grant_replay_error(status: StatusCode, envelope: &Problem) -> bool {
-    use arkret_sdk::error_codes::ErrorCode;
-    if envelope.status != status.as_u16() {
+    if envelope.status != status.as_u16() || envelope.validate().is_err() {
         return false;
     }
     match envelope.diagnostic_code() {

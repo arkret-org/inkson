@@ -7,7 +7,7 @@ use arkret_models_collaboration::sync_frames::account_subscribe::{
     AccountSubscribeFrameKind, AccountSubscribeParameters, AccountSubscribeReadAction,
 };
 use arkret_models_collaboration::sync_frames::websocket::*;
-use arkret_wire::websocket_binding::WebSocketOperationId;
+use arkret_wire::websocket_binding::{WebSocketChannelErrorCode, WebSocketOperationId};
 use garth::websocket::{
     BoxSocketFuture, ChannelBackpressureDecision, DEFAULT_CHANNEL_RETIREMENT_GRACE,
     DEFAULT_MAX_OPEN_CHANNELS, DEFAULT_MAX_USED_CHANNELS, RailRolloverDecision, WebSocketPacer,
@@ -33,7 +33,7 @@ impl WebSocketPacer for InksonPacer {
 #[derive(Debug)]
 enum ChannelFailure {
     Local(String),
-    Remote(arkret_wire::Problem),
+    Remote(arkret_wire::WebSocketTransportError<WebSocketChannelErrorCode>),
 }
 
 #[derive(Debug)]
@@ -247,19 +247,16 @@ impl SharedConnection {
                     return Err(garth::Error::Protocol("data before opened".to_owned()));
                 }
                 WebSocketServerFrame::ChannelError { error, .. } => {
-                    let problem = arkret_wire::Problem::new(
-                        error.code.as_str(), error.code.http_status(), error.message.clone(),
-                    );
-                    let failure = garth::Error::Api {
-                        status: problem.status,
-                        error: Box::new(problem.clone()), retry_after: None,
-                    };
+                    if error.code == WebSocketChannelErrorCode::ChannelKeyReused {
+                        return Ok(false);
+                    }
+                    let failure = garth::Error::WebSocketChannel(error.clone());
                     // A bad resume handle retires only that handle. The
                     // consumer can reopen this selector after clearing it.
                     if !failure.is_invalid_cursor() {
                         q.refused.insert(c.selector.clone());
                     }
-                    c.failure = Some(ChannelFailure::Remote(problem));
+                    c.failure = Some(ChannelFailure::Remote(error.clone()));
                     c.closed = true;
                     return Ok(false);
                 }
@@ -309,11 +306,7 @@ impl SharedConnection {
             if let Some(failure) = &c.failure {
                 return Err(match failure {
                     ChannelFailure::Local(reason) => garth::Error::Http(reason.clone()),
-                    ChannelFailure::Remote(problem) => garth::Error::Api {
-                        status: problem.status,
-                        error: Box::new(problem.clone()),
-                        retry_after: None,
-                    },
+                    ChannelFailure::Remote(error) => garth::Error::WebSocketChannel(error.clone()),
                 });
             }
             if q.closed || c.closed {

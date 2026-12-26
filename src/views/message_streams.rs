@@ -216,6 +216,7 @@ mod tests {
                 owner_actions: vec![],
                 profile_actions: vec![],
                 agent: None,
+                applet: None,
             },
         ));
         let mut admitted = AdmittedSignal {

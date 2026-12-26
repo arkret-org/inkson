@@ -212,7 +212,7 @@ fn consumers_own_opens_and_dropping_unsent_channel_cancels_only_that_open() {
     ));
 }
 #[test]
-fn invalid_resume_preserves_api_semantics_and_only_reopens_its_selector() {
+fn invalid_resume_preserves_channel_error_and_only_reopens_its_selector() {
     let connection = SharedConnection::new();
     connection.set_ready(true);
     let events = events();
@@ -224,7 +224,17 @@ fn invalid_resume_preserves_api_semantics_and_only_reopens_its_selector() {
         .publish(WebSocketServerFrame::ChannelError {
             channel_key: stream.id.clone(),
             error: arkret_wire::WebSocketTransportError::new(
-                arkret_wire::ErrorCode::StreamResyncRequired,
+                WebSocketChannelErrorCode::ChannelKeyReused,
+                "duplicate",
+            ),
+        })
+        .unwrap();
+    assert!(connection.pop(&stream.id).unwrap().is_none());
+    connection
+        .publish(WebSocketServerFrame::ChannelError {
+            channel_key: stream.id.clone(),
+            error: arkret_wire::WebSocketTransportError::new(
+                WebSocketChannelErrorCode::CursorIntegrityInvalid,
                 "invalid committed stream cursor",
             ),
         })

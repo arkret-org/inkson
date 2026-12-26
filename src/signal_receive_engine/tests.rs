@@ -215,6 +215,7 @@ fn authorize_typing(signal: &mut AdmittedSignal) {
                 owner_actions: vec![],
                 profile_actions: vec![],
                 agent: None,
+                applet: None,
             },
         )),
     ));

@@ -201,8 +201,7 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
         }
         if matches!(
             reason,
-            "unsupported_profile"
-                | ReasonCode::UNSUPPORTED_AEAD_PROFILE
+            ReasonCode::UNSUPPORTED_AEAD_PROFILE
                 | ReasonCode::UNSUPPORTED_ATTACHMENT_SCHEME
                 | ReasonCode::UNSUPPORTED_CIPHERSUITE
                 | ReasonCode::UNSUPPORTED_DIGEST_ALGORITHM
@@ -287,9 +286,6 @@ pub(crate) fn user_facing_error_key(error: &anyhow::Error) -> Option<&'static st
     }
     if code == ErrorCode::CAPABILITY_DENIED {
         return Some("error.permission_denied");
-    }
-    if code == arkret_wire::ReasonCode::UNSUPPORTED_PROFILE {
-        return Some("error.unsupported_profile");
     }
     if matches!(
         code,
@@ -393,6 +389,29 @@ pub(crate) fn maybe_dispatch_policy_deny(status: StatusCode, envelope: &Problem)
         envelope.detail.to_owned(),
         obligations,
     );
+}
+
+#[cfg(test)]
+pub(crate) fn replay_fixture(code: &str) -> Problem {
+    use arkret_wire::{
+        ReasonCode, SessionGrantId, SessionGrantReplayExpiredProblemExtensions,
+        SessionGrantReplayTerminalProblemExtensions, SessionGrantReplayTerminalState,
+    };
+    let id = SessionGrantId::new_v7_at(1_794_657_600_000);
+    match code {
+        ReasonCode::SESSION_GRANT_REPLAY_EXPIRED => Problem::session_grant_replay_expired(
+            "expired",
+            SessionGrantReplayExpiredProblemExtensions::new(id),
+        ),
+        ReasonCode::SESSION_GRANT_REPLAY_TERMINAL => Problem::session_grant_replay_terminal(
+            "revoked",
+            SessionGrantReplayTerminalProblemExtensions::new(
+                id,
+                SessionGrantReplayTerminalState::Revoked,
+            ),
+        ),
+        _ => Problem::from_code(code, "fixture"),
+    }
 }
 
 #[cfg(test)]
@@ -574,8 +593,8 @@ mod tests {
         use arkret_sdk::error_codes::ErrorCode;
 
         let permission = sdk_api_error(403, ErrorCode::CAPABILITY_DENIED);
-        let profile = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_PROFILE);
-        let unsupported_data = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_EVENT_KIND);
+        let profile = sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_AEAD_PROFILE);
+        let unsupported_data = sdk_api_error(501, arkret_wire::ReasonCode::UNSUPPORTED_EVENT_KIND);
         let unsupported_version =
             sdk_api_error(422, arkret_wire::ReasonCode::UNSUPPORTED_OPERATION_VERSION);
         let invalid_data = sdk_api_error(422, ErrorCode::SCHEMA_VIOLATION);
@@ -828,15 +847,14 @@ mod tests {
     }
 
     fn replay_refresh_refusal(code: &str, state: Option<&str>, status: u16) -> anyhow::Error {
-        let mut problem = Problem::from_code(code, "refresh refused");
+        let mut problem = replay_fixture(code);
         if let Some(state) = state {
-            problem.extensions.insert(
-                "session_grant_id".into(),
-                serde_json::json!("ak:session_grant:019a0000-0000-7000-8000-000000000001"),
-            );
             problem
                 .extensions
                 .insert("state".into(), serde_json::json!(state));
+        } else {
+            problem.extensions.remove("state");
+            problem.extensions.remove("session_grant_id");
         }
         anyhow::Error::new(garth::Error::from(arkret_sdk::http_client::Error::Api {
             status,
@@ -848,7 +866,6 @@ mod tests {
 
     #[test]
     fn garth_refresh_replay_terminations_keep_the_registered_api_envelope() {
-        use arkret_sdk::error_codes::ErrorCode;
         for (code, state, expected_status) in [
             (
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
@@ -882,7 +899,6 @@ mod tests {
 
     #[test]
     fn refresh_replay_rejects_wrong_status_invalid_details_and_opaque_messages() {
-        use arkret_sdk::error_codes::ErrorCode;
         for error in [
             replay_refresh_refusal(
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
@@ -902,7 +918,7 @@ mod tests {
             replay_refresh_refusal(
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
                 None,
-                409,
+                410,
             ),
             replay_refresh_refusal(
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
