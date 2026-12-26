@@ -16,8 +16,7 @@ export const IMPLEMENTED_REMAINING_OPERATIONS = new Set([
   "ak.edge.applet.read.ping.v1", "ak.edge.applet.read.describe.v1", "ak.edge.applet.protocol.resource.get.v1",
   "ak.edge.applet.realm.read.resolve.v1", "ak.edge.applet.third_party_location.read.resolve.v1",
   "ak.peer.committed_event.read.scan.v1", "ak.peer.current_state.read.exact.v1",
-  "ak.open.realm_authority_bundle.read.resolve.v1", "ak.root.identity.document.read.resolve.v1",
-  "ak.root.identity.log.read.list.v1", "ak.root.identity.receipt.read.list.v1",
+  "ak.open.realm_authority_bundle.read.resolve.v1",
   "ak.self.account_data.read.list.v1", "ak.self.actor_private_events.command.submit.v1",
   "ak.self.blob.resource.head.v1", "ak.self.committed_event.delivery_status.resource.get.v1",
   "ak.self.realm_link.read.list.v1",
@@ -76,9 +75,6 @@ export async function additionalOperationProbe(operation: MockOperation, handler
     validateMockSchema(id === "ak.peer.current_state.read.exact.v1" ? "schemas/exact-current-state-read.schema.json#/$defs/peer_exact_current_state_read_request_body"
       : "schemas/authority-commit-operations.schema.json#/$defs/stream_scan_request_body", request.postData);
     return request;
-  }
-  if (id.startsWith("ak.root.identity.")) {
-    request.url += `?did=${encodeURIComponent(CURRENT_PRINCIPAL_DID)}`; return request;
   }
   if (id.startsWith("ak.self.account_data.") || id === "ak.self.actor_private_events.command.submit.v1") {
     const address = `https://local.host/_arkret/self/account-data/${encodeURIComponent(BLOCKLIST_KEY)}`;

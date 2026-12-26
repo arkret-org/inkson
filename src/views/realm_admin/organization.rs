@@ -1,10 +1,4 @@
-//! Accepted Realm organization relationships and lifecycle phases.
-//!
-//! Write side: binding a Realm to an organization and signing organization-side
-//! statements (and revocations) is the organization DID controller's authority,
-//! exercised in the admin console (codmin). inkson does NOT mint or submit
-//! organization-side signatures and does NOT call coauth admin endpoints; this
-//! panel only reads and links operators to where the binding flow lives.
+//! Inspect Realm organization relationships and sign with existing local control keys.
 
 use std::rc::Rc;
 
@@ -19,8 +13,8 @@ use arkret_models_kernel::governance::realm_governance::{
 use glory::{Cage, Scope};
 
 use crate::organization::{
-    OrganizationStatementInput, load_organization_control_key, prepare_organization_inception,
-    sign_organization_statement, store_organization_control_seed,
+    OrganizationStatementInput, load_organization_control_key,
+    sign_organization_statement,
 };
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::with_authed_sdk_client;
@@ -36,7 +30,7 @@ pub struct ServerAdminSignal(pub Cage<bool>);
 
 /// Best-effort read of the context-provided server-admin signal. Returns `false`
 /// when no provider is mounted (e.g. unit tests) so callers fail closed: the
-/// organization create/bind write UI stays hidden unless the viewer is a proven
+/// organization binding write UI stays hidden unless the viewer is a proven
 /// server administrator.
 pub fn is_server_admin(context: &InksonContext) -> bool {
     context.is_server_admin.get()
@@ -68,25 +62,6 @@ fn load_created_organizations(store: &crate::state::LocalStateStore) -> Vec<Crea
         .load_plain_local_data(CREATED_ORGANIZATIONS_KEY)
         .and_then(|raw| serde_json::from_str::<Vec<CreatedOrganization>>(&raw).ok())
         .unwrap_or_default()
-}
-
-/// Append (or replace by stable id) a created organization into the per-account index.
-fn upsert_created_organization(
-    store: &mut crate::state::LocalStateStore,
-    entry: CreatedOrganization,
-) {
-    let mut list = load_created_organizations(store);
-    if let Some(existing) = list
-        .iter_mut()
-        .find(|item| item.organization_id == entry.organization_id)
-    {
-        *existing = entry;
-    } else {
-        list.push(entry);
-    }
-    if let Ok(serialized) = serde_json::to_string(&list) {
-        store.save_plain_local_data(CREATED_ORGANIZATIONS_KEY, serialized);
-    }
 }
 
 /// Map the UI relationship slug onto the SDK enum.
@@ -243,10 +218,7 @@ struct OrganizationPage {
     context: Rc<InksonContext>,
     owner: glory::ui::WeakScope,
     realm: String,
-    display_name: Cage<String>,
-    handle: Cage<String>,
     status_msg: Cage<String>,
-    created_did: Cage<String>,
     busy: Cage<bool>,
     selected_org: Cage<String>,
     relationship: Cage<String>,
@@ -255,159 +227,6 @@ struct OrganizationPage {
     revokes_statement_id: Cage<String>,
 }
 impl OrganizationPage {
-    #[allow(unused_variables)]
-    fn create(&self) {
-        let context = self.context.clone();
-        if !context.is_server_admin.get_untracked() {
-            return;
-        }
-        let owner = self.owner.clone();
-        let base_url = context.base_url.get();
-        let token = context.token;
-        let state_store = context.state_store.clone();
-        let realm_id = self.realm.clone();
-        let principal_id = context
-            .principal_id
-            .get()
-            .map(|value| value.to_string())
-            .unwrap_or_default();
-        let display_name = self.display_name;
-        let handle = self.handle;
-        let status_msg = self.status_msg;
-        let created_did = self.created_did;
-        let busy = self.busy;
-        let action = {
-            let base = base_url.clone();
-            move |_| {
-                let base = base.clone();
-                let api_token = token.get();
-                let local_id = handle.get().trim().to_owned();
-                let name = display_name.get().trim().to_owned();
-                if local_id.is_empty() {
-                    status_msg.revise(|value| {
-                        *value = "organization handle is required".to_owned();
-                    });
-                    return;
-                }
-                busy.revise(|value| {
-                    *value = true;
-                });
-                status_msg.revise(|value| {
-                    *value = "minting organization DID…".to_owned();
-                });
-                created_did.revise(|value| {
-                    *value = String::new();
-                });
-                if let Some(scope) = owner.upgrade() {
-                    spawn(&scope, async move {
-                        let (prepared, organization) = match prepare_organization_inception(
-                            &base,
-                            &local_id,
-                            Some(&name),
-                            &[],
-                        ) {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                busy.revise(|value| {
-                                    *value = false;
-                                });
-                                status_msg.revise(|value| {
-                                    *value = format!("inception build failed: {err}");
-                                });
-                                return;
-                            }
-                        };
-
-                        // Persist the control seed BEFORE submitting so a
-                        // network failure after a successful mint cannot
-                        // strand a DID with no recoverable control key.
-                        let secure_store =
-                            crate::secure_key_store::default_secure_key_store("inkson");
-                        if let Err(err) = store_organization_control_seed(
-                            secure_store.as_ref(),
-                            &organization.organization_id,
-                            &organization.control_seed,
-                        ) {
-                            busy.revise(|value| {
-                                *value = false;
-                            });
-                            status_msg.revise(|value| {
-                                *value = format!("could not store organization control key: {err}");
-                            });
-                            return;
-                        }
-
-                        let submit_body = prepared.submit_body.clone();
-                        match crate::transport::auth::with_authed_sdk_client(
-                            &base,
-                            api_token,
-                            move |http| {
-                                let submit_body = submit_body.clone();
-                                async move {
-                                    crate::transport::account::submit_did_operation(
-                                        &http,
-                                        &submit_body,
-                                    )
-                                    .await
-                                }
-                            },
-                        )
-                        .await
-                        {
-                            Ok(outcome) => {
-                                // Record the created organization in the
-                                // per-account index so the bind UI can list
-                                // it.
-                                {
-                                    state_store.write(|store| {
-                                        upsert_created_organization(
-                                            store,
-                                            CreatedOrganization {
-                                                organization_id: organization
-                                                    .organization_id
-                                                    .clone(),
-                                                organization_did: organization
-                                                    .organization_did
-                                                    .clone(),
-                                                did_key_id: organization.did_key_id.clone(),
-                                                display_name: name.clone(),
-                                            },
-                                        )
-                                    });
-                                }
-                                created_did.revise(|value| {
-                                    *value = outcome.did.as_str().to_owned();
-                                });
-                                let outcome_status = match outcome.status {
-                                    arkret_sdk::DidOperationSubmitStatus::Accepted => "accepted",
-                                    arkret_sdk::DidOperationSubmitStatus::Duplicate => "duplicate",
-                                    arkret_sdk::DidOperationSubmitStatus::Pending => "pending",
-                                };
-                                status_msg.revise(|value| {
-                                    *value = format!("organization minted ({outcome_status})");
-                                });
-                                display_name.revise(|value| {
-                                    *value = String::new();
-                                });
-                                handle.revise(|value| {
-                                    *value = String::new();
-                                });
-                            }
-                            Err(err) => {
-                                status_msg.revise(|value| {
-                                    *value = format!("organization mint failed: {}", err.display());
-                                });
-                            }
-                        }
-                        busy.revise(|value| {
-                            *value = false;
-                        });
-                    });
-                };
-            }
-        };
-        action(());
-    }
     #[allow(unused_variables)]
     fn bind(&self) {
         let context = self.context.clone();
@@ -698,13 +517,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
             return empty();
         }
         let context = forms_context.clone();
-        let create = organization_state(scope, context.clone(), realm.clone());
         let bind = organization_state(scope, context.clone(), realm.clone());
-        let create_action = create.clone();
         let bind_action = bind.clone();
-        let create_busy = create.busy;
         let bind_busy = bind.busy;
-        let create_enabled = scope.bond(move || !create_busy.get());
         let bind_enabled = scope.bond(move || !bind_busy.get());
         let selected = bind.selected_org;
         let relationship = bind.relationship;
@@ -767,44 +582,6 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         stack(
             "settings-content-stack organization-admin-tools",
             vec![
-                card(
-                    scope,
-                    context.clone(),
-                    "Create an organization",
-                    vec![
-                        paragraph(
-                            "muted",
-                            "Mint a new organization DID (did:webvh) anchored to this Station. The organization control private key is stored securely on this device — it is the signing authority for binding the organization to Realms.",
-                        ),
-                        input(
-                            scope,
-                            context.clone(),
-                            "org-create-display-name",
-                            "Display name",
-                            create.display_name,
-                            create_enabled,
-                        ),
-                        input(
-                            scope,
-                            context.clone(),
-                            "org-create-handle",
-                            "Handle / local id",
-                            create.handle,
-                            create_enabled,
-                        ),
-                        action(
-                            scope,
-                            context.clone(),
-                            "org-create-submit",
-                            "Create organization",
-                            "primary",
-                            create_enabled,
-                            move || create_action.create(),
-                        ),
-                        status(create.created_did),
-                        status(create.status_msg),
-                    ],
-                ),
                 card(
                     scope,
                     context.clone(),
@@ -876,10 +653,7 @@ fn organization_state(
         context,
         owner: scope.downgrade(),
         realm,
-        display_name: scope.cage(String::new()),
-        handle: scope.cage(String::new()),
         status_msg: scope.cage(String::new()),
-        created_did: scope.cage(String::new()),
         busy: scope.cage(false),
         selected_org: scope.cage(String::new()),
         relationship: scope.cage("owner".into()),

@@ -1096,7 +1096,7 @@ mod tests {
         description.transport_bindings.clear();
         assert!(!StationFeature::Discussion.ready(Some(&description)));
         description = station(&["ak.operation_bundle.station.core_base.v1"]);
-        description.service_kind = ServiceKind::IdentityRegistry;
+        description.service_kind = ServiceKind::DirectoryService;
         assert!(!StationFeature::Discussion.ready(Some(&description)));
         description = station(&["ak.operation_bundle.station.unknown.v1"]);
         assert!(!StationFeature::Discussion.ready(Some(&description)));

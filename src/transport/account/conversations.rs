@@ -316,14 +316,6 @@ pub async fn consent_cells(
     }
 }
 
-pub async fn identity_describe(
-    http: &arkret_sdk::http_client::Client,
-) -> anyhow::Result<arkret_sdk::ServiceDescribe> {
-    http.identity_describe()
-        .await
-        .map_err(|error| anyhow::Error::new(error).context("identity describe"))
-}
-
 pub(crate) fn current_account_from_viewer(
     viewer: arkret_models_kernel::account_operations::AccountView,
 ) -> CurrentAccount {

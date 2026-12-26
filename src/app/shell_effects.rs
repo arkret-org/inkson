@@ -67,19 +67,19 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                 }
                 let probe = async {
                     let api = crate::transport::TransportClient::unauthenticated(&base)?;
-                    crate::transport::account::identity_describe(&api.sdk_http_client()?).await
+                    api.describe().await
                 };
                 let result = tokio::select! {
                     result = probe => result,
                     _ = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(12)) =>
-                        Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "identity describe probe timed out").into()),
+                        Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "Station describe probe timed out").into()),
                 };
                 if !current() {
                     return Ok(());
                 }
                 let next = match result {
                     Ok(description) => {
-                        crate::components::DidResolutionHealth::from_identity_description(
+                        crate::components::DidResolutionHealth::from_station_description(
                             &description,
                         )
                     }

@@ -140,26 +140,9 @@ fn inkson_accepts_server_contract_payloads() {
         "https://server.local/_arkret"
     );
 
-    let mut identity = describe.clone();
-    identity.service_kind = arkret_sdk::ServiceKind::IdentityRegistry;
-    identity.supported_operation_bundles = Vec::new();
-    identity
-        .validate()
-        .expect("identity describe uses canonical ServiceDescribe");
-
-    let resolved_identity: inkson::models::IdentityResolveResponseBody =
-        serde_json::from_value(json!({
-            "did_document": {
-                "id": "did:web:alice.example"
-            },
-            "sequence": 0,
-            "receipts": []
-        }))
-        .unwrap();
-    assert_eq!(
-        resolved_identity.did_document.id.as_str(),
-        "did:web:alice.example"
-    );
+    let mut unregistered = serde_json::to_value(&describe).unwrap();
+    unregistered["service_kind"] = json!("unregistered_kind");
+    assert!(serde_json::from_value::<arkret_sdk::ServiceDescribe>(unregistered).is_err());
 
     let sync_describe: arkret_sdk::ServiceDescribe = serde_json::from_value(json!({
         "service_id": station_id,

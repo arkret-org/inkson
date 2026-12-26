@@ -293,13 +293,6 @@ export function remainingOperationMock(context: Context) {
       return respond({ agent_id: agentId, participation_entries: [...(participation.get(agentId)?.values() ?? [])] });
     }
 
-    if (["ak.root.identity.document.read.resolve.v1", "ak.root.identity.log.read.list.v1", "ak.root.identity.receipt.read.list.v1"].includes(operation)) {
-      if (url.searchParams.get("did") !== context.demo.identity.did) return fail("not_found", "DID not found");
-      if (operation === "ak.root.identity.document.read.resolve.v1") return respond({ did_document: context.demo.identity.document });
-      if (operation === "ak.root.identity.log.read.list.v1") return respond({ did: context.demo.identity.did, method: "did:webvh",
-        native_history_supported: true, entries: [context.demo.identity.inception_log_entry], has_more: false });
-      return respond({ receipts: [], has_more: false });
-    }
     if (operation === "ak.open.realm_authority_bundle.read.resolve.v1") {
       const request = body();
       context.validate("schemas/authority-commit-operations.schema.json#/$defs/realm_authority_bundle_request_body", request);

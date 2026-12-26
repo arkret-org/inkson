@@ -796,24 +796,7 @@ pub(super) fn connect(
                         }
                     };
 
-                    let identity_health = match bootstrap_request("identity describe", async {
-                        crate::transport::account::identity_describe(&api.sdk_http_client()?).await
-                    })
-                    .await
-                    {
-                        Ok(identity) => {
-                            crate::components::DidResolutionHealth::from_identity_description(
-                                &identity,
-                            )
-                        }
-                        Err(error) => {
-                            tracing::warn!(?error, "identity describe probe failed");
-                            crate::components::DidResolutionHealth::from_probe_error(&error)
-                        }
-                    };
-                    if session.generation() != bootstrap_session_generation {
-                        return;
-                    }
+                    let identity_health = crate::components::DidResolutionHealth::from_station_description(&description);
                     did_resolution_health.revise(|current| *current = identity_health);
                     let session_refresh = bootstrap_session_refresh(&session).await;
                     if session.generation() != bootstrap_session_generation {

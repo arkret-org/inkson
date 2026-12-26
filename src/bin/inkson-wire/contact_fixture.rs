@@ -49,7 +49,7 @@ struct Material {
     response_variant: Option<ResponseVariant>,
     requester: ContactPeer,
     responder: ContactPeer,
-    history: arkret_sdk::IdentityLogListResponseBody,
+    history: arkret_models_identity::WebvhHistory,
     observed_at: Timestamp,
 }
 
@@ -116,7 +116,7 @@ impl AuthorityDidHistoryResolver for Material {
     fn resolve_complete_history(
         &self,
         did: &arkret_sdk::Did,
-    ) -> std::result::Result<arkret_sdk::IdentityLogListResponseBody, AuthorityHistoryUnavailable>
+    ) -> std::result::Result<arkret_models_identity::WebvhHistory, AuthorityHistoryUnavailable>
     {
         if *did == self.history.did {
             Ok(self.history.clone())

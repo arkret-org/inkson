@@ -41,7 +41,6 @@ pub async fn prepare_registration_checkpoint(
         .ok_or_else(|| anyhow!("account handoff has no lease fence"))?;
     let draft = arkret_sdk::webvh::prepare_portable_principal_inception(
         &arkret_sdk::webvh::PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
             principal_endpoint: &endpoint,
             local_id: &local_id,
             also_known_as: &[],
@@ -64,7 +63,7 @@ pub async fn prepare_registration_checkpoint(
             .context("prepared did:webvh inception is not an object")?;
     let principal_registration_anchor =
         arkret_sdk::PrincipalRegistrationAnchor::WebvhRegistration {
-            registration_did_operation: Box::new(draft.submit_body),
+            registration_did_operation: Box::new(draft.webvh_operation),
             log_entries: vec![log_entry],
             witness_records: Vec::new(),
             normalized_did_document,
@@ -503,10 +502,7 @@ pub async fn complete_account_handoff_binding(
     );
     let register_request = if let Some(prepared) = prepared {
         prepared.validate()?;
-        let registration = prepared
-            .identity_creation
-            .as_ref()
-            .context("prepared registration omits identity creation")?;
+        let registration = &prepared.identity_creation;
         if registration.control_proof.principal_id != expected_principal_id
             || registration.identity_creation_lease_handle != checkpoint.lease_id
             || registration.lease_fence != checkpoint.lease_fence
@@ -685,10 +681,7 @@ fn check_registration_result_binding(
         &checkpoint.principal_registration_anchor,
     )
     .map_err(|error| anyhow!("validate frozen principal registration anchor: {error}"))?;
-    let registration = request
-        .identity_creation
-        .as_ref()
-        .context("identity-creation request lost its frozen registration")?;
+    let registration = &request.identity_creation;
     if validated.principal_id != receipt.principal_id
         || validated.registration_anchor_digest != receipt.registration_anchor_digest
         || validated.did_version_id != registration.control_proof.did_version_id

@@ -254,10 +254,7 @@ pub async fn persist_prepared_identity_creation_request(
     request: &arkret_sdk::AccountRegisterRequestBody,
 ) -> anyhow::Result<()> {
     request.validate()?;
-    let registration = request
-        .identity_creation
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("prepared request omits identity creation"))?;
+    let registration = &request.identity_creation;
     let key = prepared_identity_creation_request_secret_key(
         &registration.control_proof.account_subject,
         &registration.control_proof.principal_id,

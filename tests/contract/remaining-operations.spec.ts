@@ -25,7 +25,6 @@ for (const [index, install] of MOCK_INSTALLS.entries()) {
       }
       if (id === "ak.self.read_cursor.read.list.v1") expect((response?.body as any).markers).toHaveLength(1);
       if (id === "ak.self.account_data.read.list.v1") expect((response?.body as any).account_data_entries.some((entry: any) => entry.account_data_key === BLOCKLIST_KEY)).toBe(true);
-      if (id === "ak.root.identity.log.read.list.v1") expect((response?.body as any).entries[0]).toEqual(remainingFixture().identity.inception_log_entry);
       if (id === "ak.open.realm_authority_bundle.read.resolve.v1") expect((response?.body as any).current_assertion.nonce).toBe((request.postData as any).nonce);
     });
   }

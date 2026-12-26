@@ -309,7 +309,6 @@ impl AccountSyncStep {
 // invite-accept with "error decoding response body" whenever the server omitted
 // those fields. The SDK type is the single source of truth.
 pub use arkret_models_discovery::PublicRealmDirectoryEntry;
-pub use arkret_models_identity::IdentityResolveResponseBody;
 
 /// Sidebar tag distinguishing a security-boundary Realm from a product
 /// Space. Wire signal is either the `ak.schema.{realm,space}.v1` schema

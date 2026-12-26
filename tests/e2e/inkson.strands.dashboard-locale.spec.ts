@@ -93,10 +93,10 @@ test("dashboard operational copy and health results follow the active language",
     await expect(byClass(page, "dashboard-health-row")).toHaveCount(3);
     await expect(health).toBeEnabled();
     await expect(byClass(page, "dashboard-health-name")).toHaveText(
-      zh ? ["服务说明", "同步", "身份"] : ["Describe", "Sync", "Identity"],
+      zh ? ["服务说明", "同步"] : ["Describe", "Sync"],
     );
     await expect(byClass(page, "dashboard-health-value")).toHaveText(
-      zh ? ["station v1.0", "9 个配置档", "identity_registry v1.0"] : ["station v1.0", "9 profiles", "identity_registry v1.0"],
+      zh ? ["station v1.0", "9 个配置档"] : ["station v1.0", "9 profiles"],
     );
     await openHome(page);
   }

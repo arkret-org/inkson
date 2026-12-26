@@ -264,26 +264,6 @@ fn dashboard_health(
                                         }
                                     }
                                 }
-                                match async {
-                                    crate::transport::account::identity_describe(
-                                        &api.sdk_http_client()?,
-                                    )
-                                    .await
-                                }
-                                .await
-                                {
-                                    Ok(i) => rows.push(DashboardHealthCheck::new(
-                                        "dashboard.health.identity",
-                                        DashboardHealthValue::Service {
-                                            service: i.service_kind,
-                                            version: i.protocol_version,
-                                        },
-                                    )),
-                                    Err(e) => rows.push(DashboardHealthCheck::new(
-                                        "dashboard.health.identity",
-                                        DashboardHealthValue::EndpointError(e.to_string()),
-                                    )),
-                                }
                                 Ok::<_, anyhow::Error>(rows)
                             },
                         )

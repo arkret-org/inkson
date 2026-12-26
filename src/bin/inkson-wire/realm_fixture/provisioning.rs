@@ -30,7 +30,6 @@ impl Builder {
         let inception = arkret_signatures::webvh::prepare_principal_inception(
             &arkret_signatures::webvh::PrincipalInceptionInput {
                 principal_endpoint: &endpoint,
-                provider_endpoint: &endpoint,
                 local_id: if input.directed_invite {
                     "bob"
                 } else {

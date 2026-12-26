@@ -79,13 +79,9 @@ pub(super) async fn assert_original_read(
         "readable_floor":{"oldest_position":0,"floor_commit_id":rows[0].commit.commit_id,"floor_reason_code":"stream_start"},
         "truncated":true,
     });
-    let PrincipalRegistrationAnchor::WebvhRegistration {
-        normalized_did_document,
-        log_entries,
-        ..
-    } = anchor;
-    let document = json!({"did_document":normalized_did_document.to_w3c().unwrap()});
-    let logs = json!({"did":anchor.did(),"method":arkret_sdk::DidMethodUri::Webvh,"native_history_supported":true,"entries":log_entries,"has_more":false});
+    let PrincipalRegistrationAnchor::WebvhRegistration { log_entries, .. } = anchor;
+    assert_eq!(log_entries.len(), 1);
+    let logs = json!(log_entries[0]);
     for case in [
         "valid",
         "other_pcr",
@@ -109,7 +105,7 @@ pub(super) async fn assert_original_read(
             "missing_founder" => reply_founding["committed_events"] = json!([rows[0]]),
             "wrong_floor" => reply_founding["readable_floor"]["oldest_position"] = json!(1),
             "altered_native_log" => {
-                reply_logs["entries"][0]["proof"][0]["proofValue"] = json!("zForged")
+                reply_logs["proof"][0]["proofValue"] = json!("zForged")
             }
             _ => {}
         }
@@ -118,7 +114,7 @@ pub(super) async fn assert_original_read(
             bodies.push(reply_founding);
         }
         if matches!(case, "valid" | "altered_native_log") {
-            bodies.extend([document.clone(), reply_logs]);
+            bodies.push(reply_logs);
         }
         let (client, server, active) =
             crate::transport::own_station_results::test_http::revocable_client(

@@ -50,7 +50,7 @@ impl DidResolutionHealth {
         }
     }
 
-    pub fn from_identity_description(description: &arkret_sdk::ServiceDescribe) -> Self {
+    pub fn from_station_description(description: &arkret_sdk::ServiceDescribe) -> Self {
         if description.protocol_version.as_str() == arkret_sdk::PROTOCOL_VERSION {
             Self::Healthy
         } else {
@@ -190,7 +190,7 @@ mod tests {
         ServiceDescribe::development(
             Did::new("did:web:identity.example".to_owned()).expect("valid did"),
             TrustDomainId::new("ak:trust_domain:identity.example").expect("valid trust domain"),
-            ServiceKind::IdentityRegistry,
+            ServiceKind::Station,
             Vec::new(),
             vec![TransportBinding::HttpJson {
                 base_url: "https://identity.example/".to_owned(),
@@ -203,7 +203,7 @@ mod tests {
     fn successful_v1_identity_description_is_healthy() {
         let description = identity_description();
         assert_eq!(
-            DidResolutionHealth::from_identity_description(&description),
+            DidResolutionHealth::from_station_description(&description),
             DidResolutionHealth::Healthy
         );
     }
@@ -224,7 +224,7 @@ mod tests {
             health.presentation().unwrap().label,
             "did_health.label.metadata"
         );
-        let recovered = DidResolutionHealth::from_identity_description(&identity_description());
+        let recovered = DidResolutionHealth::from_station_description(&identity_description());
         assert!(recovered.presentation().is_none());
     }
 

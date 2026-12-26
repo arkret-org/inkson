@@ -1,17 +1,4 @@
-//! Organization closed-loop client logic (D1-D3).
-//!
-//! An organization is a first-class `did:webvh` DID controller, distinct from a
-//! human login session. The server administrator mints an organization DID
-//! (D2), persists the organization control private key locally (D1), then signs
-//! `ak.realm.organization` relationship statements binding the organization to a
-//! Realm (D3). The organization-side statement proof is produced with the
-//! organization control key via [`arkret_sdk::realm_organization_statement_sign`],
-//! NOT with the human login / device signer.
-//!
-//! Upstream the entire DID-minting + statement-signing cryptography lives in the
-//! SDK (`arkret_sdk::webvh::*`, `arkret_sdk::realm_organization_statement_sign`);
-//! this module only orchestrates RNG sourcing, secure-key persistence, and the
-//! payload assembly the SDK signs.
+//! Sign organization relationships with the organization's existing control key.
 
 use arkret_identifiers::{Did, DidCoreId, project_did_to_core_id};
 use arkret_models_kernel::events_payloads::realm::{
@@ -19,7 +6,6 @@ use arkret_models_kernel::events_payloads::realm::{
     RealmOrganizationPayload, RealmOrganizationRelationship, RealmOrganizationStatus,
 };
 use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
-use arkret_sdk::webvh::{PreparedInception, ServiceInceptionInput, prepare_service_inception};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::SigningKey;
@@ -77,93 +63,6 @@ pub fn load_organization_control_key(
     let mut seed = [0u8; 32];
     seed.copy_from_slice(&bytes);
     Ok(Some(SigningKey::from_bytes(&seed)))
-}
-
-/// Result of a successful organization mint (D2): the artefacts the caller
-/// persists + displays. The `submit_body` is POSTed to coland to mint the DID.
-pub struct PreparedOrganization {
-    /// Stable identity of the organization principal.
-    pub organization_id: DidCoreId,
-    /// The minted organization `did:webvh`.
-    pub organization_did: Did,
-    /// 32-byte Ed25519 control seed — caller MUST persist this (it is the
-    /// organization's signing authority for relationship statements).
-    pub control_seed: [u8; 32],
-    /// The organization control verification method id (`<did>#did-key-1`).
-    /// Used verbatim as `authorization.verification_method` when binding.
-    pub did_key_id: String,
-}
-
-/// Errors raised while preparing an organization inception (D2).
-#[derive(Debug, thiserror::Error)]
-pub enum OrganizationError {
-    #[error("organization principal endpoint is not a valid URL: {0}")]
-    InvalidEndpoint(#[from] url::ParseError),
-    #[error("organization local_id must not be empty")]
-    EmptyLocalId,
-    #[error("webvh inception failed: {0}")]
-    Inception(#[from] arkret_sdk::webvh::WebvhInceptionError),
-    #[error("prepared organization DID is invalid: {0}")]
-    Identifier(#[from] arkret_identifiers::IdentifierError),
-}
-
-/// Build a `did:webvh` inception for a new organization (D2, client side).
-///
-/// `principal_endpoint` is the coland base URL (the organization is anchored to
-/// this Station's `did:webvh` method authority). `local_id` is the
-/// organization's stable handle / slug. `also_known_as` carries optional
-/// reverse-link handles. Organizations use the service-identity WebVH profile:
-/// they are not human principals and therefore must not publish a principal
-/// device-enrollment-authority service slot.
-///
-/// On success returns the prepared inception (which carries `submit_body` to
-/// POST to coland) plus a [`PreparedOrganization`] with the secrets + ids the
-/// caller persists.
-pub fn prepare_organization_inception(
-    principal_endpoint: &str,
-    local_id: &str,
-    display_name: Option<&str>,
-    also_known_as: &[String],
-) -> Result<(PreparedInception, PreparedOrganization), OrganizationError> {
-    let local_id = local_id.trim();
-    if local_id.is_empty() {
-        return Err(OrganizationError::EmptyLocalId);
-    }
-    let endpoint = url::Url::parse(principal_endpoint)?;
-
-    // Fold an optional display name into the alsoKnownAs surface so the minted
-    // document reverse-links the human-facing label; the wire shape is a flat
-    // string list either way.
-    let mut aka: Vec<String> = also_known_as.to_vec();
-    if let Some(name) = display_name
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        let label = format!("name:{name}");
-        if !aka.iter().any(|existing| existing == &label) {
-            aka.push(label);
-        }
-    }
-
-    let input = ServiceInceptionInput {
-        principal_endpoint: &endpoint,
-        local_id,
-        also_known_as: &aka,
-        version_created_at: crate::clock::now_utc(),
-        did_key_fragment: None,
-    };
-    let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
-    let prepared = prepare_service_inception(&mut rng, &input)?;
-    let did = Did::new(prepared.did.clone())?;
-    let organization_id = project_did_to_core_id(&did)?;
-
-    let organization = PreparedOrganization {
-        organization_id,
-        organization_did: did,
-        control_seed: prepared.did_key_seed,
-        did_key_id: prepared.did_key_id.clone(),
-    };
-    Ok((prepared, organization))
 }
 
 /// Inputs for assembling + signing a `ak.realm.organization` statement (D3).

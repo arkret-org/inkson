@@ -670,7 +670,7 @@ use consent::account_data_conflict_snapshot;
 pub(crate) use consent::{
     account_data_set_submission, account_data_snapshot, read_consent_edit, replace_consent,
 };
-pub use consent::{request_consent, submit_did_operation};
+pub use consent::request_consent;
 
 mod conversations;
 #[cfg(test)]
@@ -683,7 +683,7 @@ pub(crate) use conversations::{
 };
 pub use conversations::{
     consent_cells, create_direct_conversation_from_resolve, direct_conversation_resolve,
-    identity_describe, tombstone_contact, update_contact_scopes,
+    tombstone_contact, update_contact_scopes,
 };
 #[cfg(test)]
 use conversations::{

@@ -1341,11 +1341,7 @@ export async function mockArkretApi(
     registerNative(INVITED_NATIVE_FIXTURE);
     invitedRealmId = String(INVITED_NATIVE_FIXTURE.snapshot.realm_id);
   }
-  let serverDidDocument: Record<string, unknown> =
-    currentPrincipalServiceResolution.normalized_did_document;
-  preflightStaticMockResponses(
-    staticMockResponseFixtures(serverDidDocument),
-  );
+  preflightStaticMockResponses(staticMockResponseFixtures());
   const ownsSidecar = canonicalJson(accountId) === canonicalJson(CURRENT_ACCOUNT_ID);
   const sidecarId = "ak:realm:ARtoYyyaAqwT8z7xX2YLO-x_zdkPXEy8ygoDx-tu-5fm";
   function sidecarView() {
@@ -2941,24 +2937,6 @@ export async function mockArkretApi(
       }
       return json(route, { ...structuredClone(outcome), request_id });
     }
-    if (
-      url.pathname === "/_arkret/root/identity/describe" &&
-      route.request().method() === "GET"
-    ) {
-      return json(route, identityRegistryServiceDescribe());
-    }
-
-    if (
-      url.pathname === "/_arkret/root/identity/resolve" &&
-      route.request().method() === "POST"
-    ) {
-      const body = await route.request().postDataJSON();
-      return json(
-        route,
-        identityResolveResponseBody(String(body.did), serverDidDocument),
-      );
-    }
-
     if (url.pathname === "/_arkret/self/account/current-principal" && route.request().method() === "GET") {
       return json(route, inksonWire("mock-current-principal", { fixture: DEMO_REALM_FIXTURE }));
     }
@@ -3968,42 +3946,7 @@ function eventsServiceDescribe() {
   };
 }
 
-function identityRegistryServiceDescribe() {
-  return {
-    ...principalServiceDescribe(),
-    service_kind: "identity_registry",
-    supported_profiles: ["ak.profile.identity_registry.v1"],
-    supported_operation_bundles: [
-      "ak.operation_bundle.identity_registry.http_core.v1",
-    ],
-    transport_bindings: [
-      {
-        kind: "http_json",
-        base_url: "https://server.local/",
-        extension_profile_required: null,
-      },
-    ],
-    supported_features: [],
-    verified_profiles: [],
-    interop_surfaces: [],
-  };
-}
-
-function identityResolveResponseBody(
-  did: string,
-  serverDidDocument: Record<string, unknown>,
-) {
-  return {
-    did_document:
-      did === CURRENT_STATION_DID ? serverDidDocument : { id: did },
-    sequence: 0,
-    receipts: [],
-  };
-}
-
-function staticMockResponseFixtures(
-  serverDidDocument: Record<string, unknown>,
-): StaticMockResponseFixture[] {
+function staticMockResponseFixtures(): StaticMockResponseFixture[] {
   return [
     {
       operation_id: "ak.server.read.describe.v1",
@@ -4029,16 +3972,6 @@ function staticMockResponseFixtures(
       operation_id: "ak.find.directory.read.describe.v1",
       status: 200,
       value: directoryServiceDescribe(),
-    },
-    {
-      operation_id: "ak.root.identity.read.describe.v1",
-      status: 200,
-      value: identityRegistryServiceDescribe(),
-    },
-    {
-      operation_id: "ak.root.identity.read.resolve.v1",
-      status: 200,
-      value: identityResolveResponseBody(CURRENT_STATION_DID, serverDidDocument),
     },
   ];
 }

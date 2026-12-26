@@ -129,20 +129,6 @@ pub async fn request_consent(
         .map_err(anyhow::Error::from)
 }
 
-/// Submit a `did:webvh` DID operation (inception / rotation) to coland's
-/// embedded identity provider. Spec op
-/// `ak.root.identity.did_operation.command.submit.v1`
-/// (`POST /_arkret/root/identity/did-operations`). The body is the
-/// SDK-built `submit_body` from `arkret_sdk::webvh::prepare_inception`.
-pub async fn submit_did_operation(
-    http: &arkret_sdk::http_client::Client,
-    body: &arkret_models_identity::DidOperationSubmitRequestBody,
-) -> anyhow::Result<arkret_models_identity::DidOperationSubmitResponseBody> {
-    http.identity_submit_did_operation(body)
-        .await
-        .map_err(anyhow::Error::from)
-}
-
 pub(super) fn account_data_snapshot_from_details(
     type_key: &str,
     details: &std::collections::BTreeMap<String, Value>,

@@ -332,7 +332,6 @@ pub(crate) fn checkpoint_allowed_by_server_state(
         ),
         Some(
             Server::DidPublished
-            | Server::DidValidated
             | Server::PcrAccepted
             | Server::AccountBound,
         ) => checkpoint == Local::RegisterRequestPrepared,
