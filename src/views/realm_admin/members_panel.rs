@@ -593,10 +593,9 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         "timeline realm-members-panel",
         vec![
             // Keep the command receipt mounted while the modal and roster change.
-            paragraph(
-                "muted write-status member-command-status",
-                state.controller.status_msg,
-            ),
+            reactive(state.controller.status_msg, |_, message| {
+                paragraph("muted write-status member-command-status", message)
+            }),
             stack(
                 "member-permission-status",
                 vec![status(state.controller.permission_status)],

@@ -211,11 +211,12 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .did-resolution-health-banner {
+    /* Keep the status above the mobile navigation rail and its safe area. */
     top: auto;
     right: 12px;
-    bottom: 12px;
+    bottom: calc(75px + max(8px, env(safe-area-inset-bottom)));
     left: 12px;
     width: auto;
   }

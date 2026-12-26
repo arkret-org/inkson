@@ -266,6 +266,85 @@ struct AccountDataValueInput {
     plaintext: Value,
 }
 
+/// Use the originating holder's accepted upload. Neither the recovered
+/// account secret nor the Recovery Key may leave the native process.
+pub(super) fn seal_backed_account_data(value: Value) -> Result<Value> {
+    use zeroize::Zeroizing;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        account: AccountId,
+        device: arkret_sdk::DeviceId,
+        signer_public: String,
+        recovery_key: String,
+        policy_id: String,
+        policy_revision: u64,
+        envelope: Value,
+        key: String,
+        plaintext: Value,
+    }
+
+    let input: Input = serde_json::from_value(value)?;
+    let schema = match input.key.as_str() {
+        "ak.account.blocklist" => "schemas/account-blocklist.schema.json",
+        "ak.push_rules" => "schemas/push-rules.schema.json",
+        key if key.starts_with("ak.notifications.inbox.") => {
+            ensure!(
+                key.strip_prefix("ak.notifications.inbox.")
+                    == input.plaintext["notification_id"].as_str(),
+                "notification inbox key mismatch"
+            );
+            "schemas/account-preferences.schema.json#/$defs/notification_inbox"
+        }
+        _ => bail!("unsupported private preference"),
+    };
+    super::validate_mock_response(serde_json::json!({
+        "schema_ref": schema, "value": input.plaintext,
+    }))?;
+    let actor = ActorId::account(input.account);
+    let backup: arkret_sdk::KeyBackup = serde_json::from_value(input.envelope.clone())?;
+    ensure!(
+        backup.actor_id == actor
+            && backup.signature_proof.device_id.as_ref() == Some(&input.device),
+        "backup belongs to another holder"
+    );
+    let signer = ed25519_dalek::VerifyingKey::from_bytes(
+        &arkret_sdk::base64url_decode(&input.signer_public)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid signer length"))?,
+    )?;
+    let (private, _) = inkson::hpke_backup::derive_recovery_keypair_from_recovery_key(
+        &Zeroizing::new(input.recovery_key),
+    )?;
+    let (secret, _) =
+        inkson::mls::account_recovery::open_mls_account_secret_recovery_public_key_backup(
+            &signer,
+            &private,
+            &input.envelope,
+            (&input.policy_id, input.policy_revision),
+        )?;
+    let raw = Zeroizing::new(arkret_sdk::base64url_decode(&Zeroizing::new(secret))?);
+    let key: &[u8; 32] = raw.as_slice().try_into()?;
+    let sealed = arkret_sdk::account_data_crypto::seal_account_data_value(
+        key,
+        &actor,
+        &input.key,
+        &input.plaintext,
+    )?;
+    ensure!(
+        backup
+            .contents
+            .iter()
+            .any(|item| item.key_ref.as_ref() == Some(&sealed.key_ref))
+            && arkret_sdk::account_data_crypto::open_account_data_value(
+                key, &actor, &input.key, &sealed,
+            )? == input.plaintext,
+        "account-data round trip or backup coverage failed"
+    );
+    Ok(serde_json::to_value(sealed)?)
+}
+
 pub(super) fn account_data_value(value: Value) -> Result<Value> {
     let input: AccountDataValueInput = serde_json::from_value(value)?;
     ensure!(

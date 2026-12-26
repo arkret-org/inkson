@@ -113,7 +113,12 @@ fn keypackage_claim_request_carries_required_capabilities() {
     assert!(agent_body.target_account_id.is_none());
     assert!(agent_body.target_device_ids.is_empty());
     assert_eq!(
-        agent_body.target_agent_account_id.as_ref().unwrap().principal_id.as_str(),
+        agent_body
+            .target_agent_account_id
+            .as_ref()
+            .unwrap()
+            .principal_id
+            .as_str(),
         "ak:did_core:key:z6MksUjeM2FVUnipsFW6Q4p9TZe6eXooex5LBzAWe988QSPG"
     );
     assert_eq!(
@@ -346,4 +351,39 @@ fn ordinary_claim_signs_and_carries_the_complete_private_authority() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn pending_claim_honors_retry_floor_and_both_limits() {
+    use std::time::Duration;
+
+    use arkret_sdk::http_client::RetryHint;
+
+    use crate::transport::endpoints::pending_claim_delay;
+
+    let mut schedule = arkret_retry::RetrySchedule::arkret_default();
+    let budget = Duration::from_secs(30);
+    assert_eq!(
+        pending_claim_delay(&mut schedule, RetryHint::MalformedOrOverflow, budget),
+        None
+    );
+    assert_eq!(
+        pending_claim_delay(&mut schedule, RetryHint::FloorMs(5_000), budget),
+        Some(Duration::from_secs(5))
+    );
+    assert_eq!(
+        pending_claim_delay(&mut schedule, RetryHint::FloorMs(30_000), budget),
+        None
+    );
+    assert_eq!(
+        pending_claim_delay(&mut schedule, RetryHint::Absent, Duration::ZERO),
+        None
+    );
+    for _ in 0..arkret_retry::SPEC_MAX_RETRIES {
+        let _ = pending_claim_delay(&mut schedule, RetryHint::Absent, budget);
+    }
+    assert_eq!(
+        pending_claim_delay(&mut schedule, RetryHint::Absent, budget),
+        None
+    );
 }
