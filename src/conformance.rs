@@ -1040,9 +1040,9 @@ mod tests {
     }
 
     #[test]
-    fn realm_creation_does_not_require_identity_resolver_or_upload_transport() {
+    fn realm_creation_works_with_only_the_core_station_bundle() {
         let description = station(&["ak.operation_bundle.station.core_base.v1"]);
-        assert!(!description.supports_operation(ServiceOperationId::RootIdentityReadResolveV1));
+        assert_eq!(description.supported_operation_bundles.len(), 1);
         assert!(StationFeature::CreateRealm.ready(Some(&description)));
         assert!(StationFeature::CreateSpace.ready(Some(&description)));
         assert!(StationFeature::Board.ready(Some(&description)));

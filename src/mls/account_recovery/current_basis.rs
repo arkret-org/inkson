@@ -624,6 +624,9 @@ mod tests {
                 .build()
                 .unwrap();
             let source = OwnStationStateClient::new(raw.clone(), binding, holder.clone()).unwrap();
+            assert_eq!(fixture.log.entries.len(), 1);
+            let scid = fixture.log.did.as_str().split(':').nth(2).unwrap();
+            let history_path = format!("get /u/{scid}/did.jsonl ").to_ascii_lowercase();
             let replies = vec![
                 json!(fixture.current_principal()),
                 json!(arkret_sdk::CommittedEventView::Full(create.clone())),
@@ -641,8 +644,7 @@ mod tests {
                     }),
                     truncated: false,
                 }),
-                json!(fixture.document),
-                json!(fixture.log),
+                json!(fixture.log.entries[0]),
             ];
             let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let server_done = done.clone();
@@ -680,7 +682,13 @@ mod tests {
                     };
                     let headers =
                         String::from_utf8_lossy(&bytes[..header_end]).to_ascii_lowercase();
-                    assert!(headers.contains("authorization: bearer fixture-grant"));
+                    if index == 3 {
+                        assert!(headers.starts_with(&history_path));
+                        assert!(!headers.contains("authorization:"));
+                        assert!(!headers.contains("dpop:"));
+                    } else {
+                        assert!(headers.contains("authorization: bearer fixture-grant"));
+                    }
                     let length = headers
                         .lines()
                         .find_map(|line| line.strip_prefix("content-length:"))
@@ -699,7 +707,7 @@ mod tests {
                     }
                     assert!(!route.contains("signer-keys") && !route.contains("snapshot"));
                     observed.push(route);
-                    if index == 4 && refusal == "late_session" {
+                    if index == 3 && refusal == "late_session" {
                         let old = holder.snapshot().unwrap();
                         *holder.0.lock().unwrap() = OwnStationSessionSnapshot::new(
                             old.binding().clone(),
@@ -743,7 +751,7 @@ mod tests {
             let observed = server.join().unwrap();
             assert_eq!(
                 observed.len(),
-                5,
+                4,
                 "native founding unit and method history must be read"
             );
             match refusal {

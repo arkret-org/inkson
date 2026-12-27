@@ -400,7 +400,20 @@ pub(crate) mod test_http {
                     }
                 };
                 let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-                assert!(headers.contains("authorization: bearer own-result-grant"));
+                if let Some(did) = body["state"]["id"]
+                    .as_str()
+                    .filter(|s| s.starts_with("did:webvh:"))
+                {
+                    let scid = did.split(':').nth(2).unwrap();
+                    assert!(
+                        headers
+                            .starts_with(&format!("get /u/{scid}/did.jsonl ").to_ascii_lowercase())
+                    );
+                    assert!(!headers.contains("authorization:"));
+                    assert!(!headers.contains("dpop:"));
+                } else {
+                    assert!(headers.contains("authorization: bearer own-result-grant"));
+                }
                 let length = headers
                     .lines()
                     .find_map(|line| {

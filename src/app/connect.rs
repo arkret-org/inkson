@@ -796,7 +796,10 @@ pub(super) fn connect(
                         }
                     };
 
-                    let identity_health = crate::components::DidResolutionHealth::from_station_description(&description);
+                    let identity_health = description.as_ref().map_or_else(
+                        crate::components::DidResolutionHealth::unsupported_station,
+                        crate::components::DidResolutionHealth::from_station_description,
+                    );
                     did_resolution_health.revise(|current| *current = identity_health);
                     let session_refresh = bootstrap_session_refresh(&session).await;
                     if session.generation() != bootstrap_session_generation {
