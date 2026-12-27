@@ -97,8 +97,8 @@ pub(crate) fn strand_create_payload(
             // initialize the optional business progression axis.
             stage: None,
             stage_changed_at: None,
-            created_by: object.created_by,
-            created_at: object.created_at,
+            created_by: Some(object.created_by),
+            created_at: Some(object.created_at),
             updated_by: object.updated_by,
             updated_at: object.updated_at,
             synthesis_revision: None,

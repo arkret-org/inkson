@@ -660,7 +660,7 @@ pub fn build_space_create_event(
     }
     // Preserve the envelope timestamp on the wire object (SDK defaults
     // `created_at` to construction time).
-    space_object.created_at = created_at;
+    space_object.created_at = Some(created_at);
 
     // This create has no domain precondition. The submit gate attaches its
     // AuthContext authority evidence; the registered contract projects

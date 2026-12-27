@@ -298,6 +298,7 @@ fn build_recovery_public_key_backup_body_for_items_and_index_in_series(
         ciphertext_digest: arkret_sdk::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
         plaintext_commitment: None,
         signature_proof: arkret_sdk::KeyBackupSignatureProof {
+            extensions: Default::default(),
             device_id: Some(auth.device_id.clone()),
             verification_method: auth.verification_method.clone(),
             signature_algorithm: auth.signature_algorithm,

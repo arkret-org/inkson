@@ -230,7 +230,7 @@ fn content_burst_fixture_with(
         "Content fixture",
         origin.genesis_event.actor_id.clone(),
     );
-    strand.created_at = fixture_time(2);
+    strand.created_at = Some(fixture_time(2));
     strand.tracks.clear();
     strand.tracks.insert(
         "discussion".into(),
@@ -1086,7 +1086,7 @@ fn current_snapshot(rows: &[CommittedEventView], chats: usize) -> arkret_sdk::Re
             arkret_sdk::ActorId::account(account.clone()),
         );
         strand.id = Some(strand_id.clone());
-        strand.created_at = snapshot.created_at;
+        strand.created_at = Some(snapshot.created_at);
         strand.tracks.clear();
         strand.tracks.insert(
             "discussion".into(),

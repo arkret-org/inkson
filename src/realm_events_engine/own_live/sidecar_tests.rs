@@ -189,7 +189,7 @@ fn fixture_at_host(host_seed: u8, source_seed: u8, key: &serde_json::Value) -> P
         "Private source",
         actor.clone(),
     );
-    strand.created_at = fixture_time(3);
+    strand.created_at = Some(fixture_time(3));
     strand.tracks.clear();
     strand.tracks.insert(
         "discussion".into(),

@@ -781,7 +781,7 @@ impl Fixture {
         );
         let scope = realm_scope;
         let mut strand = Strand::new_create(realm.clone(), "Discussion", actor.clone());
-        strand.created_at = at(4);
+        strand.created_at = Some(at(4));
         strand.state = Some(ObjectState::Active);
         strand.tracks = serde_json::from_value(json!({"discussion":{}})).unwrap();
         let strand_create = accepted(

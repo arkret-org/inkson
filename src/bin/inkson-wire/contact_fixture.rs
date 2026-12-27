@@ -504,7 +504,7 @@ pub fn operation(input: Value) -> Result<Value> {
         }
         _ => unreachable!(),
     };
-    Ok(serde_json::to_value(ContactCommandResult::Accepted {
+    Ok(serde_json::to_value(ContactCommandOutcome::Accepted {
         outcome,
     })?)
 }

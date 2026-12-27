@@ -200,7 +200,7 @@ fn scope_replacements_are_canonical_and_may_be_empty() {
 fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
     let request = event(arkret_wire::event_kind_str::CONTACT_REQUESTED);
     assert!(successful_contact_request(accepted(&request)).is_ok());
-    let failed = ContactCommandResult::Failed {
+    let failed = ContactCommandOutcome::Failed {
         reason_code: ContactOperationRejectReason::ContactRoundConflict,
     };
     assert!(
@@ -214,7 +214,7 @@ fn request_success_exit_rejects_terminal_failure_and_another_preparation() {
     );
 }
 
-fn accepted(event: &arkret_sdk::Event) -> ContactCommandResult {
+fn accepted(event: &arkret_sdk::Event) -> ContactCommandOutcome {
     use ContactAcceptedProjection as Accepted;
     let head_event_id = event.event_id.clone();
     let revision = event.payload["revision"].as_u64().unwrap();
@@ -241,7 +241,7 @@ fn accepted(event: &arkret_sdk::Event) -> ContactCommandResult {
         },
         _ => panic!("invalid test event"),
     };
-    ContactCommandResult::Accepted { outcome }
+    ContactCommandOutcome::Accepted { outcome }
 }
 
 fn problem(status: u16, code: &str) -> arkret_sdk::http_client::Error {
@@ -284,7 +284,7 @@ async fn all_five_contacts_retry_only_the_exact_commit() {
 #[tokio::test]
 async fn terminal_success_failure_and_permission_denial_are_not_retried() {
     let event = event(arkret_wire::event_kind_str::CONTACT_REQUESTED);
-    let failed = ContactCommandResult::Failed {
+    let failed = ContactCommandOutcome::Failed {
         reason_code: ContactOperationRejectReason::ContactTerminal,
     };
     for response in [
@@ -376,7 +376,7 @@ fn compact_contact_result_requires_matching_branch_head_revision_and_local_signa
         assert!(validate_contact_commit_outcome(&accepted(&other), &original, &signer).is_err());
         let mut wire = serde_json::to_value(&result).unwrap();
         if wire.get("head_event_id").is_some() {
-            let decode = |wire| -> ContactCommandResult {
+            let decode = |wire| -> ContactCommandOutcome {
                 match kind {
                     arkret_wire::event_kind_str::CONTACT_ACCEPTED => {
                         serde_json::from_value::<ContactRespondResponseBody>(wire)

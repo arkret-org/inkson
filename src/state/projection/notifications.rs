@@ -304,6 +304,7 @@ pub(crate) fn test_invite(ordinal: u64, realm_id: &str) -> Invite {
     let invite_event_id =
         arkret_sdk::EventId::new(invite_event_id.to_owned()).expect("valid test Event token");
     Invite {
+        extensions: Default::default(),
         id: arkret_sdk::InviteId::from_event_id(&invite_event_id),
         schema: "ak.schema.invite.v1".to_owned(),
         realm_id: arkret_sdk::RealmId::new(realm_id.to_owned()).expect("valid test Realm id"),

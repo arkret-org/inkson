@@ -379,7 +379,7 @@ fn accepted_structure_originals_survive_checkpoint_reopen_and_replay() {
     ));
     let mut strand = arkret_sdk::Strand::new_create(realm.clone(), "", actor.clone());
     strand.metadata = None;
-    strand.created_at = crate::test_support::committed_event::fixture_time(3);
+    strand.created_at = Some(crate::test_support::committed_event::fixture_time(3));
     strand.tracks.clear();
     strand.tracks.insert(
         "discussion".into(),
@@ -387,7 +387,7 @@ fn accepted_structure_originals_survive_checkpoint_reopen_and_replay() {
     );
     let mut space = arkret_sdk::Space::create_object(realm.clone(), "topic", "", actor);
     space.title = None;
-    space.created_at = crate::test_support::committed_event::fixture_time(2);
+    space.created_at = Some(crate::test_support::committed_event::fixture_time(2));
     let (bundle, keys, items) = crate::test_support::committed_event::verified_realm_fixture_as(
         realm.clone(),
         vec![

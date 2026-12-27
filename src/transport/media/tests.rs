@@ -96,6 +96,7 @@ fn grant_snapshot(
 ) -> arkret_sdk::EffectiveGrantSnapshot {
     let root_event = event_id(7);
     let grant = arkret_sdk::CapabilityGrant {
+        extensions: Default::default(),
         id: GrantId::from_event_id(&event_id(8)),
         schema: "ak.schema.capability.v1".to_owned(),
         realm_id: Some(realm()),

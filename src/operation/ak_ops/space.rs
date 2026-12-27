@@ -37,7 +37,9 @@ pub fn space_create(
     if let Some(rank) = rank {
         object.rank = Some(rank.to_owned());
     }
-    let created_at = object.created_at;
+    let created_at = object
+        .created_at
+        .ok_or_else(|| anyhow::anyhow!("new Space has no creation time"))?;
     Ok(
         TypedOperationBuilder::new::<arkret_sdk::event_spec::SpaceCreate>(
             realm_id,

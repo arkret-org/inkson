@@ -93,7 +93,9 @@ fn builder_for(
                 crate::mls_api_helpers::local_account_actor_id(actor)?,
             );
             space.title = Some(write.title.trim().to_owned());
-            let at = space.created_at;
+            let at = space
+                .created_at
+                .ok_or_else(|| anyhow::anyhow!("new Space has no creation time"))?;
             TypedOperationBuilder::new::<event_spec::SpaceCreate>(
                 realm,
                 actor,

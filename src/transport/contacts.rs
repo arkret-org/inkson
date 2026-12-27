@@ -1,5 +1,5 @@
 use arkret_sdk::contact_operations::{
-    ContactCommandResult, ContactOperationRequestBody, ContactPeer, ContactPrestateRequestBody,
+    ContactCommandOutcome, ContactOperationRequestBody, ContactPeer, ContactPrestateRequestBody,
     ContactPrestateResponseBody, ContactPrestateState, ContactScope,
 };
 
@@ -103,7 +103,7 @@ pub(super) async fn submit_command(
     pending: &pending::PendingOperation,
     peer: ContactPeer,
     command: ContactCommand,
-) -> anyhow::Result<ContactCommandResult> {
+) -> anyhow::Result<ContactCommandOutcome> {
     use arkret_sdk::contact_operations::{
         ContactRound, ContactScopeUpdatePayload, ContactScopeUpdateSchema,
     };
@@ -386,7 +386,7 @@ async fn run_contact_commit(
     http: &arkret_sdk::http_client::Client,
     context: ContactCommitContext,
     commit: &FrozenContact,
-) -> anyhow::Result<ContactCommandResult> {
+) -> anyhow::Result<ContactCommandOutcome> {
     let fence = context.fence.clone();
     anyhow::ensure!(
         commit.signed_event.actor_id == context.actor_id
@@ -410,7 +410,7 @@ async fn run_contact_commit(
                 || async {
                     http.$method(&verified)
                         .await
-                        .map(ContactCommandResult::from)
+                        .map(ContactCommandOutcome::from)
                 },
                 |outcome| {
                     validate_contact_commit_outcome(outcome, &commit.signed_event, &fence.signer)
@@ -466,11 +466,11 @@ async fn run_contact_commit(
 async fn drive_contact_commit<F, Fut>(
     check_session: impl Fn() -> anyhow::Result<()>,
     mut submit: F,
-    validate: impl Fn(&ContactCommandResult) -> anyhow::Result<()>,
-) -> anyhow::Result<ContactCommandResult>
+    validate: impl Fn(&ContactCommandOutcome) -> anyhow::Result<()>,
+) -> anyhow::Result<ContactCommandOutcome>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = arkret_sdk::http_client::Result<ContactCommandResult>>,
+    Fut: std::future::Future<Output = arkret_sdk::http_client::Result<ContactCommandOutcome>>,
 {
     check_session()?;
     let mut initial = submit().await;
@@ -492,7 +492,7 @@ where
 }
 
 fn validate_contact_commit_outcome(
-    outcome: &ContactCommandResult,
+    outcome: &ContactCommandOutcome,
     event: &arkret_sdk::Event,
 
     signer: &crate::event_signer::InksonEventSigner,
@@ -508,10 +508,10 @@ fn validate_contact_commit_outcome(
         arkret_wire::event_kind_str::CONTACT_TOMBSTONE => Kind::Tombstone,
         _ => anyhow::bail!("Contact commit uses an unregistered Event kind"),
     };
-    if let ContactCommandResult::Failed { .. } = outcome {
+    if let ContactCommandOutcome::Failed { .. } = outcome {
         return Ok(());
     }
-    let ContactCommandResult::Accepted { outcome } = outcome else {
+    let ContactCommandOutcome::Accepted { outcome } = outcome else {
         anyhow::bail!("unexpected Contact outcome");
     };
     local_contact_producer(event, signer)?;
@@ -583,16 +583,16 @@ fn local_contact_producer(
     Ok((method, key))
 }
 
-pub(crate) fn require_contact_success(outcome: ContactCommandResult) -> anyhow::Result<()> {
+pub(crate) fn require_contact_success(outcome: ContactCommandOutcome) -> anyhow::Result<()> {
     successful_contact_request(outcome).map(|_| ())
 }
 
 fn successful_contact_request(
-    outcome: ContactCommandResult,
-) -> anyhow::Result<ContactCommandResult> {
+    outcome: ContactCommandOutcome,
+) -> anyhow::Result<ContactCommandOutcome> {
     match outcome {
-        accepted @ ContactCommandResult::Accepted { .. } => Ok(accepted),
-        ContactCommandResult::Failed { reason_code } => {
+        accepted @ ContactCommandOutcome::Accepted { .. } => Ok(accepted),
+        ContactCommandOutcome::Failed { reason_code } => {
             anyhow::bail!("Contact operation failed: {:?}", reason_code)
         }
     }
@@ -610,7 +610,7 @@ fn contact_scope(scope: &str) -> anyhow::Result<ContactScope> {
 }
 
 impl crate::transport::TransportClient {
-    pub async fn request_contact(&self, target: &str) -> anyhow::Result<ContactCommandResult> {
+    pub async fn request_contact(&self, target: &str) -> anyhow::Result<ContactCommandOutcome> {
         self.request_contact_scoped(target, "direct_message").await
     }
 
@@ -618,7 +618,7 @@ impl crate::transport::TransportClient {
         &self,
         target: &str,
         scope: &str,
-    ) -> anyhow::Result<ContactCommandResult> {
+    ) -> anyhow::Result<ContactCommandOutcome> {
         self.request_contact_with_message(target, &[scope.to_owned()], None)
             .await
     }
@@ -632,7 +632,7 @@ impl crate::transport::TransportClient {
         target: &str,
         scopes: &[String],
         message: Option<&str>,
-    ) -> anyhow::Result<ContactCommandResult> {
+    ) -> anyhow::Result<ContactCommandOutcome> {
         let session = AuthoringSessionFence::capture()?;
         let mut granted_to_peer_scopes = scopes
             .iter()

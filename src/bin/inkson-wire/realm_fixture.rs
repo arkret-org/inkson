@@ -420,7 +420,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             ("second_list", "Selected Backlog", "list", Some(1), "U"),
         ] {
             let mut space = Space::create_object(realm.clone(), kind, title, builder.actor.clone());
-            space.created_at = at(builder.events.len() + 10);
+            space.created_at = Some(at(builder.events.len() + 10));
             space.state = Some(SpaceState::Active);
             space.rank = Some(rank.to_owned());
             space.parent_space_id = parent.map(|index| spaces[index].clone());
@@ -437,7 +437,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             (3, "secondary", "Secondary board card", 1, 5, "U"),
         ] {
             let mut strand = Strand::new_create(realm.clone(), title, builder.actor.clone());
-            strand.created_at = at(builder.events.len() + 10);
+            strand.created_at = Some(at(builder.events.len() + 10));
             strand.state = Some(ObjectState::Active);
             strand.tracks = serde_json::from_value(json!({
                 "synthesis": {"primary": true, "profile": "kanban_card"},
@@ -506,7 +506,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
         ] {
             let mut strand = Strand::new_create(realm.clone(), title, builder.actor.clone());
             strand.chat_rank = Some(["H", "O", "U"][index].into());
-            strand.created_at = at(builder.events.len() + 10);
+            strand.created_at = Some(at(builder.events.len() + 10));
             strand.tracks = serde_json::from_value(
                 json!({"discussion":{"primary":true,"profile":"discussion"}}),
             )?;
@@ -631,7 +631,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
                     "Notification discussion",
                     builder.actor.clone(),
                 );
-                strand.created_at = at(builder.events.len() + 10);
+                strand.created_at = Some(at(builder.events.len() + 10));
                 strand.state = Some(ObjectState::Active);
                 strand.tracks = serde_json::from_value(json!({"discussion":{}}))?;
                 let source = builder.author::<event_spec::StrandCreate>(
@@ -689,7 +689,7 @@ pub(super) fn build(input: Value) -> Result<Value> {
             )?;
             let mut strand =
                 Strand::new_create(realm.clone(), "Policy control", builder.actor.clone());
-            strand.created_at = at(builder.events.len() + 10);
+            strand.created_at = Some(at(builder.events.len() + 10));
             strand.state = Some(ObjectState::Active);
             strand.tracks = serde_json::from_value(json!({"discussion":{}}))?;
             let source = builder.author::<event_spec::StrandCreate>(

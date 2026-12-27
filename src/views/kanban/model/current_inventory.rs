@@ -118,10 +118,13 @@ pub(crate) fn kanban_inventory_from_current(
                     schedule_revision_source: None,
                     rsvps: Vec::new(),
                     state: strand.state.unwrap_or(arkret_sdk::ObjectState::Active),
-                    created_by: Some(crate::models::actor_presentation_id(&strand.created_by)),
-                    created_at: Some(arkret_sdk::canonical::format_timestamp_canonical(
-                        strand.created_at,
-                    )),
+                    created_by: strand
+                        .created_by
+                        .as_ref()
+                        .map(crate::models::actor_presentation_id),
+                    created_at: strand
+                        .created_at
+                        .map(arkret_sdk::canonical::format_timestamp_canonical),
                     updated_by: strand
                         .updated_by
                         .map(|actor| crate::models::actor_presentation_id(&actor)),

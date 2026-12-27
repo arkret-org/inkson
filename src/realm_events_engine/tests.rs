@@ -3099,7 +3099,7 @@ fn strand_create_entry(
         "General",
         creator.clone(),
     );
-    object.created_at = created_at;
+    object.created_at = Some(created_at);
     object.tracks.clear();
     object.tracks.insert(
         "discussion".to_owned(),

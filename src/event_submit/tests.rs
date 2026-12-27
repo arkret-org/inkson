@@ -801,7 +801,7 @@ fn accepted_mls_submission_owns_transition_until_private_state_is_installed() {
 fn board_create_reopen_distinguishes_live_interrupted_and_frozen_requests() {
     let object =
         arkret_sdk::Space::create_object(realm_id(REALM), "board", "Board1", account_actor());
-    let at = arkret_sdk::canonical::format_timestamp_canonical(object.created_at);
+    let at = arkret_sdk::canonical::format_timestamp_canonical(object.created_at.unwrap());
     let body = arkret_sdk::SpaceCreatePayload::new(object);
     let intent = serde_json::from_value(json!({
         "kind": "ak.space.create", "scope_ref": {"kind":"realm", "realm_id":REALM},

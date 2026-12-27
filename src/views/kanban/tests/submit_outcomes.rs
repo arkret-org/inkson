@@ -144,7 +144,7 @@ fn verified_response() -> crate::models::EventSubmissionProgress {
     let actor = crate::test_support::account_actor("ak:did_core:web:alice.example");
     let mut space = arkret_sdk::Space::create_object(realm.clone(), "board", "", actor);
     space.title = None;
-    space.created_at = crate::test_support::committed_event::fixture_time(2);
+    space.created_at = Some(crate::test_support::committed_event::fixture_time(2));
     let accepted = crate::test_support::committed_event::verified_realm_item(
         realm,
         arkret_sdk::EventKind::SpaceCreate.as_str(),

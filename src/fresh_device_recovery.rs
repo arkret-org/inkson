@@ -99,6 +99,7 @@ pub fn sign_recovery_create(
         "Recovery signer controls another Account"
     );
     let mut receipt = RecoveryReceipt {
+        extensions: Default::default(),
         schema: SchemaId::RECOVERY_RECEIPT_V1.to_owned(),
         receipt_id,
         transaction_id,
