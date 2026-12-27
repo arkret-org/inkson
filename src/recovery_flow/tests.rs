@@ -128,13 +128,12 @@ pub(crate) fn verified_recovery_fixture() -> (
         )
         .unwrap(),
     ];
-    // Exercise a whole-second expiry: chrono's generic JSON serializer
-    // omits .000, whereas the wire contract requires millisecond precision.
-    let expires_at = arkret_canonical::Timestamp::from_parts(
-        (arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(15)).as_second(),
-        0,
-    )
-    .unwrap();
+    // Use the frozen issuance time so signing across a second boundary
+    // cannot extend the session. Keep a whole-second expiry to exercise
+    // the wire's required .000 millisecond precision.
+    let deadline = created_at
+        + jiff::SignedDuration::from_secs(arkret_sdk::RECOVERY_SESSION_DEFAULT_TTL_SECONDS);
+    let expires_at = arkret_canonical::Timestamp::from_parts(deadline.as_second(), 0).unwrap();
     let session: arkret_sdk::RecoverySession = serde_json::from_value(serde_json::json!({
         "schema": "ak.schema.recovery_session.v1",
         "request_id": "ak:request:0198ff00-0000-7000-8000-00000000000b",
