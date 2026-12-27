@@ -1,3 +1,4 @@
+import { agentBirthProbe } from "./agentBirthProbe";
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -221,6 +222,72 @@ test("Encrypted native Realm rejects altered public MLS bytes and Genesis author
     expect(() => verify(changed), mutation).toThrow();
   }
   expect(verify(fixture)).toEqual({ verified: true });
+});
+
+for (const claim of ["slug", "PCR", "Agent"] as const) {
+  test("Managed Agent competing claims on " + claim, async () => {
+    const { page, handler } = captureRouteHandler();
+    await mockArkretApi(page as never, { seedDefaultActiveAgent: false });
+    const agent = build().managed_agent;
+    const left = agentBirthProbe(agent, "assistant");
+    const right = claim === "slug"
+      ? agentBirthProbe(agent, "assistant", 43)
+      : agentBirthProbe(agent, "other", claim === "PCR" ? undefined : 41);
+    const first = left.provision_event.event.payload;
+    const second = right.provision_event.event.payload;
+    expect(first.agent_id === second.agent_id).toBe(claim !== "slug");
+    expect(first.agent_slug === second.agent_slug).toBe(claim === "slug");
+    expect(first.principal_control_realm_id === second.principal_control_realm_id).toBe(claim === "PCR");
+
+    const url = "https://local.host/_arkret/self/agents";
+    const send = (postData: typeof left, key: string) => driveOnce(handler(), {
+      url, method: "POST", postData,
+      headers: { authorization: "Bearer sx:e2e-token", "idempotency-key": key },
+    });
+    const [a, b] = await Promise.all([send(left, "left"), send(right, "right")]);
+    expect([a?.status, b?.status].sort()).toEqual([200, 409]);
+    const [winner, loser, key, accepted, rejected] = a?.status === 200
+      ? [first, right, "right", a, b] as const
+      : [second, left, "left", b, a] as const;
+    expect(accepted?.body).toMatchObject({
+      agent_account_id: { principal_id: winner.agent_id },
+      principal_control_realm_id: winner.principal_control_realm_id,
+    });
+    const reason = claim === "PCR" ? "agent_pcr_genesis_declaration_conflict"
+      : claim === "Agent" ? "agent_provisioning_already_declared" : undefined;
+    for (const response of [rejected, await send(loser, key)]) {
+      expect(response?.status).toBe(409);
+      expect((response?.body as any).type).toContain(reason ? "failed_precondition" : "duplicate_conflict");
+      expect((response?.body as any).reason_code).toBe(reason);
+    }
+    const listed = await driveOnce(handler(), { url, method: "GET" });
+    const contenders = (listed?.body as any).agents.filter((row: any) =>
+      [first.agent_id, second.agent_id].includes(row.agent_id));
+    expect(contenders).toMatchObject([{ agent_id: winner.agent_id, slug: winner.agent_slug }]);
+  });
+}
+
+test("Managed Agent keeps seeded PCR claims but releases a deactivated Agent's slug", async () => {
+  const { page, handler } = captureRouteHandler();
+  await mockArkretApi(page as never);
+  const agent = build().managed_agent;
+  const url = "https://local.host/_arkret/self/agents";
+  const send = (slug: string, seed?: number) => driveOnce(handler(), {
+    url, method: "POST", postData: agentBirthProbe(agent, slug, seed),
+    headers: { authorization: "Bearer sx:e2e-token", "idempotency-key": "reuse-" + slug },
+  });
+  const claimed = await send("other");
+  expect(claimed?.status).toBe(409);
+  expect(claimed?.body).toMatchObject({ reason_code: "agent_pcr_genesis_declaration_conflict" });
+  const reused = await send("deactivated", 43);
+  expect(reused?.status).toBe(200);
+  const listed = await driveOnce(handler(), { url, method: "GET" });
+  const sameSlug = (listed?.body as any).agents.filter((row: any) => row.slug === "deactivated");
+  expect(sameSlug).toHaveLength(2);
+  expect(sameSlug).toEqual(expect.arrayContaining([
+    expect.objectContaining({ lifecycle: "deactivated" }),
+    expect.objectContaining({ lifecycle: "active", agent_id: (reused?.body as any).agent_id }),
+  ]));
 });
 
 test("Managed Agent birth commits both originals once, including after lost completion", async () => {

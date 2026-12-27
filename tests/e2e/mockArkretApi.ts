@@ -1460,7 +1460,6 @@ export async function mockArkretApi(
   const personalAgents = new Map<string, Record<string, unknown>>();
   const personalAgentKeyStates = new Map<string, Record<string, unknown>>();
   const personalAgentGrants = new Map<string, Array<Record<string, unknown>>>();
-  const managedPcrRealmIds = new Set<string>();
   const provisionRequests = new Map<string, { canonical: string; receipt: Record<string, unknown> }>();
   // Two orthogonal axes (key-management.md §3.6.1). Store lifecycle intent on
   // the Agent projection and derive runtime readiness only from active authorization
@@ -3445,11 +3444,18 @@ export async function mockArkretApi(
       const agentId = didCoreId(agentDid);
       const head = "sha256:" + createHash("sha256").update(agentDid).digest("hex");
       const resolution = { did: agentDid, method_history_head: head, version_id: "synthetic-did-" + head };
-      if (managedPcrRealmIds.has(principalControlRealmId) || personalAgents.has(agentId)) {
+      // One controller per fixture. PCR and Agent declarations survive
+      // deactivation, while a terminal Agent no longer reserves its slug.
+      if (Array.from(personalAgentKeyStates.values()).some(state =>
+        state.principal_control_realm_id === principalControlRealmId)) {
         return mockProblem(route, "failed_precondition", "Agent PCR already claimed", "agent_pcr_genesis_declaration_conflict");
       }
-      if (Array.from(personalAgents.values()).some(existing => existing.slug === slug)) {
-        return mockProblem(route, "failed_precondition", "Agent slug already claimed", "agent_provisioning_already_declared");
+      if (personalAgents.has(agentId)) {
+        return mockProblem(route, "failed_precondition", "Agent already declared", "agent_provisioning_already_declared");
+      }
+      if (Array.from(personalAgents.values()).some(existing =>
+        existing.slug === slug && existing.lifecycle !== "deactivated")) {
+        return mockProblem(route, "duplicate_conflict", "Agent slug already claimed");
       }
       const provisionEvent =
         typeof body.provision_event === "object" &&
@@ -3495,7 +3501,6 @@ export async function mockArkretApi(
         account_authority_base_url: url.origin,
       };
       // No await or observable write before both originals and claims pass.
-      managedPcrRealmIds.add(principalControlRealmId);
       personalAgents.set(agentId, agent);
       personalAgentKeyStates.set(agentId, keyState);
       personalAgentGrants.set(agentId, []);
