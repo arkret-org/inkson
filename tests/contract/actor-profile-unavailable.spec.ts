@@ -86,8 +86,8 @@ test("ordinary Actor Profile reads refuse without borrowing archival profile aut
   const response = await driveOnce(captured.handler(), request);
   expect(response?.status).toBe(501);
   expect(response?.contentType).toBe("application/problem+json");
-  expect(response?.body).toMatchObject({ type: "https://arkret.org/problems/not_implemented", title: "Not implemented", status: 501 });
-  expect(Object.keys(response!.body as object).sort()).toEqual(["detail", "status", "title", "type"]);
+  expect(response?.body).toMatchObject({ type: "https://arkret.org/problems/unsupported", title: "Unsupported", status: 501, reason_code: "not_implemented" });
+  expect(Object.keys(response!.body as object).sort()).toEqual(["detail", "reason_code", "recovery_class", "status", "title", "type"]);
   const operation = mockOperations().find(row => row.operation_id === OPERATION)!;
   expect(() => validateMockResponseForOperation(operation, 501, response?.body, "application/problem+json")).not.toThrow();
   expect(() => validateMockResponseForOperation(operation, 200, response?.body, "application/json")).toThrow();
@@ -107,7 +107,7 @@ test("Actor Profile refusal preserves the twelve exact native archival replay co
   const probe = nativeReadProbe(operation)!;
   const denied = await driveOnce(captured.handler(), { ...probe, headers: { ...probe.headers, authorization: "Bearer sx:e2e-token" } });
   expect(denied?.status).toBe(401);
-  expect(Object.keys(denied!.body as object).sort()).toEqual(["detail", "status", "title", "type"]);
+  expect(Object.keys(denied!.body as object).sort()).toEqual(["detail", "recovery_class", "status", "title", "type"]);
   const accepted = await driveOnce(captured.handler(), probe);
   expect(accepted?.status).toBe(200);
   expect(accepted?.body).toEqual(original.response_body);

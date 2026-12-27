@@ -3,10 +3,13 @@ import { buildMockProblem, validateRegisteredMockProblem, validateMockResponseFo
 import { captureRouteHandler, driveOnce, mockOperations } from "./mockShapeDriver";
 
 test("error producers use registered flat Problem members and media type", () => {
-  for (const code of ["not_found", "param_invalid", "failed_precondition", "schema_violation"]) {
-    const problem = buildMockProblem(code, "contract rejection");
+  for (const [code, reason] of [
+    ["not_found"], ["invalid_request", "param_invalid"], ["failed_precondition"], ["schema_violation"],
+  ]) {
+    const problem = buildMockProblem(code, "contract rejection", reason);
     expect(problem).not.toHaveProperty("error");
     expect(problem).not.toHaveProperty("code");
+    expect(() => validateRegisteredMockProblem(problem.status, { ...problem, recovery_class: undefined }, "application/problem+json")).toThrow();
     validateRegisteredMockProblem(problem.status, problem, "application/problem+json");
     expect(() => validateRegisteredMockProblem(problem.status, problem, "application/json")).toThrow();
     expect(() => validateRegisteredMockProblem(problem.status + 1, problem, "application/problem+json")).toThrow();
@@ -17,6 +20,7 @@ test("error producers use registered flat Problem members and media type", () =>
   }
   expect(() => buildMockProblem("circle_not_active", "unregistered transport code")).toThrow();
   expect(() => buildMockProblem("failed_precondition", "rejected", "unregistered_reason")).toThrow();
+  expect(() => buildMockProblem("failed_precondition", "rejected", "realm_state_snapshot_unavailable")).toThrow();
   const signal = mockOperations().find(entry => entry.operation_id === "ak.self.signal.stream.subscribe.v1")!;
   expect(() => validateMockResponseForOperation(signal, 403, undefined)).toThrow();
   expect(() => validateMockResponseForOperation(signal, 403, buildMockProblem("capability_denied", "denied"), "application/problem+json")).not.toThrow();
@@ -26,7 +30,7 @@ test("error producers use registered flat Problem members and media type", () =>
   const operation = { operation_id: "ak.self.agent.resource.get.v1", method: "GET", path_template: "/_arkret/self/agents/{agent_id}", responses: {} };
   const allowed = buildMockProblem("not_found", "unknown Agent");
   validateMockResponseForOperation(operation, allowed.status, allowed, "application/problem+json");
-  const unrelated = buildMockProblem("realm_state_snapshot_unavailable", "wrong operation");
+  const unrelated = buildMockProblem("temporarily_unavailable", "wrong operation", "realm_state_snapshot_unavailable");
   expect(() => validateMockResponseForOperation(operation, unrelated.status, unrelated, "application/problem+json")).toThrow(/registered error surface/);
 });
 

@@ -70,7 +70,7 @@ test("Unapproved stream scans emit a uniform registered not_found Problem while 
   const denied = await driveScan(route, request);
   expect(denied.status).toBe(code.http_status);
   expect(denied.contentType).toBe("application/problem+json");
-  expect(Object.keys(denied.body).sort()).toEqual(["detail", "status", "title", "type"]);
+  expect(Object.keys(denied.body).sort()).toEqual(["detail", "recovery_class", "status", "title", "type"]);
   expect(denied.body).toMatchObject({ status: code.http_status, type: code.type_uri, title: code.title });
   expect(() => validateMockSchema("schemas/http-problem-details.schema.json", denied.body)).not.toThrow();
   // No empty scan, floor or Current rows are invented for the unapproved stream.
@@ -124,7 +124,7 @@ test("Unapproved stream scans emit a uniform registered not_found Problem while 
   const unrelated = operations.find((entry) => entry.operation_id !== OPERATION && !entry.responses["403"] && !entry.responses.default)!;
   expect(unrelated).toBeDefined();
   const sessionCode = registry.codes.find(entry => entry.code === "capability_denied" && entry.status === "active")!;
-  const sessionProblem = { type: sessionCode.type_uri, title: sessionCode.title, status: sessionCode.http_status, detail: "Session lacks the operation" };
+  const sessionProblem = { type: sessionCode.type_uri, title: sessionCode.title, status: sessionCode.http_status, recovery_class: "fail_terminal_no_retry", detail: "Session lacks the operation" };
   expect(() => validate(403, sessionProblem)).not.toThrow();
   expect(() => validateMockResponseForOperation(unrelated, 403, sessionProblem, "application/problem+json")).not.toThrow();
 });

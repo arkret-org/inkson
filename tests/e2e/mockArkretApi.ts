@@ -257,6 +257,7 @@ type MockOperationInventoryRow = {
   path_template: string;
   operation_id: string;
   request?: { schema_ref: string | null };
+  parameters?: Array<{ in: string; name: string; required: boolean }>;
   responses: Record<string, {
     schema_ref: string | null;
     schema_combination?: string | null;
@@ -312,6 +313,8 @@ const snapshotReadOperations = new Set([
 ]);
 type MockErrorDescriptor = {
   code: string;
+  default_recovery_class: string;
+  reason_code?: string;
   http_status: number;
   type_uri: string;
   title: string;
@@ -323,7 +326,8 @@ type MockErrorDescriptor = {
 const mockErrorRegistryRoot = resolve(inksonRepoRoot, "..", "arkret", "spec", "v1", "artifacts", "registry");
 const mockErrorRegistry = JSON.parse(readFileSync(resolve(mockErrorRegistryRoot, "error-code-registry.json"), "utf8")) as {
   codes: MockErrorDescriptor[];
-  reason_codes: Array<{ code: string; status: string }>;
+  reason_codes: Array<{ code: string; status: string; problem_code?: string;
+    response_status?: number; default_recovery_class?: string; applies_to: string[] }>;
 };
 const mockOperationErrorMapping = JSON.parse(readFileSync(resolve(mockErrorRegistryRoot, "operations-error-mapping.json"), "utf8")) as {
   rules: { universal_codes: string };
@@ -339,11 +343,32 @@ function activeMockErrorDescriptor(code: string): MockErrorDescriptor {
   if (matches.length !== 1) throw new Error(`${code} must resolve to one active error registry descriptor`);
   return matches[0];
 }
+function reasonDescriptor(reason: string): MockErrorDescriptor {
+  const projection = mockErrorRegistry.reason_codes.find(entry =>
+    entry.code === reason && entry.status === "active" && entry.applies_to.includes("http"));
+  if (!projection?.problem_code || !projection.response_status || !projection.default_recovery_class) {
+    throw new Error("mock reason_code must have an active HTTP projection");
+  }
+  return {
+    ...activeMockErrorDescriptor(projection.problem_code),
+    reason_code: reason, http_status: projection.response_status,
+    default_recovery_class: projection.default_recovery_class,
+  };
+}
+
+function mockProblemFields(descriptor: MockErrorDescriptor) {
+  return {
+    type: descriptor.type_uri, title: descriptor.title, status: descriptor.http_status,
+    recovery_class: descriptor.default_recovery_class,
+    ...(descriptor.reason_code ? { reason_code: descriptor.reason_code } : {}),
+  };
+}
+
 const snapshotUnavailableDescriptor = (() => {
-  const descriptor = activeMockErrorDescriptor("realm_state_snapshot_unavailable");
+  const descriptor = reasonDescriptor("realm_state_snapshot_unavailable");
   for (const operationId of snapshotReadOperations) {
     const operations = mockOperationErrorMapping.operations.filter((operation) => operation.operation === operationId);
-    if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.code)) {
+    if (operations.length !== 1 || !operations[0].operation_specific.includes(descriptor.reason_code!)) {
       throw new Error(`snapshot unavailable is not registered for ${operationId}`);
     }
   }
@@ -369,7 +394,7 @@ const watchPreconditionDescriptor = (() => {
   return descriptor;
 })();
 function watchReadErrorDescriptor(code: string): MockErrorDescriptor {
-  const descriptor = activeMockErrorDescriptor(code);
+  const descriptor = code === "revision_unavailable" ? reasonDescriptor(code) : activeMockErrorDescriptor(code);
   const operations = mockOperationErrorMapping.operations.filter(operation => operation.operation === watchReadOperationId);
   // strand-and-message §8.3 mandates these exact current-read failures in
   // addition to the protected-operation failure surface.
@@ -471,15 +496,15 @@ export const CURRENT_ASSISTANT_CORE_ID = DEMO_REALM_FIXTURE.managed_agent.accoun
 export const CURRENT_ASSISTANT_ACCOUNT_ID = DEMO_REALM_FIXTURE.managed_agent.account_id;
 export const CURRENT_ASSISTANT_PCR = DEMO_REALM_FIXTURE.managed_agent.principal_control_realm_id;
 export const PRINCIPAL_CONTROL_REALM = DEMO_REALM_FIXTURE.identity.principal_control_realm_id;
-export const DEMO_REALM = String(DEMO_REALM_FIXTURE.snapshot.realm_id);
-export const INVITED_REALM = String(INVITED_NATIVE_FIXTURE.snapshot.realm_id);
-export const DEMO_PARENT_MEMBERSHIP_REVISION = DEMO_REALM_FIXTURE.snapshot.current_state_entries.find(
+export const DEMO_REALM = String(DEMO_REALM_FIXTURE.snapshot.manifest.realm_id);
+export const INVITED_REALM = String(INVITED_NATIVE_FIXTURE.snapshot.manifest.realm_id);
+export const DEMO_PARENT_MEMBERSHIP_REVISION = DEMO_REALM_FIXTURE.snapshot.page.entries.find(
   (row: any) => row.selector.kind === "member_state" &&
     canonicalJson(row.selector.actor_id) === canonicalJson(CURRENT_ACCOUNT_ACTOR_ID),
 )!.revision;
-const CHILD_REALM = String(CHILD_REALM_FIXTURE.snapshot.realm_id);
-const GRANDCHILD_REALM = String(GRANDCHILD_REALM_FIXTURE.snapshot.realm_id);
-const LOW_FLOOR_REALM = String(LOW_FLOOR_REALM_FIXTURE.snapshot.realm_id);
+const CHILD_REALM = String(CHILD_REALM_FIXTURE.snapshot.manifest.realm_id);
+const GRANDCHILD_REALM = String(GRANDCHILD_REALM_FIXTURE.snapshot.manifest.realm_id);
+const LOW_FLOOR_REALM = String(LOW_FLOOR_REALM_FIXTURE.snapshot.manifest.realm_id);
 export const DEMO_BOARD_SPACE = DEMO_REALM_FIXTURE.ids.board;
 const DEMO_SECOND_BOARD_SPACE = DEMO_REALM_FIXTURE.ids.second_board;
 const DEMO_TODO_LIST = DEMO_REALM_FIXTURE.ids.todo;
@@ -490,7 +515,7 @@ const DEMO_STRAND_LEGAL_REVIEW = DEMO_REALM_FIXTURE.ids.review;
 const DEMO_STRAND_ONBOARDING_COPY = DEMO_REALM_FIXTURE.ids.scope;
 const DEMO_STRAND_SECURITY_SIGNOFF = DEMO_REALM_FIXTURE.ids.security;
 const DEMO_STRAND_SECONDARY_CARD = DEMO_REALM_FIXTURE.ids.secondary;
-const INVITED_REALM_FIXTURE: RealmGenesisFixture = { realm_id: String(INVITED_NATIVE_FIXTURE.snapshot.realm_id), accepted_events: INVITED_NATIVE_FIXTURE.committed_events.map(full => full.event) };
+const INVITED_REALM_FIXTURE: RealmGenesisFixture = { realm_id: String(INVITED_NATIVE_FIXTURE.snapshot.manifest.realm_id), accepted_events: INVITED_NATIVE_FIXTURE.committed_events.map(full => full.event) };
 
 export function nativeSignerRecipientMatches(
   fixture: Pick<NativeRealmFixture, "identity" | "invite_recipient">,
@@ -587,6 +612,12 @@ function canonicalSha256(value: unknown) {
     .digest;
 }
 
+class InksonWireFailure extends Error {
+  constructor(readonly command: InksonWireCommand, readonly status: number | null, stderr: string) {
+    super(`inkson-wire ${command} failed with exit ${status}:\n${stderr}`);
+  }
+}
+
 export function inksonWire<T>(command: InksonWireCommand, input: unknown): T {
   const binary = process.env.INKSON_WIRE_BIN;
   const directory = mkdtempSync(join(tmpdir(), "inkson-wire-input-"));
@@ -629,9 +660,7 @@ export function inksonWire<T>(command: InksonWireCommand, input: unknown): T {
       throw result.error;
     }
     if (result.status !== 0) {
-      throw new Error(
-        `inkson-wire ${command} failed with exit ${result.status}:\n${result.stderr}`,
-      );
+      throw new InksonWireFailure(command, result.status, result.stderr);
     }
     return JSON.parse(result.stdout.trim()) as T;
   } finally {
@@ -814,7 +843,8 @@ export function validateMockResponseForOperation(
     const type = (value as Record<string, unknown> | undefined)?.type;
     const descriptor = mockErrorRegistry.codes.find(entry => entry.status === "active" && entry.type_uri === type);
     if (!descriptor) throw new Error("watch read failure must use a registered Problem type");
-    validateClosedMockProblem(watchReadErrorDescriptor(descriptor.code), status, value, contentType);
+    const reason = (value as Record<string, unknown>).reason_code;
+    validateClosedMockProblem(watchReadErrorDescriptor(typeof reason === "string" ? reason : descriptor.code), status, value, contentType);
     return;
   }
   if (operation.operation_id === "ak.self.events.command.submit.v1"
@@ -852,12 +882,17 @@ export function validateMockResponseForOperation(
     validateRegisteredMockProblem(status, value, contentType, accountRevision ? revisionMembers : []);
     const descriptor = mockErrorRegistry.codes.find(entry => entry.type_uri === problem.type && entry.status === "active")!;
     const mappings = mockOperationErrorMapping.operations.filter(entry => entry.operation === operation.operation_id);
-    if (typeof problem.reason_code === "string" && (mappings.length !== 1 || !mappings[0].operation_specific.includes(problem.reason_code))) {
-      throw new Error(`mock response violates operation reason_code mapping for ${operation.operation_id}`);
+    const registeredReason = typeof problem.reason_code === "string"
+      && (universalMockErrorCodes.has(problem.reason_code) || mappings[0]?.operation_specific.includes(problem.reason_code));
+    if (problem.reason_code !== undefined && !registeredReason) {
+      throw new Error(`reason_code is outside ${operation.operation_id} registered error surface`);
     }
-    if (mappings.length !== 1 || !(universalMockErrorCodes.has(descriptor.code)
+    const keyedConflict = descriptor.code === "duplicate_conflict"
+      && operation.operation_id === "ak.self.agent.command.provision.v1"
+      && operation.parameters?.some(param => param.in === "header" && param.name === "Idempotency-Key" && param.required);
+    if (mappings.length !== 1 || !(keyedConflict || universalMockErrorCodes.has(descriptor.code)
       || mappings[0].operation_specific.includes(descriptor.code)
-      || (typeof problem.reason_code === "string" && mappings[0].operation_specific.includes(problem.reason_code)))) {
+      || registeredReason)) {
       throw new Error(`mock response violates operation error mapping: ${descriptor.code} is outside ${operation.operation_id} registered error surface`);
     }
     return;
@@ -894,15 +929,15 @@ export function validateRegisteredMockProblem(status: number, value: unknown, co
   // These mock producers emit a deliberately minimal registered Problem.
   // Extra producer extensions need an owned contract, not the consumer's
   // RFC tolerance for arbitrary extension members.
-  const members = new Set(["type", "title", "status", "detail", "instance", "reason_code", ...ownedMembers]);
+  const members = new Set(["type", "title", "status", "detail", "instance", "reason_code", "recovery_class", ...ownedMembers]);
   if (Object.keys(problem).some(key => !members.has(key))) throw new Error("mock response violates unregistered producer extension");
-  const descriptor = mockErrorRegistry.codes.find(entry => entry.status === "active" && entry.type_uri === problem.type);
-  if (!descriptor || problem.status !== status || descriptor.http_status !== status || problem.title !== descriptor.title) {
-    throw new Error("mock response violates Arkret Problem: status/type/title must match the active error registry");
-  }
-  if (problem.reason_code !== undefined && !(typeof problem.reason_code === "string"
-    && mockErrorRegistry.reason_codes.some(entry => entry.code === problem.reason_code && entry.status === "active"))) {
-    throw new Error("mock response violates Arkret Problem: reason_code must be active in its registry");
+  const descriptor = problem.reason_code === undefined
+    ? mockErrorRegistry.codes.find(entry => entry.status === "active" && entry.type_uri === problem.type)
+    : reasonDescriptor(problem.reason_code as string);
+  if (!descriptor || problem.type !== descriptor.type_uri || problem.status !== status
+    || descriptor.http_status !== status || problem.title !== descriptor.title
+    || problem.recovery_class !== descriptor.default_recovery_class) {
+    throw new Error("mock response violates Arkret Problem: status/type/title/recovery must match the active error registry");
   }
   validateMockSchema("schemas/http-problem-details.schema.json", value);
 }
@@ -918,7 +953,11 @@ function validateClosedMockProblem(descriptor: MockErrorDescriptor, status: numb
   }
   // RFC consumers tolerate unknown extensions. These producers emit only the
   // standard members of their minimal responses.
-  const members = new Set(["type", "title", "status", "detail", "instance"]);
+  if (problem.recovery_class !== descriptor.default_recovery_class || problem.reason_code !== descriptor.reason_code) {
+    throw new Error(`${descriptor.code} reason/recovery do not match the error registry`);
+  }
+  const members = new Set(["type", "title", "status", "detail", "instance", "recovery_class",
+    ...(descriptor.reason_code ? ["reason_code"] : [])]);
   if (Object.keys(problem).some((member) => !members.has(member))) {
     throw new Error(`${descriptor.code} producer forbids extension members`);
   }
@@ -1299,7 +1338,7 @@ export async function mockArkretApi(
         options.encryptedDemoRealm ?? false, options.demoNotification ?? false,
       )
     : DEMO_REALM_FIXTURE;
-  const DEMO_REALM = String(demoNative.snapshot.realm_id);
+  const DEMO_REALM = String(demoNative.snapshot.manifest.realm_id);
   let croppedDemo: NativeRealmFixture | undefined;
   let policyDemo: NativeRealmFixture | undefined;
   const DEMO_BOARD_SPACE = demoNative.ids.board;
@@ -1330,7 +1369,7 @@ export async function mockArkretApi(
   page.on("close", resetCommittedCuts);
   const historicalSignerResponses = new Map<string, Record<string, any>>();
   const registerNative = (fixture: NativeRealmFixture) => {
-    nativeFixtures.set(String(fixture.snapshot.realm_id), structuredClone(fixture));
+    nativeFixtures.set(String(fixture.snapshot.manifest.realm_id), structuredClone(fixture));
     projectionEvents.push(...fixture.committed_events.map(full => structuredClone(full.event)));
   };
   if (includeDemoRealms) {
@@ -1339,7 +1378,7 @@ export async function mockArkretApi(
   if (includeLowFloorRealm) registerNative(LOW_FLOOR_REALM_FIXTURE);
   if (options.invitePreview !== undefined) {
     registerNative(INVITED_NATIVE_FIXTURE);
-    invitedRealmId = String(INVITED_NATIVE_FIXTURE.snapshot.realm_id);
+    invitedRealmId = String(INVITED_NATIVE_FIXTURE.snapshot.manifest.realm_id);
   }
   preflightStaticMockResponses(staticMockResponseFixtures());
   const ownsSidecar = canonicalJson(accountId) === canonicalJson(CURRENT_ACCOUNT_ID);
@@ -1422,7 +1461,7 @@ export async function mockArkretApi(
   const personalAgentKeyStates = new Map<string, Record<string, unknown>>();
   const personalAgentGrants = new Map<string, Array<Record<string, unknown>>>();
   const managedPcrRealmIds = new Set<string>();
-  const provisionRequests = new Map<string, string>();
+  const provisionRequests = new Map<string, { canonical: string; receipt: Record<string, unknown> }>();
   // Two orthogonal axes (key-management.md §3.6.1). Store lifecycle intent on
   // the Agent projection and derive runtime readiness only from active authorization
   // facts, matching the public SDK model.
@@ -1598,7 +1637,7 @@ export async function mockArkretApi(
     return inksonWire<Record<string, any>>("mock-realm-authority-bundle", fixture);
   };
   const nativeReadable = (fixture: NativeRealmFixture) =>
-    !fixture.invite_recipient || fixture.snapshot.current_state_entries.some(
+    !fixture.invite_recipient || fixture.snapshot.page.entries.some(
       (row: Record<string, any>) => row.selector?.kind === "member_state"
         && canonicalJson(row.selector.actor_id) === canonicalJson(CURRENT_ACCOUNT_ACTOR_ID)
         && row.value?.membership === "join",
@@ -1914,7 +1953,7 @@ export async function mockArkretApi(
       route.request().method() === "GET"
     ) {
       const realmId = decodeURIComponent(url.pathname.split("/")[4] ?? DEMO_REALM);
-      const current = nativeFixtures.get(realmId)?.snapshot.current_state_entries ?? [];
+      const current = nativeFixtures.get(realmId)?.snapshot.page.entries ?? [];
       const spaces = boardSpaceContainers.filter(space => space.realm_id === realmId).map(space => {
         const row = current.find(entry => entry.selector.kind === "space" && entry.selector.space_id === space.space_id);
         return row ? { ...space, rank: row.value.rank } : space;
@@ -1935,7 +1974,7 @@ export async function mockArkretApi(
       const strands = boardStrandProjections.filter(strand => strand.realm_id === realmId);
       // A Strand list is not a Board-only list. Include accepted standalone
       // Chat current rows without inventing tracks in the wire projection.
-      for (const row of nativeFixtures.get(realmId)?.snapshot.current_state_entries ?? []) {
+      for (const row of nativeFixtures.get(realmId)?.snapshot.page.entries ?? []) {
         if (row.selector.kind !== "strand" || row.value?.state !== "active"
           || strands.some(strand => strand.strand_id === row.selector.strand_id)) continue;
         strands.push({ strand_id: row.selector.strand_id, realm_id: realmId,
@@ -1956,10 +1995,18 @@ export async function mockArkretApi(
       route.request().method() === "POST"
     ) {
       const body = await route.request().postDataJSON();
+      const originals = Array.isArray(body.events) ? body.events : [body];
+      if (originals.some((item: any) =>
+        item?.event?.kind === "ak.agent.provision" ||
+        (item?.event?.kind === "ak.realm.create" &&
+          (item.event.payload?.object?.purpose === "agent_control" || item.event.payload?.birth_anchor_assertion))
+      )) {
+        return mockProblem(route, "schema_violation", "Agent birth requires the dedicated provision operation");
+      }
       const lifecycle = body.event;
       if (lifecycle?.kind === "ak.policy.set" && lifecycle?.payload?.value?.schema === "ak.schema.recovery_policy.v1") {
         validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
-        return mockProblem(route, "not_implemented", "This fixture does not admit recovery policy Events.");
+        return mockProblem(route, "unsupported", "This fixture does not admit recovery policy Events.", "not_implemented");
       }
       if (["ak.agent.pause", "ak.agent.resume", "ak.agent.deactivate"].includes(lifecycle?.kind)) {
         validateMockSchema("schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body", body);
@@ -2028,7 +2075,7 @@ export async function mockArkretApi(
       if (accepted.problem) {
         return json(route, accepted.problem, Number(accepted.problem.status), "application/problem+json");
       }
-      const realmId = String(accepted.fixture.snapshot.realm_id);
+      const realmId = String(accepted.fixture.snapshot.manifest.realm_id);
       if ((requestedRealm !== undefined && String(requestedRealm) !== realmId)
         || accepted.fixture.committed_events.some(full => full.commit.stream_ref.realm_id !== realmId)) {
         throw new Error("native accepted fixture has inconsistent Realm/stream bindings");
@@ -2042,7 +2089,7 @@ export async function mockArkretApi(
           expect(event.payload.invite_id).toBe(DEMO_INVITE_ID);
           expect(event.actor_id).toEqual(CURRENT_ACCOUNT_ACTOR_ID);
           expect(nativeReadable(accepted.fixture)).toBe(true);
-          const profile = accepted.fixture.snapshot.current_state_entries.find(
+          const profile = accepted.fixture.snapshot.page.entries.find(
             (row: Record<string, any>) => row.selector.kind === "realm_profile",
           )?.value;
           if (!createdRealms.some(realm => realm.id === realmId)) {
@@ -2117,7 +2164,7 @@ export async function mockArkretApi(
       for (const event of submittedEvents) {
         if (event.kind !== "ak.space.create") continue;
         const spaceId = `ak:space:${event.event_id.slice("ak:event:".length)}`;
-        const current = accepted.fixture.snapshot.current_state_entries.find(
+        const current = accepted.fixture.snapshot.page.entries.find(
           (row: Record<string, any>) => row.selector.kind === "space"
             && row.selector.space_id === spaceId,
         );
@@ -2126,7 +2173,7 @@ export async function mockArkretApi(
           || !hasAcceptedCurrentRevision(current)) {
           throw new Error("Space display projection requires its accepted current object");
         }
-        const parent = accepted.fixture.snapshot.current_state_entries.find(
+        const parent = accepted.fixture.snapshot.page.entries.find(
           (row: Record<string, any>) => row.selector.kind === "space_parent"
             && row.selector.space_id === spaceId,
         );
@@ -2163,7 +2210,7 @@ export async function mockArkretApi(
         const strandId = event.kind === "ak.strand.create"
           ? `ak:strand:${event.event_id.slice("ak:event:".length)}`
           : event.payload.strand_id;
-        const current = accepted.fixture.snapshot.current_state_entries.find(
+        const current = accepted.fixture.snapshot.page.entries.find(
           (row: Record<string, any>) => row.selector.kind === "strand"
             && row.selector.strand_id === strandId,
         );
@@ -2180,7 +2227,7 @@ export async function mockArkretApi(
           throw new Error("Strand display projection requires its accepted current revision");
         }
         const positions = isPlacement
-          ? accepted.fixture.snapshot.current_state_entries.filter(
+          ? accepted.fixture.snapshot.page.entries.filter(
             (row: Record<string, any>) => row.selector.kind === "strand_position"
               && row.selector.board_space_id === event.payload.board_space_id
               && row.selector.strand_id === strandId
@@ -2308,17 +2355,15 @@ export async function mockArkretApi(
       const after = parameters.after ?? null;
       const replaceFilter = parameters.filter_replaced === true;
       if (after !== null && !accountContinuation.accepts(after, scope, replaceFilter)) {
-        const descriptor = activeMockErrorDescriptor("cursor_integrity_invalid");
+        const descriptor = reasonDescriptor("cursor_integrity_invalid");
         const mapping = mockOperationErrorMapping.operations.find(
-          operation => operation.operation_id === "ak.self.account.stream.subscribe.v1",
+          operation => operation.operation === "ak.self.account.stream.subscribe.v1",
         );
-        if (!mapping?.operation_specific.includes(descriptor.code)) {
+        if (!mapping?.operation_specific.includes(descriptor.reason_code!)) {
           throw new Error("Account continuation integrity failure is not registered");
         }
         const problem = {
-          type: descriptor.type_uri,
-          title: descriptor.title,
-          status: descriptor.http_status,
+          ...mockProblemFields(descriptor),
           detail: "Account cursor is unknown or does not match this filter.",
         };
         validateClosedMockProblem(descriptor, descriptor.http_status, problem, "application/problem+json");
@@ -2495,7 +2540,7 @@ export async function mockArkretApi(
       }
       const realmList = inksonWire("mock-realm-list", {
         fixtures: Array.from(nativeFixtures.values()).filter(nativeReadable)
-          .filter((fixture) => Object.hasOwn(frame.realms, String(fixture.snapshot.realm_id))),
+          .filter((fixture) => Object.hasOwn(frame.realms, String(fixture.snapshot.manifest.realm_id))),
       });
       for (const realmId of Object.keys(frame.realms)) {
         if (
@@ -2653,9 +2698,9 @@ export async function mockArkretApi(
       }
       const selected = Array.from(nativeFixtures.values()).filter(nativeReadable)
         .filter(fixture => canonicalJson(fixture.invite_recipient?.identity.account_id ?? fixture.identity.account_id) === canonicalJson(accountId))
-        .filter(fixture => requestedRealms.length === 0 || requestedRealms.includes(String(fixture.snapshot.realm_id)));
+        .filter(fixture => requestedRealms.length === 0 || requestedRealms.includes(String(fixture.snapshot.manifest.realm_id)));
       if (selected.length === 0 || requestedStreams.some(stream => !selected.some(fixture =>
-        fixture.snapshot.visible_stream_heads.some((head: any) => canonicalJson(head.stream_ref) === canonicalJson(stream))))) {
+        fixture.snapshot.manifest.visible_stream_heads.some((head: any) => canonicalJson(head.stream_ref) === canonicalJson(stream))))) {
         return mockProblem(route, "capability_denied", "The requested event stream is not available to this account.");
       }
       for (const fixture of selected) {
@@ -2664,7 +2709,7 @@ export async function mockArkretApi(
         }
       }
       const cuts = selected
-        .map(fixture => ({ realm_id: fixture.snapshot.realm_id, snapshot_id: fixture.snapshot.snapshot_id }))
+        .map(fixture => ({ realm_id: fixture.snapshot.manifest.realm_id, snapshot_id: fixture.snapshot.manifest.snapshot_id }))
         .sort((left, right) => String(left.realm_id).localeCompare(String(right.realm_id)));
       const selector = { account_id: accountId, device_id: currentDeviceId, stream_refs: requestedStreams, actor_ids: requestedActors };
       const scope = JSON.stringify(selector);
@@ -2677,7 +2722,7 @@ export async function mockArkretApi(
       if (after !== null && previous?.scope !== scope) {
         throw new Error("committed Event replay from this cursor is not implemented");
       }
-      const facts = new Map(selected.map(fixture => [String(fixture.snapshot.realm_id),
+      const facts = new Map(selected.map(fixture => [String(fixture.snapshot.manifest.realm_id),
         fixture.committed_events.filter(full =>
           (requestedStreams.length === 0 || requestedStreams.some(stream => canonicalJson(stream) === canonicalJson(full.commit.stream_ref)))
           && (requestedActors.length === 0 || requestedActors.includes(canonicalJson(full.event.actor_id)))),
@@ -2701,7 +2746,7 @@ export async function mockArkretApi(
         ...replay.map(full => ({ kind: "committed_event", payload: structuredClone(full) })),
         { kind: "checkpoint", cursor,
           ...(after === null && requestedStreams.length > 0 ? { stream_heads: selected.flatMap(fixture =>
-            fixture.snapshot.visible_stream_heads.filter((head: any) => requestedStreams.some(stream => canonicalJson(stream) === canonicalJson(head.stream_ref)))) } : {}) },
+            fixture.snapshot.manifest.visible_stream_heads.filter((head: any) => requestedStreams.some(stream => canonicalJson(stream) === canonicalJson(head.stream_ref)))) } : {}) },
         ...(catchup ? [{ kind: "catchup_complete", cursor }] : []),
       ];
       frames.forEach(frame => validateMockSchema("schemas/committed-event-subscribe-frame.schema.json", frame));
@@ -2746,9 +2791,7 @@ export async function mockArkretApi(
       }
       const fixture = nativeFixtures.get(requestedRealm);
       if (!fixture || !nativeReadable(fixture)) return json(route, {
-        type: streamScanNotFoundDescriptor.type_uri,
-        title: streamScanNotFoundDescriptor.title,
-        status: streamScanNotFoundDescriptor.http_status,
+        ...mockProblemFields(streamScanNotFoundDescriptor),
         detail: "committed stream not found",
       }, streamScanNotFoundDescriptor.http_status, "application/problem+json");
       return json(route, inksonWire("mock-realm-scan", { fixture, request: requestBody }));
@@ -2783,9 +2826,7 @@ export async function mockArkretApi(
           if (!pending) throw new Error(`native committed Event resource has no exact accepted source for ${requestedEventId}`);
           const descriptor = committedEventNotFoundDescriptor;
           const problem = {
-            type: descriptor.type_uri,
-            title: descriptor.title,
-            status: descriptor.http_status,
+            ...mockProblemFields(descriptor),
             detail: "The pending Realm Create has not been accepted by this fixture Station.",
           };
           validateClosedMockProblem(descriptor, descriptor.http_status, problem, "application/problem+json");
@@ -2848,13 +2889,13 @@ export async function mockArkretApi(
         const account = fixture?.invite_recipient?.identity.account_id ?? fixture?.identity.account_id;
         const readable = fixture && nativeReadable(fixture) && account
           && canonicalJson(request.selector.watcher_actor_id) === canonicalJson({ kind: "account", account_id: account })
-          && fixture.snapshot.current_state_entries.some((row: Record<string, any>) => row.selector.kind === "strand"
+          && fixture.snapshot.page.entries.some((row: Record<string, any>) => row.selector.kind === "strand"
             && row.selector.strand_id === request.selector.strand_id && row.value.state === "active"
             && (row.value.scope_circle_id === null || row.value.scope_circle_id === undefined));
         if (!readable) {
           const descriptor = watchReadErrorDescriptor("not_found");
           return json(route, {
-            type: descriptor.type_uri, title: descriptor.title, status: descriptor.http_status,
+            ...mockProblemFields(descriptor),
             detail: "The exact self watch observation is unavailable in this fixture.",
           }, descriptor.http_status, "application/problem+json");
         }
@@ -2865,7 +2906,7 @@ export async function mockArkretApi(
         if (failure) {
           const descriptor = watchReadErrorDescriptor(failure.code);
           return json(route, {
-            type: descriptor.type_uri, title: descriptor.title, status: descriptor.http_status,
+            ...mockProblemFields(descriptor),
             detail: "The exact self watch observation is unavailable in this fixture.",
           }, descriptor.http_status, "application/problem+json");
         }
@@ -2881,7 +2922,7 @@ export async function mockArkretApi(
       if (!fixture || !nativeReadable(fixture)) {
         const descriptor = realmStreamsNotFoundDescriptor;
         return json(route, {
-          type: descriptor.type_uri, title: descriptor.title, status: descriptor.http_status,
+          ...mockProblemFields(descriptor),
           detail: "The requested Realm is unavailable to this fixture caller.",
         }, descriptor.http_status, "application/problem+json");
       }
@@ -2898,9 +2939,9 @@ export async function mockArkretApi(
       return fixture && nativeReadable(fixture) ? json(route, fixture.snapshot) : snapshotUnavailable(route);
     }
     if (/^\/_arkret\/self\/realm-state-snapshots\/[^/]+$/.test(url.pathname) && route.request().method() === "GET") {
-      if (url.search) return mockProblem(route, "param_invalid", "snapshot ref does not accept a query");
+      if (url.search) return mockProblem(route, "invalid_request", "snapshot ref does not accept a query", "param_invalid");
       const snapshotId = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
-      const fixture = Array.from(nativeFixtures.values()).find(candidate => candidate.snapshot.snapshot_id === snapshotId);
+      const fixture = Array.from(nativeFixtures.values()).find(candidate => candidate.snapshot.manifest.snapshot_id === snapshotId);
       return fixture && nativeReadable(fixture) ? json(route, fixture.snapshot) : snapshotUnavailable(route);
     }
     if (url.pathname === "/_arkret/self/signer-keys/resolve" && route.request().method() === "POST") {
@@ -3369,31 +3410,47 @@ export async function mockArkretApi(
           ? body.slug.trim()
           : "";
       if (!slug) {
-        return mockProblem(route, "param_invalid", "slug is required");
+        return mockProblem(route, "invalid_request", "slug is required", "param_invalid");
       }
       const key = route.request().headers()["idempotency-key"];
-      if (!key) return mockProblem(route, "param_invalid", "Agent provision requires Idempotency-Key");
+      if (!key) return mockProblem(route, "invalid_request", "Agent provision requires Idempotency-Key", "param_invalid");
       const frozen = canonicalJson(body);
       const previous = provisionRequests.get(key);
-      if (previous !== undefined && previous !== frozen) {
-        return mockProblem(route, "duplicate_conflict", "Agent provision changed on retry");
+      if (previous) {
+        if (previous.canonical !== frozen) {
+          return mockProblem(route, "duplicate_conflict", "Agent provision changed on retry");
+        }
+        return json(route, previous.receipt);
       }
-      const { controller_account_id, principal_control_realm_id: principalControlRealmId } =
-        inksonWire<{ controller_account_id: unknown; principal_control_realm_id: string }>(
-          "mock-agent-provision-verify", body,
-        );
+      let verified: { controller_account_id: unknown; principal_control_realm_id: string };
+      try {
+        validateMockSchema("schemas/agent-operations.schema.json#/$defs/agent_provision_request_body", body);
+        verified = inksonWire<typeof verified>("mock-agent-provision-verify", body);
+      } catch (error) {
+        if (!(error instanceof InksonWireFailure) || error.status !== 1) throw error;
+        if (error.command === "validate-mock-response") {
+          return mockProblem(route, "schema_violation", "Agent provision request must contain the two registered originals");
+        }
+        if (error.command !== "mock-agent-provision-verify") throw error;
+        return mockProblem(route, "signature_invalid", "Agent birth originals failed verification");
+      }
+      const { controller_account_id, principal_control_realm_id: principalControlRealmId } = verified;
       if (canonicalJson(controller_account_id) !== canonicalJson(accountId)) {
-        return mockProblem(route, "param_invalid", "Agent controller differs from Account");
+        return mockProblem(route, "invalid_request", "Agent controller differs from Account", "param_invalid");
       }
       if (typeof body.did !== "string" || !body.did.startsWith("did:key:")) {
-        return mockProblem(route, "param_invalid", "owned Agent requires did:key");
+        return mockProblem(route, "invalid_request", "owned Agent requires did:key", "param_invalid");
       }
       const agentDid = body.did;
       const agentId = didCoreId(agentDid);
       const head = "sha256:" + createHash("sha256").update(agentDid).digest("hex");
       const resolution = { did: agentDid, method_history_head: head, version_id: "synthetic-did-" + head };
-      provisionRequests.set(key, frozen);
-      managedPcrRealmIds.add(principalControlRealmId);
+      if (managedPcrRealmIds.has(principalControlRealmId) || personalAgents.has(agentId)) {
+        return mockProblem(route, "failed_precondition", "Agent PCR already claimed", "agent_pcr_genesis_declaration_conflict");
+      }
+      if (Array.from(personalAgents.values()).some(existing => existing.slug === slug)) {
+        return mockProblem(route, "failed_precondition", "Agent slug already claimed", "agent_provisioning_already_declared");
+      }
       const provisionEvent =
         typeof body.provision_event === "object" &&
         body.provision_event !== null
@@ -3428,12 +3485,7 @@ export async function mockArkretApi(
         requested_scope: body.requested_scope,
         control_commit_id: mockCommitId([principalControlRealmId, "agent-control-genesis"]),
       };
-      if (!previous) {
-        personalAgents.set(agentId, agent);
-        personalAgentKeyStates.set(agentId, keyState);
-        personalAgentGrants.set(agentId, []);
-      }
-      return json(route, {
+      const receipt = {
         agent_id: agentId,
         initial_resolution: resolution,
         principal_control_realm_id: principalControlRealmId,
@@ -3441,7 +3493,14 @@ export async function mockArkretApi(
         controller_account_id: accountId,
         station_base_url: url.origin,
         account_authority_base_url: url.origin,
-      });
+      };
+      // No await or observable write before both originals and claims pass.
+      managedPcrRealmIds.add(principalControlRealmId);
+      personalAgents.set(agentId, agent);
+      personalAgentKeyStates.set(agentId, keyState);
+      personalAgentGrants.set(agentId, []);
+      provisionRequests.set(key, { canonical: frozen, receipt });
+      return json(route, receipt);
     }
 
     const agentGetMatch = url.pathname.match(
@@ -3672,7 +3731,7 @@ export async function mockArkretApi(
     }
     if (url.pathname === "/_arkret/gate/account/recovery-policy-approvals" && route.request().method() === "POST") {
       validateMockSchema("schemas/recovery-policy.schema.json#/$defs/recovery_policy_approval_request_body", route.request().postDataJSON());
-      return mockProblem(route, "not_implemented", "This fixture does not issue Account Authority approvals.");
+      return mockProblem(route, "unsupported", "This fixture does not issue Account Authority approvals.", "not_implemented");
     }
 
     if (options.preseedRecoveryMaterial === true && url.pathname === new URL(PRESEEDED_BACKUP_UNLOCK_FIXTURE.url).pathname) {
@@ -3689,7 +3748,7 @@ export async function mockArkretApi(
     ) {
       // Backup summaries do not provide the native challenge or one-use ledger.
       // Keep that positive contract uncovered and expose its registered refusal.
-      return mockProblem(route, "not_implemented", "Native backup unlock challenges are not implemented by this fixture.");
+      return mockProblem(route, "unsupported", "Native backup unlock challenges are not implemented by this fixture.", "not_implemented");
     }
 
     const keyBackupMatch = url.pathname.match(
@@ -3729,9 +3788,7 @@ export async function mockArkretApi(
       const backupClass = url.searchParams.get("backup_kind");
       const seriesId = url.searchParams.get("series_id");
       if (backupClass && backupClass !== "secret_storage" && backupClass !== "content_epoch_root_deposit") {
-        return mockProblem(route, "invalid_request", "unsupported backup kind", {
-          reason_code: "query_invalid",
-        });
+        return mockProblem(route, "invalid_request", "unsupported backup kind", "query_invalid");
       }
       const backups = Array.from(keyBackups.values()).filter(
         (backup) =>
@@ -3781,7 +3838,7 @@ export async function mockArkretApi(
         expect(request.method()).toBe("POST");
         expect(mockOperationForRequest(request.method(), new URL(request.url()).pathname).operation_id).toBe(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.operation);
         validateMockSchema(ACTOR_PROFILE_UNAVAILABLE_FIXTURE.requestSchema, await contractRequestBody(route));
-        return mockProblem(route, "not_implemented", "Native Actor Profile resolution is not implemented by this fixture.");
+        return mockProblem(route, "unsupported", "Native Actor Profile resolution is not implemented by this fixture.", "not_implemented");
       }
       const body = validateFixtureDpopRequest(route, ACTOR_PROFILE_UNAVAILABLE_FIXTURE) as {
         realm_id: string; actor_ids: unknown[];
@@ -3924,9 +3981,7 @@ function principalServiceDescribe(baseUrl = "https://local.host/") {
         },
       ],
     },
-    limits: {
-      x_storage: "memory",
-    },
+    limits: {},
     rate_limit_policy: {
       policy_tag: "1",
       entries: [
@@ -4022,20 +4077,15 @@ function mimiProviderDirectory() {
 
 function snapshotUnavailable(route: Route) {
   return json(route, {
-    type: snapshotUnavailableDescriptor.type_uri,
-    title: snapshotUnavailableDescriptor.title,
-    status: snapshotUnavailableDescriptor.http_status,
+    ...mockProblemFields(snapshotUnavailableDescriptor),
     detail: "The requested snapshot is not available in this fixture.",
   }, snapshotUnavailableDescriptor.http_status, "application/problem+json");
 }
 
 export function buildMockProblem(code: string, detail: string, reasonCode?: string) {
-  const descriptor = activeMockErrorDescriptor(code);
-  if (reasonCode !== undefined && !mockErrorRegistry.reason_codes.some(entry => entry.code === reasonCode && entry.status === "active")) {
-    throw new Error("mock reason_code must be active in its registry");
-  }
-  return { type: descriptor.type_uri, title: descriptor.title, status: descriptor.http_status, detail,
-    ...(reasonCode === undefined ? {} : { reason_code: reasonCode }) };
+  const descriptor = reasonCode === undefined ? activeMockErrorDescriptor(code) : reasonDescriptor(reasonCode);
+  if (descriptor.code !== code) throw new Error("mock reason_code does not match the registered Problem");
+  return { ...mockProblemFields(descriptor), detail };
 }
 
 function mockProblem(route: Route, code: string, detail: string, reasonCode?: string) {

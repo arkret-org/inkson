@@ -20,6 +20,33 @@ FIXTURE = REPO / "tests/contract/fixtures/native-read-evidence.json"
 MANIFEST = FIXTURE.with_suffix(".manifest.json")
 PRODUCER_TEST = "public_read_contracts_preserve_native_authority_closures"
 
+def check_human_genesis_commits(body):
+    originals = (
+        ("principal_genesis_event", "ak.realm.create"),
+        ("founding_device_authorize_event", "ak.device.authorize"),
+        ("initial_recovery_policy_event", "ak.policy.set"),
+    )
+    commits = body["genesis_commits"]
+    assert len(commits) == len(originals)
+    stream = {"kind": "realm", "realm_id": body["principal_control_realm_id"]}
+    genesis = body["principal_genesis_event"]["event_id"]
+    assert isinstance(genesis, str) and genesis.startswith("ak:event:")
+    assert stream["realm_id"] == "ak:realm:" + genesis.removeprefix("ak:event:")
+    assert len({row["commit_id"] for row in commits}) == len(originals)
+    assert len({row["event_id"] for row in commits}) == len(originals)
+    for position, (field, kind) in enumerate(originals):
+        original, commit = body[field], commits[position]
+        assert original["kind"] == kind, field
+        assert original["scope_ref"] == (stream if position else {"kind": "realm_genesis"}), field
+        assert original["event_id"] == commit["event_id"], field
+        assert isinstance(commit["commit_id"], str) and commit["commit_id"].startswith("ak:stream_commit:"), field
+        assert commit["previous_commit_id"] == (commits[position - 1]["commit_id"] if position else None), field
+        assert commit["authority_ref"] == genesis, field
+        assert commit["signature"] and commit["signature"]["signature"], field
+        assert commit["stream_ref"] == stream, field
+        assert type(commit["stream_position"]) is int and commit["stream_position"] == position, field
+
+
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -182,7 +209,8 @@ def validate(corpus, manifest, fixture_digest=None):
         if ".mls.roster_authority.read.resolve." in identifier:
             roster = body.get("roster", body)
             assert roster["records"] and roster["manifest"]["signature"]
-        if identifier == "ak.self.identity.resolution_audit.read.list.v1": assert body["principal_genesis_event"] and len(body["genesis_commits"]) == 3 and body["initial_recovery_policy_event"]["event_id"] == body["genesis_commits"][2]["event_id"]
+        if identifier == "ak.self.identity.resolution_audit.read.list.v1":
+            check_human_genesis_commits(body)
         if ".realm_actor.material.read.resolve." in identifier:
             assert any(item.get("status") == "present" and item.get("source_ref") for item in walk(body)), identifier
     return {"native_read_operations": len(archived_ids), "archival_replay_is_live_authorization": False}

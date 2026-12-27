@@ -67,6 +67,25 @@ impl Builder {
             // Replaced below after computing the snapshot ID over the unsigned fields.
             signature: last.commit.signature.clone(),
         };
+        // The fixture has one visible Realm stream. Within that stream the
+        // manifest commits to selector kind and canonical selector ordering.
+        let mut ordered = BTreeMap::new();
+        for row in snapshot.current_state_entries {
+            let CurrentState::Value { selector, .. } = &row;
+            let value = serde_json::to_value(selector)?;
+            let kind = value["kind"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing selector kind"))?;
+            let key = (
+                kind.to_owned(),
+                arkret_sdk::canonical::canonical_json_bytes(&value)?,
+            );
+            ensure!(
+                ordered.insert(key, row).is_none(),
+                "duplicate fixture selector"
+            );
+        }
+        snapshot.current_state_entries = ordered.into_values().collect();
         snapshot.snapshot_id = RealmSnapshotId::from_digest(arkret_sdk::canonical::sha256_bytes(
             &arkret_sdk::canonical::canonical_json_bytes(&unsigned(
                 &snapshot,

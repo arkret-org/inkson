@@ -35,6 +35,7 @@ test("explicit preseeded recovery backup terminates its canonical signed challen
   expect(response?.contentType).toBe("application/problem+json");
   expect(response?.body).toEqual({
     type: "https://arkret.org/problems/temporarily_unavailable", title: "Temporarily unavailable", status: 503,
+    recovery_class: "retry_exact_backoff",
     detail: "The explicitly preseeded backup unlock service is temporarily unavailable in this fixture.",
   });
   expect(response?.body).not.toHaveProperty("challenge");
@@ -48,7 +49,7 @@ test("ordinary scenarios retain their unimplemented native unlock authority boun
   const response = await driveOnce(ordinary, { ...request(), onFulfill: () => { emitted += 1; } });
   expect(emitted).toBe(1);
   expect(response?.status).toBe(501);
-  expect(response?.body).toMatchObject({ type: "https://arkret.org/problems/not_implemented" });
+  expect(response?.body).toMatchObject({ type: "https://arkret.org/problems/unsupported", reason_code: "not_implemented" });
 });
 
 const invalid: Array<[string, () => Request]> = [
@@ -87,8 +88,8 @@ test("a different backup in the seeded scenario refuses without minting authorit
   }));
   expect(response!.status).toBe(501);
   expect(response!.contentType).toBe("application/problem+json");
-  expect(response!.body).toMatchObject({ type: "https://arkret.org/problems/not_implemented", title: "Not implemented", status: 501 });
-  expect(Object.keys(response!.body as object).sort()).toEqual(["detail", "status", "title", "type"]);
+  expect(response!.body).toMatchObject({ type: "https://arkret.org/problems/unsupported", title: "Unsupported", status: 501, reason_code: "not_implemented" });
+  expect(Object.keys(response!.body as object).sort()).toEqual(["detail", "reason_code", "recovery_class", "status", "title", "type"]);
   for (const field of ["nonce", "challenge", "challenge_id", "proof", "signature"]) {
     expect(response!.body).not.toHaveProperty(field);
   }

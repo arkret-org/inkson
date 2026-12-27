@@ -21,7 +21,7 @@ const registryPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".."
 const registry = JSON.parse(readFileSync(registryPath, "utf8")) as {
   codes: Array<{ code: string; status: string; http_status: number; type_uri: string; title: string }>;
 };
-const descriptor = registry.codes.find((entry) => entry.code === "realm_state_snapshot_unavailable" && entry.status === "active")!;
+const descriptor = registry.codes.find((entry) => entry.code === "temporarily_unavailable" && entry.status === "active")!;
 
 type Handler = ReturnType<ReturnType<typeof captureRouteHandler>["handler"]>;
 type Response = { status: number; contentType: string; body: Record<string, unknown> };
@@ -59,7 +59,8 @@ function assertUnavailable(response: Response) {
   expect(descriptor.http_status).toBe(503);
   expect(response.status).toBe(descriptor.http_status);
   expect(response.contentType).toBe("application/problem+json");
-  expect(Object.keys(response.body).sort()).toEqual(["detail", "status", "title", "type"]);
+  expect(Object.keys(response.body).sort()).toEqual(["detail", "reason_code", "recovery_class", "status", "title", "type"]);
+  expect(response.body).toMatchObject({ reason_code: "realm_state_snapshot_unavailable", recovery_class: "retry_exact_backoff" });
   expect(response.body).toMatchObject({ status: descriptor.http_status, type: descriptor.type_uri, title: descriptor.title });
   expect(response.body.detail).toEqual(expect.any(String));
   expect(() => validateMockSchema(problemSchema, response.body)).not.toThrow();
@@ -77,10 +78,10 @@ test("Known snapshot reads preserve the exact success artifact and never replace
   const head = await driveSnapshot(handler, "head", DEMO_REALM);
   expect(head.status).toBe(200);
   expect(head.contentType).toBe("application/json");
-  expect(head.body.realm_id).toBe(DEMO_REALM);
-  expect(head.body.snapshot_id).toEqual(expect.any(String));
-  expect(head.body.snapshot_id).not.toBe(MISSING_SNAPSHOT);
-  const exact = await driveSnapshot(handler, head.body.snapshot_id, DEMO_REALM);
+  expect((head.body.manifest as any).realm_id).toBe(DEMO_REALM);
+  expect((head.body.manifest as any).snapshot_id).toEqual(expect.any(String));
+  expect((head.body.manifest as any).snapshot_id).not.toBe(MISSING_SNAPSHOT);
+  const exact = await driveSnapshot(handler, (head.body.manifest as any).snapshot_id, DEMO_REALM);
   expect(exact).toEqual(head);
   assertUnavailable(await driveSnapshot(handler, MISSING_SNAPSHOT, DEMO_REALM));
 });
@@ -104,6 +105,8 @@ test("Snapshot unavailable validation rejects status, registry, content type and
       { ...canonical, type: "https://arkret.org/problems/unregistered_snapshot_failure" },
       { ...canonical, type: "https://arkret.org/problems/service_unavailable", title: "Service unavailable" },
       { ...canonical, title: "Different title" },
+      { ...canonical, reason_code: undefined },
+      { ...canonical, recovery_class: "fail_terminal_no_retry" },
       { ...canonical, detail: "" },
       { ...canonical, detail: undefined },
       { ...canonical, code: "unregistered_snapshot_failure" },

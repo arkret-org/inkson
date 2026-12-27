@@ -133,7 +133,7 @@ test("Agent participation binds the controller receipt and round-trips per-scope
   expect(entries).toHaveLength(2);
   expect(entries.find((entry: any) => entry.target_scope.kind === "realm").selection).toEqual(updated.payload.selection);
   const foreign = inksonWire<any>("mock-realm-fixture", { salt: 11, title: "Unknown scope", board: true });
-  const remote = participationRequest(0, foreign.ids.review, true, foreign.snapshot.realm_id);
+  const remote = participationRequest(0, foreign.ids.review, true, foreign.snapshot.manifest.realm_id);
   expect((await submit(remote))?.status).toBe(200);
   const latest = await driveOnce(captured.handler(), read);
   expect((latest?.body as any).participation_entries).toEqual([...entries, {

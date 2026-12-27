@@ -44,6 +44,7 @@ struct BuildInput {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fixture {
+    #[serde(with = "fixture_snapshot")]
     snapshot: RealmStateSnapshot,
     committed_events: Vec<CommittedEventFullView>,
     signer_facts: Vec<arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact>,
@@ -59,6 +60,54 @@ struct Fixture {
     managed_agent: ManagedAgentFixture,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notification_deltas: Vec<NotificationDelta>,
+}
+
+// The local fixture round-trips the same signed first response as the
+// snapshot routes. Its small, single-stream cut must fit in one complete page.
+mod fixture_snapshot {
+    use arkret_wire::{SnapshotFirst, SnapshotPage};
+
+    use super::*;
+
+    fn first(snapshot: &RealmStateSnapshot) -> Result<SnapshotFirst> {
+        let mut pages = snapshot.compact_pages()?;
+        ensure!(
+            pages.len() == 1,
+            "fixture requires exactly one snapshot page"
+        );
+        Ok(SnapshotFirst {
+            manifest: snapshot.manifest()?,
+            page: Some(SnapshotPage {
+                snapshot_id: snapshot.snapshot_id.clone(),
+                page_index: 0,
+                entries: pages.remove(0),
+                next_cursor: None,
+            }),
+            next_cursor: None,
+        })
+    }
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        snapshot: &RealmStateSnapshot,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        let response = first(snapshot).map_err(serde::ser::Error::custom)?;
+        response
+            .clone()
+            .start()
+            .and_then(|a| a.finish())
+            .map_err(serde::ser::Error::custom)?;
+        response.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<RealmStateSnapshot, D::Error> {
+        SnapshotFirst::deserialize(deserializer)?
+            .start()
+            .and_then(|a| a.finish())
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 const DEMO_NOTIFICATION_BODY: &str = "Alice sent a message in Demo Realm";

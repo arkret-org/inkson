@@ -1,7 +1,7 @@
 """Regress missing, empty, substituted and stale native fixture claims."""
 import copy
 import unittest
-from check_native_read_evidence import FIXTURE, MANIFEST, digest, read, validate
+from check_native_read_evidence import FIXTURE, MANIFEST, check_human_genesis_commits, digest, read, validate
 
 class NativeReadEvidenceTests(unittest.TestCase):
     def setUp(self):
@@ -9,6 +9,21 @@ class NativeReadEvidenceTests(unittest.TestCase):
         self.manifest = read(MANIFEST)
     def test_complete_actual_corpus(self):
         self.assertEqual(validate(self.corpus, self.manifest, digest(FIXTURE))["native_read_operations"], 13)
+    def test_human_pcr_requires_three_ordered_bound_commits(self):
+        row = next(r for r in self.corpus["operations"] if r["operation_id"] == "ak.self.identity.resolution_audit.read.list.v1")
+        evidence = row["response_body"]
+        check_human_genesis_commits(evidence)
+        for index in range(3):
+            for field in ("event_id", "commit_id", "previous_commit_id", "stream_position", "stream_ref", "signature", "authority_ref"):
+                changed = copy.deepcopy(evidence)
+                changed["genesis_commits"][index][field] = "wrong" if field == "previous_commit_id" else None
+                with self.subTest(index=index, field=field), self.assertRaises(AssertionError):
+                    check_human_genesis_commits(changed)
+        for field in ("principal_genesis_event", "founding_device_authorize_event", "initial_recovery_policy_event"):
+            changed = copy.deepcopy(evidence)
+            changed[field]["kind"] = "ak.agent.provision"
+            with self.assertRaises(AssertionError):
+                check_human_genesis_commits(changed)
     def test_ghost_query_cannot_rebind_the_original(self):
         row = next(r for r in self.corpus["operations"] if r["operation_id"] == "ak.edge.applet.ghost.read.resolve.v1")
         row["path"] += "x"

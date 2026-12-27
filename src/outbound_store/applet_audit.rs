@@ -63,6 +63,20 @@ impl AuditRecord {
             && self.effective_scope == other.effective_scope
     }
 
+    fn require_same_install_originals(&self, candidate: &Self) -> garth::Result<()> {
+        if let AuditAttempt::Install { request: saved, .. } = &self.attempt {
+            let AuditAttempt::Install { request, .. } = &candidate.attempt else {
+                return Err(garth::Error::Storage("Applet attempt kind changed".into()));
+            };
+            if !garth::applet_configuration::same_install_originals(saved, request)? {
+                return Err(garth::Error::Storage(
+                    "Recover the pending Applet attempt before submitting different signed originals".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         match &self.attempt {
             AuditAttempt::Observed { .. } => anyhow::bail!(
@@ -213,6 +227,7 @@ impl InksonOutboundStore {
                     && std::mem::discriminant(&record.attempt)
                         == std::mem::discriminant(&candidate.attempt)
             }) {
+                original.require_same_install_originals(&candidate)?;
                 return Ok(original.clone());
             }
             if let Some(original) = state
@@ -220,11 +235,15 @@ impl InksonOutboundStore {
                 .iter()
                 .find(|record| record.key() == candidate.key())
             {
-                if !original.same_installation(&candidate) {
+                if !original.same_installation(&candidate)
+                    || std::mem::discriminant(&original.attempt)
+                        != std::mem::discriminant(&candidate.attempt)
+                {
                     return Err(garth::Error::Storage(
                         "Applet attempt identity collision".into(),
                     ));
                 }
+                original.require_same_install_originals(&candidate)?;
                 return Ok(original.clone());
             }
             state.applet_audits.push(candidate.clone());

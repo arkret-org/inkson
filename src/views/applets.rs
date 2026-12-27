@@ -641,7 +641,7 @@ impl AppletPage {
                                                        attempt: crate::outbound_store::applet_audit::AuditAttempt::Install { request: Box::new(body), outcome: None },
                                                    }).await?;
                                                    let crate::outbound_store::applet_audit::AuditAttempt::Install { request, .. } = &record.attempt else { anyhow::bail!("wrong Applet audit operation"); };
-                                                   let outcome = audit::send_install(&submitter, &record.authority, request).await?;
+                                                   let outcome = audit::send_install(&submitter, &record.authority, request, garth::applet_configuration::InstallDispatch::Confirm).await?;
                                                    let mut record = record;
                                                    if let crate::outbound_store::applet_audit::AuditAttempt::Install { outcome: saved, .. } = &mut record.attempt { *saved = Some(outcome.clone()); }
                                                    let store = crate::outbound_store::InksonOutboundStore::open(&record.authority, crate::outbound_store::OutboundLane::Standard)?;
@@ -1199,7 +1199,24 @@ mod tests {
     }
 
     #[test]
+    fn install_revision_and_plan_refusals_require_new_confirmation() {
+        use super::{ApiCallError, AppletFailure, failure};
+        for (reason, expected) in [
+            ("commit_revision_mismatch", AppletFailure::Conflict),
+            ("applet_install_plan_mismatch", AppletFailure::Conflict),
+            ("duplicate_conflict", AppletFailure::Other),
+            ("failed_precondition", AppletFailure::Other),
+        ] {
+            let error =
+                ApiCallError::Failed(anyhow::Error::new(crate::api_error::TransportClientError {
+                    status: reqwest::StatusCode::CONFLICT,
+                    error: arkret_sdk::Problem::from_code(reason, "commit_revision_mismatch"),
+                }));
+            assert_eq!(failure(&error), expected, "{reason}");
+        }
+    }
 
+    #[test]
     fn preview_decision_uses_status_instead_of_localized_text() {
         use super::{ApiCallError, AppletFailure, failure};
         let detail = "403 forbidden retry_after=12";

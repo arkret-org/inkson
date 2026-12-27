@@ -23,13 +23,12 @@ pub(super) async fn send_install(
     submitter: &crate::event_submit::EventSubmitter,
     authority: &AccountId,
     request: &AppletInstallRequestBody,
+    dispatch: garth::applet_configuration::InstallDispatch,
 ) -> anyhow::Result<arkret_models_applet::AppletInstallResponseBody> {
+    let key = dispatch.idempotency_key(&request.plan_digest);
     let result = submitter
         .http()
-        .applet_install(
-            request.plan_digest.as_str(),
-            &submitter.verify_publication(request.clone())?,
-        )
+        .applet_install(&key, &submitter.verify_publication(request.clone())?)
         .await;
     if let Err(arkret_sdk::http_client::Error::Api { status, error, .. }) = &result
         && AppletFailure::from_problem(*status, error, arkret_wire::RetryHint::Absent)
@@ -55,7 +54,16 @@ pub(super) async fn submit(
         match &mut record.attempt {
             AuditAttempt::Observed { .. } => anyhow::bail!("observed selectors are read-only"),
             AuditAttempt::Install { request, outcome } => {
-                *outcome = Some(send_install(&submitter, &record.authority, request).await?);
+                anyhow::ensure!(outcome.is_none(), "installation already has a receipt");
+                *outcome = Some(
+                    send_install(
+                        &submitter,
+                        &record.authority,
+                        request,
+                        garth::applet_configuration::InstallDispatch::RecoverReceipt,
+                    )
+                    .await?,
+                );
             }
             AuditAttempt::Revoke {
                 idempotency_key,

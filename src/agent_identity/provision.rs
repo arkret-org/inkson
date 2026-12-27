@@ -184,6 +184,9 @@ impl ProvisionCeremony {
                 .authored
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("complete ceremony lost its original provision"))?;
+            // A restored receipt must bind to precisely the same two signed
+            // originals as a fresh response from the dedicated operation.
+            outcome.validate_for_request(&authored.commit)?;
             anyhow::ensure!(
                 outcome.controller_account_id == self.authority
                     && outcome.agent_account_id.principal_id == outcome.agent_id

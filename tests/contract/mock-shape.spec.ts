@@ -37,11 +37,11 @@ test("operation inventory separates response observations from uncovered native 
         const request = await operationProbe(operation, active);
         const response = await driveOnce(active, { ...request, onFulfill: () => { emitted += 1; } });
         if (UNIMPLEMENTED_PROBLEM_OPERATIONS.has(id)) {
-          const descriptor = buildMockProblem("not_implemented", "");
+          const descriptor = buildMockProblem("unsupported", "Not implemented", "not_implemented");
           expect(response?.status).toBe(descriptor.status);
           expect(response?.contentType).toBe("application/problem+json");
           expect(response?.body).toMatchObject({ type: descriptor.type, title: descriptor.title, status: descriptor.status });
-          expect(Object.keys(response!.body as object).sort()).toEqual(["detail", "status", "title", "type"]);
+          expect(Object.keys(response!.body as object).sort()).toEqual(["detail", "reason_code", "recovery_class", "status", "title", "type"]);
           expect(emitted).toBe(1);
           evidence.push({ install: index, operation_id: id, verdict: "uncovered", boundary_rejection_observed: true,
             native_authority_contract: "not_run", verification_need: review.operations.find(row => row.operation_id === id)?.verification_need,

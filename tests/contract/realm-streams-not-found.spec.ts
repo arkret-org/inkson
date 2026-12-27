@@ -20,7 +20,7 @@ test("Realm stream enumeration returns the same closed not_found for absent and 
   expect(missing?.body).toMatchObject({
     type: "https://arkret.org/problems/not_found", title: "Not found", status: 404,
   });
-  expect(Object.keys(missing!.body as object).sort()).toEqual(["detail", "status", "title", "type"]);
+  expect(Object.keys(missing!.body as object).sort()).toEqual(["detail", "recovery_class", "status", "title", "type"]);
   validateMockSchema("schemas/http-problem-details.schema.json", missing!.body);
   const accepted = await read(DEMO_REALM);
   expect(accepted?.status).toBe(200);
