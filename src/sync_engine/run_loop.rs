@@ -125,10 +125,15 @@ pub async fn run_sync_engine(
                 });
                 let recovery =
                     crate::runtime::boxed_future_from(|| recover_streams(&provider, &projector));
-                futures_util::pin_mut!(index, senders, deposits, recovery);
+                let retained =
+                    crate::runtime::boxed_future_from(|| prepare_selected_history(&projector));
+                futures_util::pin_mut!(index, senders, deposits, recovery, retained);
                 let _ = futures_util::future::select(
                     futures_util::future::select(index, senders),
-                    futures_util::future::select(deposits, recovery),
+                    futures_util::future::select(
+                        deposits,
+                        futures_util::future::select(recovery, retained),
+                    ),
                 )
                 .await;
             };
@@ -424,9 +429,58 @@ pub(super) async fn refresh_current_product_view(
         &guard,
     )
     .await?;
+    guard()?;
+    ctx.state_store
+        .read(|store| store.historical_content_rosters.retained_ready.notify_one());
     ctx.realm_live_epoch
         .update(|epoch| *epoch = epoch.wrapping_add(1));
     Ok(())
+}
+
+/// The Account stream can install a new MLS cut while the Realm subscription
+/// is reconnecting. Verify held roots against that cut off the cursor path.
+/// No root is fetched or granted here. A failed read leaves the message pending.
+async fn prepare_selected_history(projector: &InksonAccountProjector) {
+    let ctx = &projector.ctx;
+    let cache = ctx
+        .state_store
+        .read(|store| store.historical_content_rosters.clone());
+    loop {
+        cache.retained_ready.notified().await;
+        if !projector.fence() {
+            return;
+        }
+        let Ok(realm) = arkret_sdk::RealmId::new(ctx.selected_realm_id.get()) else {
+            continue;
+        };
+        let Ok(source) = crate::transport::own_station_results::client_for_http(
+            projector.transport.http().http(),
+        )
+        .await
+        else {
+            continue;
+        };
+        if !projector.fence() || ctx.selected_realm_id.get() != realm.as_str() {
+            continue;
+        }
+        let before = cache.revision();
+        if let Err(error) = crate::mls::historical_content::prepare_retained_realm(
+            &source,
+            &ctx.state_store,
+            &realm,
+        )
+        .await
+        {
+            tracing::warn!(%error, "retained historical attribution remains pending");
+        }
+        if cache.revision() != before
+            && projector.fence()
+            && ctx.selected_realm_id.get() == realm.as_str()
+        {
+            ctx.realm_live_epoch
+                .update(|epoch| *epoch = epoch.wrapping_add(1));
+        }
+    }
 }
 
 /// Account and live current publish the same exact durable index rows.

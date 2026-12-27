@@ -442,6 +442,20 @@ fn strand_views_with_aliases(
         };
         match kind.as_str() {
             event_kind_str::STRAND_CREATE => {
+                // A stamped local create already has its final Strand ID but
+                // has no accepted current row yet. Keep it in the local card
+                // overlay. Folding its encrypted body here would claim the ID
+                // first and suppress the holder's pending title and state.
+                if kanban_operation_is_pending(record)
+                    && record
+                        .payload
+                        .get("local_target_ref")
+                        .and_then(Value::as_str)
+                        == Some(record.operation_id.as_str())
+                    && local_card_create_from_raw_operation(record).is_some()
+                {
+                    continue;
+                }
                 if let Some(mut view) = strand_view_from_create_op(record) {
                     view.strand_id = resolve_event_derived_target_alias(aliases, &view.strand_id);
                     view.board_space_id = view

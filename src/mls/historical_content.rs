@@ -30,6 +30,9 @@ pub(crate) struct HistoricalContentRosters {
     epochs: Arc<Mutex<EpochMap>>,
     revision: Arc<AtomicU64>,
     content_key_revision: Arc<AtomicU64>,
+    // Coalesce changes of the durable Account cut and local root availability.
+    // The wakeup itself carries neither an Event nor authority to read one.
+    pub(crate) retained_ready: Arc<tokio::sync::Notify>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -253,17 +256,18 @@ pub(crate) async fn prepare_retained_realm(
     state: &crate::runtime::input::StateStoreHandle,
     realm: &arkret_sdk::RealmId,
 ) -> anyhow::Result<()> {
-    let Some(active) = crate::secure_key_store::active_device_seed_scope() else {
+    let Some((active, generation)) = crate::secure_key_store::active_device_seed_scope_snapshot()
+    else {
         return Ok(());
     };
     anyhow::ensure!(
         source.session()?.account_id() == &active.authority,
         "retained content belongs to another reader"
     );
-    let account = active.authority;
+    let account = active.authority.clone();
     let actor = arkret_sdk::ActorId::account(account.clone());
     let endpoint = arkret_sdk::EndpointId::Device {
-        device_id: active.device_id,
+        device_id: active.device_id.clone(),
     };
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let vault =
@@ -301,8 +305,11 @@ pub(crate) async fn prepare_retained_realm(
         };
         source.check_session()?;
         anyhow::ensure!(
-            state.read(|store| store.active_authority().as_ref() == Some(&account)
-                && !store.current_reset_required()),
+            crate::secure_key_store::active_device_seed_scope_snapshot()
+                .is_some_and(|(reader, epoch)| reader == active && epoch == generation)
+                && state.read(|store| store.active_authority().as_ref() == Some(&account)
+                    && !store.current_reset_required()
+                    && !store.roster_history_frozen(&context.effective_scope, Some(context.epoch))),
             "retained historical reader changed"
         );
         cache.install(root, source, roster)?;

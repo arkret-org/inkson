@@ -756,6 +756,7 @@ fn terminal_current_suppresses_history_when_projection_omits_the_board() {
         .unwrap(),
     );
     space.state = Some(arkret_sdk::SpaceState::Tombstoned);
+    space.state_changed_at = Some(arkret_canonical::Timestamp::now());
     let entry = arkret_wire::CurrentState::Value {
         selector: arkret_wire::CurrentSelector::Space {
             space_id: space.id.clone().unwrap(),
@@ -999,6 +1000,9 @@ fn stamped_pending_card_has_exact_holder_local_render_evidence_without_acceptanc
         json!({
             "kind": "ak.strand.create", "operation_id": local_id,
             "local_target_ref": local_id, "event_id": event_id, "write_state": "queued",
+            "body": {"object": {}, "initial_placement": {
+                "board_space_id": PENDING_TEST_SPACE, "target_space_id": list_id, "rank": "U"
+            }},
             "effect": {"strand_id": local_id, "board_space_id": PENDING_TEST_SPACE,
                 "list_space_id": list_id, "title": "Held card", "rank": "U"}
         }),
@@ -1013,6 +1017,21 @@ fn stamped_pending_card_has_exact_holder_local_render_evidence_without_acceptanc
     for state in ["queued", "submitting", "submitted", "pending_commit"] {
         let mut rows = original.clone();
         rows[0].payload["write_state"] = json!(state);
+        assert!(strand_views_from_ops(&rows).is_empty());
+        let columns = overlay_local_card_create_records(
+            vec![KanbanColumn {
+                id: list_id.to_owned(),
+                title: "Todo".to_owned(),
+                rank: "U".to_owned(),
+                cards: Vec::new(),
+                state: SpaceContainerLifecycleState::Active,
+            }],
+            &rows,
+            PENDING_TEST_SPACE,
+        );
+        assert_eq!(columns[0].cards.len(), 1);
+        assert_eq!(columns[0].cards[0].title, "Held card");
+        assert!(!columns[0].cards[0].state.is_settled());
         assert!(holder_local_pending_card_create(
             &card,
             PENDING_TEST_SPACE,

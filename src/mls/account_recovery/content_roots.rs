@@ -534,6 +534,9 @@ async fn restore_history(
         }
     }
     if let Some(local) = local {
+        if !restored.is_empty() {
+            local.read(|store| store.historical_content_rosters.retained_ready.notify_one());
+        }
         let required = local.read(|store| -> anyhow::Result<_> {
             use arkret_event_draft::EventContentEnvelopesExt as _;
             anyhow::ensure!(store.active_authority().as_ref() == Some(account) && !store.current_reset_required(),
