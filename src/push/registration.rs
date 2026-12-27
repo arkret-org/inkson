@@ -147,7 +147,7 @@ pub async fn register_via_chime(
 ) -> Result<RegisterOutcome, PushRegistrationError> {
     let session_grant = resolve_chime_session_grant(&mut ctx, persisted_grant.as_ref())?;
     let token = resolve_real_token(&ctx).await?;
-    let mut request = build_request(&ctx, &token)?;
+    let mut request = build_register_request(&ctx, &token)?;
     ensure_production_register_request(&request)
         .map_err(|err| PushRegistrationError::PlaceholderTokenRejected(err.to_string()))?;
 
@@ -678,7 +678,8 @@ async fn resolve_real_token(_ctx: &RegisterContext) -> Result<String, PushRegist
     }
 }
 
-fn build_request(
+/// Build the unsigned request used for registration, before assigning its request ID.
+pub fn build_register_request(
     ctx: &RegisterContext,
     push_key: &str,
 ) -> Result<ChimePushRegisterDeviceRequest, PushRegistrationError> {
@@ -799,7 +800,8 @@ mod tests {
 
     #[test]
     fn build_request_uses_floria_url_as_push_gateway() {
-        let request = build_request(&ctx("dev_inkson"), "apns:01234567890abcdef").expect("build");
+        let request =
+            build_register_request(&ctx("dev_inkson"), "apns:01234567890abcdef").expect("build");
         assert_eq!(request.device_id, "dev_inkson");
         assert_eq!(request.push_key, "apns:01234567890abcdef");
         assert_eq!(
@@ -818,7 +820,7 @@ mod tests {
         let mut c = ctx("dev_inkson");
         c.floria_gateway_url = "   ".to_owned();
         let configured = floria_gateway_url();
-        let result = build_request(&c, "apns:01234567890abcdef");
+        let result = build_register_request(&c, "apns:01234567890abcdef");
         if configured.is_empty() {
             let PushRegistrationError::BuildRequest(error) = result.unwrap_err() else {
                 panic!("missing runtime gateway must fail during request construction");
@@ -888,7 +890,8 @@ mod tests {
         // Even if a buggy provider hands back a placeholder marker, the
         // production guard MUST reject it before we POST.
         let request =
-            build_request(&ctx("dev_inkson"), "desktop:inkson-dev-placeholder-token").unwrap();
+            build_register_request(&ctx("dev_inkson"), "desktop:inkson-dev-placeholder-token")
+                .unwrap();
         let err = ensure_production_register_request(&request).unwrap_err();
         assert!(err.to_string().contains("placeholder"));
     }
