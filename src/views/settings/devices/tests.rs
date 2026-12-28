@@ -11,7 +11,7 @@ fn target_proof() -> arkret_sdk::DevicePairingTargetProof {
         "device_id": "ak:device:01964137-0000-7000-8000-0000000000c1",
         "device_public_key_did": "did:key:z6MkogKw38hXxUkpMWitoBubBGHZzeGrQJ4oHF36iegUbmpA",
         "hpke_key": "z6LSriWhVBzW9Vz2PvqbieSz7Aa2hPLzTKJuDwXTMKFeomeW",
-        "algorithms": ["HPKE-X25519-HKDF-SHA256-CHACHA20POLY1305", "ak.mls.ciphersuite.v1"],
+        "algorithms": ["HPKE-X25519-HKDF-SHA256-CHACHA20POLY1305", "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"],
         "client_nonce": "AAAAAAAAAAAAAAAAAAAAAA",
         "gate_audience_uri": "https://account.example",
         "issued_at": "2026-10-14T08:00:00.000Z",

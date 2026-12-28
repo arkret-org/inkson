@@ -2,7 +2,6 @@ use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.composer.retry_attachments", "重试上传");
-    dict.set("chat.empty_discussions", "暂无可用讨论 track。");
     dict.set("chat.empty_messages_hint", "这段对话的消息会显示在这里。");
     dict.set("chat.empty_messages", "尚无消息。");
     dict.set("chat.loading_messages", "正在加载讨论...");
@@ -18,7 +17,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.settings.receipts_disabled", "此 Realm 已禁用回执");
     dict.set("chat.settings.receipts_checking", "正在检查 Realm 策略…");
     dict.set("chat.send", "发送");
-    dict.set("chat.send_secure", "加密发送");
     dict.set("chat.sidecar.open_and_send", "开启私密 Sidecar 并发送");
     dict.set("chat.scheduled_send.send_at", "发送时间");
     dict.set("chat.scheduled_send.create", "定时发送");
@@ -63,18 +61,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.move", "移动聊天");
     dict.set("chat.chats", "聊天");
     dict.set("chat.no_chats", "暂无聊天");
-    dict.set(
-        "chat.personal_order",
-        "拖动排列你的侧栏聊天，顺序仅对你的账号生效。",
-    );
     dict.set("chat.new_chat", "新建聊天");
     dict.set("chat.label.title", "标题");
     dict.set("chat.label.summary", "概述");
     dict.set("chat.call.voice", "发起 Realm 语音通话");
     dict.set("chat.call.video", "发起 Realm 视频通话");
-    dict.set("chat.watch_level.tooltip", "设置此会话在哪些情况下通知你。");
     dict.set("chat.watch_level.prefix", "通知");
-    dict.set("chat.watch_level.title", "此会话的通知设置");
     dict.set("chat.watch_level.default", "默认 · 仅 @ 我");
     dict.set("chat.watch_level.pending_short", "加载中…");
     dict.set("chat.watch_level.unavailable_short", "暂不可用");
@@ -98,20 +90,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "chat.watch_level.clear_description",
         "清除此会话的单独设置，恢复为仅接收 @ 和分配通知。",
     );
-    dict.set(
-        "chat.watch_level.unavailable",
-        "当前关注状态未获确认，暂不可更改",
-    );
     dict.set("chat.watch_level.mentions_only", "仅 @ 我");
     dict.set("chat.watch_level.participating", "我参与的讨论和 @");
     dict.set("chat.watch_level.all", "全部动态");
     dict.set("chat.watch_level.clear", "恢复默认（仅提及）");
     dict.set("chat.watch_level.queued", "订阅变更已排队，等待权威接纳");
     dict.set("chat.watch_level.muted", "静音");
-    dict.set(
-        "chat.watch_level.pending",
-        "正在获取或更新此会话的通知设置…",
-    );
     dict.set("chat.watch_level.saved", "通知设置已更新。");
     dict.set(
         "chat.watch_level.failed",
@@ -136,12 +120,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.reaction.confirm_remove", "移除这条精确表态");
     dict.set("chat.button.redact", "撤回");
     dict.set("chat.message.revised", "已修订");
-    dict.set("chat.message.write_status", "这条消息已被编辑");
     dict.set("chat.message.private_sidecar.label", "私密 Sidecar");
-    dict.set(
-        "chat.message.private_sidecar.tooltip",
-        "仅你和此 Sidecar 中符合条件的个人 Agent 可以看到这条消息。",
-    );
     dict.set(
         "chat.outbox.queued_offline",
         "离线 - 已排队,重新联网后自动发送。",
@@ -216,10 +195,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "chat.composer.mixed_targets",
         "Agent 模式未知，或这些目标无法共用对话范围。请修改提及对象后继续。",
     );
-    dict.set("chat.composer.private_not_ready", "私密对话尚未就绪");
     dict.set("chat.composer.reply_missing", "正在回复一条消息");
     dict.set("chat.composer.no_matches", "没有匹配的成员");
-    dict.set("chat.composer.poll", "投票");
     dict.set("chat.composer.create_poll", "创建投票");
     dict.set("chat.composer.add_option", "添加选项");
     dict.set("chat.composer.send_poll", "发送投票");
@@ -229,20 +206,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.composer.format_bold", "加粗");
     dict.set("chat.composer.format_italic", "斜体");
     dict.set("chat.composer.format_code", "代码");
-    dict.set("chat.composer.search_members", "搜索成员");
     dict.set("chat.composer.mention_member", "提及成员");
     dict.set("chat.composer.add_attachment", "添加附件");
     dict.set("chat.composer.placeholder", "输入消息…");
     dict.set("chat.composer.drop_attachment", "添加附件");
-    dict.set("chat.composer.choose_files", "选择文件");
     dict.set("chat.composer.schedule_message", "定时发送消息");
     dict.set("chat.composer.poll_question", "问题");
     dict.set("chat.composer.poll_option", "选项 {number}");
     dict.set("chat.composer.remove_mention", "移除提及 @{member}");
-    dict.set(
-        "chat.composer.private_keys_pending",
-        "正在等待此设备的私密对话加密密钥。",
-    );
     dict.set(
         "chat.composer.private_target_missing",
         "发送这条私密消息前，请先用 @ 选择一个 Agent",

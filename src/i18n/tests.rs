@@ -120,8 +120,8 @@ fn translation_lookup_fallback() {
         partial
     };
     assert_eq!(
-        translate(UiLocale::Zh, &partial_dicts, "nav.dashboard"),
-        "Home"
+        translate(UiLocale::Zh, &partial_dicts, "nav.contacts"),
+        "Contacts"
     );
 
     // Fallback to the key itself when it is nowhere.

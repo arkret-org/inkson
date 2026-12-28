@@ -219,16 +219,16 @@ impl RealmNavigation {
                                     .is_some_and(|kind| {
                                         matches!(
                                             kind,
-                                            "ak.space.create"
-                                                | "ak.space.update"
-                                                | "ak.space.archive"
-                                                | "ak.space.restore"
-                                                | "ak.space.tombstone"
-                                                | "ak.strand.create"
-                                                | "ak.strand.update"
-                                                | "ak.strand.archive"
-                                                | "ak.strand.restore"
-                                                | "ak.strand.tracks.update"
+                                            arkret_wire::event_kind_str::SPACE_CREATE
+                                                | arkret_wire::event_kind_str::SPACE_UPDATE
+                                                | arkret_wire::event_kind_str::SPACE_ARCHIVE
+                                                | arkret_wire::event_kind_str::SPACE_RESTORE
+                                                | arkret_wire::event_kind_str::SPACE_TOMBSTONE
+                                                | arkret_wire::event_kind_str::STRAND_CREATE
+                                                | arkret_wire::event_kind_str::STRAND_UPDATE
+                                                | arkret_wire::event_kind_str::STRAND_ARCHIVE
+                                                | arkret_wire::event_kind_str::STRAND_RESTORE
+                                                | arkret_wire::event_kind_str::STRAND_TRACKS_UPDATE
                                         )
                                     })
                         })

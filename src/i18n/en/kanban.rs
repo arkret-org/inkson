@@ -299,27 +299,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("kanban.ui.weekly", "Weekly");
     dict.set("kanban.ui.yearly", "Yearly");
     dict.set("kanban.ui.yyyy_mm_dd", "YYYY-MM-DD");
-    dict.set("kanban.board_header", "Board");
     dict.set("kanban.add_card", "Add Card");
     dict.set("kanban.add_list", "Add List");
-    dict.set("kanban.save_card", "Save");
-    dict.set("kanban.cancel_card", "Cancel");
-    dict.set("kanban.rename_list_hint", "Double-click to rename");
     dict.set("kanban.remove_from_board", "Remove from board");
     dict.set("kanban.archive_action", "Archive");
     dict.set("kanban.title_pending", "Title pending sync");
     dict.set(
         "kanban.title_before_join",
         "Title unavailable (encrypted before you joined)",
-    );
-    dict.set("kanban.card.draft", "draft");
-    dict.set(
-        "kanban.card.draft_hint",
-        "Queued locally; waiting for the server to confirm this card.",
-    );
-    dict.set(
-        "kanban.archive_draft_blocked",
-        "This card is still a local draft; wait for it to sync before archiving.",
     );
     dict.set("kanban.archive_board_action", "Archive board");
     dict.set("kanban.direct_conversation_unavailable", "Direct conversations do not support boards or lists. Create them in a collaboration Realm.");
@@ -351,12 +338,9 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("kanban.archive_list_confirm_cancel", "Cancel");
     dict.set("kanban.restore_action", "Restore");
     dict.set("kanban.archived_lists_header", "Archived lists");
-    dict.set("kanban.archived_lists_empty", "No archived lists.");
     dict.set("kanban.archived_cards_header", "Archived cards");
-    dict.set("kanban.archived_cards_empty", "No archived cards.");
     dict.set("kanban.list_actions", "List actions");
     dict.set("kanban.board_actions", "Board actions");
-    dict.set("kanban.archive.menu", "Archive");
     dict.set("kanban.cleared_cards", "Removed from this board");
     dict.set("kanban.place_here", "Place here");
     dict.set("kanban.archive.open", "Archived items");

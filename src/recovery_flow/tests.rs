@@ -159,7 +159,7 @@ pub(crate) fn verified_recovery_fixture() -> (
             "scope_ref": {"kind": "realm", "realm_id": realm_id},
             "authority_set_policy": {
                 "schema": "ak.schema.authority_set_policy.v1",
-                "authority_set": "ak.authority_set.principal_control.v1",
+                "authority_set": "ak.authority_set.recovery.identity_reanchor.v1",
                 "policy_kind": "principal_control",
                 "scope_ref": {"kind": "realm", "realm_id": realm_id},
                 "source_commit_id": commit_id,

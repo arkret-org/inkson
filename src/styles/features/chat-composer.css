@@ -44,6 +44,9 @@
   pointer-events: none;
 }
 .compose-upload-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   font-size: 11px;
   color: var(--text-2);
   padding: 4px 8px;

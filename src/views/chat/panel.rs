@@ -826,7 +826,7 @@ fn shell(
         bridge_source.state_store.read(|store| store.load().raw_operations.iter().any(|record| {
             if record.realm_id.as_deref() != Some(&bridge_realm) { return false; }
             let event = record.payload.get("event").unwrap_or(&record.payload);
-            event.get("kind").and_then(serde_json::Value::as_str) == Some("ak.strand.create")
+            event.get("kind").and_then(serde_json::Value::as_str) == Some(arkret_wire::event_kind_str::STRAND_CREATE)
                 && event.get("external_ref").is_some_and(serde_json::Value::is_object)
                 && event.get("applet_id").and_then(serde_json::Value::as_str).is_some()
                 && event.get("event_id").and_then(serde_json::Value::as_str).and_then(|id| id.parse::<arkret_sdk::EventId>().ok())

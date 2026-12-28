@@ -17,10 +17,6 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "contacts.dm.create_failed",
         "Could not create the direct chat: {error}",
     );
-    dict.set(
-        "contacts.lineage_unavailable",
-        "This action is unavailable until the contact relationship can be verified.",
-    );
     // ── ContactsPanel ─────────────────────────────────────────────────
     dict.set("contacts.title", "Contacts");
     dict.set("contacts.add_button", "Add contact");
@@ -55,12 +51,7 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "contacts.new.target_label",
         "Their invite link or complete account selector",
     );
-    dict.set(
-        "contacts.new.target_placeholder",
-        "Paste an invite link or complete account selector",
-    );
     dict.set("contacts.new.message_label", "Note (optional)");
-    dict.set("contacts.new.message_placeholder", "Say hello…");
     dict.set("contacts.new.sending", "Sending request…");
     dict.set(
         "contacts.new.sent",
@@ -68,7 +59,6 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("contacts.new.send_failed", "Failed to send: {error}");
     dict.set("contacts.new.submit", "Send request");
-    dict.set("contacts.new.submit_busy", "Sending…");
 
     // ── scope_label ───────────────────────────────────────────────────
     dict.set(
@@ -164,7 +154,6 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     dict.set("contacts.action.block", "Block");
     dict.set("contacts.action.accepting", "Accepting…");
     dict.set("contacts.action.rejecting", "Declining…");
-    dict.set("contacts.action.withdrawing", "Withdrawing…");
     dict.set("contacts.action.blocking", "Blocking…");
     dict.set("contacts.petname.placeholder", "Petname (private)");
     dict.set("contacts.petname.save", "Save petname");
@@ -192,10 +181,6 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "contacts.confirmed_name.confirm",
         "Confirm the new display name",
-    );
-    dict.set(
-        "contacts.confirmed_name.confirm_identity",
-        "Confirm this is {current}",
     );
     dict.set(
         "contacts.confirmed_name.confirmed",
@@ -232,41 +217,22 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.capabilities.title", "Capabilities");
     dict.set("settings.capabilities.empty_title", "No capabilities");
     dict.set("settings.capabilities.empty_hint", "No grants found for this actor. Either the projection is still warming up, or no grants have been issued yet.");
-    dict.set("settings.capabilities.detail", "Detail");
     dict.set("settings.capabilities.relinquish", "Relinquish");
     dict.set(
         "settings.capabilities.relinquish_title",
         "Relinquish capability",
     );
     dict.set(
-        "settings.capabilities.close_relinquish",
-        "Close relinquish confirmation",
-    );
-    dict.set(
         "settings.capabilities.reason",
         "Reason (optional, audit trail)",
     );
-    dict.set(
-        "settings.capabilities.reason_placeholder",
-        "no longer needed",
-    );
     dict.set("settings.capabilities.confirm", "Relinquish grant");
     dict.set("settings.capabilities.audit", "Authority audit");
-    dict.set(
-        "settings.capabilities.close_detail",
-        "Close capability detail",
-    );
     dict.set(
         "settings.capabilities.authority_empty",
         "Issuer authority is not available in this projection.",
     );
     dict.set("settings.capabilities.impact", "This permanently gives up the grant for yourself via `ak.capability.relinquish`. It is subject-only: no revoke authority is required or attached, and nobody else can use this path on your behalf. The issuer can re-grant later if needed.");
-    dict.set("settings.capabilities.expires", "expires {time}");
-    dict.set(
-        "settings.capabilities.issued",
-        "issued by {issuer} → {subject}",
-    );
-    dict.set("settings.capabilities.scope", "scope {scope}");
     dict.set(
         "settings.capabilities.authority_agent",
         "owned Agent controller {account}",
@@ -330,14 +296,8 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "Recovery checked. Read the current permissions again before editing.",
     );
     dict.set("consent.title", "Consent");
-    dict.set("consent.grant", "Grant consent");
     dict.set("consent.request", "Request consent");
     dict.set("consent.empty", "No consent decisions yet");
-    dict.set(
-        "consent.empty_hint",
-        "Grant consent directly, or ask someone for consent.",
-    );
-    dict.set("consent.scope", "Scope");
     dict.set("consent.scope.invite", "Group invites");
     dict.set("consent.scope.voice_call", "Voice calls");
     dict.set("consent.scope.video_call", "Video calls");
@@ -347,34 +307,14 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "consent.grantee",
         "Peer Actor JSON or Account principal DID",
     );
-    dict.set("consent.ttl", "Valid for (e.g. 30d)");
-    dict.set("consent.grant_submit", "Grant");
     dict.set("consent.holder", "Holder DID");
     dict.set("consent.request_submit", "Send request");
-    dict.set("consent.granted", "Granted");
-    dict.set("consent.revoked", "Revoked");
-    dict.set("consent.expired", "Expired");
-    dict.set("consent.revoke", "Revoke");
     dict.set("consent.peer_service", "service {service}");
-    dict.set("consent.intro", "Decide who may invite, call, or observe your presence. Consent is a private decision — it does not grant any group membership.");
     dict.set("consent.load_failed", "Couldn't load consent: {error}");
-    dict.set("consent.expires", "Expires: {time}");
-    dict.set("consent.account_example", "Account DID");
-    dict.set("consent.station_example", "Station DID");
-    dict.set("consent.ttl_example", "30d");
-    dict.set("consent.station_core_example", "Station identity");
-    dict.set("consent.grant_busy", "granting…");
-    dict.set("consent.grant_success", "consent granted");
-    dict.set("consent.grant_failed", "grant failed: {error}");
-    dict.set("consent.request_busy", "requesting…");
     dict.set(
         "consent.request_success",
         "consent request accepted for processing",
     );
-    dict.set("consent.request_failed", "request failed: {error}");
-    dict.set("consent.revoke_busy", "revoking…");
-    dict.set("consent.revoke_success", "consent revoked");
-    dict.set("consent.revoke_failed", "revoke failed: {error}");
     dict.set("invite_policy.no_account", "No active account");
     dict.set(
         "invite_policy.allowed_domains_example",
@@ -400,7 +340,6 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "directory services: {values}",
     );
     dict.set("invite_policy.title", "Who can invite me");
-    dict.set("invite_policy.loading", "Loading…");
     dict.set(
         "invite_policy.intro",
         "Choose which sources can invite you to groups. Invites outside the allowed range are dropped or held for review per the rules below.",
@@ -469,7 +408,6 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
         "Strangers (low-trust sources) never get a receipt, so you don't reveal whether you're online or accepted the invite.",
     );
     dict.set("invite_policy.server_caps_title", "Server minimums");
-    dict.set("invite_policy.server_caps_empty", "No advertised caps.");
     dict.set("invite_policy.blocked_title", "Blocked inviters");
     dict.set("invite_policy.blocked_empty", "No blocked inviters.");
     dict.set("invite_policy.unblock", "Remove");
@@ -481,25 +419,14 @@ pub(super) fn add_contacts_keys(dict: &mut BuiltinTranslationDict) {
     dict.set("invite_policy.saved", "Saved.");
     dict.set("invite_policy.save_failed", "Save failed: {error}");
     dict.set("invite_policy.save", "Save");
-    dict.set("invite_policy.save_busy", "Saving…");
 
     // ── realm-admin: invite from contacts ─────────────────────────────
     dict.set("realm_admin.invite_from_contacts", "Add from contacts");
-    dict.set("realm_admin.invite_recommended", "Recommended");
     dict.set("realm_admin.invite_loading_contacts", "Loading contacts…");
     dict.set(
         "realm_admin.invite_contacts_failed",
         "Couldn't load contacts: {error}",
     );
-    dict.set(
-        "realm_admin.invite_unauthorized",
-        "Hasn't authorized invites",
-    );
-    dict.set(
-        "realm_admin.invite_none_eligible",
-        "No contacts have authorized invitations.",
-    );
-    dict.set("realm_admin.invite_sending", "Inviting {total} contact(s)…");
     dict.set(
         "realm_admin.invite_sent",
         "Invited {ok} contact(s) (pending acceptance).",

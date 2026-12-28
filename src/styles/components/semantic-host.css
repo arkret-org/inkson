@@ -12,13 +12,11 @@ html, body, #app { min-width: 0; min-height: 100%; }
    into blocks when style values are applied after mounting. */
 .auth-station-field { display: contents; }
 .sidebar-tab-search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.realm-tree-list { display: grid; gap: 6px; }
 .shell.app .recovery-setup-banner { position: fixed; top: calc(var(--topbar-h, 52px) + 12px); left: calc(var(--sidebar-w, 320px) + 16px); right: 16px; z-index: var(--layer-toast); max-width: 760px; }
 .shell.app.sidebar-collapsed .recovery-setup-banner { left: calc(var(--sidebar-collapsed-w, 72px) + 16px); }
 @media(max-width:900px) { .shell.app .recovery-setup-banner { left: 12px; right: 12px; } }
 
 /* Portable QR paths share one square coordinate space. */
-.qr-share-image { position: relative; aspect-ratio: 1; background: white; }
 .qr-share-geometry { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ui-icon path { stroke: currentColor; }
 .btn .sidebar-nav-icon { color: inherit; }
@@ -243,10 +241,8 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .card-detail-field-list>.card-detail-field>:last-child{min-width:0;margin:0;overflow-wrap:anywhere;font-weight:700;}
 .card-detail-sidebar-content{display:grid;align-content:start;gap:14px;min-width:0;}
 .card-detail-sidebar[style*="display: block"]{display:grid!important;}
-.card-detail-main{grid-template-rows:auto auto minmax(0,1fr);}
 .card-detail-tab-panel{min-width:0;min-height:0;}
-.card-synthesis-entry-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;}
-.card-detail-edit-controls,.card-detail-form-actions,.assignee-picker-actions,.due-date-actions,.calendar-rsvp-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.card-detail-edit-controls,.assignee-picker-actions,.due-date-actions,.calendar-rsvp-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
 .assignee-picker{display:grid;gap:8px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);}
 .assignee-picker-list{display:grid;gap:6px;max-height:260px;overflow:auto;}
 .assignee-picker-option{display:flex;gap:8px;align-items:center;}
@@ -254,7 +250,7 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .due-date-calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;}
 .due-date-day{min-height:30px;border:0;border-radius:6px;background:transparent;color:var(--text);}
 .due-date-day.outside-month{opacity:.45;}.due-date-day.today{outline:1px solid var(--accent);}.due-date-day.selected{background:var(--accent);color:var(--text-on-accent);}
-.card-member-row{display:flex;align-items:center;gap:8px;min-width:0;}.card-member-mention{margin-left:auto;}.card-detail-actor-list{display:grid;gap:8px;}
+.card-member-row{display:flex;align-items:center;gap:8px;min-width:0;}.card-member-mention{margin-left:auto;}
 .board-card-redacted{opacity:.65;display:flex;align-items:center;gap:8px;}
 @media(max-width:700px){.card-detail-popup{height:calc(100dvh - 20px);max-height:calc(100dvh - 20px);}.card-detail-main{padding:14px;gap:14px;}.card-detail-icon-button{width:30px;height:30px;}.card-detail-head{padding:10px;gap:6px;}.card-detail-head-actions{gap:3px;}}
 
@@ -266,10 +262,9 @@ html, body, #app { min-width: 0; min-height: 100%; }
 .participant-agent-group .sapid-collapsible-trigger[aria-expanded=true] .participant-agent-group-toggle::after{transform:none}
 .participant-agent-group .sapid-collapsible-trigger[aria-expanded=false] .participant-agent-group-toggle::after{transform:rotate(-90deg)}
 .binding-context-details .sapid-collapsible-trigger{padding:0;border:0;background:transparent;text-align:left;color:var(--muted);font-size:inherit}
-.content-block-text{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
 .content-block-text>.message-text-part,.content-block-text>.mention-token{display:inline}
 .verified-long-text-page{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
-.discussion-status,.compose-upload-progress>p{margin:0}
+.compose-upload-progress>p{margin:0}
 .watch-level-controls{display:flex;align-items:center;gap:6px}
 .sapid-menu.watch-level-picker{position:fixed;display:grid;gap:2px;padding:4px;background:var(--surface-solid,var(--surface));border:1px solid var(--border-strong);border-radius:9px;box-shadow:var(--shadow-lg)}
 .sapid-menu.watch-level-picker .watch-level-option{white-space:pre-line;min-height:42px;padding:7px 10px;text-align:left;border:0;border-radius:6px;background:transparent;color:var(--text)}
@@ -298,7 +293,6 @@ html, body, #app { min-width: 0; min-height: 100%; }
 
 /* Preserve the original compact sidebar toolbar with an associated Field. */
 .sidebar-tab-controls { display: contents; }
-.sidebar-tab-search { position: relative; }
 .sidebar-tab-search .sidebar-search-placeholder { position: absolute; inset-inline-start: 9px; top: 50%; transform: translateY(-50%); max-width: calc(100% - 48px); margin: 0; overflow: hidden; white-space: nowrap; color: var(--nav-muted); font-size: 12px; pointer-events: none; }
 .sidebar-tab-search .sapid-field > :first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sidebar-tab-search .sapid-field { min-width: 0; width: 100%; }

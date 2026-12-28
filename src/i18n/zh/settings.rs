@@ -2,12 +2,6 @@ use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.security.sessions_cursors_title", "会话与同步游标");
-    dict.set("settings.security.cursor_placeholder", "同步游标令牌");
-    dict.set("settings.security.cursor_scope_single", "当前游标");
-    dict.set("settings.security.cursor_scope_session", "同会话游标");
-    dict.set("settings.security.cursor_scope_device", "同设备游标");
-    dict.set("settings.security.revoke_cursor", "吊销游标");
-    dict.set("settings.security.cursor_revoked", "游标已吊销");
     dict.set("settings.mls_recovery.series_title", "备份序列");
     dict.set("settings.mls_recovery.series_refresh", "加载备份序列");
     dict.set("settings.mls_recovery.series_empty", "尚未加载备份序列");
@@ -38,8 +32,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.section.blocklist", "屏蔽名单");
     dict.set("settings.section.capabilities", "已授予的权限");
     dict.set("settings.section.theme", "外观与语言");
-    dict.set("settings.section.release", "发布状态");
-    dict.set("settings.section.audit", "审计日志");
     dict.set("settings.section.about", "关于");
     dict.set("settings.about.client_version", "客户端版本");
     dict.set("settings.about.spec_version", "Arkret 规范版本");
@@ -85,7 +77,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.invite_locator.expiry", "15 分钟后过期");
     dict.set("settings.invite_locator.issuing", "正在生成安全邀请链接…");
     dict.set("settings.invite_locator.rotating", "正在刷新安全邀请链接…");
-    dict.set("settings.invite_locator.unavailable", "安全邀请链接不可用");
     dict.set(
         "settings.invite_locator.refresh_failed",
         "刷新安全邀请链接失败",
@@ -93,23 +84,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.invite_locator.qr_aria", "安全邀请链接二维码");
     dict.set("settings.invite_locator.url_aria", "安全邀请链接地址");
     dict.set("settings.invite_locator.sign_in", "登录后显示安全邀请链接");
-    dict.set("settings.group.account", "账号");
-    dict.set("settings.group.account.hint", "个人资料与账号服务器。");
     dict.set("settings.group.security", "安全与访问权限");
-    dict.set(
-        "settings.group.security.hint",
-        "已登录设备、恢复与应用授权。",
-    );
     dict.set("settings.group.privacy", "隐私");
-    dict.set(
-        "settings.group.privacy.hint",
-        "资料可见范围、邀请和屏蔽名单。",
-    );
     dict.set("settings.group.preferences", "常规");
-    dict.set("settings.group.preferences.hint", "通知、外观与语言。");
     dict.set("settings.group.advanced", "高级");
-    dict.set("settings.group.advanced.hint", "数据、连接与协议诊断。");
-    dict.set("settings.search.label", "搜索设置");
     dict.set("settings.search.placeholder", "搜索设置…");
     dict.set("settings.proof_mode.label", "事件签名");
     dict.set("settings.server.context", "服务器信息");
@@ -120,9 +98,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.avatar.account_alt", "账号头像");
     dict.set("settings.avatar.edit_dialog", "编辑头像");
     dict.set("settings.avatar.selected_alt", "已选头像");
-    dict.set("settings.avatar.cleared_synced", "已从同步偏好中清除头像");
-    dict.set("settings.avatar.restored_synced", "已从同步偏好中恢复头像");
-    dict.set("settings.avatar.removing", "正在从公开资料中移除头像。");
     dict.set(
         "settings.avatar.removed",
         "头像已移除；正在向其他设备同步该清除。",
@@ -150,7 +125,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.storage.empty", "此账号没有缓存受保护的明文。");
     dict.set("settings.storage.clear_realm", "清理 Realm 缓存");
     dict.set("settings.storage.clear_all", "清理全部历史缓存");
-    dict.set("settings.storage.irreversible", "可能无法恢复");
     dict.set("settings.storage.clear_confirm", "清理受保护的明文");
     dict.set(
         "settings.storage.quota_summary",
@@ -216,11 +190,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "使用原生文件系统存储，数据跨会话保留。请确保文件权限设置正确以保障安全。",
     );
     dict.set("settings.storage_risks.badge_ok", "正常");
-    dict.set("settings.encryption.badge", "MLS / E2EE");
-    dict.set(
-        "settings.encryption.always_on",
-        "加密 Realm 始终启用端到端加密。可在下方管理你的恢复密钥。",
-    );
     dict.set("settings.key_backup.title", "恢复选项");
     dict.set(
         "settings.key_backup.body",
@@ -237,24 +206,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.mimi.not_loaded", "尚未加载");
     dict.set("settings.mimi.no_receipt", "暂无 MIMI 操作回执");
     dict.set("settings.notifications.defaults_title", "全局通知默认值");
-    dict.set("settings.notifications.defaults_badge", "已同步");
-    dict.set(
-        "settings.notifications.defaults_body",
-        "除非你在下方添加按 Realm 的覆盖，否则对所有 Realm 生效。",
-    );
     dict.set("settings.notifications.sound_on", " 声音提醒");
-    dict.set("settings.notifications.sound_off", " 声音提醒已关闭");
-    dict.set("settings.notifications.sound_enabled", "声音提醒已开启。");
-    dict.set("settings.notifications.sound_disabled", "声音提醒已关闭。");
     dict.set("settings.notifications.sound_test", "测试声音");
-    dict.set(
-        "settings.notifications.sound_test_played",
-        "已播放声音提醒测试。",
-    );
-    dict.set(
-        "settings.notifications.sound_test_blocked",
-        "请先开启声音提醒再测试。",
-    );
     dict.set("settings.notifications.dnd_mode", "免打扰模式");
     dict.set(
         "settings.notifications.dnd_repair",
@@ -311,11 +264,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.notifications.clear_overrides", "清除所有覆盖");
     dict.set("settings.push.title", "推送投递");
-    dict.set("settings.push.badge", "配置");
     dict.set("settings.push.body", "推送通知偏好与网关注册。");
-    dict.set("settings.push.current", "当前：{state}");
     dict.set("settings.push.not_registered", "未注册");
-    dict.set("settings.privacy.badge", "可见性控制");
     dict.set("settings.privacy.presence_visibility", "在线状态可见性");
     dict.set(
         "settings.privacy.presence_visibility.public",
@@ -337,29 +287,18 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.privacy.status_expiry", "状态清除时间");
     dict.set("settings.privacy.status_message", "状态消息");
     dict.set("settings.privacy.status_title", "我的状态");
-    dict.set("settings.privacy.status_badge", "手动在线状态");
     dict.set("settings.privacy.presence_state.auto", "自动");
     dict.set("settings.privacy.presence_state.online", "在线");
     dict.set("settings.privacy.presence_state.idle", "空闲");
     dict.set("settings.privacy.presence_state.dnd", "免打扰（忙碌）");
-    dict.set(
-        "settings.privacy.status_message_placeholder",
-        "状态消息（例如：会议中）",
-    );
     dict.set("settings.privacy.status_expiry.never", "不自动清除");
     dict.set("settings.privacy.status_expiry.30m", "30 分钟后清除");
     dict.set("settings.privacy.status_expiry.1h", "1 小时后清除");
     dict.set("settings.privacy.status_expiry.today", "今天结束时清除");
     dict.set("settings.privacy.status_save", "保存状态");
     dict.set("settings.privacy.status_clear", "清除");
-    dict.set("settings.privacy.status_invalid", "状态消息无效：{error}");
-    dict.set(
-        "settings.privacy.status_state_unknown",
-        "状态取值不在协议的封闭集合内。",
-    );
     dict.set("settings.privacy.status_cleared", "状态已清除。");
     dict.set("settings.privacy.status_saved", "状态已保存。");
-    dict.set("settings.read_receipts.default_badge", "默认");
     dict.set("settings.read_receipts.send_default", " 默认发送已读回执");
     dict.set(
         "settings.read_receipts.display_default",
@@ -386,23 +325,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.realm_remarks.local_name", "本地名称");
     dict.set("settings.realm_remarks.add", "添加备注");
-    dict.set("settings.contact_petnames.title", "联系人昵称");
-    dict.set(
-        "settings.contact_petnames.body",
-        "昵称在所有 Realm 中是全局的。请在已接受的真人联系人行中添加或编辑；任意 DID 与 Realm 成员不能设置昵称。",
-    );
-    dict.set("settings.contact_petnames.empty", "尚未保存联系人昵称。");
-    dict.set("settings.handle.title", "Handle");
-    dict.set("settings.handle.managed_badge", "由你的组织管理");
-    dict.set(
-        "settings.handle.managed_body",
-        "你的 handle 由所属组织管理。本客户端不能直接设置或修改，请通过组织的签发方申请变更。",
-    );
-    dict.set("settings.handle.issuer_link", "在组织的签发方管理 handle");
-    dict.set(
-        "settings.handle.issuer_link_unavailable",
-        "签发方链接不可用",
-    );
     dict.set("settings.theme.light", "浅色");
     dict.set("settings.theme.night", "深色");
     dict.set("settings.theme.system", "跟随系统");
@@ -479,15 +401,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "MLS KeyPackage 补充失败：",
     );
     dict.set("settings.privacy.blocklist.title", "个人屏蔽名单");
-    dict.set(
-        "settings.privacy.blocklist.description",
-        "被屏蔽的对象不会再出现在你各设备的消息和通知中。屏蔽设置仅自己可见，不会改变其他成员看到的内容。",
-    );
     dict.set("settings.privacy.blocklist.empty_title", "屏蔽名单为空");
-    dict.set(
-        "settings.privacy.blocklist.empty_body",
-        "你还没有屏蔽任何对象。",
-    );
     dict.set("settings.privacy.blocklist.kind.service", "服务");
     dict.set("settings.privacy.blocklist.kind.realm", "空间成员身份");
     dict.set("settings.privacy.blocklist.target.service", "服务身份 ID");
@@ -503,14 +417,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.privacy.blocklist.applies_summary",
         "适用范围：{surfaces}",
     );
-    dict.set(
-        "settings.privacy.blocklist.expires_summary",
-        "到期时间：{expires}",
-    );
-    dict.set(
-        "settings.privacy.blocklist.reason_summary",
-        "原因：{reason}",
-    );
     dict.set("settings.privacy.blocklist.unblock", "取消屏蔽");
     dict.set(
         "settings.privacy.blocklist.status.unblocked",
@@ -522,19 +428,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "账户或代理身份 ID",
     );
     dict.set("settings.privacy.blocklist.target.domain", "目标域名");
-    dict.set(
-        "settings.privacy.blocklist.invalid.actor",
-        "请输入完整的账户或代理身份；账户身份必须包含所属 Station。",
-    );
-    dict.set(
-        "settings.privacy.blocklist.invalid.domain",
-        "请输入有效域名，例如 example.com。",
-    );
     dict.set("settings.privacy.blocklist.applies_to", "适用范围");
-    dict.set(
-        "settings.privacy.blocklist.applies_required",
-        "请至少选择一个屏蔽范围。",
-    );
     dict.set("settings.privacy.blocklist.surface.messages", "消息");
     dict.set("settings.privacy.blocklist.surface.mentions", "提及");
     dict.set("settings.privacy.blocklist.surface.dm", "私信");
@@ -560,7 +454,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.avatar.upload", "上传新头像");
     dict.set("settings.avatar.replace_image", "选择其他图片");
     dict.set("settings.avatar.clear", "清除头像");
-    dict.set("settings.avatar.uploading", "上传中…");
     dict.set("settings.avatar.processing", "正在准备头像…");
     dict.set("settings.avatar.crop_ready", "调整裁剪后上传。");
     dict.set("settings.avatar.invalid_image", "所选文件不是图片。");

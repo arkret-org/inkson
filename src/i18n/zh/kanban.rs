@@ -254,25 +254,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("kanban.ui.weekly", "每周");
     dict.set("kanban.ui.yearly", "每年");
     dict.set("kanban.ui.yyyy_mm_dd", "年-月-日（YYYY-MM-DD）");
-    dict.set("kanban.board_header", "看板");
     dict.set("kanban.add_card", "添加卡片");
     dict.set("kanban.add_list", "添加列表");
-    dict.set("kanban.save_card", "保存");
-    dict.set("kanban.cancel_card", "取消");
-    dict.set("kanban.rename_list_hint", "双击重命名");
     dict.set("kanban.remove_from_board", "从当前看板移出");
     dict.set("kanban.archive_action", "归档");
     dict.set("kanban.title_pending", "标题待同步");
     dict.set("kanban.title_before_join", "加入前的加密标题不可读");
-    dict.set("kanban.card.draft", "草稿");
-    dict.set(
-        "kanban.card.draft_hint",
-        "已在本地排队;正在等待服务器确认该卡片。",
-    );
-    dict.set(
-        "kanban.archive_draft_blocked",
-        "该卡片仍是本地草稿;请等待同步完成后再归档。",
-    );
     dict.set("kanban.archive_board_action", "归档看板");
     dict.set(
         "kanban.direct_conversation_unavailable",
@@ -302,13 +289,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("kanban.archived_lists_header", "已归档列表");
     dict.set("kanban.list_actions", "列表操作");
     dict.set("kanban.board_actions", "看板操作");
-    dict.set("kanban.archive.menu", "归档");
     dict.set("kanban.cleared_cards", "已从本看板移出");
     dict.set("kanban.place_here", "放入此列表");
     dict.set("kanban.archive.open", "已归档内容");
     dict.set("kanban.archive.empty", "此看板还没有已归档的卡片或列表。");
-    dict.set("kanban.archived_lists_empty", "暂无已归档列表。");
     dict.set("kanban.archived_cards_header", "已归档卡片");
-    dict.set("kanban.archived_cards_empty", "暂无已归档卡片。");
     dict.set("kanban.ui.no_boards", "暂无看板");
 }

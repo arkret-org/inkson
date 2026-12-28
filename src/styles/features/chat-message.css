@@ -740,11 +740,6 @@
 .discussion-chat-feed .discussion-message.is-own {
   margin-left: auto;
 }
-.compose-upload-progress {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-}
 .compose-upload-progress > .retry-attachment-upload {
   font: inherit;
   min-height: 0;

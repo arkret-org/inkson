@@ -11,10 +11,6 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "此私聊在本机被阻止：{blockers}",
     );
     dict.set("contacts.dm.create_failed", "无法创建私聊：{error}");
-    dict.set(
-        "contacts.lineage_unavailable",
-        "验证联系人关系后才能执行此操作。",
-    );
     // ── ContactsPanel ─────────────────────────────────────────────────
     dict.set("contacts.title", "联系人");
     dict.set("contacts.add_button", "添加联系人");
@@ -46,17 +42,11 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "输入对方的邀请链接或完整账号标识发送好友请求。默认允许全部联系人权限，添加后可在设置中修改。",
     );
     dict.set("contacts.new.target_label", "对方邀请链接或完整账号标识");
-    dict.set(
-        "contacts.new.target_placeholder",
-        "粘贴邀请链接或完整账号标识",
-    );
     dict.set("contacts.new.message_label", "附言(可选)");
-    dict.set("contacts.new.message_placeholder", "打个招呼…");
     dict.set("contacts.new.sending", "正在发送请求…");
     dict.set("contacts.new.sent", "请求已发送,等待对方接受。");
     dict.set("contacts.new.send_failed", "发送失败:{error}");
     dict.set("contacts.new.submit", "发送请求");
-    dict.set("contacts.new.submit_busy", "发送中…");
 
     // ── scope_label ───────────────────────────────────────────────────
     dict.set("contacts.scope.direct_message", "私聊(可以给我发私信)");
@@ -155,7 +145,6 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("contacts.action.block", "拉黑");
     dict.set("contacts.action.accepting", "正在接受…");
     dict.set("contacts.action.rejecting", "正在拒绝…");
-    dict.set("contacts.action.withdrawing", "正在撤回…");
     dict.set("contacts.action.blocking", "正在拉黑…");
     dict.set("contacts.petname.placeholder", "备注名（仅自己可见）");
     dict.set("contacts.petname.save", "保存备注名");
@@ -175,10 +164,6 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "你上次确认时是「{confirmed}」，现在是「{current}」。核对无误后再确认新名称。",
     );
     dict.set("contacts.confirmed_name.confirm", "确认新显示名");
-    dict.set(
-        "contacts.confirmed_name.confirm_identity",
-        "确认这是「{current}」",
-    );
     dict.set("contacts.confirmed_name.confirmed", "已更新确认的显示名");
     dict.set("contacts.dm.opening", "正在打开私聊…");
     dict.set(
@@ -208,26 +193,16 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "settings.capabilities.empty_hint",
         "未找到此身份的授权。授权视图可能尚未就绪，或尚未发放授权。",
     );
-    dict.set("settings.capabilities.detail", "详情");
     dict.set("settings.capabilities.relinquish", "放弃");
     dict.set("settings.capabilities.relinquish_title", "放弃权限授权");
-    dict.set("settings.capabilities.close_relinquish", "关闭放弃授权确认");
     dict.set("settings.capabilities.reason", "原因（选填，记录于审计）");
-    dict.set("settings.capabilities.reason_placeholder", "不再需要");
     dict.set("settings.capabilities.confirm", "放弃此授权");
     dict.set("settings.capabilities.audit", "授权依据审计");
-    dict.set("settings.capabilities.close_detail", "关闭授权详情");
     dict.set(
         "settings.capabilities.authority_empty",
         "此视图未提供发放方的授权依据。",
     );
     dict.set("settings.capabilities.impact", "这将永久放弃你持有的此项授权。仅授权持有人可执行，无需撤销权限，其他人不能代你操作。如有需要，发放方可重新授权。");
-    dict.set("settings.capabilities.expires", "到期时间：{time}");
-    dict.set(
-        "settings.capabilities.issued",
-        "发放方：{issuer} → {subject}",
-    );
-    dict.set("settings.capabilities.scope", "范围：{scope}");
     dict.set(
         "settings.capabilities.authority_agent",
         "自有 Agent 控制账号：{account}",
@@ -297,45 +272,19 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "已检查恢复结果。编辑前请重新读取当前许可。",
     );
     dict.set("consent.title", "联系许可");
-    dict.set("consent.grant", "授予许可");
     dict.set("consent.request", "请求许可");
     dict.set("consent.empty", "尚未设置联系许可");
-    dict.set("consent.empty_hint", "直接授予许可，或向对方请求许可。");
-    dict.set("consent.scope", "范围");
     dict.set("consent.scope.invite", "群组邀请");
     dict.set("consent.scope.voice_call", "语音通话");
     dict.set("consent.scope.video_call", "视频通话");
     dict.set("consent.scope.presence", "在线状态");
     dict.set("consent.scope.unknown", "未知范围");
     dict.set("consent.grantee", "完整对方 Actor JSON 或 Account 主体 DID");
-    dict.set("consent.ttl", "有效时长（例如 30d）");
-    dict.set("consent.grant_submit", "授予");
     dict.set("consent.holder", "许可持有人 DID");
     dict.set("consent.request_submit", "发送请求");
-    dict.set("consent.granted", "已授予");
-    dict.set("consent.revoked", "已撤销");
-    dict.set("consent.expired", "已到期");
-    dict.set("consent.revoke", "撤销");
     dict.set("consent.peer_service", "服务 {service}");
-    dict.set(
-        "consent.intro",
-        "决定谁可以邀请你、呼叫你或查看你的在线状态。联系许可是私密决定，不会授予群组成员资格。",
-    );
     dict.set("consent.load_failed", "无法加载联系许可：{error}");
-    dict.set("consent.expires", "到期时间：{time}");
-    dict.set("consent.account_example", "账号 DID");
-    dict.set("consent.station_example", "服务器 DID");
-    dict.set("consent.ttl_example", "30d");
-    dict.set("consent.station_core_example", "服务器身份");
-    dict.set("consent.grant_busy", "正在授予许可…");
-    dict.set("consent.grant_success", "已授予联系许可");
-    dict.set("consent.grant_failed", "授予许可失败：{error}");
-    dict.set("consent.request_busy", "正在请求许可…");
     dict.set("consent.request_success", "联系许可请求已接收，等待处理");
-    dict.set("consent.request_failed", "请求许可失败：{error}");
-    dict.set("consent.revoke_busy", "正在撤销许可…");
-    dict.set("consent.revoke_success", "联系许可已撤销");
-    dict.set("consent.revoke_failed", "撤销许可失败：{error}");
     dict.set("invite_policy.no_account", "没有当前账号");
     dict.set(
         "invite_policy.allowed_domains_example",
@@ -358,7 +307,6 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "目录服务：{values}",
     );
     dict.set("invite_policy.title", "谁可以邀请我");
-    dict.set("invite_policy.loading", "加载中…");
     dict.set(
         "invite_policy.intro",
         "选择哪些来源可以邀请你加入群组。不在允许范围内的邀请会按下面的规则丢弃或暂存待审。",
@@ -406,7 +354,6 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
         "对陌生人(低信任来源)始终不回执,避免暴露你是否在线或是否接受邀请。",
     );
     dict.set("invite_policy.server_caps_title", "服务器最低要求");
-    dict.set("invite_policy.server_caps_empty", "服务器未公布额外限制。");
     dict.set("invite_policy.blocked_title", "已屏蔽的邀请者");
     dict.set("invite_policy.blocked_empty", "没有被屏蔽的邀请者。");
     dict.set("invite_policy.unblock", "移除");
@@ -418,22 +365,14 @@ pub(super) fn add_contacts_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("invite_policy.saved", "已保存。");
     dict.set("invite_policy.save_failed", "保存失败:{error}");
     dict.set("invite_policy.save", "保存");
-    dict.set("invite_policy.save_busy", "保存中…");
 
     // ── realm-admin: invite from contacts ─────────────────────────────
     dict.set("realm_admin.invite_from_contacts", "从联系人添加");
-    dict.set("realm_admin.invite_recommended", "推荐");
     dict.set("realm_admin.invite_loading_contacts", "正在加载联系人…");
     dict.set(
         "realm_admin.invite_contacts_failed",
         "加载联系人失败:{error}",
     );
-    dict.set("realm_admin.invite_unauthorized", "对方未授权邀请");
-    dict.set(
-        "realm_admin.invite_none_eligible",
-        "没有获得邀请授权的联系人。",
-    );
-    dict.set("realm_admin.invite_sending", "正在邀请 {total} 位联系人…");
     dict.set("realm_admin.invite_sent", "已邀请 {ok} 位联系人(待接受)。");
     dict.set(
         "realm_admin.invite_partial",

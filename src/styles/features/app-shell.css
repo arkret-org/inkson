@@ -127,6 +127,7 @@
 }
 
 .workspace-shell {
+  --list-inset: 12px;
   --workspace-inset-block: 12px;
   --workspace-inset-inline: 16px;
 }

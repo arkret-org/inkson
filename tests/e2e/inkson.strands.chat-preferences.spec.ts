@@ -38,12 +38,12 @@ test("Chat receipt settings inherit Realm preferences and reset only the current
   page.on("request", request => {
     if (request.method() !== "POST" || decodeURIComponent(new URL(request.url()).pathname) !== preferencePath) return;
     const event = submittedEvent(request.postDataJSON());
-    if (event?.kind === "ak.account_data.set" && event.payload?.key === "ak.read_receipt.preferences") preferenceWrites.push(event);
+    if (event?.kind === "ak.account_data.set" && event.payload?.key === "ak.read_receipt.preference") preferenceWrites.push(event);
   });
   const save = async (action: () => Promise<unknown>) => {
     const committed = page.waitForResponse(response => response.request().method() === "POST"
       && decodeURIComponent(new URL(response.url()).pathname) === preferencePath
-      && submittedEvent(response.request().postDataJSON())?.payload?.key === "ak.read_receipt.preferences", { timeout: 25_000 });
+      && submittedEvent(response.request().postDataJSON())?.payload?.key === "ak.read_receipt.preference", { timeout: 25_000 });
     await action();
     expect((await committed).status()).toBe(200);
   };

@@ -257,6 +257,7 @@
 }
 
 .sidebar-tab-search {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 30px;
   align-items: center;
@@ -1090,7 +1091,6 @@
 .workspace.workspace-has-list { grid-template-columns: auto minmax(0, 1fr); }
 .workspace > .main.realm { height: 100%; min-height: 0; grid-column: auto; grid-row: auto; }
 .workspace-outer-header { display: contents; }
-.workspace-shell { --list-inset: 12px; }
 .workspace-list {
   display: flex;
   flex-direction: column;

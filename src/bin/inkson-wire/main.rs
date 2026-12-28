@@ -211,7 +211,7 @@ fn contact_request_sign(input: Value) -> Result<Value> {
         granted_to_peer_scopes: input.granted_to_peer_scopes,
         introduction_evidence_digest: arkret_sdk::Hash::new(
             arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                "ak.contact.introduction_evidence.v1",
+                arkret_wire::DomainSeparationId::CONTACT_INTRODUCTION_EVIDENCE_V1,
                 &input.introduction_evidence,
             )?,
         )?,
@@ -331,7 +331,7 @@ fn contact_request_commit(input: Value) -> Result<Value> {
     anyhow::ensure!(
         payload.introduction_evidence_digest.as_str()
             == arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                "ak.contact.introduction_evidence.v1",
+                arkret_wire::DomainSeparationId::CONTACT_INTRODUCTION_EVIDENCE_V1,
                 &introduction
             )?,
         "introduction evidence mismatch"

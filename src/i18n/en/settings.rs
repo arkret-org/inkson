@@ -22,8 +22,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.section.blocklist", "Block list");
     dict.set("settings.section.capabilities", "Granted permissions");
     dict.set("settings.section.theme", "Appearance & language");
-    dict.set("settings.section.release", "Release status");
-    dict.set("settings.section.audit", "Audit log");
     dict.set("settings.section.about", "About");
     dict.set("settings.about.client_version", "Client version");
     dict.set(
@@ -37,29 +35,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.about.build", "Build ID");
     dict.set("settings.section.developer", "Activity & diagnostics");
-    dict.set("settings.group.account", "Account");
-    dict.set("settings.group.account.hint", "Profile and account server.");
     dict.set("settings.group.security", "Security & access");
-    dict.set(
-        "settings.group.security.hint",
-        "Signed-in devices, recovery, and app authorizations.",
-    );
     dict.set("settings.group.privacy", "Privacy");
-    dict.set(
-        "settings.group.privacy.hint",
-        "Profile visibility, invitations and your block list.",
-    );
     dict.set("settings.group.preferences", "General");
-    dict.set(
-        "settings.group.preferences.hint",
-        "Notifications, appearance and language.",
-    );
     dict.set("settings.group.advanced", "Advanced");
-    dict.set(
-        "settings.group.advanced.hint",
-        "Data, connections, and protocol diagnostics.",
-    );
-    dict.set("settings.search.label", "Search settings");
     dict.set("settings.search.placeholder", "Search settings…");
     dict.set("settings.proof_mode.label", "Event signing");
     dict.set("settings.proof_mode.real_ed25519", "real Ed25519");
@@ -74,18 +53,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.avatar.account_alt", "Account avatar");
     dict.set("settings.avatar.edit_dialog", "Edit avatar");
     dict.set("settings.avatar.selected_alt", "Selected avatar");
-    dict.set(
-        "settings.avatar.cleared_synced",
-        "Avatar cleared from synced preferences",
-    );
-    dict.set(
-        "settings.avatar.restored_synced",
-        "Avatar restored from synced preferences",
-    );
-    dict.set(
-        "settings.avatar.removing",
-        "Removing avatar from the public profile.",
-    );
     dict.set(
         "settings.avatar.removed",
         "Avatar removed; syncing clear to other devices.",
@@ -119,7 +86,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.storage.clear_realm", "Clear Realm cache");
     dict.set("settings.storage.clear_all", "Clear all cached history");
-    dict.set("settings.storage.irreversible", "May be irreversible");
     dict.set(
         "settings.storage.clear_confirm",
         "Clear protected plaintext",
@@ -194,11 +160,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Native filesystem storage is used. Data persists across sessions. Ensure proper file permissions for security.",
     );
     dict.set("settings.storage_risks.badge_ok", "OK");
-    dict.set("settings.encryption.badge", "MLS / E2EE");
-    dict.set(
-        "settings.encryption.always_on",
-        "End-to-end encryption is always on for encrypted Realms. Manage your recovery key below.",
-    );
     dict.set("settings.key_backup.title", "Recovery options");
     dict.set("settings.key_backup.body", "Encrypted history backups are created automatically when you set up history recovery. Open recovery settings to manage your recovery methods.");
     dict.set("settings.key_backup.open_recovery", "Recovery & backups");
@@ -215,30 +176,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.notifications.defaults_title",
         "Global notification defaults",
     );
-    dict.set("settings.notifications.defaults_badge", "synced");
-    dict.set(
-        "settings.notifications.defaults_body",
-        "Apply to every Realm unless you add a per-Realm override below.",
-    );
     dict.set("settings.notifications.sound_on", " Sound alerts");
-    dict.set("settings.notifications.sound_off", " Sound alerts off");
-    dict.set(
-        "settings.notifications.sound_enabled",
-        "Sound alerts enabled.",
-    );
-    dict.set(
-        "settings.notifications.sound_disabled",
-        "Sound alerts disabled.",
-    );
     dict.set("settings.notifications.sound_test", "Test sound");
-    dict.set(
-        "settings.notifications.sound_test_played",
-        "Sound alert test played.",
-    );
-    dict.set(
-        "settings.notifications.sound_test_blocked",
-        "Enable sound alerts before testing.",
-    );
     dict.set("settings.notifications.dnd_mode", "Do not disturb mode");
     dict.set(
         "settings.notifications.dnd_repair",
@@ -319,14 +258,11 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Clear all overrides",
     );
     dict.set("settings.push.title", "Push delivery");
-    dict.set("settings.push.badge", "configure");
     dict.set(
         "settings.push.body",
         "Push notification preferences and gateway registration.",
     );
-    dict.set("settings.push.current", "Current: {state}");
     dict.set("settings.push.not_registered", "Not registered");
-    dict.set("settings.privacy.badge", "visibility controls");
     dict.set(
         "settings.privacy.presence_visibility",
         "Presence visibility",
@@ -351,7 +287,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.privacy.status_expiry", "Clear status after");
     dict.set("settings.privacy.status_message", "Status message");
     dict.set("settings.privacy.status_title", "My status");
-    dict.set("settings.privacy.status_badge", "manual presence");
     dict.set("settings.privacy.presence_state.auto", "Automatic");
     dict.set("settings.privacy.presence_state.online", "Online");
     dict.set("settings.privacy.presence_state.idle", "Idle");
@@ -359,27 +294,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.privacy.presence_state.dnd",
         "Do not disturb (busy)",
     );
-    dict.set(
-        "settings.privacy.status_message_placeholder",
-        "Status message (e.g. In a meeting)",
-    );
     dict.set("settings.privacy.status_expiry.never", "Don't clear");
     dict.set("settings.privacy.status_expiry.30m", "Clear in 30 minutes");
     dict.set("settings.privacy.status_expiry.1h", "Clear in 1 hour");
     dict.set("settings.privacy.status_expiry.today", "Clear today");
     dict.set("settings.privacy.status_save", "Save status");
     dict.set("settings.privacy.status_clear", "Clear");
-    dict.set(
-        "settings.privacy.status_invalid",
-        "Status message is invalid: {error}",
-    );
-    dict.set(
-        "settings.privacy.status_state_unknown",
-        "Status state is not in the protocol closed set.",
-    );
     dict.set("settings.privacy.status_cleared", "Status cleared.");
     dict.set("settings.privacy.status_saved", "Status saved.");
-    dict.set("settings.read_receipts.default_badge", "Default");
     dict.set(
         "settings.read_receipts.send_default",
         " Send read receipts by default",
@@ -412,32 +334,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("settings.realm_remarks.local_name", "Local name");
     dict.set("settings.realm_remarks.add", "Add remark");
-    dict.set("settings.contact_petnames.title", "Contact petnames");
-    dict.set(
-        "settings.contact_petnames.body",
-        "Petnames are global across all Realms. Add or edit them from an accepted human Contact row; arbitrary DIDs and Realm members cannot receive a petname.",
-    );
-    dict.set(
-        "settings.contact_petnames.empty",
-        "No saved contact petnames.",
-    );
-    dict.set("settings.handle.title", "Handle");
-    dict.set(
-        "settings.handle.managed_badge",
-        "Managed by your organization",
-    );
-    dict.set(
-        "settings.handle.managed_body",
-        "Your handle is managed by your organization. This client cannot set or change it directly — request changes through your organization's issuer.",
-    );
-    dict.set(
-        "settings.handle.issuer_link",
-        "Manage handle at your organization's issuer",
-    );
-    dict.set(
-        "settings.handle.issuer_link_unavailable",
-        "Issuer link unavailable",
-    );
     dict.set("settings.theme.light", "Light");
     dict.set("settings.theme.night", "Dark");
     dict.set("settings.theme.system", "Follow system");
@@ -447,12 +343,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.security.sessions_cursors_title",
         "Sessions & sync cursors",
     );
-    dict.set("settings.security.cursor_placeholder", "Sync cursor token");
-    dict.set("settings.security.cursor_scope_single", "This cursor");
-    dict.set("settings.security.cursor_scope_session", "Same session");
-    dict.set("settings.security.cursor_scope_device", "Same device");
-    dict.set("settings.security.revoke_cursor", "Revoke cursor");
-    dict.set("settings.security.cursor_revoked", "Cursor revoked");
     dict.set("settings.mls_recovery.series_title", "Backup series");
     dict.set("settings.mls_recovery.series_refresh", "Load backup series");
     dict.set(
@@ -550,15 +440,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "MLS KeyPackage refill failed:",
     );
     dict.set("settings.privacy.blocklist.title", "Personal blocklist");
-    dict.set(
-        "settings.privacy.blocklist.description",
-        "Blocked targets are hidden from messages and notifications on your devices. Blocks stay private and do not change what other members see.",
-    );
     dict.set("settings.privacy.blocklist.empty_title", "Blocklist empty");
-    dict.set(
-        "settings.privacy.blocklist.empty_body",
-        "You haven't blocked anything yet.",
-    );
     dict.set("settings.privacy.blocklist.kind.service", "Service");
     dict.set("settings.privacy.blocklist.kind.realm", "Realm actor");
     dict.set("settings.privacy.blocklist.target.service", "Service ID");
@@ -577,14 +459,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.privacy.blocklist.applies_summary",
         "Applies to: {surfaces}",
     );
-    dict.set(
-        "settings.privacy.blocklist.expires_summary",
-        "Expires: {expires}",
-    );
-    dict.set(
-        "settings.privacy.blocklist.reason_summary",
-        "Reason: {reason}",
-    );
     dict.set("settings.privacy.blocklist.unblock", "Unblock");
     dict.set(
         "settings.privacy.blocklist.status.unblocked",
@@ -596,19 +470,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Account or agent ID",
     );
     dict.set("settings.privacy.blocklist.target.domain", "Target domain");
-    dict.set(
-        "settings.privacy.blocklist.invalid.actor",
-        "Enter the complete account or agent identity, including its Station.",
-    );
-    dict.set(
-        "settings.privacy.blocklist.invalid.domain",
-        "Enter a valid domain, such as example.com.",
-    );
     dict.set("settings.privacy.blocklist.applies_to", "Applies to");
-    dict.set(
-        "settings.privacy.blocklist.applies_required",
-        "Select at least one surface to block.",
-    );
     dict.set("settings.privacy.blocklist.surface.messages", "Messages");
     dict.set("settings.privacy.blocklist.surface.mentions", "Mentions");
     dict.set("settings.privacy.blocklist.surface.dm", "Direct messages");
@@ -646,7 +508,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.avatar.upload", "Upload new avatar");
     dict.set("settings.avatar.replace_image", "Choose another image");
     dict.set("settings.avatar.clear", "Remove avatar");
-    dict.set("settings.avatar.uploading", "Uploading avatar…");
     dict.set("settings.avatar.processing", "Preparing avatar…");
     dict.set("settings.avatar.crop_ready", "Adjust crop, then upload.");
     dict.set(
@@ -705,10 +566,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "settings.invite_locator.rotating",
         "Rotating secure locator…",
-    );
-    dict.set(
-        "settings.invite_locator.unavailable",
-        "Invite locator unavailable",
     );
     dict.set(
         "settings.invite_locator.refresh_failed",

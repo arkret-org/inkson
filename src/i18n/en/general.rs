@@ -84,19 +84,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("attention.only_unread", "Only unread");
     dict.set("attention.unread", "Unread activity");
     dict.set("attention.processing", "Waiting for confirmation…");
-    dict.set("attention.closed", "This request is no longer pending.");
     dict.set("attention.mark_read", "Mark as read");
-    dict.set("app.switch_view", "Switch view");
     dict.set("contacts.my_agent", "My Agent");
     dict.set("contacts.empty", "No contacts yet");
     dict.set("contacts.sign_in", "Sign in to load contacts");
     dict.set("contacts.state.expired", "Expired");
     dict.set("nav.realms", "Realms");
-    dict.set("nav.dashboard", "Home");
     dict.set("nav.directory", "Directory");
     dict.set("nav.notifications", "Notifications");
     dict.set("nav.settings", "Settings");
-    dict.set("nav.collaboration", "Collaboration");
     dict.set("nav.private_chats", "Chats");
     dict.set("nav.contacts", "Contacts");
     dict.set("search.result_source", "Search result source");
@@ -122,21 +118,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "The active account is unavailable. Sign in again to search.",
     );
     dict.set("search.kind.message", "Message");
-    dict.set("consent.resume_original", "Resume original pending sends");
-    dict.set(
-        "consent.replace_failed",
-        "Permissions replacement is incomplete: {error}",
-    );
-    dict.set("consent.edit_peer", "Edit permissions");
-    dict.set(
-        "consent.empty_set",
-        "No permissions; a saved revision remains.",
-    );
-    dict.set("consent.not_before", "Valid from (RFC 3339, optional)");
-    dict.set("consent.expires_at", "Expires at (RFC 3339, optional)");
-    dict.set("consent.reason", "Reason (optional)");
-    dict.set("consent.retained_fields", "Existing constraints and evidence are retained. Unknown constraints do not grant permission.");
-    dict.set("consent.confirm", "Confirm and submit replacement");
     dict.set("direct.start_chat", "Start a chat");
     dict.set("direct.first_title", "Your conversations start here");
     dict.set(
@@ -158,7 +139,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("sidebar.search_contacts", "Search contacts");
     dict.set("sidebar.search", "Search");
     dict.set("sidebar.realms_empty", "No Realms loaded yet");
-    dict.set("sidebar.realms_sign_in", "Sign in to load Realms");
     dict.set("sidebar.realms_no_results", "No matching Realms");
     dict.set("workspace.back_to_list", "Back to list");
     dict.set("workspace.back", "Back");
@@ -216,8 +196,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("agents.content_capabilities", "Content capabilities");
     dict.set("agents.runtime_services", "Runtime services");
     dict.set("agents.enabled", "Agent enabled");
-    dict.set("agents.setup_incomplete", "Setup incomplete");
-    dict.set("agents.expired", "Expired");
     dict.set(
         "agents.services_required",
         "Choose at least one runtime service.",
@@ -264,15 +242,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Could not load and verify this attachment.",
     );
     dict.set("content.code.copy", "Copy");
-    dict.set("content.image.broken", "Image unavailable");
-    dict.set(
-        "content.video.unsupported",
-        "Your browser does not support inline video.",
-    );
-    dict.set(
-        "content.audio.unsupported",
-        "Your browser does not support inline audio.",
-    );
     dict.set("content.attachment.download", "Download");
     dict.set("common.retry", "Retry");
     dict.set("common.close", "Close");
@@ -281,8 +250,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("common.save", "Save");
     dict.set("common.edit", "Edit");
     dict.set("common.refresh", "Refresh");
-    dict.set("common.online", "online");
-    dict.set("common.offline", "offline");
     dict.set("common.saved", "Saved");
     dict.set("common.search", "Search");
     dict.set("qr_share.scan", "Scan QR code");
@@ -332,10 +299,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("message.private_saved", "Saved for me");
     dict.set("message.blocked_user", "[Blocked user]");
     dict.set("message.show_anyway", "Show anyway");
-    dict.set(
-        "topbar.search_placeholder",
-        "Jump to a Realm, view or action...",
-    );
     dict.set("login.continue", "Continue");
     dict.set(
         "login.resume_failed",
@@ -351,7 +314,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("login.station_url", "Account server URL");
     dict.set("login.show_preset_servers", "Show preset servers");
     dict.set("login.preset_servers", "Preset servers");
-    dict.set("login.status.signed_out", "signed-out");
     dict.set("login.status.session_expired", "session-expired");
     dict.set("login.status.signed_in", "signed-in");
     dict.set("login.refresh_now", "Refresh now");
@@ -447,11 +409,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("command_palette.title", "Command palette");
     dict.set("command_palette.realms", "Realms");
     dict.set("command_palette.jump_to", "Jump to");
-    dict.set(
-        "command_palette.empty",
-        "No matching Realms or views. Press Esc to close.",
-    );
-    dict.set("command_palette.close", "Close (Esc)");
     dict.set("strand.stage.title", "Stage");
     dict.set("strand.stage.unset", "No stage");
     dict.set("strand.stage.draft", "Draft");
@@ -481,7 +438,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("pinned_bar.move_up", "Move pin up");
     dict.set("pinned_bar.move_down", "Move pin down");
     dict.set("pinned_bar.title", "Shared pinned messages");
-    dict.set("pinned_bar.scroll_to", "Jump to message");
     dict.set(
         "object_link.error.unavailable",
         "This link is invalid or unavailable.",
@@ -627,10 +583,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("mls_backup.download_key", "Download .txt");
     dict.set("mls_backup.existing_key_label", "Recovery Key (24 words)");
     dict.set(
-        "mls_backup.existing_key_placeholder",
-        "Enter the 24-word Recovery Key you already saved",
-    );
-    dict.set(
         "mls_backup.existing_key_hint",
         "This verifies you still have the offline key before encrypted-history backup is enabled.",
     );
@@ -645,10 +597,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "mls_backup.confirm_key_label",
         "Re-enter the saved Recovery Key",
-    );
-    dict.set(
-        "mls_backup.confirm_key_placeholder",
-        "Type or paste the 24 words you saved",
     );
     dict.set(
         "mls_backup.confirm_key_hint",
@@ -690,27 +638,13 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("member.block_confirm.confirm", "Block");
     dict.set(
-        "compose.drop_zone.hint",
-        "Drop files here to attach, or click Attach",
-    );
-    dict.set("compose.upload_progress", "Uploading…");
-    dict.set(
         "compose.draft_storage_error",
         "This device could not save the draft. Keep this chat open until storage is available.",
     );
-    dict.set("compose.upload_error", "Upload failed");
     dict.set("contact.pin", "Pin Contact");
     dict.set("contact.unpin", "Unpin Contact");
     dict.set("contact.pinned", "Pinned Contact");
     dict.set("contact.unpinned", "Unpinned Contact");
-    dict.set(
-        "notifications.runtime_approval.title",
-        "Agent runtime approval",
-    );
-    dict.set(
-        "notifications.runtime_approval.body",
-        "Review the pending Agent runtime key request.",
-    );
     dict.set("notifications.default_body", "Notification");
     dict.set(
         "notifications.invite_body",
@@ -762,7 +696,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("shortcuts.list.italic", "Italic");
     dict.set("shortcuts.list.code", "Inline code or a code block");
     dict.set("shortcuts.list.palette", "Open command palette");
-    dict.set("shortcuts.list.palette_mac", "Open command palette (macOS)");
     dict.set("shortcuts.list.send", "Send the current message");
     dict.set(
         "shortcuts.list.send_alias",
@@ -785,15 +718,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Hide technical details",
     );
     dict.set("friendly.realm", "Realm");
-    dict.set(
-        "friendly.realm.description",
-        "A Realm owns membership, rules, sharing between servers, and encryption for everything inside it.",
-    );
     dict.set("friendly.space", "Space");
-    dict.set(
-        "friendly.space.description",
-        "A space groups boards, lists, and sections inside a Realm.",
-    );
     dict.set("feature_gate.loading", "Checking server capabilities");
     dict.set(
         "feature_gate.loading_body",
@@ -808,21 +733,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "profile_gate.body",
         "This server does not yet support the capabilities needed for this view. Try a different server or contact your administrator.",
     );
-    dict.set(
-        "developer.diagnostics_intro",
-        "Use the protocol version and recent events to diagnose communication issues.",
-    );
-    dict.set("developer.section.events", "Raw event log");
-    dict.set("developer.events.empty", "No raw operations recorded yet.");
-    dict.set(
-        "developer.events.preview",
-        "Showing {count} of {total} raw operations, newest first.",
-    );
     dict.set("developer.section.protocol_version", "Protocol version");
-    dict.set(
-        "developer.protocol_version.description",
-        "Protocol version advertised by this client.",
-    );
     dict.set("diagnostics.intro", "Activity and access audit observed on this device. Expand a record to inspect its details.");
     dict.set("diagnostics.filter", "Show");
     dict.set("diagnostics.filter.all", "All activity");
@@ -927,7 +838,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Invitation submitted. Live access starts once the device installs and acknowledges it.",
     );
     dict.set("sidecar.action.owner_only", "Switch to solo");
-    dict.set("sidecar.action.solo_failed", "Could not switch to solo");
     dict.set(
         "sidecar.note.placeholder",
         "Private note · only your devices · MLS",

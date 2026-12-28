@@ -31,7 +31,8 @@ pub(crate) fn append_rank(
     store.with_unoverlaid_account_fields(|snapshot| {
         for record in &snapshot.raw_operations {
             if record.realm_id.as_deref() == Some(realm)
-                && record.payload.get("kind").and_then(Value::as_str) == Some("ak.strand.create")
+                && record.payload.get("kind").and_then(Value::as_str)
+                    == Some(arkret_wire::event_kind_str::STRAND_CREATE)
                 && matches!(
                     record.payload.get("write_state").and_then(Value::as_str),
                     Some("optimistic" | "queued" | "submitting" | "submitted")
@@ -115,7 +116,7 @@ pub(crate) fn unsettled_targets(
             .filter_map(|record| {
                 if record.realm_id.as_deref() != Some(realm)
                     || record.payload.get("kind").and_then(Value::as_str)
-                        != Some("ak.strand.update")
+                        != Some(arkret_wire::event_kind_str::STRAND_UPDATE)
                 {
                     return None;
                 }
@@ -155,7 +156,7 @@ fn rank_keys(
             .filter(|record| {
                 record.realm_id.as_deref() == Some(realm)
                     && record.payload.get("kind").and_then(Value::as_str)
-                        == Some("ak.strand.update")
+                        == Some(arkret_wire::event_kind_str::STRAND_UPDATE)
                     && record.payload.pointer("/body/patch/chat_rank").is_some()
             })
             .collect();
@@ -175,7 +176,9 @@ fn rank_keys(
             )
         });
         for record in operations {
-            if record.payload.get("kind").and_then(Value::as_str) != Some("ak.strand.update") {
+            if record.payload.get("kind").and_then(Value::as_str)
+                != Some(arkret_wire::event_kind_str::STRAND_UPDATE)
+            {
                 continue;
             }
             let Some(body) = record.payload.get("body") else {

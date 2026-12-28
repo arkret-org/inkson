@@ -29,9 +29,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.audit.epoch", "注册周期");
     dict.set("applets.audit.accepted_grant", "回执接纳的 Grant");
     dict.set("applets.audit.not_accepted", "未获接纳的 Grant");
-    dict.set("applets.audit.rejection", "拒绝范围与原因");
-    dict.set("applets.audit.widget", "Widget 策略");
-    dict.set("applets.audit.no_policy", "未声明 Widget 策略");
     dict.set(
         "applets.audit.unconfirmed",
         "尚无回执，结果不可确认；可恢复原请求",
@@ -89,7 +86,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.pick_realm", "请选择 Realm");
     dict.set("applets.admin_required", "仅 Realm 管理员可访问");
     dict.set("applets.access_unknown", "暂时无法确认权限");
-    dict.set("applets.check_access", "正在确认权限…");
     dict.set("applets.ghost_mode", "Ghost 创建方式");
     dict.set("applets.ghost_off", "关闭");
     dict.set("applets.ghost_controller", "控制者批准");
@@ -109,7 +105,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.signatures", "审批签名（JSON）");
     dict.set("applets.export_review", "导出审批请求");
     dict.set("applets.registration_event", "注册事件 JSON");
-    dict.set("applets.recheck", "重新检查");
     dict.set("applets.import", "导入 JSON");
     dict.set("applets.managed_member", "小程序托管");
     dict.set(
@@ -123,7 +118,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.close_install", "关闭安装表单");
     dict.set("applets.open_install", "+ 安装小程序");
     dict.set("applets.manifest_placeholder", "小程序包或安装材料 JSON");
-    dict.set("applets.actions_placeholder", "获批操作，以逗号或换行分隔");
     dict.set("applets.preview_plan", "预览计划");
     dict.set("applets.install", "安装小程序");
     dict.set(
@@ -131,7 +125,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "此 Realm 尚未观察到小程序 Service。",
     );
     dict.set("applets.trace_events", "查看事件追踪");
-    dict.set("applets.revoke_scope", "卸载目标");
     dict.set("applets.bot_name", "Bot 显示名称（可选）");
     dict.set("applets.create_bot", "创建 Bot");
     dict.set(
@@ -147,11 +140,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.configure_recover", "查询原请求结果");
     dict.set("applets.configure_cancel", "取消此请求");
     dict.set("applets.configure_retry", "重试原请求");
-    dict.set("applets.trace_empty", "尚未观察到此小程序的事件。");
     dict.set("applets.registered_count", "已注册 {count} 个");
     dict.set("applets.operation_id", "操作标识 {value}");
-    dict.set("applets.trace_title", "问责事件追踪 — {value}");
-    dict.set("applets.event_id", "事件标识 {value}");
     dict.set(
         "applets.feedback.invalid_manifest",
         "请提供安装材料，或小程序包及其注册事件。",

@@ -36,6 +36,9 @@
   text-transform: uppercase;
 }
 .qr-share-image {
+  position: relative;
+  aspect-ratio: 1;
+  background: white;
   width: 220px;
   max-width: 100%;
   box-sizing: border-box;

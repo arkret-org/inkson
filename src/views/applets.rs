@@ -97,14 +97,13 @@ struct AppletInstallPreviewSnapshot {
 
 fn applet_action_label(action: &str) -> String {
     tr(match action {
-        "ak.event.read" => "permissions.action_read_events",
-        "ak.object.read" => "permissions.action_read_objects",
-        "ak.message.create" => "permissions.action_send",
-        "ak.reaction.add" => "permissions.action_react",
-        "ak.strand.create" => "permissions.action_create_strand",
-        "ak.strand.update" => "permissions.action_update_strand",
-        "ak.relation.create" => "permissions.action_relate",
-        "ak.blob.read" => "permissions.action_read_blob",
+        arkret_wire::CapabilityActionId::EVENT_READ => "permissions.action_read_events",
+        arkret_wire::CapabilityActionId::OBJECT_READ => "permissions.action_read_objects",
+        arkret_wire::CapabilityActionId::MESSAGE_CREATE => "permissions.action_send",
+        arkret_wire::CapabilityActionId::REACTION_ADD => "permissions.action_react",
+        arkret_wire::CapabilityActionId::STRAND_CREATE => "permissions.action_create_strand",
+        arkret_wire::CapabilityActionId::STRAND_UPDATE => "permissions.action_update_strand",
+        arkret_wire::CapabilityActionId::RELATION_CREATE => "permissions.action_relate",
         _ => "permissions.action_other",
     })
 }
@@ -476,7 +475,7 @@ impl AppletPage {
                                                    let body = AppletInstallPrepareRequestBody {
                                                        applet_package: authored_package.clone(),
                                                        install_intent: AppletInstallIntent {
-                                                           schema: "ak.schema.applet_install_intent.v1".to_owned(),
+                                                           schema: arkret_wire::SchemaId::APPLET_INSTALL_INTENT_V1.to_owned(),
                                                            target_station_id,
                                                            install_actor_id,
                                                            applet_id: authored_package.applet_id.clone(),
@@ -762,7 +761,7 @@ impl AppletPage {
                                                                        MembershipPayload,
                                                                        MembershipPayloadState,
                                                                    };
-                                                                   anyhow::ensure!(intent.event_kind == "ak.member.state" && revoke_mode != AppletRevokeMode::RevokeWidgetOnly && matches!(&intent.member_id, arkret_sdk::ActorId::Realm {realm_actor_id} if Some(&realm_actor_id.realm_id) == effective_scope.realm_id()), "unexpected membership removal");
+                                                                   anyhow::ensure!(intent.event_kind == arkret_wire::event_kind_str::MEMBER_STATE && revoke_mode != AppletRevokeMode::RevokeWidgetOnly && matches!(&intent.member_id, arkret_sdk::ActorId::Realm {realm_actor_id} if Some(&realm_actor_id.realm_id) == effective_scope.realm_id()), "unexpected membership removal");
                                                                    let payload = MembershipPayload::transition(MembershipPayloadState::Leave, intent.member_id.clone(), intent.reason_code.as_str());
                                                                    revoke_events.push(operation_builder_for_scope::<arkret_sdk::event_spec::MemberState>(&effective_scope, principal_id.as_str(), payload).build_sdk_event("inkson")?);
                                                                }
@@ -997,21 +996,17 @@ mod tests {
     #[test]
     fn retained_applet_labels_rerender_without_interpreting_identifiers_or_empty_values() {
         let original = "applets.registry {value} {count} 原文";
-        let english = format!(
-            "7 registered | operation_id {original} | Accountability trace — {original} | event_id  | {original}"
-        );
-        let chinese = format!(
-            "已注册 7 个 | 操作标识 {original} | 问责事件追踪 — {original} | 事件标识  | {original}"
-        );
+        let english =
+            format!("7 registered | operation_id {original} | operation_id  | {original}");
+        let chinese = format!("已注册 7 个 | 操作标识 {original} | 操作标识  | {original}");
         for (locale, expected) in [(UiLocale::En, english), (UiLocale::Zh, chinese)] {
             crate::i18n::with_test_locale(locale, || {
                 assert_eq!(
                     format!(
-                        "{} | {} | {} | {} | {}",
+                        "{} | {} | {} | {}",
                         super::applet_registered_count(7),
                         super::applet_value_label("applets.operation_id", original),
-                        super::applet_value_label("applets.trace_title", original),
-                        super::applet_value_label("applets.event_id", ""),
+                        super::applet_value_label("applets.operation_id", ""),
                         original
                     ),
                     expected

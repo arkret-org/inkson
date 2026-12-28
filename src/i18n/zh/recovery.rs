@@ -18,7 +18,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "recovery.upload.unreachable",
         "无法连接服务器以设置恢复(未做任何更改):{error}。请重试。",
     );
-    dict.set("recovery.panel.aria_label", "恢复与密钥备份");
     dict.set("recovery.panel.options", "恢复选项");
     dict.set(
         "recovery.panel.overview_help",
@@ -92,10 +91,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("recovery.panel.confirm_label", "重新输入保存的恢复密钥");
     dict.set(
-        "recovery.panel.confirm_placeholder",
-        "输入或粘贴你保存的 24 个词",
-    );
-    dict.set(
         "recovery.panel.confirm_hint",
         "明文被清除前，词必须完全匹配。如果某个词错了，检查会告诉你要修正的位置——无需重新生成。",
     );
@@ -112,23 +107,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery.panel.rotate_hint", "只能通过分阶段交接流程更换");
     dict.set("recovery.panel.fingerprint", "指纹");
     dict.set("recovery.panel.fingerprint_hint", "仅保存在本地，从不上传");
-    dict.set(
-        "recovery.panel.goto_devices_title",
-        "先在你已使用的设备上授权此设备，然后回来生成密钥。",
-    );
     dict.set("recovery.panel.goto_devices", "打开设备设置");
-    dict.set(
-        "recovery.panel.regenerate_title_fresh",
-        "丢弃当前显示的词并准备新的恢复密钥。",
-    );
-    dict.set(
-        "recovery.panel.regenerate_title_guard",
-        "直接更换不安全，请使用分阶段交接。",
-    );
-    dict.set(
-        "recovery.panel.regenerate_title_default",
-        "在本地生成这些词；重新输入之前不会发布任何内容。",
-    );
     dict.set("recovery.panel.generate_failed", "生成失败:{error}");
     dict.set(
         "recovery.panel.generated_status",
@@ -138,18 +117,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery.panel.start_over", "改用新密钥重新开始");
     dict.set("recovery.panel.generate", "生成");
     dict.set("recovery.panel.handoff_required", "需要分阶段交接");
-    dict.set(
-        "recovery.panel.copy_title",
-        "把 24 词恢复密钥复制到剪贴板。",
-    );
-    dict.set("recovery.panel.copied", "✓ 已复制！");
     dict.set("recovery.panel.copy", "复制");
-    dict.set("recovery.panel.retry_title", "清空输入并重新输入保存的词。");
     dict.set("recovery.panel.retry", "清除并重试");
-    dict.set(
-        "recovery.panel.clear_live_title",
-        "发布恢复密钥前，请先确认离线副本。",
-    );
     dict.set(
         "recovery.panel.custody_confirmed",
         "离线副本已确认。正在发布恢复策略和第一份加密备份…",
@@ -191,10 +160,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("recovery.panel.refresh", "刷新备份时间");
     dict.set(
-        "recovery.panel.clear_title",
-        "只清除本地面板，不会删除服务器备份。",
-    );
-    dict.set(
         "recovery.panel.cleared",
         "已清除本地备份历史。服务器备份未被删除。",
     );
@@ -215,8 +180,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery.panel.last_backup", "最近备份");
     dict.set("recovery.panel.backups_found", "发现的备份");
     dict.set("recovery.panel.snapshots", "加密快照");
-    dict.set("recovery.panel.backup_times", "备份时间");
-    dict.set("recovery.panel.total", "共 {total} 条");
     dict.set("recovery.panel.latest", "最新");
     dict.set(
         "recovery.panel.older_hidden",

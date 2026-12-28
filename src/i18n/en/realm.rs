@@ -21,7 +21,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm.pinned", "Pinned Realm");
     dict.set("realm.unpinned", "Unpinned Realm");
     dict.set("realm.pin_failed", "Realm pin account-data save failed");
-    dict.set("realm.add_member", "Add Member");
     dict.set("realm.settings", "Settings");
     dict.set("realm.security_encrypted_title", "Encrypted Realm");
     dict.set("realm.content_board_fallback", "Board");
@@ -29,7 +28,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm.security_unencrypted", "Unencrypted");
     dict.set("realm.security_unknown_short", "Unknown");
     dict.set("realm.security_plaintext_title", "Unencrypted Realm");
-    dict.set("realm.security_unknown", "Encryption status unknown");
     dict.set(
         "realm.security_unknown_title",
         "Realm encryption status has not been verified.",

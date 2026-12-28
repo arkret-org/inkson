@@ -83,7 +83,6 @@ fn add_r3_error_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("owned.move.active", "已生效");
     dict.set("owned.move.rejected_move", "治理方拒绝");
     dict.set("owned.move.binding", "MLS 绑定待覆盖");
-    dict.set("app.switch_view", "切换视图");
     dict.set(
         "error.agent.proof_invalid",
         "证明签名验证失败 — 请重新签名后再试。",
@@ -318,7 +317,6 @@ fn add_feedback_keys_zh(dict: &mut BuiltinTranslationDict) {
 
     // Wave 1 — operation-feedback toasts (former global status writes).
     dict.set("feedback.account_not_connected", "账号未连接,请先登录");
-    dict.set("feedback.contacts_load_failed", "联系人加载失败");
     dict.set("feedback.realm_leaving", "正在退出 Realm:{realm}");
     dict.set("feedback.realm_left", "已退出 Realm:{realm}");
     dict.set("feedback.realm_leave_failed", "退出 Realm 失败:{realm}");
@@ -347,65 +345,10 @@ fn add_feedback_keys_zh(dict: &mut BuiltinTranslationDict) {
     dict.set("feedback.mimi_failed", "MIMI 请求失败");
     dict.set("feedback.notification_kind_enabled", "已启用:{label}");
     dict.set("feedback.notification_kind_muted", "已静音:{label}");
-    dict.set(
-        "feedback.override_pick_realm",
-        "请先选择一个 Realm 再添加覆盖项",
-    );
-    dict.set("feedback.watch_level_set", "已将 {realm} 设为 {level}");
-    dict.set("feedback.override_removed", "已移除 {realm} 的通知覆盖项");
-    dict.set(
-        "feedback.overrides_cleared",
-        "已清除所有按 Realm 的通知覆盖项",
-    );
     dict.set("feedback.push_registered", "推送已注册:{label}");
     dict.set("feedback.push_register_failed", "推送注册失败");
     dict.set("feedback.push_unregistered", "推送已注销");
     dict.set("feedback.push_unregister_failed", "推送注销失败");
-    dict.set(
-        "feedback.presence_visibility_set",
-        "在线状态可见范围:{visibility}",
-    );
-    dict.set("feedback.read_receipt_default_send_on", "已读回执:默认发送");
-    dict.set(
-        "feedback.read_receipt_default_send_off",
-        "已读回执:默认不发送",
-    );
-    dict.set(
-        "feedback.read_receipt_default_display_on",
-        "已读回执:在会话中显示",
-    );
-    dict.set(
-        "feedback.read_receipt_default_display_off",
-        "已读回执:在会话中隐藏",
-    );
-    dict.set(
-        "feedback.read_receipt_override_send",
-        "{realm} 的已读回执:发送",
-    );
-    dict.set(
-        "feedback.read_receipt_override_skip",
-        "{realm} 的已读回执:不发送",
-    );
-    dict.set(
-        "feedback.read_receipt_override_inherit",
-        "{realm} 的已读回执:跟随默认",
-    );
-    dict.set(
-        "feedback.realm_remark_saved",
-        "Realm 备注已保存:{realm} \u{2192} {name}",
-    );
-    dict.set(
-        "feedback.realm_remark_cleared",
-        "已清除 {realm} 的 Realm 备注",
-    );
-    dict.set(
-        "feedback.enter_realm_and_name",
-        "请选择 Realm 并输入本地名称",
-    );
-    dict.set(
-        "feedback.invalid_realm_id",
-        "Realm ID 必须以 ak:realm: 开头",
-    );
 }
 
 /// Breadcrumb and context-bar labels resolved by `app::feature_gate`.

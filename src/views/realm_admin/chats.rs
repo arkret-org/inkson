@@ -62,7 +62,11 @@ pub(super) fn page(scope: &Scope, app: Rc<InksonContext>, realm: String) -> View
                         let target =
                             arkret_sdk::WireResourceSelector::strand(realm.clone(), strand);
                         store
-                            .local_authorization_preview(&actor, "ak.strand.update", &target)
+                            .local_authorization_preview(
+                                &actor,
+                                arkret_wire::CapabilityActionId::STRAND_UPDATE,
+                                &target,
+                            )
                             .is_some()
                     })
                     .collect::<BTreeSet<_>>()

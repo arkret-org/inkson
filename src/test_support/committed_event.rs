@@ -321,7 +321,7 @@ pub(crate) fn verified_realm_fixture_signed_by(
     let derived = genesis.require_realm_id().unwrap();
     let mut entries = entries;
     for (kind, payload) in &mut entries {
-        if kind == "ak.member.state"
+        if kind == arkret_wire::event_kind_str::MEMBER_STATE
             && payload.get("realm_id").and_then(Value::as_str) == Some(realm_seed.as_str())
         {
             payload["realm_id"] = json!(derived);

@@ -18,7 +18,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "recovery.upload.unreachable",
         "Couldn't reach the server to set up recovery (nothing was changed): {error}. Try again.",
     );
-    dict.set("recovery.panel.aria_label", "Recovery and key backup");
     dict.set("recovery.panel.options", "Recovery options");
     dict.set(
         "recovery.panel.overview_help",
@@ -98,10 +97,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Re-enter the saved Recovery Key",
     );
     dict.set(
-        "recovery.panel.confirm_placeholder",
-        "Type or paste the 24 words you saved",
-    );
-    dict.set(
         "recovery.panel.confirm_hint",
         "The words must match before the plaintext is cleared. If a word is wrong, the check tells you which position to fix — no need to regenerate.",
     );
@@ -127,23 +122,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "recovery.panel.fingerprint_hint",
         "stored locally, never uploaded",
     );
-    dict.set(
-        "recovery.panel.goto_devices_title",
-        "Authorize this device from one you already use, then come back and generate the key.",
-    );
     dict.set("recovery.panel.goto_devices", "Open device settings");
-    dict.set(
-        "recovery.panel.regenerate_title_fresh",
-        "Discard the displayed words and prepare a fresh recovery secret.",
-    );
-    dict.set(
-        "recovery.panel.regenerate_title_guard",
-        "Direct replacement is unsafe; use the staged handoff.",
-    );
-    dict.set(
-        "recovery.panel.regenerate_title_default",
-        "Generate the words locally; nothing is published until you re-enter them.",
-    );
     dict.set("recovery.panel.generate_failed", "Generate failed: {error}");
     dict.set(
         "recovery.panel.generated_status",
@@ -153,21 +132,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery.panel.start_over", "Start over with a new key");
     dict.set("recovery.panel.generate", "Generate");
     dict.set("recovery.panel.handoff_required", "Staged handoff required");
-    dict.set(
-        "recovery.panel.copy_title",
-        "Copy the 24-word Recovery Key to the clipboard.",
-    );
-    dict.set("recovery.panel.copied", "✓ Copied!");
     dict.set("recovery.panel.copy", "Copy");
-    dict.set(
-        "recovery.panel.retry_title",
-        "Clear the entry and type the saved words again.",
-    );
     dict.set("recovery.panel.retry", "Clear and retry");
-    dict.set(
-        "recovery.panel.clear_live_title",
-        "Confirm the offline copy before publishing the recovery key.",
-    );
     dict.set(
         "recovery.panel.custody_confirmed",
         "Offline copy confirmed. Publishing the recovery policy and first encrypted backup…",
@@ -212,10 +178,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery.panel.partial_page", "Only this backup page is shown; more pages are available. Clear the list to restart from the first page.");
     dict.set("recovery.panel.refresh", "Refresh backup times");
     dict.set(
-        "recovery.panel.clear_title",
-        "Only clears this local panel. It does not delete server backups.",
-    );
-    dict.set(
         "recovery.panel.cleared",
         "Cleared local backup history state. Server backups were not deleted.",
     );
@@ -236,8 +198,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("recovery.panel.last_backup", "Last backup");
     dict.set("recovery.panel.backups_found", "Backups found");
     dict.set("recovery.panel.snapshots", "encrypted snapshots");
-    dict.set("recovery.panel.backup_times", "Backup times");
-    dict.set("recovery.panel.total", "{total} total");
     dict.set("recovery.panel.latest", "latest");
     dict.set(
         "recovery.panel.older_hidden",

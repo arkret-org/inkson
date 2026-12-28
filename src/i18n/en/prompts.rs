@@ -41,11 +41,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "recovery_setup.status_after_generate",
         "Write the 24 words down offline, then re-enter them. Nothing has been published yet.",
     );
-    dict.set("recovery_setup.generating", "Generating recovery key…");
-    dict.set(
-        "recovery_setup.generating_replacement",
-        "Generating a new recovery key…",
-    );
     dict.set(
         "recovery_setup.save_first_guard",
         "Save these 24 words first, then confirm them below.",
@@ -70,10 +65,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "recovery_setup.confirm_label",
         "Re-enter the saved recovery key",
-    );
-    dict.set(
-        "recovery_setup.confirm_placeholder",
-        "Type or paste the 24 words you saved",
     );
     dict.set("recovery_setup.confirm_hint", "You can continue only when the words match exactly. If they're wrong, generate a new key and save that one instead.");
     dict.set(
@@ -129,7 +120,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Review trusted devices or approve another one.",
     );
     dict.set("settings.devices.help", "Manage the devices bound to your account. Revoking a device removes it from the active set and triggers MLS leaf removal in any E2EE Realm the device participates in.");
-    dict.set("settings.devices.tabs_aria_label", "Device settings");
     dict.set("settings.devices.tab_list", "Devices");
     dict.set("settings.devices.tab_add", "Add a device");
     dict.set("settings.devices.refresh", "Refresh");
@@ -199,10 +189,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "confirmed again after generation change",
     );
     dict.set("settings.devices.source_recovery", "account recovery");
-    dict.set(
-        "settings.devices.state_title",
-        "Device verification state: {state}",
-    );
     dict.set("settings.devices.revoke_title", "Revoke device");
     dict.set("settings.devices.revoke_confirm", "Confirm revoke");
     dict.set("settings.devices.accept_title", "Approve using a link");
@@ -221,47 +207,19 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.revoke_self_blocked", "Cannot self-revoke");
     dict.set("settings.devices.revoke", "Revoke");
     dict.set("settings.devices.revoke_body_before", "Confirm to request approval. Once the revocation commits, this device cannot start sessions or receive new keys.");
-    dict.set("settings.devices.accept_resolving", "Resolving…");
     dict.set("settings.devices.accept_resolve", "Resolve link");
     dict.set(
         "settings.devices.accept_rejected",
         "Pairing request dismissed. Nothing was approved.",
     );
-    dict.set("settings.devices.accept_device_name", "Device name");
-    dict.set("settings.devices.accept_device_id", "Device id");
-    dict.set("settings.devices.accept_key_fingerprint", "Key fingerprint");
-    dict.set(
-        "settings.devices.accept_gate_audience",
-        "Approving account server",
-    );
-    dict.set("settings.devices.accept_account_id", "Account being joined");
     dict.set("settings.devices.accept_code_title", "Approve using a code");
     dict.set(
         "settings.devices.accept_code_body",
         "Type the eight-character code shown on the new device. It reaches the same request as the link, and claiming it approves nothing on its own.",
     );
-    dict.set(
-        "settings.devices.accept_code_placeholder",
-        "8-character code",
-    );
     dict.set("settings.devices.accept_code_claim", "Look up code");
-    dict.set("settings.devices.accept_code_claiming", "Looking up…");
     dict.set("settings.devices.accept_unnamed_device", "Not provided");
     dict.set("settings.devices.revoke_threat_note", "Revoking is not a remote wipe. It cannot erase secrets or cached history already copied onto that device. Treat a lost or stolen device as able to read anything it kept before you revoked it.");
-    dict.set("audit.title", "Audit log");
-    dict.set("audit.help", "Some Realms record every read, others record every write. This view is read-only and shows only what this device has already seen.");
-    dict.set("audit.access_events", "Reads recorded");
-    dict.set(
-        "audit.access_events_hint",
-        "Recorded when a Realm logs every read",
-    );
-    dict.set("audit.total_observed", "Total seen here");
-    dict.set(
-        "audit.total_observed_hint",
-        "Only what this device has synced so far",
-    );
-    dict.set("audit.empty_title", "No audit records yet");
-    dict.set("audit.empty_message", "Nothing has been recorded yet. Records appear only for Realms whose settings ask for them.");
     dict.set("quarantine.title", "Pending review");
     dict.set("quarantine.status", "Items waiting for your decision are stored privately for you. Review controls appear once the consent flow is available.");
     dict.set("quarantine.invite_delivery_title", "Invitations");
@@ -279,10 +237,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("quarantine.empty", "Nothing is waiting for your decision.");
     dict.set("quarantine.scope_label", "Requested for");
-    dict.set(
-        "consent.grant.grantee_station_label",
-        "Grantee Station DID (required unless the grantee is a full account selector)",
-    );
     dict.set(
         "consent.request.holder_station_label",
         "Holder Station DID (required unless the holder is a full account selector)",
@@ -312,12 +266,7 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("app.recovery.history_status", "Encrypted history status");
     dict.set("app.recovery.history_status_body", "Encrypted-history recovery needs an account MLS secret; if this is a brand-new account, the app will prompt again after your first encrypted write creates material that can be backed up.");
     dict.set("app.nav.main_navigation", "Main navigation");
-    dict.set("app.nav.resize_menu", "Drag to resize menu");
-    dict.set("app.nav.scope_toggle", "Collaboration and contacts");
-    dict.set("app.nav.show_navigation", "Show navigation");
-    dict.set("app.nav.hide_navigation", "Hide navigation");
     dict.set("app.brand.home", "Inkson | Arkret Home");
-    dict.set("app.main_content", "Main content");
     dict.set("app.sidebar.hide_own_agents", "Hide your AI agents");
     dict.set("app.sidebar.show_own_agents", "Show your AI agents");
     dict.set("app.sidebar.opening", "Opening...");
@@ -325,22 +274,13 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("app.sidebar.public_agent_badge", "Public agent");
     dict.set("app.sidebar.private_agent_badge", "Private agent");
     dict.set("app.sidebar.remark", "Remark");
-    dict.set(
-        "app.sidebar.remark_title",
-        "Local remark (private to this account)",
-    );
     dict.set("app.sidebar.direct_badge", "DM");
     dict.set("app.sidebar.agent_count", "Agents {count}");
-    dict.set("app.sidebar.contact_actions", "Contact actions");
     dict.set("app.sidebar.resize", "Resize sidebar");
     dict.set("app.sidebar.join_realm", "Join an existing Realm");
     dict.set("app.sidebar.realm_actions", "Realm actions");
     dict.set("app.sidebar.expand_realm", "Expand Realm");
     dict.set("app.sidebar.collapse_realm", "Collapse Realm");
-    dict.set("app.sidebar.close_row_actions", "Close row actions");
-    dict.set("app.sidebar.delete_contact", "Delete Contact");
-    dict.set("app.topbar.current_view", "Current view: {surface}");
-    dict.set("app.topbar.open_global_search", "Open global search");
     dict.set("app.account.did", "DID");
     dict.set("app.account.server", "Server");
     dict.set("app.account.switch_accounts", "Switch accounts");
@@ -375,7 +315,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Signed out locally. Remote sign-out is unconfirmed.",
     );
     dict.set("app.account.sign_out_all", "Sign out of all accounts");
-    dict.set("app.account.signing_out", "Signing out…");
     dict.set(
         "app.account.sign_out_failed",
         "Sign out could not be completed. Please retry.",
@@ -400,7 +339,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("login.saved_device_key_missing", "This browser remembers the account, but its device key is missing. Use another authorized device to approve this one, or choose account recovery.");
     dict.set("app.account.return_previous", "Back to previous account");
-    dict.set("app.account.choose", "Choose a saved account");
     dict.set("app.account.add", "Sign in to another account");
     dict.set(
         "app.account.saved_unavailable",
@@ -411,8 +349,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Account switching failed. Your saved accounts have been retained. Please retry.",
     );
     dict.set("account.not_signed_in", "Not signed in");
-    dict.set("visibility.pill_title", "Who can find and see this");
-    dict.set("moderation.workbench_aria_label", "Moderation decisions");
     dict.set("moderation.decide_title", "Record a decision");
     dict.set("moderation.decide_badge", "Decision");
     dict.set(
@@ -437,27 +373,18 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Applies to {target} — {reason}",
     );
     dict.set("moderation.lift", "Lift decision");
-    dict.set(
-        "device_pair.aria_label",
-        "A new device is requesting access to your account",
-    );
     dict.set("device_pair.title", "New device wants to join your account");
-    dict.set("device_pair.subtitle", "Device pairing");
     dict.set("device_pair.body", "A device is asking to be added to your account. Approve it only if you started this — compare the code below on both devices first.");
-    dict.set("device_pair.platform", "Platform: {platform}");
-    dict.set("device_pair.expires", "Request expires {time}");
     dict.set(
         "device_pair.compare_code",
         "Compare this code on both devices",
     );
-    dict.set("device_pair.approving", "Approving…");
     dict.set(
         "device_pair.err_approval_failed",
         "Couldn't approve the device: {error}",
     );
     dict.set("device_pair.reject", "Reject");
     dict.set("device_pair.approve", "Approve");
-    dict.set("manage.realms_title", "Manage Realms");
     dict.set("manage.realms_start_title", "Create or join a Realm");
     dict.set(
         "manage.realms_start_hint",
@@ -497,9 +424,7 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "Try a different search to see more.",
     );
     dict.set("manage.row_encrypted", "Encrypted");
-    dict.set("manage.row_unencrypted", "Unencrypted");
     dict.set("manage.row_spaces", "{count} spaces");
-    dict.set("manage.contacts_title", "Manage contacts");
     dict.set("manage.search_contacts", "Search contacts");
     dict.set(
         "manage.contacts_empty_hint",
@@ -643,7 +568,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("permissions.action_create_strand", "Create Strands");
     dict.set("permissions.action_update_strand", "Update Strands");
     dict.set("permissions.action_relate", "Create relations");
-    dict.set("permissions.action_read_blob", "Read authorized blobs");
     dict.set(
         "permissions.action_other",
         "Other requested capability; review its exact definition",

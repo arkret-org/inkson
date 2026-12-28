@@ -3,10 +3,6 @@ use super::BuiltinTranslationDict;
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm_admin.no_members_loaded", "No members yet.");
     dict.set(
-        "realm_admin.members_empty_hint",
-        "Invite your first member with the + button above.",
-    );
-    dict.set(
         "realm_admin.members_no_match",
         "No members match your search.",
     );
@@ -19,7 +15,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Use the recipient's personal invitation link or a complete invitation address (JSON).",
     );
     dict.set("realm_admin.save_profile", "Save Profile");
-    dict.set("realm_admin.destroy_realm", "Destroy Realm");
     dict.set("realm_admin.archive_realm", "Archive Realm");
     dict.set("realm_admin.restore_realm", "Restore Realm");
     dict.set("realm_admin.freeze_realm", "Freeze Realm");
@@ -58,7 +53,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "realm_admin.policy.search_client_index",
         "Encrypted client index",
     );
-    dict.set("realm_admin.policy.search_blind_index", "Blind index");
     dict.set("realm_admin.policy.media_service_title", "Media service");
     dict.set("realm_admin.policy.media_service_id", "Service DID");
     dict.set("realm_admin.policy.media_token_url", "Token URL (https)");
@@ -130,20 +124,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "realm_admin.capability_granted",
         "Permission granted. Grant ID:",
     );
-    dict.set("realm_admin.admin_grant_title", "Realm administrators");
-    dict.set(
-        "realm_admin.admin_grant_hint",
-        "Grant or revoke admin rights for this Realm. The change is signed and takes effect once the server processes it.",
-    );
-    dict.set("realm_admin.admin_subject_label", "Admin subject id");
-    dict.set("realm_admin.admin_grant_id_label", "Grant ID");
     dict.set(
         "realm_admin.admin_subject_required",
         "enter the subject DID to make an admin",
     );
     dict.set("realm_admin.admin_grant_button", "Make admin");
     dict.set("realm_admin.admin_revoke_button", "Revoke admin");
-    dict.set("realm_admin.refresh_members", "Refresh");
     dict.set("realm_admin.kick_member", "Kick");
     dict.set("realm_admin.ban_member", "Ban");
     dict.set("realm_admin.leave_realm", "Leave");
@@ -152,9 +138,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "realm_admin.leave_confirm_body",
         "After leaving you will need a new invitation to rejoin this Realm, and its local cache on this device will be cleared.",
     );
-    dict.set("realm_admin.leave_confirm_target", "Realm to leave");
     dict.set("realm_admin.leave_confirm_button", "Leave Realm");
-    dict.set("realm_admin.leave_confirm_cancel", "Cancel");
     dict.set("realm_admin.members", "Members");
     dict.set("realm_admin.access", "Access");
     dict.set("realm_admin.roster.pending_badge", "Pending invite");
@@ -162,28 +146,17 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm_admin.roster.display", "Display");
     dict.set("realm_admin.roster.subject", "Subject");
     dict.set("realm_admin.roster.add_agent", "Add agent to Realm");
-    dict.set("realm_admin.roster.add_agent_hint", "Choose one of your active agents. It joins immediately under your control and does not receive an invitation.");
-    dict.set("realm_admin.roster.adding_agent", "Adding agent to Realm…");
     dict.set(
         "realm_admin.roster.no_available_agents",
         "No agents available to add.",
     );
-    dict.set("realm_admin.roster.no_available_agents_hint", "Create or activate an agent in Settings, or remove an existing agent from this Realm first.");
-    dict.set("realm_admin.roster.adding", "Adding…");
-    dict.set("realm_admin.roster.add", "Add");
     dict.set("realm_admin.roster.invite_member", "Invite member");
     dict.set(
         "realm_admin.roster.invite_target_placeholder",
         "Paste a personal invitation link",
     );
     dict.set("realm_admin.roster.send_invite", "Send Invite");
-    dict.set("realm_admin.roster.pending_count", "{total} pending");
-    dict.set("realm_admin.roster.add_my_agent", "Add one of my agents");
     dict.set("realm_admin.roster.add_agent_short", "Add agent");
-    dict.set(
-        "realm_admin.roster.actions_unavailable",
-        "Member-management actions are not available for this account.",
-    );
     dict.set("realm_admin.roster.search", "Search members…");
     dict.set("realm_admin.roster.sections", "Member sections");
     dict.set("realm_admin.roster.owners", "Owners");
@@ -201,7 +174,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm_admin.roster.my_name", "My name");
     dict.set("realm_admin.roster.note", "Note");
     dict.set("realm_admin.roster.agents", "AI agents");
-    dict.set("realm_admin.roster.agents_colon", "AI agents:");
     dict.set(
         "realm_admin.roster.my_agents_hint",
         "Your agents that are members of this Realm.",
@@ -228,14 +200,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set(
         "realm_admin.roster.load_more",
         "Load more — showing {visible} of {total} groups",
-    );
-    dict.set(
-        "realm_admin.roster.cancel_direct",
-        "Cancel pending direct invite",
-    );
-    dict.set(
-        "realm_admin.roster.revoke_token",
-        "Revoke pending token or 3PID invite",
     );
     dict.set(
         "realm_admin.roster.invite_id_unavailable",
@@ -275,10 +239,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm_admin.roster.mention_unknown", "@ policy unknown");
     dict.set("realm_admin.roster.agent_awaiting", "Awaiting runtime");
     dict.set("realm_admin.roster.agent_ready", "Ready");
-    dict.set(
-        "realm_admin.roster.agent_replacing",
-        "Awaiting replacement runtime",
-    );
     dict.set("realm_admin.roster.agent_active", "Active");
     dict.set("realm_admin.roster.agent_paused", "Paused");
     dict.set("realm_admin.roster.agent_deactivated", "Deactivated");

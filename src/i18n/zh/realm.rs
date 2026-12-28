@@ -20,7 +20,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm.unpin", "取消置顶 Realm");
     dict.set("realm.pinned", "已置顶 Realm");
     dict.set("realm.unpinned", "已取消置顶 Realm");
-    dict.set("realm.add_member", "添加成员");
     dict.set("realm.settings", "设置");
     dict.set("realm.security_encrypted_title", "已加密的 Realm");
     dict.set("realm.content_board_fallback", "看板");
@@ -28,7 +27,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm.security_unencrypted", "未加密");
     dict.set("realm.security_unknown_short", "未知");
     dict.set("realm.security_plaintext_title", "未加密的 Realm");
-    dict.set("realm.security_unknown", "加密状态未知");
     dict.set(
         "realm.security_unknown_title",
         "尚未验证此 Realm 的加密状态。",

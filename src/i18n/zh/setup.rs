@@ -48,7 +48,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "新成员可以读到哪些历史？",
     );
     dict.set("setup.axis.history_access.unset", "尚未设置历史访问范围。");
-    dict.set("setup.axis.encryption", "加密");
     dict.set("setup.axis.mls_activation", "创建后初始化 MLS");
     dict.set(
         "setup.axis.mls_activation.question",
@@ -342,21 +341,8 @@ fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
         "无效的服务器地址:{error}",
     );
     dict.set("setup.space.field.title", "空间标题");
-    dict.set(
-        "setup.space.field.title_placeholder",
-        "待办、路线图、新人引导…",
-    );
     dict.set("setup.space.field.kind", "类型");
-    dict.set("setup.space.field.summary_placeholder", "可选的描述。");
     dict.set("setup.space.field.parent", "父空间（可选）");
-    dict.set(
-        "setup.space.parent.no_realm",
-        "请从侧栏的 Realm 或空间行选择“新建空间”，以确定所属 Realm。",
-    );
-    dict.set(
-        "setup.space.parent.no_siblings",
-        "该 Realm 下还没有同级空间——保留在根层级。",
-    );
     dict.set("setup.space.action.create", "创建空间");
     dict.set("setup.space.outcome", "结果");
     dict.set("setup.space.outcome.hint", "空间创建");
@@ -369,20 +355,8 @@ fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
         "请先在上方创建空间，才能对它执行生命周期操作。",
     );
     dict.set("setup.space.action.archive", "归档");
-    dict.set(
-        "setup.space.action.archive.title",
-        "将状态置为已归档；服务端不会级联。",
-    );
     dict.set("setup.space.action.restore", "恢复");
-    dict.set(
-        "setup.space.action.restore.title",
-        "已归档 → 活跃；仅在已归档状态下有效。",
-    );
     dict.set("setup.space.action.tombstone", "墓碑标记");
-    dict.set(
-        "setup.space.action.tombstone.title",
-        "不可逆。若仍存在活跃的子空间 / 位置流程，服务端会拒绝。",
-    );
     dict.set(
         "setup.space.tombstone_warning",
         "墓碑标记不可逆——只要还有任何子空间或位置流程处于活跃状态，服务端就会以 space_has_live_dependents 拒绝（规范 §3.4）。",
@@ -432,7 +406,6 @@ fn setup_overview_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.overview.board", "看板");
     dict.set("setup.overview.board.hint", "引导完成之后");
     dict.set("setup.overview.board.open_current", "打开当前 Realm");
-    dict.set("setup.overview.board.open", "打开看板");
     dict.set("setup.overview.moved", "变更说明");
     dict.set("setup.overview.moved.hint", "信息架构梳理");
     dict.set("setup.overview.badge.onboarding", "新人引导 = 身份引导");

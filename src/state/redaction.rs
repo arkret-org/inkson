@@ -39,10 +39,12 @@ fn matches_original(value: &Value, redacted: &BTreeSet<String>) -> bool {
     let Some(domain) = kind.strip_prefix("ak.").and_then(|k| k.split('.').next()) else {
         return event["id"].as_str().is_some_and(|id| redacted.contains(id));
     };
-    if kind == "ak.message.redact" || kind == "ak.redaction" {
+    if kind == arkret_wire::event_kind_str::MESSAGE_REDACT
+        || kind == arkret_wire::event_kind_str::REDACTION
+    {
         return false;
     }
-    if (kind.ends_with(".create") || kind == "ak.relation.replace")
+    if (kind.ends_with(".create") || kind == arkret_wire::event_kind_str::RELATION_REPLACE)
         && let Some(id) = event["event_id"]
             .as_str()
             .and_then(|id| id.strip_prefix("ak:event:"))
@@ -101,8 +103,8 @@ impl LocalStateStore {
                 }
                 CommittedEventView::Full(full) => {
                     let key = match full.event.kind.as_str() {
-                        "ak.message.redact" => "message_id",
-                        "ak.redaction" => "target_ref",
+                        arkret_wire::event_kind_str::MESSAGE_REDACT => "message_id",
+                        arkret_wire::event_kind_str::REDACTION => "target_ref",
                         _ => continue,
                     };
                     if let Some(target) = full.event.payload.get(key).and_then(Value::as_str) {

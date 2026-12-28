@@ -205,12 +205,13 @@ pub async fn membership_grant(
     event: &Event,
 ) -> anyhow::Result<Option<MlsJoinKeypackageGrant>> {
     let applies = match event.kind.as_str() {
-        "ak.member.state" => {
+        arkret_wire::event_kind_str::MEMBER_STATE => {
             event.payload.get("membership").and_then(|v| v.as_str()) == Some("join")
                 && event.payload.get("member_actor_id")
                     == Some(&serde_json::to_value(&event.actor_id)?)
         }
-        "ak.invite.accept" | "ak.realm_invite_link.accept" => true,
+        arkret_wire::event_kind_str::INVITE_ACCEPT
+        | arkret_wire::event_kind_str::REALM_INVITE_LINK_ACCEPT => true,
         _ => false,
     };
     if !applies || event.actor_id.as_account_id().is_none() {

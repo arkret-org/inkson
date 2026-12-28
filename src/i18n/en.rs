@@ -122,7 +122,6 @@ fn add_feedback_keys(dict: &mut BuiltinTranslationDict) {
         "feedback.account_not_connected",
         "Account is not connected; sign in first",
     );
-    dict.set("feedback.contacts_load_failed", "Failed to load contacts");
     dict.set("feedback.realm_leaving", "Leaving Realm: {realm}");
     dict.set("feedback.realm_left", "Left Realm: {realm}");
     dict.set(
@@ -160,68 +159,10 @@ fn add_feedback_keys(dict: &mut BuiltinTranslationDict) {
     dict.set("feedback.mimi_failed", "MIMI request failed");
     dict.set("feedback.notification_kind_enabled", "{label} enabled");
     dict.set("feedback.notification_kind_muted", "{label} muted");
-    dict.set(
-        "feedback.override_pick_realm",
-        "Pick a Realm before adding an override",
-    );
-    dict.set("feedback.watch_level_set", "Set {realm} to {level}");
-    dict.set("feedback.override_removed", "Removed override for {realm}");
-    dict.set(
-        "feedback.overrides_cleared",
-        "Cleared all per-Realm overrides",
-    );
     dict.set("feedback.push_registered", "Push registered: {label}");
     dict.set("feedback.push_register_failed", "Push registration failed");
     dict.set("feedback.push_unregistered", "Push unregistered");
     dict.set("feedback.push_unregister_failed", "Push unregister failed");
-    dict.set(
-        "feedback.presence_visibility_set",
-        "Presence visibility: {visibility}",
-    );
-    dict.set(
-        "feedback.read_receipt_default_send_on",
-        "Read receipts: send by default",
-    );
-    dict.set(
-        "feedback.read_receipt_default_send_off",
-        "Read receipts: skip by default",
-    );
-    dict.set(
-        "feedback.read_receipt_default_display_on",
-        "Read receipts: shown in conversations",
-    );
-    dict.set(
-        "feedback.read_receipt_default_display_off",
-        "Read receipts: hidden in conversations",
-    );
-    dict.set(
-        "feedback.read_receipt_override_send",
-        "Read receipts for {realm}: send",
-    );
-    dict.set(
-        "feedback.read_receipt_override_skip",
-        "Read receipts for {realm}: skip",
-    );
-    dict.set(
-        "feedback.read_receipt_override_inherit",
-        "Read receipts for {realm}: inherit default",
-    );
-    dict.set(
-        "feedback.realm_remark_saved",
-        "Realm remark saved: {realm} \u{2192} {name}",
-    );
-    dict.set(
-        "feedback.realm_remark_cleared",
-        "Realm remark cleared for {realm}",
-    );
-    dict.set(
-        "feedback.enter_realm_and_name",
-        "Choose a Realm and enter a local name",
-    );
-    dict.set(
-        "feedback.invalid_realm_id",
-        "Realm ID must start with ak:realm:",
-    );
 }
 
 /// R3 spec sync (b47ff6ec) — English toast / inline-error strings for

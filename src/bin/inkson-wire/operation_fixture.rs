@@ -287,8 +287,8 @@ pub(super) fn seal_backed_account_data(value: Value) -> Result<Value> {
 
     let input: Input = serde_json::from_value(value)?;
     let schema = match input.key.as_str() {
-        "ak.account.blocklist" => "schemas/account-blocklist.schema.json",
-        "ak.push_rules" => "schemas/push-rules.schema.json",
+        arkret_wire::AccountDataKey::ACCOUNT_BLOCKLIST => "schemas/account-blocklist.schema.json",
+        arkret_wire::AccountDataKey::PUSH_RULES => "schemas/push-rules.schema.json",
         key if key.starts_with("ak.notifications.inbox.") => {
             ensure!(
                 key.strip_prefix("ak.notifications.inbox.")

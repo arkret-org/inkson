@@ -15,18 +15,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("attention.only_unread", "只看未读");
     dict.set("attention.unread", "未读动态");
     dict.set("attention.processing", "等待确认…");
-    dict.set("attention.closed", "此请求已结束。");
     dict.set("attention.mark_read", "标为已读");
     dict.set("contacts.my_agent", "我的智能体");
     dict.set("contacts.empty", "暂无联系人");
     dict.set("contacts.sign_in", "登录后加载联系人");
     dict.set("contacts.state.expired", "已过期");
     dict.set("nav.realms", "Realm");
-    dict.set("nav.dashboard", "主页");
     dict.set("nav.directory", "目录");
     dict.set("nav.notifications", "通知");
     dict.set("nav.settings", "设置");
-    dict.set("nav.collaboration", "协作");
     dict.set("nav.private_chats", "私聊");
     dict.set("nav.contacts", "联系人");
     dict.set("search.result_source", "搜索结果来源");
@@ -49,18 +46,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "当前账号不可用。请重新登录后搜索。",
     );
     dict.set("search.kind.message", "消息");
-    dict.set("consent.resume_original", "恢复已签名的待定提交");
-    dict.set("consent.replace_failed", "权限替换未完成：{error}");
-    dict.set("consent.edit_peer", "编辑权限");
-    dict.set("consent.empty_set", "权限为空，已保存的版本仍保留。");
-    dict.set("consent.not_before", "生效时间（RFC 3339，可留空）");
-    dict.set("consent.expires_at", "过期时间（RFC 3339，可留空）");
-    dict.set("consent.reason", "原因（可留空）");
-    dict.set(
-        "consent.retained_fields",
-        "原有约束和证据会完整保留，无法解释的约束不会授权。",
-    );
-    dict.set("consent.confirm", "确认并提交替换");
     dict.set("direct.start_chat", "发起私聊");
     dict.set("direct.first_title", "开始你的第一段对话");
     dict.set("direct.first_hint", "选择联系人或智能体，即可开始私聊。");
@@ -76,12 +61,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("sidebar.search_contacts", "搜索联系人");
     dict.set("sidebar.search", "搜索");
     dict.set("sidebar.realms_empty", "尚未加载 Realm");
-    dict.set("sidebar.realms_sign_in", "登录后加载 Realm");
     dict.set("sidebar.realms_no_results", "没有匹配的 Realm");
     dict.set("mls_backup.button_confirm_saved", "我已安全保存");
     dict.set("mls_backup.button_regenerate", "重新生成");
     dict.set("mls_backup.confirm_key_label", "确认恢复密钥");
-    dict.set("mls_backup.confirm_key_placeholder", "再次输入恢复密钥");
     dict.set(
         "mls_backup.confirm_key_hint",
         "请再次输入以确认恢复密钥已正确保存。",
@@ -121,10 +104,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("mls_backup.copy_key_done", "已复制 ✓");
     dict.set("mls_backup.download_key", "下载 .txt");
     dict.set("mls_backup.existing_key_label", "恢复密钥（24 词）");
-    dict.set(
-        "mls_backup.existing_key_placeholder",
-        "输入你已经保存的 24 词恢复密钥",
-    );
     dict.set(
         "mls_backup.existing_key_hint",
         "启用加密历史备份前，需要确认你仍然持有离线恢复密钥。",
@@ -167,9 +146,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("content.attachment.access_denied", "无权读取此附件。");
     dict.set("content.attachment.failed", "无法加载并验证此附件。");
     dict.set("content.code.copy", "复制");
-    dict.set("content.image.broken", "图片不可用");
-    dict.set("content.video.unsupported", "您的浏览器不支持内嵌视频。");
-    dict.set("content.audio.unsupported", "您的浏览器不支持内嵌音频。");
     dict.set("content.attachment.download", "下载");
     dict.set("common.retry", "重试");
     dict.set("common.close", "关闭");
@@ -178,8 +154,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("common.save", "保存");
     dict.set("common.edit", "编辑");
     dict.set("common.refresh", "刷新");
-    dict.set("common.online", "在线");
-    dict.set("common.offline", "离线");
     dict.set("common.saved", "已保存");
     dict.set("common.search", "搜索");
     dict.set("qr_share.scan", "扫描二维码");
@@ -217,7 +191,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("message.private_saved", "已为我保存");
     dict.set("message.blocked_user", "[已屏蔽用户]");
     dict.set("message.show_anyway", "仍要查看");
-    dict.set("topbar.search_placeholder", "跳转到 Realm、视图或操作...");
     dict.set("login.continue", "继续");
     dict.set(
         "login.resume_failed",
@@ -236,7 +209,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("login.station_url", "账号服务器地址");
     dict.set("login.show_preset_servers", "显示预设服务器");
     dict.set("login.preset_servers", "预设服务器");
-    dict.set("login.status.signed_out", "未登录");
     dict.set("login.status.session_expired", "会话已过期");
     dict.set("login.status.signed_in", "已登录");
     dict.set("login.refresh_now", "立即刷新");
@@ -317,11 +289,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("command_palette.title", "命令面板");
     dict.set("command_palette.realms", "Realm");
     dict.set("command_palette.jump_to", "跳转到");
-    dict.set(
-        "command_palette.empty",
-        "未找到匹配的 Realm 或视图。按 Esc 关闭。",
-    );
-    dict.set("command_palette.close", "关闭 (Esc)");
     dict.set("strand.stage.title", "阶段");
     dict.set("strand.stage.unset", "未设置阶段");
     dict.set("strand.stage.draft", "草稿");
@@ -351,7 +318,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("pinned_bar.move_up", "上移置顶");
     dict.set("pinned_bar.move_down", "下移置顶");
     dict.set("pinned_bar.title", "共享钉选消息");
-    dict.set("pinned_bar.scroll_to", "跳转到消息");
     dict.set("object_link.error.unavailable", "链接无效或不可用。");
     dict.set("workspace.back_to_list", "返回列表");
     dict.set("workspace.back", "返回");
@@ -403,8 +369,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("agents.content_capabilities", "内容权限");
     dict.set("agents.runtime_services", "运行端服务");
     dict.set("agents.enabled", "启用 Agent");
-    dict.set("agents.setup_incomplete", "设置未完成");
-    dict.set("agents.expired", "已过期");
     dict.set("agents.services_required", "请至少选择一项运行端服务。");
     dict.set("agents.slug", "Agent 名称（标识）");
     dict.set(
@@ -521,24 +485,13 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("member.block_confirm.confirm", "屏蔽");
     dict.set(
-        "compose.drop_zone.hint",
-        "将文件拖放到此处以附加,或点击「附加」",
-    );
-    dict.set("compose.upload_progress", "上传中…");
-    dict.set(
         "compose.draft_storage_error",
         "此设备未能保存草稿。请保持聊天打开，直到存储恢复可用。",
     );
-    dict.set("compose.upload_error", "上传失败");
     dict.set("contact.pin", "置顶联系人");
     dict.set("contact.unpin", "取消置顶联系人");
     dict.set("contact.pinned", "已置顶联系人");
     dict.set("contact.unpinned", "已取消置顶联系人");
-    dict.set("notifications.runtime_approval.title", "Agent 运行授权审批");
-    dict.set(
-        "notifications.runtime_approval.body",
-        "审查待处理的 Agent 运行密钥请求。",
-    );
     dict.set("notifications.default_body", "通知");
     dict.set("notifications.invite_body", "你收到了加入 {realm} 的邀请。");
     dict.set("notifications.default_title.invite", "Realm 邀请");
@@ -575,7 +528,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("shortcuts.list.italic", "斜体");
     dict.set("shortcuts.list.code", "行内代码或代码块");
     dict.set("shortcuts.list.palette", "打开命令面板");
-    dict.set("shortcuts.list.palette_mac", "打开命令面板 (macOS)");
     dict.set("shortcuts.list.send", "发送当前消息");
     dict.set("shortcuts.list.send_alias", "发送当前消息（备用键）");
     dict.set("shortcuts.list.search", "打开全局消息搜索");
@@ -589,15 +541,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("friendly.identifier.show_technical", "显示技术详情");
     dict.set("friendly.identifier.hide_technical", "隐藏技术详情");
     dict.set("friendly.realm", "Realm");
-    dict.set(
-        "friendly.realm.description",
-        "Realm 统一管理其内部内容的成员、规则、跨服务器共享与加密。",
-    );
     dict.set("friendly.space", "空间");
-    dict.set(
-        "friendly.space.description",
-        "空间用于在 Realm 内组织看板、列表与分区。",
-    );
     dict.set("feature_gate.loading", "正在检查服务器能力");
     dict.set("feature_gate.loading_body", "正在等待服务器能力描述。");
     dict.set("feature_gate.missing", "缺少的操作或传输绑定：");
@@ -606,21 +550,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "profile_gate.body",
         "当前服务器尚未提供该视图所需的能力。请尝试其他服务器或联系管理员。",
     );
-    dict.set(
-        "developer.diagnostics_intro",
-        "查看协议版本和最近的事件，排查通信问题。",
-    );
-    dict.set("developer.section.events", "原始事件日志");
-    dict.set("developer.events.empty", "暂无原始操作记录。");
-    dict.set(
-        "developer.events.preview",
-        "共 {total} 条原始操作记录，按时间从新到旧显示最近 {count} 条。",
-    );
     dict.set("developer.section.protocol_version", "协议版本");
-    dict.set(
-        "developer.protocol_version.description",
-        "当前客户端声明的协议版本。",
-    );
     dict.set(
         "diagnostics.intro",
         "此设备观察到的操作与访问审计。展开记录可查看详情。",
@@ -701,7 +631,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "已提交设备邀请。目标设备完成安装和确认后才能实时收发。",
     );
     dict.set("sidecar.action.owner_only", "切换为仅自己");
-    dict.set("sidecar.action.solo_failed", "无法切换为独用");
     dict.set(
         "sidecar.note.placeholder",
         "独用笔记，仅本人设备可读，MLS 加密",

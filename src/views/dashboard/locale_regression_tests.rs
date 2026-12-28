@@ -50,7 +50,7 @@ fn cached_dashboard_health_and_contact_status_rerender_without_replacing_results
         ),
         DashboardHealthCheck::new("dashboard.health.sync", DashboardHealthValue::Profiles(9)),
         DashboardHealthCheck::new(
-            "dashboard.health.identity",
+            "dashboard.health.describe",
             DashboardHealthValue::EndpointError(
                 "Original {error} {count} / dashboard.health.error / 原文".to_owned(),
             ),
@@ -99,7 +99,7 @@ fn cached_dashboard_health_and_contact_status_rerender_without_replacing_results
                 "服务说明",
                 "同步",
                 "9 个配置档",
-                "身份",
+                "服务说明",
                 "错误：Original {error} {count} / dashboard.health.error / 原文",
                 "错误：与服务器通信时出现问题。请重试。",
                 "错误：服务器当前不可用。请检查服务器地址,或稍等片刻后重试。",
@@ -119,7 +119,7 @@ fn cached_dashboard_health_and_contact_status_rerender_without_replacing_results
                 "Describe",
                 "Sync",
                 "9 profiles",
-                "Identity",
+                "Describe",
                 "Error: Original {error} {count} / dashboard.health.error / 原文",
                 "Error: Something went wrong while talking to the server. Try again.",
                 "Error: The server is unavailable right now. Check the server address, or wait a moment and try again.",

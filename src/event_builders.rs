@@ -153,7 +153,7 @@ pub fn build_realm_bootstrap_facet_intents(
                 "join_rule":facets.join_rule,
                 "discoverability":{"discoverability":facets.discoverability},
                 "history_access":history_access,
-                "schema_refs":["ak.schema.realm.v1"],
+                "schema_refs":[arkret_wire::SchemaId::REALM_V1],
                 "default_strand_id":null,
                 "preview_policy":{"preview_kind":"none","audiences":["invited"],"fields":["title"]},
                 "asset_privacy_policy":{"download_mode":"provider_proxy","direct_download_allowed":false,"client_digest_check_required":true},

@@ -473,7 +473,7 @@ mod tests {
                 arkret_sdk::NotificationKind::Message,
                 realm_id,
                 None,
-                serde_json::json!({"event_kind": "ak.contact.request"}),
+                serde_json::json!({"event_kind": "ak.contact.requested"}),
             );
         let message_notification = crate::state::projection::notifications::test_event_notification(
             2,

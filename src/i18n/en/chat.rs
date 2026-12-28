@@ -2,7 +2,6 @@ use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.composer.retry_attachments", "Retry uploads");
-    dict.set("chat.empty_discussions", "No discussion tracks available.");
     dict.set(
         "chat.empty_messages_hint",
         "Messages in this conversation will appear here.",
@@ -21,7 +20,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.settings.receipts_disabled", "Disabled by this Realm");
     dict.set("chat.settings.receipts_checking", "Checking Realm policy…");
     dict.set("chat.send", "Send");
-    dict.set("chat.send_secure", "Send Secure");
     dict.set(
         "chat.sidecar.open_and_send",
         "Open Private Sidecar and send",
@@ -75,24 +73,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.move", "Move Chat");
     dict.set("chat.chats", "Chats");
     dict.set("chat.no_chats", "No chats yet");
-    dict.set(
-        "chat.personal_order",
-        "Drag to arrange your sidebar chats. Only your account uses this order.",
-    );
     dict.set("chat.new_chat", "New Chat");
     dict.set("chat.label.title", "Title");
     dict.set("chat.label.summary", "Summary");
     dict.set("chat.call.voice", "Start Realm voice call");
     dict.set("chat.call.video", "Start Realm video call");
-    dict.set(
-        "chat.watch_level.tooltip",
-        "Choose when this conversation notifies you.",
-    );
     dict.set("chat.watch_level.prefix", "Notifications");
-    dict.set(
-        "chat.watch_level.title",
-        "Notifications for this conversation",
-    );
     dict.set("chat.watch_level.default", "Default · mentions only");
     dict.set("chat.watch_level.pending_short", "Loading…");
     dict.set("chat.watch_level.unavailable_short", "Unavailable");
@@ -113,10 +99,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "chat.watch_level.clear_description",
         "Clear this conversation's override and return to mentions and assignments only.",
     );
-    dict.set(
-        "chat.watch_level.unavailable",
-        "Unavailable until current watch state is confirmed",
-    );
     dict.set("chat.watch_level.mentions_only", "Mentions only");
     dict.set(
         "chat.watch_level.participating",
@@ -129,10 +111,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Watch change queued; awaiting authority acceptance",
     );
     dict.set("chat.watch_level.muted", "Muted");
-    dict.set(
-        "chat.watch_level.pending",
-        "Fetching or updating notification settings…",
-    );
     dict.set("chat.watch_level.saved", "Notification settings updated.");
     dict.set(
         "chat.watch_level.failed",
@@ -160,12 +138,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.reaction.confirm_remove", "Remove this exact reaction");
     dict.set("chat.button.redact", "Redact");
     dict.set("chat.message.revised", "revised");
-    dict.set("chat.message.write_status", "This message has been edited");
     dict.set("chat.message.private_sidecar.label", "Private Sidecar");
-    dict.set(
-        "chat.message.private_sidecar.tooltip",
-        "Only you and the eligible Agents in this sidecar can see this message.",
-    );
     dict.set(
         "chat.outbox.queued_offline",
         "Offline - queued, will send when you reconnect.",
@@ -240,13 +213,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Private · You and your authorized agents",
     );
     dict.set("chat.composer.mixed_targets", "Agent modes are unknown or these targets cannot share a scope. Edit the mentions to continue.");
-    dict.set(
-        "chat.composer.private_not_ready",
-        "Private Sidecar not ready",
-    );
     dict.set("chat.composer.reply_missing", "Replying to a message");
     dict.set("chat.composer.no_matches", "No matches");
-    dict.set("chat.composer.poll", "Poll");
     dict.set("chat.composer.create_poll", "Create poll");
     dict.set("chat.composer.add_option", "Add option");
     dict.set("chat.composer.send_poll", "Send poll");
@@ -256,20 +224,14 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.composer.format_bold", "Bold");
     dict.set("chat.composer.format_italic", "Italic");
     dict.set("chat.composer.format_code", "Code");
-    dict.set("chat.composer.search_members", "Search members");
     dict.set("chat.composer.mention_member", "Mention member");
     dict.set("chat.composer.add_attachment", "Add attachment");
     dict.set("chat.composer.placeholder", "Write a message…");
     dict.set("chat.composer.drop_attachment", "Attach files");
-    dict.set("chat.composer.choose_files", "Choose files");
     dict.set("chat.composer.schedule_message", "Schedule message");
     dict.set("chat.composer.poll_question", "Question");
     dict.set("chat.composer.poll_option", "Option {number}");
     dict.set("chat.composer.remove_mention", "Remove mention @{member}");
-    dict.set(
-        "chat.composer.private_keys_pending",
-        "Waiting for this device's private Sidecar encryption keys.",
-    );
     dict.set(
         "chat.composer.private_target_missing",
         "Select an Agent with @ before sending this private message",

@@ -85,6 +85,10 @@
   min-width: 0;
 }
 
+.agent-admin-detail-pane {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .agent-admin-filter-bar {
   max-width: 100%;
 }
@@ -112,6 +116,8 @@
 .agent-admin-list-row {
   appearance: none;
   display: grid;
+  grid-template-columns: 36px auto minmax(0, 1fr);
+  align-items: center;
   gap: 4px;
   width: 100%;
   padding: 9px 10px;

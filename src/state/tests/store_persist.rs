@@ -991,7 +991,7 @@ fn clear_account_scoped_preserves_device_level_and_session_grant_state() {
     store.save_plain_local_data("theme", "night");
     store.ensure_cached_loaded();
     store.cached.saved_account_data.insert(
-        "ak.saved_item.test".to_owned(),
+        "ak.saved_item.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA".to_owned(),
         serde_json::json!({ "kind": "saved_item" }),
     );
     let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);

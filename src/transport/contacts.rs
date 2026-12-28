@@ -154,7 +154,7 @@ pub(super) async fn submit_command(
             );
             let introduction_evidence_digest =
                 arkret_sdk::Hash::new(arkret_sdk::canonical::domain_prefixed_canonical_sha256(
-                    "ak.contact.introduction_evidence.v1",
+                    arkret_wire::DomainSeparationId::CONTACT_INTRODUCTION_EVIDENCE_V1,
                     &introduction,
                 )?)?;
             introduction_evidence = Some(*introduction);

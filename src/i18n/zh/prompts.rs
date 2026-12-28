@@ -41,11 +41,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "recovery_setup.status_after_generate",
         "请把这 24 个词抄写下来离线保存,然后重新输入。目前还没有发布任何内容。",
     );
-    dict.set("recovery_setup.generating", "正在生成恢复密钥…");
-    dict.set(
-        "recovery_setup.generating_replacement",
-        "正在生成新的恢复密钥…",
-    );
     dict.set(
         "recovery_setup.save_first_guard",
         "请先保存这 24 个词,然后在下方确认。",
@@ -68,10 +63,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "请立即保存这些词。它们不会被上传,关闭此窗口后将无法再次查看。",
     );
     dict.set("recovery_setup.confirm_label", "重新输入已保存的恢复密钥");
-    dict.set(
-        "recovery_setup.confirm_placeholder",
-        "输入或粘贴你保存的 24 个词",
-    );
     dict.set(
         "recovery_setup.confirm_hint",
         "只有完全匹配才能继续。如果抄错了,请生成新密钥并保存新的那份。",
@@ -121,7 +112,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "查看受信任的设备,或批准一台新设备。",
     );
     dict.set("settings.devices.help", "管理绑定到你账户的设备。吊销设备会把它移出活跃设备集合,并在它参与的每个端到端加密 Realm 中移除对应的 MLS 叶节点。");
-    dict.set("settings.devices.tabs_aria_label", "设备设置");
     dict.set("settings.devices.tab_list", "设备");
     dict.set("settings.devices.tab_add", "添加设备");
     dict.set("settings.devices.refresh", "刷新");
@@ -182,7 +172,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.devices.reconfirm_failed", "设备批准失败。{error}");
     dict.set("settings.devices.source_reconfirmation", "换代后重新确认");
     dict.set("settings.devices.source_recovery", "账户恢复");
-    dict.set("settings.devices.state_title", "设备验证状态:{state}");
     dict.set("settings.devices.revoke_title", "吊销设备");
     dict.set("settings.devices.revoke_confirm", "确认吊销");
     dict.set("settings.devices.accept_title", "用链接批准");
@@ -204,38 +193,19 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "settings.devices.revoke_body_before",
         "确认后，账号权威将批准本次吊销。提交成功后，该设备无法再建立会话或领取新密钥。",
     );
-    dict.set("settings.devices.accept_resolving", "正在解析…");
     dict.set("settings.devices.accept_resolve", "解析链接");
     dict.set(
         "settings.devices.accept_rejected",
         "已忽略这次配对请求,没有批准任何设备。",
     );
-    dict.set("settings.devices.accept_device_name", "设备名称");
-    dict.set("settings.devices.accept_device_id", "设备标识");
-    dict.set("settings.devices.accept_key_fingerprint", "密钥指纹");
-    dict.set("settings.devices.accept_gate_audience", "批准账户服务器");
-    dict.set("settings.devices.accept_account_id", "将要加入的账户");
     dict.set("settings.devices.accept_code_title", "用比对码批准");
     dict.set(
         "settings.devices.accept_code_body",
         "输入新设备上显示的 8 位比对码。它指向与链接完全相同的那一条请求;取回请求本身不批准任何设备。",
     );
-    dict.set("settings.devices.accept_code_placeholder", "8 位比对码");
     dict.set("settings.devices.accept_code_claim", "查取比对码");
-    dict.set("settings.devices.accept_code_claiming", "正在查取…");
     dict.set("settings.devices.accept_unnamed_device", "未提供");
     dict.set("settings.devices.revoke_threat_note", "吊销不等于远程擦除。它无法删除该设备上已经复制走的密钥或缓存历史。请把丢失或被盗的设备当作仍能读取它在吊销前留存的一切内容。");
-    dict.set("audit.title", "审计日志");
-    dict.set("audit.help", "有些 Realm 会记录每一次读取,有些会记录每一次写入。此视图只读,只显示这台设备已经看到的记录。");
-    dict.set("audit.access_events", "已记录的读取");
-    dict.set("audit.access_events_hint", "在 Realm 记录每次读取时产生");
-    dict.set("audit.total_observed", "本机共计");
-    dict.set("audit.total_observed_hint", "仅统计这台设备已同步到的部分");
-    dict.set("audit.empty_title", "还没有审计记录");
-    dict.set(
-        "audit.empty_message",
-        "目前还没有任何记录。只有在设置要求记录的 Realm 中才会出现。",
-    );
     dict.set("quarantine.title", "待你决定");
     dict.set(
         "quarantine.status",
@@ -253,10 +223,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("quarantine.empty", "目前没有需要你决定的事项。");
     dict.set("quarantine.scope_label", "请求用于");
-    dict.set(
-        "consent.grant.grantee_station_label",
-        "被授权方 Station DID（除非上方填写完整账号选择器，否则必填）",
-    );
     dict.set(
         "consent.request.holder_station_label",
         "持有方 Station DID（除非上方填写完整账号选择器，否则必填）",
@@ -277,12 +243,7 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("app.recovery.history_status", "加密历史状态");
     dict.set("app.recovery.history_status_body", "恢复加密历史需要一份账户 MLS 密钥材料；如果这是全新账户，等你第一次写入加密内容、生成可备份的材料之后，应用会再次提示。");
     dict.set("app.nav.main_navigation", "主导航");
-    dict.set("app.nav.resize_menu", "拖动调整菜单宽度");
-    dict.set("app.nav.scope_toggle", "协作与联系人");
-    dict.set("app.nav.show_navigation", "显示导航");
-    dict.set("app.nav.hide_navigation", "隐藏导航");
     dict.set("app.brand.home", "Inkson | Arkret 首页");
-    dict.set("app.main_content", "主内容");
     dict.set("app.sidebar.hide_own_agents", "隐藏你的 AI 助理");
     dict.set("app.sidebar.show_own_agents", "显示你的 AI 助理");
     dict.set("app.sidebar.opening", "正在打开…");
@@ -290,19 +251,13 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("app.sidebar.public_agent_badge", "公开助理");
     dict.set("app.sidebar.private_agent_badge", "私有助理");
     dict.set("app.sidebar.remark", "备注");
-    dict.set("app.sidebar.remark_title", "本地备注（只对这个账户可见）");
     dict.set("app.sidebar.direct_badge", "私聊");
     dict.set("app.sidebar.agent_count", "助理 {count}");
-    dict.set("app.sidebar.contact_actions", "联系人操作");
     dict.set("app.sidebar.resize", "调整侧栏宽度");
     dict.set("app.sidebar.join_realm", "加入已有 Realm");
     dict.set("app.sidebar.realm_actions", "Realm 操作");
     dict.set("app.sidebar.expand_realm", "展开 Realm");
     dict.set("app.sidebar.collapse_realm", "收起 Realm");
-    dict.set("app.sidebar.close_row_actions", "关闭这一行的操作");
-    dict.set("app.sidebar.delete_contact", "删除联系人");
-    dict.set("app.topbar.current_view", "当前视图：{surface}");
-    dict.set("app.topbar.open_global_search", "打开全局搜索");
     dict.set("app.account.did", "DID");
     dict.set("app.account.server", "服务器");
     dict.set("app.account.switch_accounts", "切换账号");
@@ -331,7 +286,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "已在本机退出，尚未确认远端会话是否已终止。",
     );
     dict.set("app.account.sign_out_all", "退出所有账号");
-    dict.set("app.account.signing_out", "正在退出登录…");
     dict.set("app.account.sign_out_failed", "未能完成退出登录，请重试。");
     dict.set("app.account.switching", "正在切换账号…");
     dict.set("app.account.switch", "切换账号");
@@ -356,7 +310,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("login.saved_device_key_missing", "浏览器保留了这个账号的记录，但缺少原设备密钥。请使用另一台已授权设备批准本设备，或选择账号恢复。");
     dict.set("app.account.return_previous", "返回上个账号");
-    dict.set("app.account.choose", "选择已保存的账号");
     dict.set("app.account.add", "登录另一个账号");
     dict.set(
         "app.account.saved_unavailable",
@@ -367,8 +320,6 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "账号切换失败，已保存的账号已保留，请重试。",
     );
     dict.set("account.not_signed_in", "尚未登录");
-    dict.set("visibility.pill_title", "谁可以找到并看到它");
-    dict.set("moderation.workbench_aria_label", "内容处置");
     dict.set("moderation.decide_title", "记录一次处置");
     dict.set("moderation.decide_badge", "处置");
     dict.set("moderation.target_placeholder", "这次处置针对的对象");
@@ -387,21 +338,15 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
         "针对 {target} —— {reason}",
     );
     dict.set("moderation.lift", "撤销处置");
-    dict.set("device_pair.aria_label", "有新设备正在请求访问你的账户");
     dict.set("device_pair.title", "新设备请求加入你的账户");
-    dict.set("device_pair.subtitle", "设备配对");
     dict.set(
         "device_pair.body",
         "有设备请求加入你的账户。仅当此操作由你发起时才批准——先比对两台设备上显示的下方代码。",
     );
-    dict.set("device_pair.platform", "平台:{platform}");
-    dict.set("device_pair.expires", "请求过期时间 {time}");
     dict.set("device_pair.compare_code", "请在两台设备上比对此代码");
-    dict.set("device_pair.approving", "正在批准…");
     dict.set("device_pair.err_approval_failed", "无法批准该设备:{error}");
     dict.set("device_pair.reject", "拒绝");
     dict.set("device_pair.approve", "批准");
-    dict.set("manage.realms_title", "管理 Realm");
     dict.set("manage.realms_start_title", "新建或加入 Realm");
     dict.set(
         "manage.realms_start_hint",
@@ -438,9 +383,7 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     );
     dict.set("manage.no_results_hint", "换个搜索词试试,以显示更多结果。");
     dict.set("manage.row_encrypted", "已加密");
-    dict.set("manage.row_unencrypted", "未加密");
     dict.set("manage.row_spaces", "{count} 个空间");
-    dict.set("manage.contacts_title", "管理联系人");
     dict.set("manage.search_contacts", "搜索联系人");
     dict.set(
         "manage.contacts_empty_hint",
@@ -572,6 +515,5 @@ pub(super) fn prompt_copy_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("permissions.action_create_strand", "创建 Strand");
     dict.set("permissions.action_update_strand", "更新 Strand");
     dict.set("permissions.action_relate", "创建关联");
-    dict.set("permissions.action_read_blob", "读取获授权的附件");
     dict.set("permissions.action_other", "其他请求能力，请核对精确定义");
 }

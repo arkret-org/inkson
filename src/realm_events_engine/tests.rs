@@ -1866,26 +1866,6 @@ pub(in crate::realm_events_engine) fn coland_bootstrap_rows(
                 commit,
                 json!({"membership": "join"}),
             ),
-            "ak.sidecar.create" => {
-                let realm_id = arkret_sdk::RealmId::from_event_id(&item.event.event_id);
-                let sidecar = arkret_sdk::Sidecar {
-                    id: realm_id.clone(),
-                    schema: arkret_sdk::SchemaId::SIDECAR_V1.to_owned(),
-
-                    source_realm_id: serde_json::from_value(payload["source_realm_id"].clone())
-                        .expect("signed Sidecar source"),
-                    controller_account_id: item.event.actor_id.as_account_id().unwrap().clone(),
-                    state: arkret_sdk::SidecarState::Active,
-                    state_changed_at: None,
-                    created_at: item.event.created_at,
-                    updated_at: None,
-                };
-                row(
-                    CurrentSelector::Sidecar { realm_id },
-                    commit,
-                    json!(sidecar),
-                )
-            }
             "ak.strand.create" => {
                 let strand_id = arkret_sdk::StrandId::from_event_id(&item.event.event_id);
                 let mut value = payload["object"].clone();

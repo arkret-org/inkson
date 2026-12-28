@@ -31,7 +31,11 @@ pub(in super::super) fn board_management(
                             option.id.clone(),
                         );
                         store
-                            .local_authorization_preview(&actor, "ak.space.update", &target)
+                            .local_authorization_preview(
+                                &actor,
+                                arkret_wire::CapabilityActionId::SPACE_UPDATE,
+                                &target,
+                            )
                             .map(|_| option.id)
                     })
                     .collect::<std::collections::BTreeSet<_>>()

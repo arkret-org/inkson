@@ -169,12 +169,12 @@ pub(in super::super) fn current_space_commit_id_in_store(
         if !matches!(
             kind,
             Some(
-                "ak.space.create"
-                    | "ak.space.update"
-                    | "ak.space.rebalance_ranks"
-                    | "ak.space.archive"
-                    | "ak.space.restore"
-                    | "ak.space.tombstone"
+                arkret_wire::event_kind_str::SPACE_CREATE
+                    | arkret_wire::event_kind_str::SPACE_UPDATE
+                    | arkret_wire::event_kind_str::SPACE_REBALANCE_RANKS
+                    | arkret_wire::event_kind_str::SPACE_ARCHIVE
+                    | arkret_wire::event_kind_str::SPACE_RESTORE
+                    | arkret_wire::event_kind_str::SPACE_TOMBSTONE
             )
         ) {
             continue;
@@ -186,7 +186,7 @@ pub(in super::super) fn current_space_commit_id_in_store(
             .payload
             .get("body")
             .or_else(|| record.payload.get("payload"));
-        let derived = (kind == Some("ak.space.create"))
+        let derived = (kind == Some(arkret_wire::event_kind_str::SPACE_CREATE))
             .then(|| {
                 record
                     .payload
@@ -252,12 +252,12 @@ pub(in super::super) fn current_strand_commit_id_in_store(
         if !matches!(
             kind,
             Some(
-                "ak.strand.create"
-                    | "ak.strand.update"
-                    | "ak.strand.tracks.update"
-                    | "ak.strand.stage.set"
-                    | "ak.strand.archive"
-                    | "ak.strand.restore"
+                arkret_wire::event_kind_str::STRAND_CREATE
+                    | arkret_wire::event_kind_str::STRAND_UPDATE
+                    | arkret_wire::event_kind_str::STRAND_TRACKS_UPDATE
+                    | arkret_wire::event_kind_str::STRAND_STAGE_SET
+                    | arkret_wire::event_kind_str::STRAND_ARCHIVE
+                    | arkret_wire::event_kind_str::STRAND_RESTORE
             )
         ) {
             continue;
@@ -269,7 +269,7 @@ pub(in super::super) fn current_strand_commit_id_in_store(
             .payload
             .get("body")
             .or_else(|| record.payload.get("payload"));
-        let derived = (kind == Some("ak.strand.create"))
+        let derived = (kind == Some(arkret_wire::event_kind_str::STRAND_CREATE))
             .then(|| {
                 record
                     .payload

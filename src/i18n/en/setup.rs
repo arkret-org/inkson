@@ -57,7 +57,6 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "setup.axis.history_access.unset",
         "History access is not set.",
     );
-    dict.set("setup.axis.encryption", "Encryption");
     dict.set("setup.axis.mls_activation", "Initialize MLS after creation");
     dict.set(
         "setup.axis.mls_activation.question",
@@ -384,24 +383,8 @@ fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
         "invalid base URL: {error}",
     );
     dict.set("setup.space.field.title", "Space title");
-    dict.set(
-        "setup.space.field.title_placeholder",
-        "Backlog, Roadmap, Onboarding...",
-    );
     dict.set("setup.space.field.kind", "Kind");
-    dict.set(
-        "setup.space.field.summary_placeholder",
-        "Optional description.",
-    );
     dict.set("setup.space.field.parent", "Parent Space (optional)");
-    dict.set(
-        "setup.space.parent.no_realm",
-        "Choose New Space from a Realm or Space row in the sidebar to set the home Realm.",
-    );
-    dict.set(
-        "setup.space.parent.no_siblings",
-        "No sibling Spaces in this Realm yet — leave at root.",
-    );
     dict.set("setup.space.action.create", "Create Space");
     dict.set("setup.space.outcome", "Outcome");
     dict.set("setup.space.outcome.hint", "Space create");
@@ -414,20 +397,8 @@ fn setup_space_strings(dict: &mut BuiltinTranslationDict) {
         "Create a Space above to enable lifecycle actions on it.",
     );
     dict.set("setup.space.action.archive", "Archive");
-    dict.set(
-        "setup.space.action.archive.title",
-        "Set state to archived; server doesn't cascade.",
-    );
     dict.set("setup.space.action.restore", "Restore");
-    dict.set(
-        "setup.space.action.restore.title",
-        "Move archived → active; only valid from archived.",
-    );
     dict.set("setup.space.action.tombstone", "Tombstone");
-    dict.set(
-        "setup.space.action.tombstone.title",
-        "Irreversible. Server rejects if live child Spaces / placement Strands exist.",
-    );
     dict.set(
         "setup.space.tombstone_warning",
         "Tombstone is irreversible — server rejects with space_has_live_dependents if any child Space or placement Strand is still live (spec §3.4).",
@@ -483,7 +454,6 @@ fn setup_overview_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("setup.overview.board", "Board");
     dict.set("setup.overview.board.hint", "after bootstrap");
     dict.set("setup.overview.board.open_current", "Open Current Realm");
-    dict.set("setup.overview.board.open", "Open Board");
     dict.set("setup.overview.moved", "What Moved");
     dict.set("setup.overview.moved.hint", "IA cleanup");
     dict.set(

@@ -32,9 +32,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.audit.epoch", "Registration epoch");
     dict.set("applets.audit.accepted_grant", "Receipt accepted grant");
     dict.set("applets.audit.not_accepted", "Grant not accepted");
-    dict.set("applets.audit.rejection", "Rejected scope and reason");
-    dict.set("applets.audit.widget", "Widget policy");
-    dict.set("applets.audit.no_policy", "No Widget policy declared");
     dict.set(
         "applets.audit.unconfirmed",
         "No receipt; outcome unconfirmed. The original request can be resumed.",
@@ -116,7 +113,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "Realm administrator access required",
     );
     dict.set("applets.access_unknown", "Could not verify access");
-    dict.set("applets.check_access", "Checking access…");
     dict.set("applets.ghost_mode", "Ghost provisioning");
     dict.set("applets.ghost_off", "Disabled");
     dict.set("applets.ghost_controller", "Controller approval");
@@ -136,7 +132,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.signatures", "Approval signatures (JSON)");
     dict.set("applets.export_review", "Export review request");
     dict.set("applets.registration_event", "Registration event JSON");
-    dict.set("applets.recheck", "Check again");
     dict.set("applets.import", "Import JSON");
     dict.set("applets.managed_member", "Applet-managed");
     dict.set(
@@ -153,10 +148,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "applets.manifest_placeholder",
         "Applet package or installation JSON",
     );
-    dict.set(
-        "applets.actions_placeholder",
-        "approved actions, comma or newline separated",
-    );
     dict.set("applets.preview_plan", "Preview plan");
     dict.set("applets.install", "Install applet");
     dict.set(
@@ -164,7 +155,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "No Applet Services observed in this Realm.",
     );
     dict.set("applets.trace_events", "Trace events");
-    dict.set("applets.revoke_scope", "Uninstall target");
     dict.set("applets.bot_name", "Bot display name (optional)");
     dict.set("applets.create_bot", "Create Bot");
     dict.set(
@@ -186,14 +176,8 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.configure_recover", "Check original result");
     dict.set("applets.configure_cancel", "Cancel this request");
     dict.set("applets.configure_retry", "Retry original request");
-    dict.set(
-        "applets.trace_empty",
-        "No events observed for this applet yet.",
-    );
     dict.set("applets.registered_count", "{count} registered");
     dict.set("applets.operation_id", "operation_id {value}");
-    dict.set("applets.trace_title", "Accountability trace — {value}");
-    dict.set("applets.event_id", "event_id {value}");
     dict.set(
         "applets.feedback.invalid_manifest",
         "Provide installation material or a package with its registration event.",
