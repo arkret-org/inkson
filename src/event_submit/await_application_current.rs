@@ -34,6 +34,25 @@ impl EventSubmitter {
                 crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
                 continue;
             }
+            // Private streams carry their own signed cut, outside the ordinary
+            // Realm index. Validate the committed cut and its full prefix here.
+            // The application gate then checks the live subscription, installed
+            // epoch and encrypted envelope against that same scope.
+            if store.read(|state| state.is_known_sidecar(realm.as_str())) {
+                let scope = intent.scope_ref();
+                let input = crate::mls::send_gate::MlsSendGateInput::capture(store, scope);
+                let current =
+                    crate::mls::send_gate::read_durable_mls_current(&input, scope).await?;
+                anyhow::ensure!(
+                    current.is_some()
+                        && store.read(|state| state.active_authority().as_ref() == Some(authority)
+                            && state.live_sidecar_position(realm.as_str()).is_some()
+                            && !state.current_reset_required()
+                            && !state.realm_detail_invalidated(realm.as_str())),
+                    "Private application current is unavailable"
+                );
+                return Ok(());
+            }
             let location = store.read(crate::state::LocalStateStore::current_index_location);
             let index = crate::state::CurrentIndex::open_committed(authority, location, || {
                 store.read(|state| {

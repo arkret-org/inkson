@@ -635,33 +635,18 @@ async fn reconcile_sidecar_mls_attempt(
     let secret =
         crate::mls::runtime::load_device_checkpoint_secret(secure.as_ref(), authority, device)
             .context("Sidecar checkpoint key is unavailable")?;
-    let devices = crate::transport::keys::list_devices(&http).await?;
-    guard()?;
-    let mut targets = devices
-        .devices
+    // A device inventory proves account authorization, not consent to
+    // enroll each sibling as a new reader of this private conversation.
+    // Preserve existing eligible leaves in roster repair. Only the reviewed
+    // Agent permissions supply targets for this Add path.
+    let targets = view
+        .current_permissions
         .iter()
-        .filter(|target| {
-            target.device_id != *device
-                && target.status == arkret_sdk::DeviceSummaryStatus::Active
-                && target.verification_state == arkret_sdk::DeviceSummaryVerificationState::Verified
-                && target.authorized_event_ref.is_some()
-                && target.validate().is_ok()
-        })
-        .map(|target| {
-            (
-                authority.principal_id.clone(),
-                Some(target.device_id.clone()),
-            )
-        })
+        .flatten()
+        .filter(|p| p.permission_commit_id.is_some())
+        .map(|agent| agent.agent_account_id.clone())
         .collect::<Vec<_>>();
-    targets.extend(
-        view.current_permissions
-            .iter()
-            .flatten()
-            .filter(|p| p.permission_commit_id.is_some())
-            .map(|agent| (agent.agent_account_id.principal_id.clone(), None)),
-    );
-    for (agent, target_device) in targets {
+    for agent in targets {
         // Revalidate the exact scope and controller on each cut. A removed
         // Agent is never claimed from an earlier displayed desired set.
         view = garth::sidecar_query::get(
@@ -678,53 +663,26 @@ async fn reconcile_sidecar_mls_attempt(
                 && view.current_permissions == expected.current_permissions,
             "Private audience or scope changed"
         );
-        let endpoint = if let Some(target_device) = &target_device {
-            // Re-check device lifecycle at this cut. A stale account inventory
-            // cannot authorize a new leaf after revoke or generation fencing.
-            let devices = crate::transport::keys::list_devices(&http).await?;
-            guard()?;
-            if !devices.devices.iter().any(|target| {
-                target.device_id == *target_device
-                    && target.status == arkret_sdk::DeviceSummaryStatus::Active
-                    && target.verification_state
-                        == arkret_sdk::DeviceSummaryVerificationState::Verified
-                    && target.authorized_event_ref.is_some()
-                    && target.validate().is_ok()
-            }) {
-                continue;
-            }
-            arkret_sdk::MlsEndpointIdentity::human_device(
-                authority.principal_id.clone(),
-                target_device.clone(),
-            )
-        } else {
-            if !view
-                .current_permissions
-                .iter()
-                .flatten()
-                .filter(|p| p.permission_commit_id.is_some())
-                .any(|recipient| {
-                    recipient.agent_account_id.principal_id == agent
-                        && recipient.agent_account_id.station_id == authority.station_id
-                })
-            {
-                continue;
-            }
-            let actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId::new(
-                agent.clone(),
-                authority.station_id.clone(),
-            ));
-            let endpoint = garth::agent_runtime::current_owned_agent_endpoint(
-                &http,
-                &actor,
-                authority,
-                &garth::SystemClock,
-            )
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("Sidecar Agent is unavailable"))?;
-            guard()?;
-            endpoint
-        };
+        anyhow::ensure!(
+            agent.station_id == authority.station_id
+                && view
+                    .current_permissions
+                    .iter()
+                    .flatten()
+                    .any(|recipient| recipient.permission_commit_id.is_some()
+                        && recipient.agent_account_id == agent),
+            "Private Agent enrollment changed"
+        );
+        let target_actor = arkret_sdk::ActorId::account(agent.clone());
+        let endpoint = garth::agent_runtime::current_owned_agent_endpoint(
+            &http,
+            &target_actor,
+            authority,
+            &garth::SystemClock,
+        )
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Sidecar Agent is unavailable"))?;
+        guard()?;
         let checkpoint = state
             .read(|store| store.mls_checkpoint_for_scope_and_group(&scope, group_id.as_str()))
             .ok_or_else(|| anyhow::anyhow!("Sidecar has no local MLS checkpoint"))?;
@@ -732,10 +690,6 @@ async fn reconcile_sidecar_mls_attempt(
             crate::mls::persistence::restore_envelope(&checkpoint, &secret, checkpoint.epoch)
                 .map_err(|error| anyhow::anyhow!(error.to_string()))
                 .context("Sidecar private checkpoint could not be restored")?;
-        let target_actor = arkret_sdk::ActorId::account(arkret_sdk::AccountId {
-            station_id: authority.station_id.clone(),
-            principal_id: agent.clone(),
-        });
         if group
             .verified_leaf_bindings()
             .context("Sidecar local leaf bindings could not be verified")?
@@ -789,15 +743,15 @@ async fn reconcile_sidecar_mls_attempt(
             next_epoch,
             current.current_key_access_revision,
         )?;
-        let (claim_id, outcome) = if let Some(claim) = inline.iter().find(|item| {
-            target_device.is_none()
-                && Some(&item.agent) == target_actor.as_account_id()
-                && item.endpoint == endpoint
-        }) {
+        let (claim_id, outcome) = if let Some(claim) = inline
+            .iter()
+            .find(|item| item.agent == agent && item.endpoint == endpoint)
+        {
             anyhow::ensure!(
                 claim.outcome.claim_receipt.expires_at > arkret_canonical::Timestamp::now(),
                 "Sidecar claim expired"
             );
+            trace_preparation_stage("endpoint_inline_claim_verified");
             (claim.token.clone(), claim.outcome.clone())
         } else {
             let claim_id = crate::mls_api_helpers::generate_mls_claim_request_token()?;
@@ -806,18 +760,18 @@ async fn reconcile_sidecar_mls_attempt(
             let outcome = clients
                 .mls()
                 .claim_key_package(
-                    agent.as_str(),
+                    agent.principal_id.as_str(),
                     &scope,
                     authority.principal_id.as_str(),
                     device.as_str(),
                     Some(authority.station_id.as_str()),
                     &claim_id,
-                    target_device.as_ref().map(|device| device.as_str()),
+                    None,
                     group_id.as_str(),
-                    target_device.is_none().then_some(&endpoint),
+                    Some(&endpoint),
                     None,
                     None,
-                    target_device.is_none().then_some(&view),
+                    Some(&view),
                 )
                 .await?;
             trace_preparation_stage("endpoint_claim_finished");
@@ -859,6 +813,8 @@ async fn reconcile_sidecar_mls_attempt(
             .author_for_direct_submission(&draft.commit)
             .await?;
         guard()?;
+        let commit_id = authored.event().event_id.clone();
+        trace_preparation_stage("endpoint_add_authored");
         let welcomes = (draft.welcomes)(authored.event()).map_err(anyhow::Error::msg)?;
         guard()?;
         submitter
@@ -872,7 +828,33 @@ async fn reconcile_sidecar_mls_attempt(
                 draft.staged_checkpoint,
             )
             .await?;
+        trace_preparation_stage("endpoint_add_submitted");
         guard()?;
+        // Roster repair must use the accepted post-Add epoch. Do not
+        // substitute a concurrent writer's commit or a changed selection.
+        let installed = garth::sidecar_query::get(
+            &http,
+            authority,
+            &expected.sidecar.id,
+            Some(expected.sidecar.source_realm_id.as_str()),
+        )
+        .await?;
+        guard()?;
+        genesis_binding(&installed, authority)?;
+        anyhow::ensure!(
+            installed.sidecar == view.sidecar
+                && installed.current_permissions == expected.current_permissions
+                && installed.mls_context.genesis_event_ref
+                    == expected.mls_context.genesis_event_ref
+                && installed.mls_context.epoch == next_epoch
+                && state.read(|store| store
+                    .mls_checkpoint_for_scope(&scope)
+                    .is_some_and(|checkpoint| checkpoint.epoch == next_epoch
+                        && checkpoint.group_state_event_id.as_ref() == Some(&commit_id))),
+            "Sidecar Add or confirmed reader set changed before roster repair"
+        );
+        view = installed;
+        trace_preparation_stage("endpoint_add_installed");
     }
     reconcile_existing_sidecar_leaves(api, state, authority, device, &view, false, &guard).await?;
     guard()?;
@@ -896,9 +878,11 @@ pub(crate) async fn prepare_founding_genesis(
     state: &StateStoreHandle,
     authority: &arkret_sdk::AccountId,
     device: &arkret_sdk::DeviceId,
-    id: &arkret_sdk::RealmId,
+    create: &arkret_sdk::AuthoredEvent,
+    main: &arkret_sdk::AuthoredEvent,
     fence: &crate::transport::auth::AuthoringSessionFence,
 ) -> anyhow::Result<SidecarMlsGenesisSubmission> {
+    let id = &arkret_sdk::RealmId::from_event_id(&create.event_id);
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: id.clone(),
     };
@@ -957,19 +941,11 @@ pub(crate) async fn prepare_founding_genesis(
         }
     };
     fence.check()?;
-    let operation = state
-        .write(|store| {
-            crate::mls::group_events::build_creator_mls_genesis_event_for_sidecar_scope(
-                store,
-                id.as_str(),
-                &id,
-                authority.principal_id.as_str(),
-                Some(&summary),
-                &binding,
-            )
-        })
-        .map_err(anyhow::Error::msg)?
-        .ok_or_else(|| anyhow::anyhow!("Sidecar Genesis authoring returned no original unit"))?;
+    let operation = state.read(|store| {
+        crate::mls::group_events::build_founding_sidecar_genesis(
+            store, create, main, &summary, &binding,
+        )
+    })?;
     fence.check()?;
     trace_preparation_stage("genesis_submit_started");
     let event = submitter

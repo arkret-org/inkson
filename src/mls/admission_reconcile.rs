@@ -92,6 +92,7 @@ async fn submit_mls_admission_for_invitee(
         device_id: account.device_id.clone(),
     };
     let direct = state_store.read(|store| direct_admission(store, &realm_id));
+    let sibling_leaf = target_device_id_override.is_some() && !direct;
     let mut private_claim = None;
     let claim_route = if target_agent.is_some() {
         MemberJoinKeyPackageRoute {
@@ -175,6 +176,31 @@ async fn submit_mls_admission_for_invitee(
             &invitee_actor,
             &arkret_sdk::DeviceId::new(target_device)?,
         )?;
+    }
+    // The joining Device's authorization cannot be reused for a sibling.
+    // Its signed allocation lives at the governance Station, not necessarily
+    // in this committer's local store. Never substitute a different endpoint.
+    if sibling_leaf && private_claim.is_none() {
+        let source = membership_source
+            .as_ref()
+            .context("missing current membership for first leaf")?;
+        let target = target_device_id.context("missing first-leaf Device")?;
+        let realm = arkret_sdk::RealmId::new(realm_id.clone())?;
+        let claim = super::private_admission::discover_first_leaf(
+            &api.sdk_http_client()?,
+            &device_scope,
+            &realm,
+            &source.commit_id,
+            &invitee_actor,
+        )
+        .await?
+        .context("waiting for the sibling Device's signed first-leaf allocation")?;
+        anyhow::ensure!(
+            matches!(&claim.target().endpoint, arkret_wire::EndpointId::Device { device_id }
+                if device_id.as_str() == target),
+            "first-leaf allocation names a different Device"
+        );
+        private_claim = Some(claim);
     }
     let claim_request_token = match private_claim.as_ref() {
         Some(claim) => claim.request_id.clone(),

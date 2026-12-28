@@ -60,6 +60,7 @@ impl ChatController {
         set!(initial_sync_finished, false);
         set!(typing_next_expires_at_ms, None);
         set!(sidecar_send_pending, false);
+        set!(sidecar_route_pending, false);
         set!(sidecar_enrollment, None);
         let _ = self
             .selection_revision

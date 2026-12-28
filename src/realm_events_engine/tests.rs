@@ -2417,6 +2417,16 @@ async fn verified_native_sidecar_prefix_survives_restart_and_requires_the_signed
     });
     assert!(installed.is_ok());
     let atomic_reload = open(directory.join("atomic-cut.json"));
+    // Exercise the exact durable lookup used by the encrypted send gate.
+    assert_eq!(
+        atomic_reload
+            .capture_committed_account_read()
+            .unwrap()
+            .sidecar_current(sidecar.as_str())
+            .await
+            .unwrap(),
+        snapshot
+    );
     assert_eq!(
         serde_json::to_value(atomic_reload.load()).unwrap(),
         serde_json::to_value(atomic.load()).unwrap()

@@ -66,10 +66,11 @@ impl CommittedAccountRead {
         &self,
         id: &str,
     ) -> anyhow::Result<arkret_sdk::RealmStateSnapshot> {
-        let rows: imbl::OrdMap<String, arkret_sdk::RealmStateSnapshot> =
+        use crate::state::account_items::sidecar_storage::Stored;
+        let rows: imbl::OrdMap<String, Stored> =
             self.map("verified_sidecar_current", Some(id)).await?;
         rows.get(id)
-            .cloned()
+            .map(|row| row.0.clone())
             .ok_or_else(|| anyhow::anyhow!("Private current is not durable"))
     }
     pub(crate) async fn pending_consumes(
@@ -119,10 +120,7 @@ pub(super) async fn committed_map_async<T: serde::de::DeserializeOwned + Clone>(
         return Ok(imbl::OrdMap::new());
     }
     let data_scope = item_scope(scope, &expected.incarnation)?;
-    let mut prefix = record_field_prefix(&data_scope, field);
-    if let Some(key) = scope_key {
-        prefix.push_str(&scope_bucket(key)?);
-    }
+    let prefix = committed_map_prefix(&data_scope, field, scope_key)?;
     let mut result = imbl::OrdMap::new();
     for (key, physical_record) in expected
         .physical

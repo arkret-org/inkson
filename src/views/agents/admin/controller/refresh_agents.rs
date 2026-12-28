@@ -109,6 +109,7 @@ impl AgentAdminController {
             let view = match result {
                 Ok(view) => view,
                 Err(err) => {
+                    tracing::warn!("Agent controller detail read failed");
                     self.last_op_status.revise(|value| {
                         *value = format!("Failed to load agent details: {}", err.display());
                     });
@@ -134,6 +135,9 @@ impl AgentAdminController {
                     *row = view;
                 }
             });
+            if target.is_none() {
+                tracing::debug!("No trusted Agent provision receipt for the selected controller");
+            }
             self.runtime_target.revise(|value| *value = target);
         });
     }

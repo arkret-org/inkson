@@ -22,22 +22,44 @@ pub(crate) fn mls_base_epoch_ref_for_scope(
         .map(|event_id| event_id.to_string())
 }
 
-pub(crate) fn build_creator_mls_genesis_event_for_sidecar_scope(
-    state_store: &mut LocalStateStore,
-    realm_id: &str,
-    sidecar_id: &arkret_sdk::RealmId,
-    actor_id: &str,
-    fresh_summary: Option<&crate::mls::runtime::InitialMlsCheckpointSummary>,
+/// Only the atomic Sidecar founding request can use its own signed prefix
+/// instead of an already committed history (models/sidecar §3.1).
+pub(crate) fn build_founding_sidecar_genesis(
+    state_store: &LocalStateStore,
+    create: &arkret_sdk::AuthoredEvent,
+    main: &arkret_sdk::AuthoredEvent,
+    summary: &crate::mls::runtime::InitialMlsCheckpointSummary,
     binding: &arkret_sdk::MlsGovernanceBindingPayload,
-) -> Result<Option<crate::operation::LocalOperation>, String> {
-    build_creator_mls_genesis_event_for_scope(
-        state_store,
-        &effective_scope_for(realm_id, Some(sidecar_id))?,
-        realm_id,
-        actor_id,
-        fresh_summary,
-        Some(binding),
+) -> anyhow::Result<crate::operation::LocalOperation> {
+    arkret_models_collaboration::sidecar_operations::validate_founding_unit(
+        create.event(),
+        main.event(),
+    )?;
+    let id = arkret_sdk::RealmId::from_event_id(&create.event_id);
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: id.clone(),
+    };
+    let authority = state_store
+        .active_authority()
+        .ok_or_else(|| anyhow::anyhow!("Missing Sidecar creator Account"))?;
+    anyhow::ensure!(
+        create.actor_id.as_account_id() == Some(&authority)
+            && summary.realm_id == id.as_str()
+            && binding.effective_scope() == &scope
+            && !state_store.mls_genesis_emitted_for_scope(&scope),
+        "Sidecar founding prefix differs from the selected creator or MLS scope"
+    );
+    crate::mls::content_roots::sidecar_creation_strategy(&id, create.event())?;
+    let payload = crate::mls::runtime::build_mls_genesis_payload(summary, binding)
+        .map_err(|error| anyhow::anyhow!(error.user_message()))?;
+    crate::operation::TypedOperationBuilder::new_for_actor::<arkret_sdk::event_spec::MlsGenesis>(
+        scope,
+        arkret_sdk::ActorId::account(authority),
+        payload,
     )
+    .target_ref(&summary.group_id)
+    .build_sdk_event("inkson")
+    .map_err(Into::into)
 }
 
 pub(crate) fn build_creator_mls_genesis_event_for_scope(

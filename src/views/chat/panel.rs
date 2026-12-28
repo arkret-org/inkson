@@ -246,7 +246,7 @@ pub(super) fn target(
             }
         });
     });
-    let sidecar_pending = scope.cage(false);
+    let sidecar_pending = controller.sidecar_route_pending;
     let composer_context = context.clone();
     let composer_props = props.clone();
     let composer_account = account.clone();

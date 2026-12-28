@@ -145,6 +145,19 @@ fn scope_bucket(key: &str) -> anyhow::Result<String> {
             .replace(':', "-")
     ))
 }
+// MLS checkpoints share a bucket across epochs. Other keyed maps store
+// one record directly under the field prefix, with no scope bucket.
+fn committed_map_prefix(scope: &str, field: &str, key: Option<&str>) -> anyhow::Result<String> {
+    match key {
+        None => Ok(record_field_prefix(scope, field)),
+        Some(key) if field == "mls_snapshots" => Ok(format!(
+            "{}{}",
+            record_field_prefix(scope, field),
+            scope_bucket(key)?
+        )),
+        Some(key) => record_key(scope, &[field.to_owned(), key.to_owned()]),
+    }
+}
 fn record_key(scope: &str, path: &[String]) -> anyhow::Result<String> {
     let field = path
         .first()
@@ -1142,10 +1155,7 @@ pub(super) fn committed_map<T: serde::de::DeserializeOwned + Clone>(
             return Ok(imbl::OrdMap::new());
         }
         let data_scope = item_scope(scope, &expected.incarnation)?;
-        let mut prefix = record_field_prefix(&data_scope, field);
-        if let Some(key) = scope_key {
-            prefix.push_str(&scope_bucket(key)?);
-        }
+        let prefix = committed_map_prefix(&data_scope, field, scope_key)?;
         let mut result = imbl::OrdMap::new();
         for (key, physical_record) in expected
             .physical

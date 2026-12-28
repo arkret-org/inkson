@@ -788,7 +788,13 @@ async fn authenticated_session(
     let provider =
         session_transport_provider(runtime.as_ref(), &grant, &device_handle, secure_store).await?;
     let on_error = |error: garth::Error| {
-        if matches!(&error, garth::Error::SessionRefreshProofRejected(_))
+        // A background transport can observe revocation first. Once Garth
+        // retires that provider, a later bootstrap sees only a missing grant.
+        let error = anyhow::Error::from(error);
+        if (matches!(
+            error.downcast_ref::<garth::Error>(),
+            Some(garth::Error::SessionRefreshProofRejected(_))
+        ) || crate::api_error::is_device_revoked_error(&error))
             && let (Some(generation), Some(app)) =
                 (generation, crate::presentation::current_context())
             && app.state_store.read(|store| {
@@ -804,7 +810,7 @@ async fn authenticated_session(
                 crate::api_error::localized_error_copy("error.session_expired"),
             );
         }
-        anyhow::Error::from(error)
+        error
     };
     if matches!(trigger, RefreshTrigger::Unauthorized) {
         provider

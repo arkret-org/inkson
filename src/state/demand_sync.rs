@@ -362,6 +362,10 @@ impl LocalStateStore {
     pub(crate) fn sync_requested_realm_list_after(&self) -> Option<Cursor> {
         self.cached.demand_sync.requested_list_after.clone()
     }
+    pub(crate) fn sync_realm_list_snapshot(&self) -> Option<String> {
+        self.cached.demand_sync.list_snapshot.clone()
+    }
+
     pub(crate) fn sync_realm_list_after(&self) -> Option<Cursor> {
         self.cached.demand_sync.list_after.clone()
     }

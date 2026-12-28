@@ -163,7 +163,17 @@ pub fn is_terminal_session_grant_refresh_error(error: &anyhow::Error) -> bool {
         return true;
     }
     api_error_status_and_envelope(error).is_some_and(|(status, envelope)| {
-        terminal_session_grant_replay_error(status, envelope)
+        // key-management §6.2: a refused predecessor at the refresh
+        // endpoint requires sign-in. Ordinary resource 401s can still refresh.
+        (status == StatusCode::UNAUTHORIZED
+            && envelope.status == status.as_u16()
+            && envelope.recovery_class == arkret_wire::RecoveryClass::ReauthenticateOrRecover
+            && matches!(
+                envelope.diagnostic_code(),
+                "unauthenticated" | "auth_expired"
+            )
+            && envelope.validate().is_ok())
+            || terminal_session_grant_replay_error(status, envelope)
             || terminal_session_grant_refresh_code(envelope.diagnostic_code())
             || is_terminal_session_grant_api_error(status, envelope)
     })

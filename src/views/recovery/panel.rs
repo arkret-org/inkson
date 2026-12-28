@@ -474,14 +474,10 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
     let copy_state = state.clone();
     let copy_owner = scope.downgrade();
     let retry = state.confirmation;
-    let material = context.clone();
+    let established = scope.bond(move || !fingerprint.get().is_empty() || backed_up.get());
     let generate_enabled = scope.bond(move || {
         phase.get() != EnrollPhase::Publishing
-            && !(phase.get() == EnrollPhase::Idle
-                && (!fingerprint.get().is_empty()
-                    || material
-                        .state_store
-                        .read(crate::components::mls_recovery_backup_configured)))
+            && !(phase.get() == EnrollPhase::Idle && established.get())
     });
     let live_enabled =
         scope.bond(move || !live.get().is_empty() && phase.get() != EnrollPhase::Publishing);
@@ -868,7 +864,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: crate::routes::Ro
                                             "recovery.panel.publishing_button"
                                         } else if phase.get() == EnrollPhase::CustodyConfirmation {
                                             "recovery.panel.start_over"
-                                        } else if fingerprint.get().is_empty() {
+                                        } else if !established.get() {
                                             "recovery.panel.generate"
                                         } else {
                                             "recovery.panel.handoff_required"

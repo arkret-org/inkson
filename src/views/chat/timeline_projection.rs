@@ -158,6 +158,83 @@ thread_local! {
     pub(super) static ORDINARY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// A verified current cut can carry the only remaining copy of a Message
+// tombstone. Never infer it from a withheld Event or an Event-only redaction.
+fn apply_current_message_redactions(
+    rows: &mut Vec<ChatMessage>,
+    view: &crate::current_projection::RealmCurrentView,
+) {
+    use arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue;
+    use arkret_wire::{CurrentSelector, CurrentState};
+    let Ok(realm) = arkret_sdk::RealmId::new(view.realm_id.as_str()) else {
+        return;
+    };
+    for entry in &view.entries {
+        let CurrentState::Value {
+            selector: CurrentSelector::ObjectRedaction { target_ref },
+            revision,
+            value,
+        } = entry
+        else {
+            continue;
+        };
+        let Ok(id) = arkret_sdk::MessageId::new(target_ref.as_str()) else {
+            continue;
+        };
+        let event = id.event_id().to_string();
+        rows.retain(|row| {
+            row.realm_id != view.realm_id
+                || !(row.matches_id_or_protocol(id.as_str()) || row.id == event)
+        });
+        let Ok(redaction) = serde_json::from_value::<ObjectRedactionCurrentValue>(value.clone())
+        else {
+            continue;
+        };
+        if redaction
+            .validate_at_revision(id.as_str(), revision)
+            .is_err()
+            || redaction.validate_realm(&realm).is_err()
+        {
+            continue;
+        }
+        let Some(stub) = redaction.redacted_message else {
+            continue;
+        };
+        let Some(strand) = stub.strand_id else {
+            continue;
+        };
+        rows.push(ChatMessage {
+            realm_id: view.realm_id.clone(),
+            id: event,
+            protocol_message_id: Some(id.to_string()),
+            strand_id: strand.to_string(),
+            created_at: stub.created_at,
+            timestamp: stub
+                .created_at
+                .map(|ts| ts.utc_datetime().strftime("%H:%M").to_string())
+                .unwrap_or_default(),
+            actor_id: None,
+            sender: String::new(),
+            executed_by: None,
+            body: String::new(),
+            content_format: None,
+            protocol_content: None,
+            local_scope: None,
+            reply_to: None,
+            reactions: Vec::new(),
+            redacted: true,
+            edited: false,
+            revisions: Vec::new(),
+            revision_source: None,
+            pending: false,
+            failed: false,
+            error: None,
+            mentions: Vec::new(),
+            crypto_state: MessageCryptoState::Plaintext,
+        });
+    }
+}
+
 pub(super) fn ordinary_timeline_projection(
     scope: &Scope,
     state_store: crate::presentation::SharedStateStore,
@@ -209,6 +286,14 @@ pub(super) fn ordinary_timeline_projection(
                     projected_message_rows = folded.len(),
                     "Ordinary timeline projection inputs observed"
                 );
+            }
+            if let Some(view) = &snapshot.current
+                && view.complete_cut
+                && store
+                    .current_product_cut_generation(&view.realm_id)
+                    .is_some()
+            {
+                apply_current_message_redactions(&mut folded, view);
             }
             position_local_timeline_rows(folded)
         })

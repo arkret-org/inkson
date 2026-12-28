@@ -128,6 +128,7 @@ pub(super) fn chat_effects(
         token,
         state_store.clone(),
         controller.status_msg,
+        controller.sidecar_route_pending,
     );
     super::direct_authority::direct_authority(
         scope,

@@ -426,6 +426,7 @@ pub(super) struct ChatController {
     pub blocked_show_anyway: Cage<std::collections::BTreeSet<String>>,
     pub account_display_name: Cage<String>,
     pub sidecar_send_pending: Cage<bool>,
+    pub(crate) sidecar_route_pending: Cage<bool>,
     pub(crate) sidecar_enrollment: Cage<Option<crate::sidecar::PersonalSidecarEnrollment>>,
     /// Member handle lookups already in flight, so a re-render does not issue
     /// the same Directory request twice.
@@ -1063,6 +1064,7 @@ pub(super) fn chat_controller_for_initial_target(
         blocked_show_anyway: scope.cage((std::collections::BTreeSet::<String>::new)()),
         account_display_name: scope.cage((String::new)()),
         sidecar_send_pending: scope.cage(false),
+        sidecar_route_pending: scope.cage(false),
         sidecar_enrollment: scope.cage(None),
         member_handle_fetching: scope.cage((std::collections::BTreeSet::new)()),
     };

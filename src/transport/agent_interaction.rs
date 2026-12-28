@@ -127,7 +127,7 @@ pub(crate) async fn save_private_access(
     http: &arkret_sdk::http_client::Client,
     selection: &crate::sidecar::PersonalSidecarEnrollment,
     state_store: crate::runtime::input::StateStoreHandle,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<arkret_sdk::SidecarView> {
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
     let request_epoch = crate::identity::device_directory::session_cache_epoch();
     let actor = arkret_sdk::ActorId::account(selection.owner.clone());
@@ -174,7 +174,7 @@ pub(crate) async fn save_private_access(
         intents.push(operation.into_intent());
     }
     if intents.is_empty() && !selection.needs_confirmation {
-        return Ok(());
+        return Ok(view);
     }
     let signed = submitter
         .author_independent_events(intents)
@@ -304,11 +304,25 @@ pub(crate) async fn save_private_access(
         .await?;
         fence.check()?;
         anyhow::ensure!(
-            ready.mls_context.genesis_event_ref == selection.mls_context.genesis_event_ref,
+            ready.mls_context.genesis_event_ref == selection.mls_context.genesis_event_ref
+                && ready.current_permissions == accepted.current_permissions,
             "Review the changed private audience before sending"
         );
+        // Install the verified post-Add history before the composer checks
+        // the encrypted send gate for the retained draft.
+        crate::realm_events_engine::refresh_sidecar_history(
+            http,
+            &selection.owner,
+            request_epoch,
+            &selection.sidecar,
+            state_store.clone(),
+            || fence.check().is_ok(),
+        )
+        .await?;
+        fence.check()?;
+        return Ok(ready);
     }
-    Ok(())
+    Ok(*accepted)
 }
 
 pub(crate) async fn submit_sidecar_update(

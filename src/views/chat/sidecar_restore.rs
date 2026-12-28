@@ -181,6 +181,7 @@ pub(super) fn sidecar_reconciliation(
     token: Cage<String>,
     state_store: crate::presentation::SharedStateStore,
     status_msg: Cage<String>,
+    route_pending: Cage<bool>,
 ) {
     let running = RestoreTask::new(scope);
     let hosted = context.hosted_sidecar;
@@ -188,6 +189,13 @@ pub(super) fn sidecar_reconciliation(
     scope.effect({let base_url=base_url.clone();let realm_id=realm_id.clone();let strand_id=strand_id.clone();let authority=authority.clone();let device_id=device_id.clone(); move || {
         let strand_id=strand_id.get();
         let credential = token.get();
+        // The foreground approval owns the frozen claims until its Add and
+        // Welcome finish. Restoration must not request a second allocation.
+        if route_pending.get() {
+            running.cancel();
+            seen.revise(String::clear);
+            return;
+        }
         let Some(session) = hosted.get().filter(|session| {
             session.controller_account_id == authority
                 && session.matches_route(&realm_id, &strand_id)

@@ -83,6 +83,26 @@ fn freshly_generated_words_keep_the_original_whitespace_contract_without_publish
 }
 
 #[test]
+fn accepted_backup_without_local_fingerprint_still_requires_handoff() {
+    let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
+    context.state_store.write(|store| {
+        crate::components::mark_mls_recovery_backup_configured(store, "fixture-accepted-backup");
+    });
+    app.mount(page(
+        app.scope(),
+        context.clone(),
+        crate::routes::Route::SettingsRecovery,
+    ))
+    .unwrap();
+    app.flush().unwrap();
+    let generate = class(&app, "recovery-key-regenerate");
+    assert!(
+        matches!(app.tree().node(generate).unwrap().descriptor.view().props,
+            Props::Button(button) if !button.enabled && button.label == context.tr("recovery.panel.handoff_required"))
+    );
+}
+
+#[test]
 fn established_recovery_material_shows_the_original_guard_metadata_and_closed_advanced_sections() {
     let (app, context, _directory) = crate::views::settings::restored_surface_tests::harness();
     context.state_store.write(|store| {

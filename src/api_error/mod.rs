@@ -661,6 +661,21 @@ mod tests {
     }
 
     #[test]
+    fn refused_predecessor_ends_refresh_but_not_an_ordinary_resource_request() {
+        let refusal = sdk_api_error(401, "unauthenticated");
+        assert!(is_terminal_session_grant_refresh_error(&refusal));
+        assert!(!is_terminal_session_grant_error(&refusal));
+        assert!(!is_terminal_session_grant_refresh_error(&sdk_api_error(
+            503,
+            "unauthenticated"
+        )));
+        assert!(!is_terminal_session_grant_refresh_error(&sdk_api_error(
+            503,
+            "temporarily_unavailable"
+        )));
+    }
+
+    #[test]
     fn committed_device_revocation_is_terminal_for_session_refresh() {
         let error = sdk_api_error(409, arkret_wire::ReasonCode::DEVICE_REVOKED);
 

@@ -119,8 +119,11 @@ pub(crate) async fn read_durable_mls_current(
     if let arkret_sdk::ScopeRef::Realm {
         realm_id: sidecar_id,
     } = scope.authority_scope()
-        && let Ok(snapshot) = read.sidecar_current(sidecar_id.as_str()).await
+        && input
+            .store
+            .read(|store| store.is_known_sidecar(sidecar_id.as_str()))
     {
+        let snapshot = read.sidecar_current(sidecar_id.as_str()).await?;
         anyhow::ensure!(
             input.store.read(|store| read.matches(store)
                 && store.active_authority().as_ref() == Some(authority)

@@ -600,28 +600,39 @@ async fn ensure_owned_sidecar(
                     let create = garth::sidecar_founding::create_intent(
                         &owner,source_realm.clone(),trust,arkret_canonical::Timestamp::now(),
                     )?;
-                    let initial_context = context_ref.clone();
                     let signed = submitter.author_event_unit(vec![
                         Box::new(move |_| Ok(vec![create])),
                         Box::new(move |events| {
                             let [genesis] = events else { anyhow::bail!("Expected one Sidecar genesis") };
                             Ok(vec![garth::sidecar_founding::main_intent(
                                 genesis.event(), arkret_canonical::Timestamp::now(),
-                            )?,garth::sidecar_founding::initial_context_intent(genesis.event(),initial_context,arkret_canonical::Timestamp::now())?])
+                            )?])
                         }),
                     ]).await?;
                     fence.check()?;
-                    let [create, main, context] = <[_; 3]>::try_from(signed)
+                    let [create, main] = <[_; 2]>::try_from(signed)
                         .map_err(|_| anyhow::anyhow!("Expected a signed Sidecar founding unit"))?;
+                    trace_private_send_stage("private_founding_pair_signed");
+                    let genesis = crate::mls::sidecar_bootstrap::prepare_founding_genesis(
+                        &submitter, &store.handle(), &owner, &founding_device, &create, &main, &fence,
+                    ).await?;
                     let create_event = create.into_event();
                     let main_strand_event = main.into_event();
-                    let id=arkret_sdk::RealmId::from_event_id(&create_event.event_id);
-                    let genesis=crate::mls::sidecar_bootstrap::prepare_founding_genesis(&submitter,&store.handle(),&owner,&founding_device,&id,&fence).await?;
+                    // The optional context follows MLS genesis in the same
+                    // atomic ensure request, outside the two-event founding pair.
+                    fence.check()?;
+                    let context = submitter.author_independent_events(vec![
+                        garth::sidecar_founding::initial_context_intent(
+                            &create_event, context_ref.clone(), arkret_canonical::Timestamp::now(),
+                        )?,
+                    ]).await?.pop().ok_or_else(|| anyhow::anyhow!("Missing signed Sidecar context"))?;
+                    fence.check()?;
                     arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
                         idempotency_key: arkret_sdk::IdempotencyKey::new(uuid_v7()).map_err(anyhow::Error::msg)?,
 
                     body:arkret_models_collaboration::sidecar_operations::SidecarEnsureHttpBody{create_event:Some(create_event),main_strand_event:Some(main_strand_event),context_attach_event:Some(context.into_event()),mls_genesis_submission:Some(genesis),..Default::default()}}
                 };
+                trace_private_send_stage("private_founding_request_ready");
                 garth::sidecar_founding::check_frozen(
                     &request,&owner,&expected_method,&source_realm,
                 )?;
@@ -798,6 +809,50 @@ enum PrivateOrigin<'a> {
     },
 }
 
+// A successful Add or local history read can precede the live Account
+// window. Wait only for publication of the exact approved head. Neither
+// a reconnected stream with a new cut nor cached history can authorize it.
+async fn await_private_audience(
+    state: &crate::runtime::input::StateStoreHandle,
+    view: &arkret_sdk::SidecarView,
+    active: impl Fn() -> bool,
+) -> anyhow::Result<()> {
+    let id = view.sidecar.id.as_str();
+    let head = state.read(|store| -> anyhow::Result<_> {
+        let (snapshot, _) = store.verified_sidecar_inputs(id)?;
+        let [head] = snapshot.visible_stream_heads.as_slice() else {
+            anyhow::bail!("Private stream requires one authenticated head");
+        };
+        Ok(head.clone())
+    })?;
+    let next = head
+        .stream_position
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("Private stream position overflow"))?;
+    for _ in 0..60 {
+        anyhow::ensure!(active(), "Private send session changed");
+        let ready = state.read(|store| -> anyhow::Result<_> {
+            let (snapshot, _) = store.verified_sidecar_inputs(id)?;
+            anyhow::ensure!(
+                snapshot.visible_stream_heads.as_slice() == std::slice::from_ref(&head)
+                    && store.active_authority().as_ref()
+                        == Some(&view.sidecar.controller_account_id)
+                    && !store.current_reset_required()
+                    && store.persist_error().is_none()
+                    && crate::sidecar::native_mls_ready_for_view(store, view),
+                "Private recipients or protection changed. Review this draft."
+            );
+            Ok(store.live_sidecar_position(id) == Some(next)
+                && crate::sidecar::host_ready(store, view))
+        })?;
+        if ready {
+            return Ok(());
+        }
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
+    }
+    anyhow::bail!("Waiting for the live private audience. Review the draft before retrying.")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn submit_private_sidecar_message(
     context: Rc<crate::presentation::InksonContext>,
@@ -873,6 +928,7 @@ async fn submit_private_sidecar_message(
         active(),
         "private send belongs to a replaced account session"
     );
+    trace_private_send_stage("private_history_current");
     let private_strand = view.main_strand_id.as_str();
     let solo = matches!(&origin, PrivateOrigin::SoloNote { .. });
     let (journal_strand, source_event_id, attachment_drafts, mentions, addressed_agent_ids) =
@@ -953,6 +1009,7 @@ async fn submit_private_sidecar_message(
                 .collect::<std::result::Result<Vec<_>, _>>()?,
         )?
     };
+    trace_private_send_stage("private_audience_current");
     let content_api = crate::transport::auth::authed_api(base_url, api_token.clone())?;
     let initial_content = crate::attachments::private_message_body(
         &content_api,
@@ -995,6 +1052,7 @@ async fn submit_private_sidecar_message(
         .iter()
         .map(|agent_id| agent_id.as_str().to_owned())
         .collect::<Vec<_>>();
+    trace_private_send_stage("private_content_ready");
     let intent_digest = crate::sidecar::sidecar_submission_intent_digest(
         journal_strand,
         &content_for_sidecar,
@@ -1073,6 +1131,7 @@ async fn submit_private_sidecar_message(
             )
         };
         let message_id = new_chat_local_id();
+        trace_private_send_stage("private_sealing");
         let build = crate::views::secure_send::build_secure_send(
             &api,
             &state_store.handle(),
@@ -1089,6 +1148,7 @@ async fn submit_private_sidecar_message(
         )
         .await
         .map_err(anyhow::Error::msg)?;
+        trace_private_send_stage("private_sealed");
         let local_operation_id = build.message_local_operation_id.to_string();
         let pending = crate::sidecar::PendingSidecarSubmission {
             access: Some(crate::sidecar::PrivateSendAccess::capture(view)),
@@ -1115,6 +1175,9 @@ async fn submit_private_sidecar_message(
             active(),
             "private send belongs to a replaced account session"
         );
+        trace_private_send_stage("private_journal_durable");
+        await_private_audience(&state_store.handle(), view, &active).await?;
+        trace_private_send_stage("private_window_current");
         let latest = garth::sidecar_query::get(
             &api.sdk_http_client()?,
             authority,
@@ -1131,6 +1194,7 @@ async fn submit_private_sidecar_message(
                 && state_store.read(|s| crate::sidecar::host_ready(s, &latest)),
             "The private recipients or protection changed. Review the draft before resending."
         );
+        trace_private_send_stage("private_submission_ready");
         let outcome = crate::views::secure_send::submit_secure_send(
             context,
             &api,
@@ -1144,9 +1208,11 @@ async fn submit_private_sidecar_message(
                 (event_id, status)
             }
             crate::views::secure_send::SecureSendOutcome::MessageFailed { message } => {
+                trace_private_send_stage("private_send_failed");
                 anyhow::bail!(message)
             }
             crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed { failure } => {
+                trace_private_send_stage("private_authoring_failed");
                 anyhow::bail!(crate::i18n::tr(
                     crate::views::chat::model::chat_authoring_failure_message(&failure)
                 ))
@@ -1467,6 +1533,7 @@ async fn drive_sidecar_completion_closes(
         {
             crate::views::secure_send::SecureSendOutcome::Sent { .. } => {}
             crate::views::secure_send::SecureSendOutcome::MessageFailed { message } => {
+                trace_private_send_stage("private_send_failed");
                 anyhow::bail!(message)
             }
             crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed { .. } => {

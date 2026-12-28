@@ -1089,10 +1089,11 @@ pub(super) mod sidecar_storage {
         #[serde(serialize_with = "arkret_wire::stored_snapshot::serialize")]
         pub(super)  &'a RealmStateSnapshot,
     );
-    #[derive(Deserialize)]
+    #[derive(Clone, Deserialize)]
     #[serde(transparent)]
-    struct Stored(
-        #[serde(deserialize_with = "arkret_wire::stored_snapshot::deserialize")] RealmStateSnapshot,
+    pub(in crate::state) struct Stored(
+        #[serde(deserialize_with = "arkret_wire::stored_snapshot::deserialize")]
+        pub(in crate::state) RealmStateSnapshot,
     );
     pub(crate) fn serialize<S: serde::Serializer>(
         entries: &Entries,

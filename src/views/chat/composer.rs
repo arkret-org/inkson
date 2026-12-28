@@ -970,7 +970,70 @@ pub(super) fn chat_composer(
         )
     });
     let primary_send = send.clone();
+    // Approval can finish before the durable MLS read. Keep one intent
+    // bound to the exact draft and approved audience until that read settles.
+    #[derive(Clone)]
+    struct ApprovedDraft {
+        versions: (u64, u64, u64),
+        attachments: u64,
+        reply: u64,
+        device: arkret_sdk::DeviceId,
+        project: String,
+        view: arkret_sdk::SidecarView,
+        epoch: u64,
+    }
+    let approved = scope.cage(None::<Rc<ApprovedDraft>>);
     let resume_send = send.clone();
+    let resume_app = app.clone();
+    scope.effect(move || {
+        let Some(intent) = approved.get() else { return };
+        let current = context.get();
+        let probe = private_probe.get();
+        let preview = preview.get();
+        let view = &intent.view;
+        let valid = current.authority == view.sidecar.controller_account_id
+            && current.device_id == intent.device
+            && current.selected_realm_id == intent.project
+            && crate::identity::device_directory::session_cache_epoch() == intent.epoch
+            && preview.route == arkret_sdk::AgentMentionRoute::Sidecar
+            && current.active_sidecar_session.as_ref().is_some_and(|host| {
+                host.sidecar_id == view.sidecar.id
+                    && host.matches_route(&intent.project, &controller.selected_channel.get())
+                    && host.mls_context.as_ref() == Some(&view.mls_context)
+                    && host.effective_endpoints == view.effective_endpoints
+            })
+            && commands::PendingSidecarDraftFence::capture(
+                controller.draft,
+                controller.mention_picker_state,
+                controller.selected_channel,
+            )
+            .versions
+                == Some(intent.versions)
+            && controller.attachments.try_version().ok() == Some(intent.attachments)
+            && controller.reply_to_message.try_version().ok() == Some(intent.reply)
+            && !controller.sidecar_send_pending.get()
+            && !current.sidecar_route_pending.get()
+            && resume_app
+                .state_store
+                .read(|store| crate::sidecar::host_ready(store, view));
+        if valid && probe.checking {
+            trace_private_send_stage("private_approval_wait_for_gate");
+            return;
+        }
+        approved.revise(|value| *value = None);
+        if valid
+            && preview.secure_enabled
+            && matches!(
+                probe.gate,
+                Some(crate::mls::send_gate::MlsSendGate::Encrypted(_))
+            )
+        {
+            trace_private_send_stage("private_approval_resume");
+            resume_send(true);
+        } else {
+            trace_private_send_stage("private_approval_cancelled");
+        }
+    });
     let secure_send = send;
     let label_app = app.clone();
     let label = scope.bond(move || {
@@ -1061,7 +1124,6 @@ pub(super) fn chat_composer(
             "chat.sidecar.enable_private_reply"
         };
         let client_app = enrollment_app.clone();
-        let resume_send = resume_send.clone();
         let label = enrollment_app.translated_args(scope, key, move || {
             vec![("agents", label.clone()), ("audience", all.clone())]
         });
@@ -1084,7 +1146,9 @@ pub(super) fn chat_composer(
                 let base = client_app.base_url.get_untracked();
                 let token = current.token.get_untracked();
                 let selection = pending.clone();
-                let resume = resume_send.clone();
+                let epoch = crate::identity::device_directory::session_cache_epoch();
+                let attachments = controller.attachments.try_version().ok();
+                let reply = controller.reply_to_message.try_version().ok();
                 let draft = commands::PendingSidecarDraftFence::capture(
                     controller.draft,
                     controller.mention_picker_state,
@@ -1092,7 +1156,7 @@ pub(super) fn chat_composer(
                 );
                 let resume_requested = selection.draft_versions.is_some()
                     && selection.draft_versions == draft.versions;
-                let encrypted = true;
+                let client = client_app.clone();
                 let owner = selection.owner.clone();
                 let device = current.device_id.clone();
                 let project = selection.project.clone();
@@ -1115,22 +1179,97 @@ pub(super) fn chat_composer(
                             .await
                         })
                         .await;
-                    routing.revise(|value| *value = false);
-                    if let Err(error) = result {
-                        controller
-                            .status_msg
-                            .revise(|value| *value = error.display());
-                    } else if resume_requested && draft.finish() {
-                        let current = context.get_untracked();
-                        if current.authority == owner
-                            && current.device_id == device
-                            && current.selected_realm_id == project
-                            && draft_route(controller, &current)
-                                == arkret_sdk::AgentMentionRoute::Sidecar
-                        {
-                            resume(encrypted);
+                    if !routing.is_alive() {
+                        return;
+                    }
+                    if let Ok(view) = &result
+                        && resume_requested
+                    {
+                        trace_private_send_stage("private_approval_wait_for_window");
+                        let wait = super::await_private_audience(
+                            &client.state_store.handle(),
+                            view,
+                            || {
+                                routing.is_alive()
+                                    && approved.is_alive()
+                                    && crate::identity::device_directory::session_cache_epoch()
+                                        == epoch
+                            },
+                        )
+                        .await;
+                        if !routing.is_alive() {
+                            return;
+                        }
+                        if let Err(error) = wait {
+                            trace_private_send_stage("private_approval_window_unavailable");
+                            routing.revise(|value| *value = false);
+                            controller
+                                .status_msg
+                                .revise(|value| *value = error.to_string());
+                            return;
                         }
                     }
+                    routing.revise(|value| *value = false);
+                    let view = match result {
+                        Ok(view) => view,
+                        Err(error) => {
+                            trace_private_send_stage("private_approval_failed");
+                            controller
+                                .status_msg
+                                .revise(|value| *value = error.display());
+                            return;
+                        }
+                    };
+                    let Some(((versions, attachments), reply)) =
+                        draft.versions.zip(attachments).zip(reply)
+                    else {
+                        return;
+                    };
+                    if !resume_requested || !draft.finish() || !approved.is_alive() {
+                        trace_private_send_stage("private_approval_no_current_draft");
+                        return;
+                    }
+                    let current = context.get_untracked();
+                    if current.authority != owner
+                        || current.device_id != device
+                        || current.selected_realm_id != project
+                        || draft_route(controller, &current)
+                            != arkret_sdk::AgentMentionRoute::Sidecar
+                        || !client
+                            .state_store
+                            .read(|store| crate::sidecar::host_ready(store, &view))
+                    {
+                        trace_private_send_stage("private_approval_context_changed");
+                        return;
+                    }
+                    if let Some(mut host) = client.hosted_sidecar.get_untracked() {
+                        if host.controller_account_id != owner
+                            || host.sidecar_id != view.sidecar.id
+                            || !host.matches_route(
+                                &project,
+                                &controller.selected_channel.get_untracked(),
+                            )
+                        {
+                            trace_private_send_stage("private_approval_route_changed");
+                            return;
+                        }
+                        host.native_mls_ready = true;
+                        host.mls_context = Some(view.mls_context.clone());
+                        host.effective_endpoints = view.effective_endpoints.clone();
+                        host.access_readiness = view.access_readiness;
+                        client.hosted_sidecar.revise(|value| *value = Some(host));
+                    }
+                    approved.revise(|value| {
+                        *value = Some(Rc::new(ApprovedDraft {
+                            versions,
+                            attachments,
+                            reply,
+                            device,
+                            project,
+                            view,
+                            epoch,
+                        }))
+                    });
                 });
             },
         ));

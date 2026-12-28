@@ -888,6 +888,10 @@ impl NativeAccountHost {
         realm_id: &arkret_sdk::RealmId,
     ) -> garth::Result<()> {
         self.install_selected_realm(realm_id, true).await?;
+        // A selected detail can arrive before the Account's global turn.
+        // Continue its durable cursor without replacing the filter again,
+        // so retained results also observe departures from other Realms.
+        self.refresh_account_list_for_search().await?;
         // A tightened readable floor can leave a gap in the Account window
         // even though its signed current snapshot is complete. Follow the
         // independent Realm stream from its own verified checkpoint, as the
@@ -916,6 +920,35 @@ impl NativeAccountHost {
             store,
         )
         .await
+    }
+
+    async fn refresh_account_list_for_search(&self) -> garth::Result<()> {
+        use arkret_models_collaboration::sync_frames::account_subscribe::RealmListParameters;
+        let store = self.state_store_handle();
+        let previous = store.read(LocalStateStore::sync_realm_list_snapshot);
+        for _ in 0..32 {
+            let mut request = self.request.clone();
+            request.realm_list_parameters = Some(RealmListParameters {
+                after: None,
+                limit: Some(20),
+            });
+            tokio::time::timeout(
+                std::time::Duration::from_secs(45),
+                self.catch_up_with_request(request),
+            )
+            .await
+            .map_err(|_| garth::Error::Protocol("Account list refresh timed out".to_owned()))??;
+            let current = store.read(LocalStateStore::sync_realm_list_snapshot);
+            if current.is_some()
+                && current != previous
+                && !store.read(LocalStateStore::current_reset_required)
+            {
+                return Ok(());
+            }
+        }
+        Err(garth::Error::Protocol(
+            "Account list was not refreshed before local search".to_owned(),
+        ))
     }
 
     async fn install_selected_realm(
