@@ -445,8 +445,8 @@ fn shell(
     use crate::presentation::widgets::{empty, line, paragraph, plain, reactive_distinct};
     let shell_props = props.clone();
     let class = scope.bond(move || {
-        let sidecar = composer.get().active_sidecar_session.is_some();
-        let right = !shell_props.embedded && right_panel.get().is_some();
+        let sidecar = snapshot.get().sidecar_session.is_some();
+        let right = (!shell_props.embedded || sidecar) && right_panel.get().is_some();
         format!(
             "discussion-shell chat-panel{}{}{}{}{}",
             if shell_props.embedded {
@@ -497,9 +497,21 @@ fn shell(
                 })
             },
         ));
-        actions.push(icon_button(
+    }
+    let embedded = props.embedded;
+    let access_available =
+        scope.bond(move || !embedded || snapshot.get().sidecar_session.is_some());
+    actions.push(reactive_distinct(access_available, move |_, visible| {
+        if !visible {
+            return empty();
+        }
+        icon_button(
             "users",
-            "Members",
+            if embedded {
+                "Private access"
+            } else {
+                "Members"
+            },
             "secondary icon-button discussion-users-toggle",
             true,
             move || {
@@ -511,8 +523,8 @@ fn shell(
                     }
                 })
             },
-        ));
-    }
+        )
+    }));
     let title = reactive_distinct(
         scope.bond(move || snapshot.get().sidecar_security_label),
         move |scope, sidecar_label| {
@@ -895,28 +907,30 @@ fn shell(
     ));
     let panel_context = context.clone();
     let panel_props = props.clone();
-    let side = reactive_distinct(right_panel, move |scope, selected| {
-        if panel_props.embedded {
-            return empty();
-        };
-        match selected {
-            Some(DiscussionSidePanel::Users) => right_panel::users_panel(
-                scope,
-                panel_context.clone(),
-                controller,
-                snapshot,
-                right_panel,
-            ),
-            Some(DiscussionSidePanel::Settings) => right_panel::settings_panel(
-                scope,
-                panel_context.clone(),
-                panel_props.clone(),
-                controller,
-                snapshot,
-                right_panel,
-            ),
-            None => empty(),
+    let visible_panel = scope.bond(move || {
+        if access_available.get() {
+            right_panel.get()
+        } else {
+            None
         }
+    });
+    let side = reactive_distinct(visible_panel, move |scope, selected| match selected {
+        Some(DiscussionSidePanel::Users) => right_panel::users_panel(
+            scope,
+            panel_context.clone(),
+            controller,
+            snapshot,
+            right_panel,
+        ),
+        Some(DiscussionSidePanel::Settings) => right_panel::settings_panel(
+            scope,
+            panel_context.clone(),
+            panel_props.clone(),
+            controller,
+            snapshot,
+            right_panel,
+        ),
+        None => empty(),
     });
     let create = create_dialog(scope, context.clone(), props.clone(), controller);
     let composer = composer::chat_composer(scope, context.clone(), controller, composer, available);

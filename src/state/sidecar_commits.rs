@@ -72,6 +72,43 @@ impl LocalStateStore {
         }
     }
 
+    /// A durable, independently authenticated readback can extend the
+    /// audience's exact prefix while live hints are delayed. Never establish
+    /// a subscription here, or change the Account transport cursor.
+    pub(crate) fn extend_private_audience(&mut self, id: &str, cut: &RealmStateSnapshot) {
+        let Some(live) = self.sidecar_replicas.audience.as_ref() else {
+            return;
+        };
+        let [head] = cut.visible_stream_heads.as_slice() else {
+            return;
+        };
+        let Some(next) = head.stream_position.checked_add(1) else {
+            return;
+        };
+        if live.id != id
+            || next <= live.position
+            || live.subscription.upgrade().is_none()
+            || live.session_epoch != crate::identity::device_directory::session_cache_epoch()
+            || self.active_authority().as_ref() != Some(&live.owner)
+            || !private_stream(cut).is_ok_and(|realm| realm.as_str() == id)
+            || !self.holds_complete_private_cut(cut)
+        {
+            return;
+        }
+        let Some(position) = live.position.checked_sub(1) else {
+            return;
+        };
+        let mut anchor = head.clone();
+        anchor.stream_position = position;
+        anchor.commit_id = live.commit.clone();
+        if self.has_complete_sidecar_prefix(cut, &anchor)
+            && let Some(live) = self.sidecar_replicas.audience.as_mut()
+        {
+            live.position = next;
+            live.commit = head.commit_id.clone();
+        }
+    }
+
     pub(crate) fn live_sidecar_position(&self, id: &str) -> Option<u64> {
         let live = self.sidecar_replicas.audience.as_ref()?;
         let (snapshot, _) = self.verified_sidecar_inputs(id).ok()?;

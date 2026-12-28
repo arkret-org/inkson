@@ -229,13 +229,22 @@ pub(super) fn runtime_key_section(
             }
             let presets = scope.cage(Vec::new());
             let services = scope.cage(Vec::new());
-            let (content, service) = scope_choices(
+            let private_replies = scope.cage(false);
+            let (mut content, service) = scope_choices(
                 scope,
                 "agent-key",
                 presets,
                 services,
                 scope.bond(move || !busy.get()),
             );
+            content.push(capability_row(
+                "agent-key-private-replies".to_owned(),
+                "Private replies",
+                "Allow this key to reply in private discussions where you separately approve the agent. Requires Reply as agent and Secure messaging.".to_owned(),
+                private_replies,
+                scope.bond(move || !busy.get()),
+                Some(Rc::new(move |checked| private_replies.revise(|v| *v = checked))),
+            ));
             let provision = state.controller.runtime_target;
             let verify_state = key_state.clone();
             let verify_ctx = context.clone();
@@ -248,11 +257,23 @@ pub(super) fn runtime_key_section(
                 {
                     return None;
                 }
-                let selected = requested_scope_for_presets(
+                let mut selected = requested_scope_for_presets(
                     &account.authority.principal_id,
                     &presets.get(),
                     &services.get(),
                 )?;
+                if private_replies.get() {
+                    if !presets.get().contains(&AgentGrantPreset::ReplyAsAgent)
+                        || !services
+                            .get()
+                            .contains(&AgentServiceScopePreset::SecureMessaging)
+                    {
+                        return None;
+                    }
+                    selected
+                        .actions
+                        .push(arkret_wire::CapabilityActionId::SIDECAR_WRITE.to_owned());
+                }
                 let generation =
                     crate::identity::endpoint_issuance::controller_generation(&account.authority)
                         .ok()?;

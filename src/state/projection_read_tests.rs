@@ -247,6 +247,37 @@ fn private_window_requires_the_matching_complete_cut_and_live_subscription() {
 }
 
 #[test]
+fn durable_private_readback_only_extends_an_authenticated_live_prefix() {
+    let (_directory, mut store) = store();
+    let id = install_private_cut(&mut store);
+    let owner = store.active_authority().unwrap();
+    let subscription = std::sync::Arc::new(());
+    let (cut, rows) = store.verified_sidecar_inputs(&id).unwrap();
+    let prefix = &rows[&id][1].commit;
+    let next = cut.visible_stream_heads[0].stream_position + 1;
+    store.publish_private_stream(
+        &id,
+        arkret_sdk::StreamCommitId::from_digest([42; 32]),
+        2,
+        &owner,
+        &subscription,
+    );
+    store.extend_private_audience(&id, &cut);
+    assert_eq!(store.live_sidecar_position(&id), None);
+    store.publish_private_stream(&id, prefix.commit_id.clone(), 2, &owner, &subscription);
+    assert_eq!(store.live_sidecar_position(&id), None);
+    let history = std::mem::take(&mut store.cached.verified_sidecar_history);
+    store.extend_private_audience(&id, &cut);
+    store.cached.verified_sidecar_history = history;
+    assert_eq!(store.live_sidecar_position(&id), None);
+    store.extend_private_audience(&id, &cut);
+    assert_eq!(store.live_sidecar_position(&id), Some(next));
+    store.suspend_private_stream(Some(&id));
+    store.extend_private_audience(&id, &cut);
+    assert_eq!(store.live_sidecar_position(&id), None);
+}
+
+#[test]
 fn admitted_sidecar_cut_reads_do_not_copy_other_account_history() {
     let (_directory, mut store) = store();
     let sidecar = install_private_cut(&mut store);

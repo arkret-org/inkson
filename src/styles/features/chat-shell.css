@@ -93,6 +93,35 @@
   display: none;
 }
 
+/* Keep the private access header reachable above the embedded reader sheet. */
+.discussion-shell.embedded.sidecar-mode {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+}
+.discussion-shell.embedded.sidecar-mode .discussion-chat-head {
+  display: flex;
+  padding: 4px 10px;
+}
+.discussion-shell.embedded.sidecar-mode .sidecar-subtitle,
+.discussion-shell.embedded.sidecar-mode .discussion-title {
+  display: none;
+}
+.discussion-shell.embedded.sidecar-mode .discussion-details-panel {
+  position: absolute;
+  grid-area: auto;
+  inset: 48px 0 0 auto;
+  width: min(100%, 380px);
+  box-sizing: border-box;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+  z-index: var(--layer-local-popover);
+}
+.discussion-shell.embedded.sidecar-mode .discussion-details-panel > * {
+  flex-shrink: 0;
+}
+
 .discussion-composer {
   grid-column: 1;
   grid-row: 2;

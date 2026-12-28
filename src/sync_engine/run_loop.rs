@@ -473,6 +473,22 @@ async fn prepare_selected_history(projector: &InksonAccountProjector) {
         {
             tracing::warn!(%error, "retained historical attribution remains pending");
         }
+        // A paired owner can recover historical roots before admission as
+        // a live leaf. Only use the authenticated private selection and its
+        // own retained originals, without advancing the Account cursor.
+        if projector.fence()
+            && let Some(private) = projector
+                .selected_private_stream()
+                .and_then(|s| s.realm_id())
+            && let Err(error) = crate::mls::historical_content::prepare_retained_realm(
+                &source,
+                &ctx.state_store,
+                private,
+            )
+            .await
+        {
+            tracing::warn!(%error, "private historical attribution remains pending");
+        }
         if cache.revision() != before
             && projector.fence()
             && ctx.selected_realm_id.get() == realm.as_str()

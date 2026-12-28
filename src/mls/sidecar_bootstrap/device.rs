@@ -164,10 +164,36 @@ impl Session<'_> {
             view.sidecar.id == *self.sidecar
                 && view.sidecar.source_realm_id.as_str() == self.source
                 && view.mls_context.mls_group_id == self.scope().canonical_mls_group_id()?
-                && self.state.read(|s| crate::sidecar::host_ready(s, &view)),
-            "Sidecar owner device is not ready"
+                && view.access_readiness == arkret_sdk::SidecarAccessReadiness::Ready
+                && view.sidecar.state == arkret_sdk::SidecarState::Active
+                && view.mls_context.current_controller_device_ready,
+            "Sidecar device review requires current owner authority"
         );
+        self.await_audience(&view).await?;
         Ok(view)
+    }
+
+    // The account window can rotate while the directory or original history
+    // is read. Wait only for the same authorized MLS cut, never a new audience.
+    async fn await_audience(&self, view: &SidecarView) -> Result<()> {
+        for _ in 0..60 {
+            self.check()?;
+            let ready = self.state.read(|s| -> Result<bool> {
+                ensure!(
+                    s.active_authority().as_ref() == Some(self.owner)
+                        && !s.current_reset_required()
+                        && s.persist_error().is_none()
+                        && crate::sidecar::native_mls_ready_for_view(s, view),
+                    "Owner device no longer holds the reviewed private epoch"
+                );
+                Ok(crate::sidecar::host_ready(s, view))
+            })?;
+            if ready {
+                return Ok(());
+            }
+            crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
+        }
+        anyhow::bail!("Private account window has not caught up to the reviewed group")
     }
 
     async fn readers(&self, view: &SidecarView) -> Result<(Vec<Device>, Vec<Device>)> {
@@ -243,6 +269,7 @@ impl Session<'_> {
             "Owner devices are in different generations"
         );
         self.check()?;
+        self.await_audience(&view).await?;
         let (current, permission_commit_id) = self.state.read(|s| -> Result<_> {
             ensure!(crate::sidecar::host_ready(s, &view), "Sidecar base changed");
             let (snapshot, histories) = s.verified_sidecar_inputs(self.sidecar.as_str())?;

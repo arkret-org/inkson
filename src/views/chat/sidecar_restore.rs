@@ -248,7 +248,15 @@ pub(super) fn sidecar_reconciliation(
                     let view = garth::sidecar_query::get(
                         &api.sdk_http_client()?, &authority, &session.sidecar_id, Some(&realm_id),
                     ).await?;
-                    anyhow::ensure!(is_current(),"Private route changed"); if prepared {
+                    anyhow::ensure!(is_current(),"Private route changed");
+                    if !view.mls_context.current_controller_device_ready
+                        && view.access_readiness == arkret_sdk::SidecarAccessReadiness::KeyMaterialPending
+                    {
+                        // Recovery grants historical reads only. A sibling waits
+                        // for explicit admission and its own verified Welcome.
+                        state.read(|store| store.historical_content_rosters.retained_ready.notify_one());
+                        Ok(view)
+                    } else if prepared {
                         Ok::<_, anyhow::Error>(view)
                     } else {
                         crate::mls::sidecar_bootstrap::reconcile_sidecar_mls(
@@ -263,8 +271,8 @@ pub(super) fn sidecar_reconciliation(
                 }
                 match result {
                     Ok(view) => {
-                        prepared = true;
-                        retry_seconds = 2;
+                        prepared = view.mls_context.current_controller_device_ready;
+                        retry_seconds = if prepared { 2 } else { (retry_seconds * 2).min(30) };
                         let Some(mut open) = hosted.get_untracked().clone() else {
                             return;
                         };

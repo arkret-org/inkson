@@ -126,7 +126,7 @@ pub(crate) fn verify_chat_envelope_proof_for_realm(
             return ChatProofVerdict::Unresolved;
         };
         let coordinates = encrypted_content_coordinates(realm_id, &candidates);
-        let mls_view = if let Some((group_id, epoch, group_state_ref)) = &coordinates {
+        let mls_view = if let Some((group_id, epoch, group_state_ref, content)) = &coordinates {
             let Some((authority, _, self_device)) = decrypt_identity else {
                 return ChatProofVerdict::Unresolved;
             };
@@ -157,7 +157,17 @@ pub(crate) fn verify_chat_envelope_proof_for_realm(
                 group_id,
                 *epoch,
                 group_state_ref,
-            ) else {
+            )
+            .or_else(|| {
+                if !store.is_known_sidecar(realm_id)
+                    || store.roster_history_frozen(&scope, Some(*epoch))
+                {
+                    return None;
+                }
+                store
+                    .historical_content_rosters
+                    .private_signer_view(authority, &scope, content)
+            }) else {
                 return ChatProofVerdict::Unresolved;
             };
             Some(view)
@@ -166,7 +176,7 @@ pub(crate) fn verify_chat_envelope_proof_for_realm(
         };
         let mls_binding = coordinates
             .as_ref()
-            .and_then(|(group_id, epoch, group_state_ref)| {
+            .and_then(|(group_id, epoch, group_state_ref, _)| {
                 mls_view.as_ref().map(|view| {
                     crate::identity::agent_signer_evidence::OrdinaryAgentMlsBinding {
                         view,
@@ -231,7 +241,7 @@ pub(crate) fn chat_sender_domain_from_verified_event(event: &Value) -> Option<Ve
 fn encrypted_content_coordinates(
     realm_id: &str,
     candidates: &[&Value],
-) -> Option<(String, u64, String)> {
+) -> Option<(String, u64, String, arkret_sdk::EncryptedEnvelope)> {
     let content = candidates.iter().find_map(|candidate| {
         candidate.get("encrypted_content").or_else(|| {
             candidate
@@ -265,5 +275,6 @@ fn encrypted_content_coordinates(
             .group_state_ref()
             .as_str()
             .to_owned(),
+        envelope,
     ))
 }

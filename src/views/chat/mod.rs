@@ -1217,6 +1217,24 @@ async fn submit_private_sidecar_message(
                 trace_private_send_stage("private_send_failed");
                 anyhow::bail!(message)
             }
+            crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed { failure }
+                if matches!(
+                    &*failure,
+                    garth::MessageAuthoringFailure::SubmissionOutcomeUnknown { .. }
+                ) =>
+            {
+                // The durable sender may have completed while the foreground
+                // writer lost its receipt. Resolve only this frozen operation.
+                anyhow::ensure!(active(), "Private send belongs to a replaced session");
+                let progress = api
+                    .event_submitter()?
+                    .with_state_store(state_store.handle())
+                    .resume_private_message(&pending)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("Private submission outcome remains unknown"))?;
+                anyhow::ensure!(active(), "Private send belongs to a replaced session");
+                (progress.event_id, progress.status)
+            }
             crate::views::secure_send::SecureSendOutcome::MessageAuthoringFailed { failure } => {
                 trace_private_send_stage("private_authoring_failed");
                 anyhow::bail!(crate::i18n::tr(

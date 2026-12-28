@@ -143,6 +143,29 @@ impl HistoricalContentRosters {
         (epoch.source.session().ok()?.account_id() == account).then_some(epoch)
     }
 
+    /// Historical evidence is bound to this original's own envelope,
+    /// session and scope. It must never become a live group checkpoint.
+    pub(crate) fn private_signer_view(
+        &self,
+        account: &AccountId,
+        scope: &arkret_sdk::ScopeRef,
+        envelope: &EncryptedEnvelope,
+    ) -> Option<arkret_sdk::mls::AgentMlsSignerView> {
+        let arkret_models_crypto::EncryptedEnvelopeEncryptionContext::EpochContent {
+            root_ref, ..
+        } = &envelope.encryption_context;
+        let epoch = self.epoch(root_ref, account)?;
+        let context = epoch.roster.root_context();
+        if &context.effective_scope != scope
+            || context.epoch != envelope.encryption_context.epoch()
+            || &context.group_state_ref != envelope.encryption_context.group_state_ref()
+        {
+            return None;
+        }
+        epoch.source.check_session().ok()?;
+        epoch.roster.historical_signer_view().ok()
+    }
+
     pub(crate) fn material_for_original(
         &self,
         account: &AccountId,
@@ -272,12 +295,20 @@ pub(crate) async fn prepare_retained_realm(
     let secure = crate::secure_key_store::default_secure_key_store("inkson");
     let vault =
         garth::mls::content_roots::ContentRootVault::new(secure.as_ref(), &actor, &endpoint);
-    let (cache, originals) = state.read(|store| {
-        (
-            store.historical_content_rosters.clone(),
-            store.encrypted_originals_for(realm.as_str()),
-        )
-    });
+    let (cache, originals) = state.read(|store| -> anyhow::Result<_> {
+        let originals = if store.is_known_sidecar(realm.as_str()) {
+            let (_, histories) = store.verified_sidecar_inputs(realm.as_str())?;
+            histories
+                .into_values()
+                .flatten()
+                .filter(|row| row.event.scope_ref.realm_id() == Some(realm))
+                .map(|row| row.event)
+                .collect()
+        } else {
+            store.encrypted_originals_for(realm.as_str())
+        };
+        Ok((store.historical_content_rosters.clone(), originals))
+    })?;
     let mut roots = BTreeMap::new();
     for original in originals {
         if original.require_realm_id()? != *realm || original.scope_ref.realm_id() != Some(realm) {

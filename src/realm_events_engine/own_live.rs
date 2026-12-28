@@ -1376,6 +1376,7 @@ pub(super) async fn read_sidecar<F: Fn() -> bool>(
                 .as_ref()
                 == replica.head(&stream)
         {
+            store.extend_private_audience(sidecar.as_str(), current);
             store.retain_sidecar_replica(sidecar.as_str(), replica);
         }
     });

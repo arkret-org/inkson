@@ -72,6 +72,13 @@ fn decrypt_with_secure_store(
                 envelope.encryption_context.epoch(),
                 envelope.encryption_context.group_state_ref().as_str(),
             )
+            .or_else(|| {
+                store.historical_content_rosters.private_signer_view(
+                    controller,
+                    &event.scope_ref,
+                    envelope,
+                )
+            })
             .ok_or_else(|| {
                 anyhow::anyhow!("Sidecar fact awaits its exact historical Agent MLS leaf")
             })?;
@@ -147,6 +154,12 @@ fn eligible_agents_with_secure_store(
             envelope.encryption_context.epoch(),
             envelope.encryption_context.group_state_ref().as_str(),
         )
+        .or_else(|| {
+            store
+                .historical_content_rosters
+                .private_signer_view(controller, &event.scope_ref, envelope)
+                .map(|v| v.group_state)
+        })
         .ok_or_else(|| {
             anyhow::anyhow!("Sidecar eligibility awaits its exact historical MLS leaf set")
         })?;
