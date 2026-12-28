@@ -163,14 +163,35 @@ fn require_readback_session(
     Ok(())
 }
 
+fn verified_sidecar_project(
+    store: &crate::state::LocalStateStore,
+    account: &arkret_sdk::AccountId,
+    id: &arkret_sdk::RealmId,
+) -> garth::Result<arkret_sdk::RealmId> {
+    use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
+    let (snapshot, _) = store
+        .verified_sidecar_inputs(id.as_str())
+        .map_err(protocol)?;
+    let (_, value) = snapshot.sidecar_history_definition().map_err(protocol)?;
+    let sidecar: arkret_sdk::Sidecar = serde_json::from_value(value.clone()).map_err(protocol)?;
+    sidecar.validate_shape().map_err(protocol)?;
+    if &sidecar.id != id || &sidecar.controller_account_id != account {
+        return Err(protocol(
+            "Private readback belongs to another controller or stream",
+        ));
+    }
+    Ok(sidecar.source_realm_id)
+}
+
 fn require_accepted_sidecar_event(
     store: &crate::state::LocalStateStore,
     account: &arkret_sdk::AccountId,
     sidecar: &arkret_sdk::RealmId,
     event: &arkret_sdk::EventId,
 ) -> garth::Result<()> {
+    let project = verified_sidecar_project(store, account, sidecar)?;
     let projections =
-        crate::sidecar::cached_sidecar_exchange_projections(store, account, sidecar.as_str())
+        crate::sidecar::cached_sidecar_exchange_projections(store, account, project.as_str())
             .map_err(protocol)?;
     if !projections.iter().any(|projection| {
         projection.realm_id == *sidecar && projection.private_request_event_id == *event

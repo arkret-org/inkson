@@ -928,6 +928,10 @@ async fn submit_private_sidecar_message(
         active(),
         "private send belongs to a replaced account session"
     );
+    // Refreshing the view or completing its prefix can race a new Account
+    // window. Recheck the same authenticated head before sealing as well as
+    // after the journal barrier.
+    await_private_audience(&state_store.handle(), view, &active).await?;
     trace_private_send_stage("private_history_current");
     let private_strand = view.main_strand_id.as_str();
     let solo = matches!(&origin, PrivateOrigin::SoloNote { .. });
@@ -989,6 +993,7 @@ async fn submit_private_sidecar_message(
     let effective_scope = arkret_sdk::ScopeRef::Realm {
         realm_id: view.sidecar.id.clone(),
     };
+    trace_private_send_stage("private_attachment_verified");
     let addressed = if solo {
         state_store.read(|store| {
             crate::mls::sidecar_bootstrap::require_owner_roster(
@@ -1176,8 +1181,6 @@ async fn submit_private_sidecar_message(
             "private send belongs to a replaced account session"
         );
         trace_private_send_stage("private_journal_durable");
-        await_private_audience(&state_store.handle(), view, &active).await?;
-        trace_private_send_stage("private_window_current");
         let latest = garth::sidecar_query::get(
             &api.sdk_http_client()?,
             authority,
@@ -1185,15 +1188,18 @@ async fn submit_private_sidecar_message(
             Some(source_realm_id),
         )
         .await?;
+        trace_private_send_stage("private_recipients_read");
         anyhow::ensure!(
             active()
                 && pending
                     .access
                     .as_ref()
                     .is_some_and(|original| original.matches(&latest))
-                && state_store.read(|s| crate::sidecar::host_ready(s, &latest)),
+                && latest.current_permissions == view.current_permissions,
             "The private recipients or protection changed. Review the draft before resending."
         );
+        trace_private_send_stage("private_recipients_matched");
+        await_private_audience(&state_store.handle(), &latest, &active).await?;
         trace_private_send_stage("private_submission_ready");
         let outcome = crate::views::secure_send::submit_secure_send(
             context,

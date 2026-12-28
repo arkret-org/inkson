@@ -21,6 +21,7 @@ struct PrivateSubscription {
     session_epoch: u64,
     owner: arkret_sdk::AccountId,
     id: String,
+    commit: arkret_sdk::StreamCommitId,
     position: u64,
 }
 
@@ -54,6 +55,7 @@ impl LocalStateStore {
     pub(crate) fn publish_private_stream(
         &mut self,
         id: &str,
+        commit: arkret_sdk::StreamCommitId,
         position: u64,
         owner: &arkret_sdk::AccountId,
         subscription: &std::sync::Arc<()>,
@@ -64,6 +66,7 @@ impl LocalStateStore {
                 session_epoch: crate::identity::device_directory::session_cache_epoch(),
                 owner: owner.clone(),
                 id: id.to_owned(),
+                commit,
                 position,
             });
         }
@@ -71,8 +74,13 @@ impl LocalStateStore {
 
     pub(crate) fn live_sidecar_position(&self, id: &str) -> Option<u64> {
         let live = self.sidecar_replicas.audience.as_ref()?;
-        let (..) = self.verified_sidecar_inputs(id).ok()?;
-        (live.subscription.upgrade().is_some()
+        let (snapshot, _) = self.verified_sidecar_inputs(id).ok()?;
+        let [head] = snapshot.visible_stream_heads.as_slice() else {
+            return None;
+        };
+        (head.commit_id == live.commit
+            && head.stream_position.checked_add(1) == Some(live.position)
+            && live.subscription.upgrade().is_some()
             && live.id == id
             && live.session_epoch == crate::identity::device_directory::session_cache_epoch()
             && self.active_authority().as_ref() == Some(&live.owner))

@@ -139,3 +139,24 @@ fn accepted_identity_and_author_plaintext_cannot_replace_verified_native_history
     assert_eq!(store.load().raw_operations.len(), 1);
     assert_eq!(store.active_authority().as_ref(), Some(&account));
 }
+
+#[test]
+fn readback_resolves_the_source_project_from_the_verified_private_stream() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut store =
+        crate::state::LocalStateStore::with_path(directory.path().join("readback.json"));
+    store.switch_test_account("did:web:alice.example");
+    let id = arkret_sdk::RealmId::new(crate::state::install_private_cut(&mut store)).unwrap();
+    let (_, history) = store.verified_sidecar_inputs(id.as_str()).unwrap();
+    let create = &history[id.as_str()][0].event;
+    let owner = create.actor_id.as_account_id().unwrap();
+    let source: arkret_sdk::RealmId =
+        serde_json::from_value(create.payload["object"]["source_realm_id"].clone()).unwrap();
+    assert_ne!(source, id);
+    assert_eq!(
+        verified_sidecar_project(&store, owner, &id).unwrap(),
+        source
+    );
+    assert!(verified_sidecar_project(&store, owner, &source).is_err());
+    assert!(require_accepted_sidecar_event(&store, owner, &id, &create.event_id).is_err());
+}

@@ -488,20 +488,14 @@ impl InksonAccountProjector {
             && self.fence()
         {
             self.ctx.state_store.write(|store| {
-                // An empty or preview window can refresh only an independently
-                // installed complete cut at the identical private head.
+                // The live window may arrive before the independently fetched
+                // prefix. Retain only its coordinates. live_sidecar_position
+                // checks the exact head and complete history on every use.
                 let window = &entry.window;
-                let Some(id) = window.stream_ref.realm_id().map(|id| id.as_str()) else {
-                    return;
-                };
-                if let Ok((snapshot, _)) = store.verified_sidecar_inputs(id)
-                    && matches!(snapshot.visible_stream_heads.as_slice(), [head]
-                        if head.stream_ref == window.stream_ref
-                        && head.commit_id == window.head_commit_ref
-                        && head.stream_position.checked_add(1) == Some(window.next_position))
-                {
+                if let Some(id) = window.stream_ref.realm_id() {
                     store.publish_private_stream(
-                        id,
+                        id.as_str(),
+                        window.head_commit_ref.clone(),
                         window.next_position,
                         &local_account,
                         &self.private_subscription,

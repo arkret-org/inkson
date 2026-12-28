@@ -216,6 +216,37 @@ fn identity_link_replay_is_narrow_but_conflicting_authenticated_bytes_still_fail
 }
 
 #[test]
+fn private_window_requires_the_matching_complete_cut_and_live_subscription() {
+    let (_directory, mut store) = store();
+    let id = install_private_cut(&mut store);
+    let owner = store.active_authority().unwrap();
+    let subscription = std::sync::Arc::new(());
+    let head = store.cached.verified_sidecar_current[&id].visible_stream_heads[0].clone();
+    let next = head.stream_position + 1;
+    let history = std::mem::take(&mut store.cached.verified_sidecar_history);
+    store.publish_private_stream(&id, head.commit_id.clone(), next, &owner, &subscription);
+    assert_eq!(store.live_sidecar_position(&id), None);
+    store.cached.verified_sidecar_history = history;
+    assert_eq!(store.live_sidecar_position(&id), Some(next));
+    store.publish_private_stream(
+        &id,
+        arkret_sdk::StreamCommitId::from_digest([42; 32]),
+        next,
+        &owner,
+        &subscription,
+    );
+    assert_eq!(store.live_sidecar_position(&id), None);
+    store.publish_private_stream(&id, head.commit_id.clone(), next + 1, &owner, &subscription);
+    assert_eq!(store.live_sidecar_position(&id), None);
+    store.publish_private_stream(&id, head.commit_id.clone(), next, &owner, &subscription);
+    store.suspend_private_stream(Some(&id));
+    assert_eq!(store.live_sidecar_position(&id), None);
+    store.publish_private_stream(&id, head.commit_id, next, &owner, &subscription);
+    drop(subscription);
+    assert_eq!(store.live_sidecar_position(&id), None);
+}
+
+#[test]
 fn admitted_sidecar_cut_reads_do_not_copy_other_account_history() {
     let (_directory, mut store) = store();
     let sidecar = install_private_cut(&mut store);
