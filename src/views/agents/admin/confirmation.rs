@@ -42,6 +42,14 @@ pub(super) fn view(
     }
     let mut detail_box = Some(stack("nested-card", detail_items));
 
+    let private_replies = if includes_private_reply_action(valid.scope()) {
+        paragraph(
+            "callout agent-key-private-replies-confirm",
+            context.translated(scope, "agents.private_replies.confirm"),
+        )
+    } else {
+        empty()
+    };
     let fingerprint = short_protocol_id(valid.public_key_digest().as_str());
     stack(
         "agent-key-verified-box",
@@ -56,6 +64,7 @@ pub(super) fn view(
                     paragraph("mono", fingerprint),
                 ],
             ),
+            private_replies,
             Box::new(
                 sapid::collapsible(format!("agent-key-details-{}", scope.id().slot()))
                     .unstyled()

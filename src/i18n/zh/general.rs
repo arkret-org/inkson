@@ -379,6 +379,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "agents.secure_messaging.help",
         "读取获授权的会话元数据和加密声明，发布和使用 MLS 密钥包，核验成员，接收加密消息并发送加密在线状态。获准更换运行端时可读取恢复清单。代理投递的已签名加密私聊恢复材料仅限主人领取。",
     );
+    dict.set("agents.private_replies", "私人回复");
+    dict.set(
+        "agents.private_replies.help",
+        "请先勾选“Reply as agent”（以代理身份回复）和“Secure messaging”（安全消息）。每次开启私人讨论时，你仍需单独批准该代理参与。",
+    );
+    dict.set(
+        "agents.private_replies.confirm",
+        "此密钥包含私人回复权限（ak.sidecar.write）。你仍需为每个私人讨论单独批准该代理参与。",
+    );
     dict.set(
         "agents.key.choose_scope",
         "请为此密钥选择运行服务。原有权限不会自动沿用。",

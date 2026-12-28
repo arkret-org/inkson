@@ -193,6 +193,56 @@ fn keyed_authorizations()
 }
 
 #[test]
+fn interactive_key_omits_private_replies_by_default() {
+    let controller = arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap();
+    let content = [AgentGrantPreset::Read, AgentGrantPreset::ReplyAsAgent];
+    let services = AgentServiceScopePreset::DEFAULTS;
+    let scope = interactive_runtime_scope(&controller, &content, &services, false).unwrap();
+    assert!(!includes_private_reply_action(&scope));
+    assert_eq!(
+        Some(scope),
+        requested_scope_for_presets(&controller, &content, &services)
+    );
+}
+
+#[test]
+fn interactive_key_requires_both_private_reply_presets() {
+    let controller = arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap();
+    // Organizer can create messages but does not select Reply as agent.
+    for (content, service) in [
+        (
+            AgentGrantPreset::Organizer,
+            AgentServiceScopePreset::SecureMessaging,
+        ),
+        (
+            AgentGrantPreset::ReplyAsAgent,
+            AgentServiceScopePreset::SubscribeEvents,
+        ),
+    ] {
+        assert!(interactive_runtime_scope(&controller, &[content], &[service], false).is_some());
+        assert!(interactive_runtime_scope(&controller, &[content], &[service], true).is_none());
+    }
+}
+
+#[test]
+fn interactive_key_adds_only_the_private_reply_action() {
+    let controller = arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap();
+    let content = [
+        AgentGrantPreset::ReplyAsAgent,
+        AgentGrantPreset::ActOnBehalf,
+    ];
+    let services = AgentServiceScopePreset::DEFAULTS;
+    let mut expected = requested_scope_for_presets(&controller, &content, &services).unwrap();
+    assert!(!includes_private_reply_action(&expected));
+    expected
+        .actions
+        .push(arkret_wire::CapabilityActionId::SIDECAR_WRITE.to_owned());
+    let scope = interactive_runtime_scope(&controller, &content, &services, true).unwrap();
+    assert!(includes_private_reply_action(&scope));
+    assert_eq!(scope, expected);
+}
+
+#[test]
 fn requested_scope_restores_configured_content_capabilities() {
     let scope = requested_scope_for_presets(
         &arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),

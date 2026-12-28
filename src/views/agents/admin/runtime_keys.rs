@@ -239,11 +239,13 @@ pub(super) fn runtime_key_section(
             );
             content.push(capability_row(
                 "agent-key-private-replies".to_owned(),
-                "Private replies",
-                "Allow this key to reply in private discussions where you separately approve the agent. Requires Reply as agent and Secure messaging.".to_owned(),
+                &crate::i18n::tr("agents.private_replies"),
+                crate::i18n::tr("agents.private_replies.help"),
                 private_replies,
                 scope.bond(move || !busy.get()),
-                Some(Rc::new(move |checked| private_replies.revise(|v| *v = checked))),
+                Some(Rc::new(move |checked| {
+                    private_replies.revise(|v| *v = checked)
+                })),
             ));
             let provision = state.controller.runtime_target;
             let verify_state = key_state.clone();
@@ -257,23 +259,12 @@ pub(super) fn runtime_key_section(
                 {
                     return None;
                 }
-                let mut selected = requested_scope_for_presets(
+                let selected = interactive_runtime_scope(
                     &account.authority.principal_id,
                     &presets.get(),
                     &services.get(),
+                    private_replies.get(),
                 )?;
-                if private_replies.get() {
-                    if !presets.get().contains(&AgentGrantPreset::ReplyAsAgent)
-                        || !services
-                            .get()
-                            .contains(&AgentServiceScopePreset::SecureMessaging)
-                    {
-                        return None;
-                    }
-                    selected
-                        .actions
-                        .push(arkret_wire::CapabilityActionId::SIDECAR_WRITE.to_owned());
-                }
                 let generation =
                     crate::identity::endpoint_issuance::controller_generation(&account.authority)
                         .ok()?;

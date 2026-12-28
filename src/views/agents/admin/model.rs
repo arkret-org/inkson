@@ -4,7 +4,38 @@
 //! gates and the list filter. None of it touches the network or a Signal, so
 //! every rule below is reachable without mounting [`AgentAdminPanel`].
 
+use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
+
 use super::*;
+
+/// An interactive key can request private replies. Each session still selects
+/// its source project and needs separate approval for the private discussion.
+pub(super) fn interactive_runtime_scope(
+    controller: &arkret_wire::DidCoreId,
+    content: &[AgentGrantPreset],
+    services: &[AgentServiceScopePreset],
+    private_replies: bool,
+) -> Option<AgentKeyScope> {
+    let mut scope = requested_scope_for_presets(controller, content, services)?;
+    if private_replies {
+        if !content.contains(&AgentGrantPreset::ReplyAsAgent)
+            || !services.contains(&AgentServiceScopePreset::SecureMessaging)
+        {
+            return None;
+        }
+        scope
+            .actions
+            .push(arkret_wire::CapabilityActionId::SIDECAR_WRITE.to_owned());
+    }
+    Some(scope)
+}
+
+pub(super) fn includes_private_reply_action(scope: &AgentKeyScope) -> bool {
+    scope
+        .actions
+        .iter()
+        .any(|action| action == arkret_wire::CapabilityActionId::SIDECAR_WRITE)
+}
 
 pub(super) fn normalize_agent_slug(value: &str) -> String {
     let value = value.trim();

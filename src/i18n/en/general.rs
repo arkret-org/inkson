@@ -186,6 +186,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "agents.secure_messaging.help",
         "Read authorized conversation metadata and encryption settings, manage MLS key packages, verify members, receive encrypted messages and send encrypted presence. During authorized replacement, read the recovery inventory. Only the owner can retrieve signed, encrypted Sidecar recovery data sent by the agent.",
     );
+    dict.set("agents.private_replies", "Private replies");
+    dict.set(
+        "agents.private_replies.help",
+        "First select Reply as agent and Secure messaging. You still need to approve this agent separately for each private discussion.",
+    );
+    dict.set(
+        "agents.private_replies.confirm",
+        "This key includes Private replies (ak.sidecar.write). You must still approve the agent for each private discussion.",
+    );
     dict.set(
         "agents.key.choose_scope",
         "Select runtime services for this key. Previous permissions are not copied.",
