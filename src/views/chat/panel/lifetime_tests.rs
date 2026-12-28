@@ -678,7 +678,6 @@ async fn mixed_strand_header_uses_shared_call_route_and_private_surface_has_no_c
         }),
         native_mls_ready: false,
         effective_endpoints: vec![],
-        migrated_draft: String::new(),
         opened_at: arkret_canonical::Timestamp::now(),
     };
     context

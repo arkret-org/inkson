@@ -445,14 +445,5 @@ fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.quarantine", "待你决定");
     dict.set("route.applets", "小程序");
 
-    dict.set("route.settings.server", "账号与服务器");
-    dict.set("route.settings.storage", "设备存储");
-    dict.set("route.settings.encryption", "安全");
-    dict.set("route.settings.mimi", "集成");
-    dict.set("route.settings.privacy", "隐私与分享");
-    dict.set("route.settings.invite_policy", "谁可以邀请我");
-    dict.set("route.settings.blocklist", "已屏蔽的参与者");
-    dict.set("route.settings.capabilities", "能力");
     dict.set("route.settings.theme", "外观与语言");
-    dict.set("route.settings.release", "诊断");
 }

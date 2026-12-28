@@ -50,7 +50,6 @@ pub struct HostedSidecarState {
     /// projection alone must never authorize a store this device cannot open.
     pub native_mls_ready: bool,
     pub effective_endpoints: Vec<arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint>,
-    pub migrated_draft: String,
     pub opened_at: arkret_canonical::Timestamp,
 }
 
@@ -535,24 +534,13 @@ impl SidecarProjectionFold {
     }
 }
 
-/// Client-local fold-cache key prefix (deliberately NOT an `ak.*` account-data
-/// type name).
-const SIDECAR_EXCHANGE_FOLD_CACHE_PREFIX: &str = "sidecar_exchange_fold";
 /// Client-local pre-submission intent records (`zh/models/sidecar.md` §7.2.4:
 /// a rejected request has no durable exchange; retries of the same intent
 /// MUST reuse the same `exchange_id`).
 const SIDECAR_PENDING_SUBMISSION_PREFIX: &str = "org.arkret.inkson.sidecar_pending_submission.v1";
-/// Older local records are still considered by the privacy gate so their
-/// identifiers are not exposed through shared surfaces. No producer remains.
-const SIDECAR_EXCHANGE_REQUEST_FACT_PREFIX: &str = "sidecar_exchange_request_fact";
-/// Older local auto-close records are privacy-scanned but never submitted.
-const SIDECAR_AUTO_CLOSE_INTENT_PREFIX: &str = "sidecar_exchange_auto_close_intent";
-/// Older local locator records are privacy-scanned but never trusted as current.
-const SIDECAR_CONTEXT_LOCATOR_PREFIX: &str = "sidecar_context_locator";
 
 /// No exchange projection is exposed until it is rebuilt from a verified
 /// contiguous Sidecar Commit stream through its authenticated head.
-/// Persisted old fold entries are not current authority.
 pub fn cached_sidecar_exchange_projections(
     store: &crate::state::LocalStateStore,
     controller_account_id: &arkret_sdk::AccountId,
@@ -593,32 +581,11 @@ pub(crate) fn sidecar_fold_evidence_canonical_json(
     )?)
 }
 
-/// Ordinary product surfaces that must never disclose Sidecar-private
-/// identifiers or content. The hosted private overlay is deliberately absent:
-/// callers rendering that controller-only surface do not pass through this
-/// shared-disclosure gate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SidecarDisclosureSurface {
-    Search,
-    #[cfg(test)]
-    Unread,
-    #[cfg(test)]
-    Watch,
-    #[cfg(test)]
-    Notification,
-    #[cfg(test)]
-    PublicExport,
-    #[cfg(test)]
-    SharedPublish,
-}
-
-/// One controller-device-local privacy boundary shared by every ordinary
-/// disclosure surface. It is derived only from accepted/recovered local
-/// Sidecar facts and is never uploaded.
+/// Keep identifiers from verified Sidecar state and pending local submissions
+/// out of ordinary search results.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SidecarPrivacyGate {
     private_identifiers: std::collections::BTreeSet<String>,
-    verified_publish_targets: std::collections::BTreeSet<String>,
 }
 
 impl SidecarPrivacyGate {
@@ -627,7 +594,6 @@ impl SidecarPrivacyGate {
         controller_principal_id: &str,
     ) -> Self {
         let mut private_identifiers = std::collections::BTreeSet::new();
-        let mut verified_publish_targets = std::collections::BTreeSet::new();
         store.with_unoverlaid_account_fields(|state| {
         if let Some(local) = &state.device_authoring_authority
             && local.account_id.principal_id.as_str() == controller_principal_id
@@ -662,27 +628,14 @@ impl SidecarPrivacyGate {
                 {
                     for projection in projections {
                         private_identifiers.insert(projection.exchange_handle.clone());
-                        if !projection.user_facing_response_event_ids.is_empty()
-                            && let Some(track) = projection.source_track_ref.as_ref()
-                        {
-                            verified_publish_targets.insert(track.strand_id.to_string());
-                        }
                     }
                 }
             }
         }
         });
+        let prefix = format!("{SIDECAR_PENDING_SUBMISSION_PREFIX}:{controller_principal_id}:");
         for key in store.plain_local_data_keys() {
-            let belongs_to_controller = [
-                SIDECAR_EXCHANGE_FOLD_CACHE_PREFIX,
-                SIDECAR_PENDING_SUBMISSION_PREFIX,
-                SIDECAR_EXCHANGE_REQUEST_FACT_PREFIX,
-                SIDECAR_AUTO_CLOSE_INTENT_PREFIX,
-                SIDECAR_CONTEXT_LOCATOR_PREFIX,
-            ]
-            .iter()
-            .any(|prefix| key.starts_with(&format!("{prefix}:{controller_principal_id}:")));
-            if !belongs_to_controller {
+            if !key.starts_with(&prefix) {
                 continue;
             }
             let Some(raw) = store.load_plain_local_data(&key) else {
@@ -695,64 +648,13 @@ impl SidecarPrivacyGate {
         }
         Self {
             private_identifiers,
-            verified_publish_targets,
         }
     }
 
-    pub(crate) fn allows_strand(
-        &self,
-        _surface: SidecarDisclosureSurface,
-        strand_id: &str,
-    ) -> bool {
-        let _ = strand_id;
-        true
-    }
-
-    pub(crate) fn allows_serialized<T: serde::Serialize>(
-        &self,
-        _surface: SidecarDisclosureSurface,
-        value: &T,
-    ) -> bool {
+    pub(crate) fn allows_serialized<T: serde::Serialize>(&self, value: &T) -> bool {
         serde_json::to_value(value)
             .ok()
             .is_some_and(|value| !self.value_discloses_private_identifier(&value))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn validate_shared_publish(
-        &self,
-        controller_confirmed: bool,
-        target_strand_id: &str,
-        allowlisted_body: &str,
-    ) -> anyhow::Result<()> {
-        if !controller_confirmed {
-            anyhow::bail!("Sidecar publish requires explicit controller confirmation");
-        }
-        if !self.allows_strand(SidecarDisclosureSurface::SharedPublish, target_strand_id) {
-            anyhow::bail!("Sidecar publish target must be a shared Strand");
-        }
-        if self
-            .private_identifiers
-            .iter()
-            .any(|identifier| allowlisted_body.contains(identifier))
-        {
-            anyhow::bail!("Sidecar publish body contains a private Sidecar identifier");
-        }
-        if !self.verified_publish_targets.contains(target_strand_id) {
-            anyhow::bail!("Sidecar publish requires verified Sidecar exchange current");
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn validate_public_export<T: serde::Serialize>(
-        &self,
-        value: &T,
-    ) -> anyhow::Result<()> {
-        if !self.allows_serialized(SidecarDisclosureSurface::PublicExport, value) {
-            anyhow::bail!("public export contains a private Sidecar identifier");
-        }
-        Ok(())
     }
 
     fn value_discloses_private_identifier(&self, value: &serde_json::Value) -> bool {

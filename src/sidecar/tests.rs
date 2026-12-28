@@ -48,7 +48,6 @@ fn session(pending: bool) -> HostedSidecarState {
         }),
         native_mls_ready: true,
         effective_endpoints: vec![],
-        migrated_draft: String::new(),
         opened_at: arkret_canonical::Timestamp::now(),
     }
 }
@@ -520,16 +519,15 @@ fn pending_sidecar_submission_is_client_local_and_reused_for_retry() {
 }
 
 #[test]
-fn unverified_exchange_cache_cannot_supply_current_projection() {
-    let mut store = exchange_test_store("unverified-cache");
+fn pending_submission_cannot_supply_current_projection() {
+    let mut store = exchange_test_store("unverified-submission");
     let session = session(false);
-    store.save_plain_local_data(
-        format!(
-            "{SIDECAR_EXCHANGE_FOLD_CACHE_PREFIX}:{EXCHANGE_ACCOUNT}:{}:unverified",
-            session.sidecar_id
-        ),
-        serde_json::json!({"status": "complete", "sidecar_id": session.sidecar_id}).to_string(),
-    );
+    save_pending_sidecar_submission(
+        &mut store,
+        "pending",
+        &exchange_pending_submission(&session),
+    )
+    .unwrap();
     assert!(
         cached_sidecar_exchange_projections(
             &store,
@@ -577,74 +575,27 @@ fn sidecar_submission_guard_blocks_concurrent_same_intent() {
 }
 
 #[test]
-fn one_privacy_gate_blocks_private_sidecar_data_on_every_shared_surface() {
+fn search_filters_private_identifiers_but_keeps_shared_source_strands() {
     let mut store = exchange_test_store("privacy-gate");
     let session = session(false);
     let pending = exchange_pending_submission(&session);
     save_pending_sidecar_submission(&mut store, "privacy-gate", &pending).unwrap();
     let gate = SidecarPrivacyGate::from_store(&store, EXCHANGE_ACCOUNT);
-
-    for surface in [
-        SidecarDisclosureSurface::Search,
-        SidecarDisclosureSurface::Unread,
-        SidecarDisclosureSurface::Watch,
-        SidecarDisclosureSurface::Notification,
-        SidecarDisclosureSurface::PublicExport,
-        SidecarDisclosureSurface::SharedPublish,
+    assert!(!gate.allows_serialized(&serde_json::json!({
+        "body": "ordinary looking preview",
+        "internal_locator": session.sidecar_id,
+    })));
+    for identifier in [
+        session.sidecar_id.to_string(),
+        pending.exchange_handle.unwrap(),
     ] {
-        assert!(
-            gate.allows_strand(surface, &session.source_strand_id),
-            "{surface:?} must keep the attached shared source Strand"
-        );
+        assert!(!gate.allows_serialized(&serde_json::json!({
+            "body": format!("internal locator {identifier}"),
+        })));
     }
-
-    assert!(
-        gate.validate_public_export(&serde_json::json!({
-            "body": "ordinary looking preview",
-            "internal_locator": "ak:realm:ARtoYyyaAqwT8z7xX2YLO-x_zdkPXEy8ygoDx-tu-5fm",
-        }))
-        .is_err()
-    );
-    assert!(!gate.allows_serialized(
-        SidecarDisclosureSurface::Notification,
-        &serde_json::json!({
-            "body": format!("internal locator {}", session.sidecar_id),
-        }),
-    ));
-    assert!(gate.allows_serialized(
-        SidecarDisclosureSurface::PublicExport,
-        &serde_json::json!({
-            "body": "controller-approved shared summary",
-            "strand_id": session.source_strand_id,
-        }),
-    ));
-}
-
-#[test]
-fn explicit_publish_requires_verified_exchange_current() {
-    let mut store = exchange_test_store("explicit-publish");
-    let session = session(false);
-    let pending = exchange_pending_submission(&session);
-    save_pending_sidecar_submission(&mut store, "explicit-publish", &pending).unwrap();
-    let gate = SidecarPrivacyGate::from_store(&store, EXCHANGE_ACCOUNT);
-
-    let unconfirmed =
-        gate.validate_shared_publish(false, &session.source_strand_id, "approved summary");
-    assert!(unconfirmed.is_err());
-
-    let leaked_identifier = gate.validate_shared_publish(
-        true,
-        &session.source_strand_id,
-        &format!("internal {}", session.sidecar_id),
-    );
-    assert!(leaked_identifier.is_err());
-
-    let blocked = gate.validate_shared_publish(
-        true,
-        &session.source_strand_id,
-        "controller-approved shared summary",
-    );
-    assert!(blocked.is_err());
+    assert!(gate.allows_serialized(&serde_json::json!({
+        "body": "shared summary", "strand_id": session.source_strand_id,
+    })));
 }
 
 #[test]

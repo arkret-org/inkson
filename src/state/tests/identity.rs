@@ -6,28 +6,6 @@ use super::*;
 use crate::secure_key_store::SecureKeyStore;
 
 #[test]
-fn ensure_local_identity_generates_persists_and_round_trips() {
-    let path = temp_state_path("local-identity");
-    let id = {
-        let mut store = LocalStateStore::with_path(path.clone());
-        assert!(store.load().local_identity.is_none());
-        let id = store.ensure_local_identity().expect("first generate");
-        assert!(id.local_signing_did.starts_with("did:key:z"));
-        // Idempotent on the same store instance.
-        let again = store.ensure_local_identity().expect("idempotent");
-        assert_eq!(id, again);
-        id
-    };
-    // Round-trip across store instances.
-    let mut reader = LocalStateStore::with_path(path);
-    let loaded = reader
-        .ensure_local_identity()
-        .expect("persisted identity loads");
-    assert_eq!(loaded.local_signing_did, id.local_signing_did);
-    assert_eq!(loaded.signing_key.to_bytes(), id.signing_key.to_bytes());
-}
-
-#[test]
 fn secure_identity_store_keeps_seed_out_of_state_record() {
     // The secure identity path resolves its namespace through the
     // process-global device-seed scope installed by activate().
@@ -46,13 +24,16 @@ fn secure_identity_store_keeps_seed_out_of_state_record() {
             .ensure_local_identity_with_secure_store(&secure)
             .expect("secure identity")
     };
-    assert!(
-        LocalStateStore::with_path(path)
-            .load()
-            .local_identity
-            .is_none(),
-        "state.json must not keep the identity seed",
+    let mut reader = LocalStateStore::with_path(path);
+    assert_eq!(
+        reader
+            .ensure_local_identity_with_secure_store(&secure)
+            .unwrap(),
+        id
     );
+    let state = serde_json::to_value(reader.load()).unwrap();
+    assert!(state.get("local_identity").is_none());
+    assert!(!state.to_string().contains(&id.to_record().seed_hex));
     let stored = secure
         .get_secret(&user_store.secret_key(LocalStateStore::SECURE_IDENTITY_KEY))
         .expect("secure read")
@@ -82,24 +63,28 @@ fn local_identity_two_calls_to_generate_diverge() {
 }
 
 #[test]
-fn local_identity_tamper_detection_regenerates() {
-    let path = temp_state_path("local-identity-tamper");
-    let mut store = LocalStateStore::with_path(path.clone());
-    let original = store.ensure_local_identity().unwrap();
-    // Tamper: scramble the cached did_key while keeping the seed valid.
-    // The next `ensure_local_identity` must reject + regenerate.
-    store.cached.local_identity = Some(LocalIdentityRecord {
-        seed_hex: original.to_record().seed_hex.clone(),
-        did_key: "did:key:zTAMPERED".to_owned(),
-    });
-    let _ = store.flush();
-    let regenerated = store.ensure_local_identity().unwrap();
-    assert_ne!(regenerated.local_signing_did, "did:key:zTAMPERED");
-    assert_ne!(
-        regenerated.signing_key.to_bytes(),
-        original.signing_key.to_bytes(),
-        "regenerated identity is fresh, not the tampered original"
-    );
+fn malformed_or_tampered_identity_is_not_overwritten() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let secure = crate::secure_key_store::MemorySecureKeyStore::new();
+    let user = crate::secure_key_store::UserLocalStore::new(
+        test_authority("did:web:alice.example"),
+        test_device_id(),
+    )
+    .unwrap();
+    user.activate();
+    let mut store = LocalStateStore::with_path(temp_state_path("local-identity-tamper"));
+    let key = user.secret_key(LocalStateStore::SECURE_IDENTITY_KEY);
+    let mut record = LocalIdentity::generate().unwrap().to_record();
+    record.did_key = "did:key:zTAMPERED".to_owned();
+    for invalid in ["{".to_owned(), serde_json::to_string(&record).unwrap()] {
+        secure.store_secret(&key, &invalid).unwrap();
+        assert!(
+            store
+                .ensure_local_identity_with_secure_store(&secure)
+                .is_err()
+        );
+        assert_eq!(secure.get_secret(&key).unwrap(), Some(invalid));
+    }
 }
 
 #[test]

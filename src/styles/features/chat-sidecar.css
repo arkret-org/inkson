@@ -1,39 +1,5 @@
 /* Sidecar mode: the private-draft variant of the chat surface.
  */
-.publish-to-source-modal {
-  width: min(720px, 100%);
-  max-height: min(760px, calc(100vh - 48px));
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  overflow: hidden;
-  background: var(--surface-solid, var(--surface));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-}
-
-.publish-to-source-modal-header,
-.publish-to-source-modal-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
-
-.publish-to-source-modal-footer {
-  justify-content: flex-end;
-  border-top: 1px solid var(--border);
-  border-bottom: 0;
-}
-
-.publish-to-source-modal-body {
-  min-height: 0;
-  overflow: auto;
-  padding: 16px;
-}
-
 .discussion-shell.sidecar-mode {
   grid-template-columns: minmax(0, 1fr) auto;
 }
@@ -50,7 +16,6 @@
   font-size: 0.78rem;
 }
 
-.sidecar-draft-notice,
 .sidecar-mode > .discussion-main-panel > .warning-banner {
   margin: 0.6rem 1rem 0;
 }

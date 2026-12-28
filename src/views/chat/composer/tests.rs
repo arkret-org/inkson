@@ -123,7 +123,6 @@ fn prior_private_session(controller: arkret_sdk::AccountId) -> crate::sidecar::H
         }),
         native_mls_ready: false,
         effective_endpoints: vec![],
-        migrated_draft: "an old private draft".into(),
         opened_at: arkret_canonical::Timestamp::now(),
     }
 }

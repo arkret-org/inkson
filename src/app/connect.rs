@@ -1222,7 +1222,7 @@ pub(super) fn connect(
                         // someone else's data and must be wiped before the sync
                         // below repopulates the store. Account switching loads the
                         // new owner's isolated entry. Device-level state
-                        // (local_identity, push_registration, DPoP key) is
+                        // (push registration and DPoP key) is
                         // preserved.
                         if actor.is_some() {
                             // Also wipe the in-memory UI signals so the

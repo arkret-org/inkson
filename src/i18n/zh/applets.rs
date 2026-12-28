@@ -124,7 +124,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.open_install", "+ 安装小程序");
     dict.set("applets.manifest_placeholder", "小程序包或安装材料 JSON");
     dict.set("applets.actions_placeholder", "获批操作，以逗号或换行分隔");
-    dict.set("applets.allow_ghost", "允许由小程序管理的 Ghost Actor");
     dict.set("applets.preview_plan", "预览计划");
     dict.set("applets.install", "安装小程序");
     dict.set(
@@ -148,7 +147,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.configure_recover", "查询原请求结果");
     dict.set("applets.configure_cancel", "取消此请求");
     dict.set("applets.configure_retry", "重试原请求");
-    dict.set("applets.uninstall", "卸载");
     dict.set("applets.trace_empty", "尚未观察到此小程序的事件。");
     dict.set("applets.registered_count", "已注册 {count} 个");
     dict.set("applets.operation_id", "操作标识 {value}");

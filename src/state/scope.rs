@@ -140,8 +140,7 @@ impl LocalStateStore {
     }
 
     /// Wipe every account-scoped projection field of the ACTIVE account while
-    /// keeping that account's own device-level state (`local_identity`,
-    /// `push_registration`, `dpop_device_key`) and session
+    /// keeping its push registration, DPoP device key and session
     /// grant. Called on a same-account server switch or soft cache reset —
     /// anything that means the cached *projection* is stale but the account
     /// itself is unchanged.
@@ -161,7 +160,6 @@ impl LocalStateStore {
         // Authored drafts belong to the same Account/Device and actual Strand,
         // not to its projection cache. A soft reset must keep them recoverable.
         let preserved_drafts = self.cached.composer_drafts.clone();
-        let preserved_identity = self.cached.local_identity.clone();
         let preserved_push = self.cached.push_registration.clone();
         let preserved_grant = self.cached.session_grant.clone();
         let preserved_dpop = self.cached.dpop_device_key.clone();
@@ -177,7 +175,6 @@ impl LocalStateStore {
         // E7: reset the account-scoped cursor overlay alongside the receive
         // overlay so a stale cursor never leaks across account scope changes.
         self.cached = ClientLocalState {
-            local_identity: preserved_identity,
             push_registration: preserved_push,
             session_grant: preserved_grant,
             dpop_device_key: preserved_dpop,
@@ -314,7 +311,6 @@ impl LocalStateStore {
         if let Some(mut staged) = pending {
             incoming.session_grant = staged.session_grant.take().or(incoming.session_grant);
             incoming.dpop_device_key = staged.dpop_device_key.take().or(incoming.dpop_device_key);
-            incoming.local_identity = staged.local_identity.take().or(incoming.local_identity);
             incoming.pending_account_handoff = staged.pending_account_handoff.take();
             incoming.pending_principal_registration = staged.pending_principal_registration.take();
             incoming.recovery_material_evidence = staged

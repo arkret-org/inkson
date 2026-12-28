@@ -232,7 +232,6 @@ pub(in super::super) fn route_to_owned_sidecar(
                     mls_context: Some(sidecar_view.mls_context.clone()),
                     native_mls_ready,
                     effective_endpoints: sidecar_view.effective_endpoints.clone(),
-                    migrated_draft: String::new(),
                     opened_at: arkret_canonical::Timestamp::now(),
                 };
                 {

@@ -322,7 +322,6 @@ impl super::ClientLocalState {
             stream_cursors: _,
             realm_authority_basis: _,
             push_registration: _,
-            local_identity: _,
             device_authoring_authority: _,
             move_submissions: _,
             plain_local_data: _,
@@ -736,11 +735,6 @@ impl super::ClientLocalState {
             vec!["push_registration".into()],
             Some(&old.push_registration),
             Some(&self.push_registration),
-        )?;
-        changes.scalar(
-            vec!["local_identity".into()],
-            Some(&old.local_identity),
-            Some(&self.local_identity),
         )?;
         changes.scalar(
             vec!["device_authoring_authority".into()],

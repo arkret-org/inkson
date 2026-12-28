@@ -368,12 +368,7 @@ async fn search_local_with_clock(
             };
             let probe =
                 json!({"event_id": message.id, "strand_id": message.strand_id, "body": body});
-            if !privacy.allows_strand(
-                crate::sidecar::SidecarDisclosureSurface::Search,
-                &message.strand_id,
-            ) || !privacy
-                .allows_serialized(crate::sidecar::SidecarDisclosureSurface::Search, &probe)
-            {
+            if !privacy.allows_serialized(&probe) {
                 continue;
             }
             let body_source = message

@@ -24,7 +24,6 @@ pub(crate) async fn run_browser_account_record_corruption_contract() -> anyhow::
 }
 
 mod committed_read;
-mod history;
 mod record_tree;
 pub(crate) use committed_read::CommittedAccountRead;
 
@@ -86,9 +85,6 @@ pub(super) struct Checkpoint {
     records: imbl::OrdMap<Vec<String>, Arc<Record>>,
     physical: imbl::OrdMap<String, Arc<Record>>,
     tree: record_tree::Tree,
-    // Physical edits needed to bring authenticated older history into the
-    // same shape as the logical state (including compacted sequence indices).
-    history_repairs: Arc<[super::account_items::Change]>,
 }
 
 #[derive(Clone, Debug)]
@@ -191,18 +187,7 @@ fn record_hash(record: &Record) -> anyhow::Result<[u8; 32]> {
 
 pub(super) fn plan(scope: &str, old: &Checkpoint, state: ClientLocalState) -> anyhow::Result<Plan> {
     let state = super::e2ee_safe_persist_state_owned(state);
-    let mut changes = state.durable_changes(&old.state)?;
-    if !old.history_repairs.is_empty() {
-        let live_paths: std::collections::BTreeSet<_> =
-            changes.0.iter().map(|change| &change.path).collect();
-        let remaining: Vec<_> = old
-            .history_repairs
-            .iter()
-            .filter(|repair| !live_paths.contains(&repair.path))
-            .cloned()
-            .collect();
-        changes.0.extend(remaining);
-    }
+    let changes = state.durable_changes(&old.state)?;
     if changes.0.is_empty() && old.root.is_some() {
         return Ok(Plan {
             check: (root_key(scope), old.root.clone()),
@@ -223,7 +208,6 @@ pub(super) fn plan(scope: &str, old: &Checkpoint, state: ClientLocalState) -> an
                 .ok_or_else(|| anyhow::anyhow!("account checkpoint exhausted"))
         })?;
     let mut checkpoint = old.clone();
-    checkpoint.history_repairs = Default::default();
     if checkpoint.incarnation.is_empty() {
         checkpoint.incarnation = crate::operation::uuid_v7();
     }
@@ -307,6 +291,21 @@ pub(super) fn plan(scope: &str, old: &Checkpoint, state: ClientLocalState) -> an
 
 fn install_json(root: &mut Value, path: &[String], value: Value) -> anyhow::Result<()> {
     anyhow::ensure!(!path.is_empty(), "empty account record path");
+    match path[0].as_str() {
+        "raw_operations" | "notification_projection" => {
+            anyhow::ensure!(
+                path.len() == 2
+                    && path[1].len() == 20
+                    && path[1].bytes().all(|byte| byte.is_ascii_digit()),
+                "invalid account history sequence path"
+            );
+        }
+        "member_handle_cache" | "realm_remarks" | "read_cursors" => {
+            anyhow::ensure!(path.len() == 2, "invalid account history map path");
+        }
+        "primary_handle" => anyhow::ensure!(path.len() == 1, "invalid account handle path"),
+        _ => {}
+    }
     let mut target = root;
     for (index, key) in path.iter().enumerate() {
         let last = index + 1 == path.len();
@@ -364,7 +363,6 @@ fn decode_records(
     let mut entries = imbl::OrdMap::new();
     let mut physical = imbl::OrdMap::new();
     let mut tree = record_tree::Tree::default();
-    let mut repaired_fields = std::collections::BTreeSet::new();
     for (key, record, bytes) in records {
         anyhow::ensure!(
             key == record_key(scope, &record.path)?,
@@ -378,7 +376,7 @@ fn decode_records(
         tree.set(record_path_hash(&record.path)?, Some(record_hash(&record)?));
         let record = Arc::new(record);
         physical.insert(key.clone(), record.clone());
-        history::install(&mut value, &record.path, &bytes, &mut repaired_fields)?;
+        install_json(&mut value, &record.path, serde_json::from_slice(&bytes)?)?;
         anyhow::ensure!(
             entries.insert(record.path.clone(), record).is_none(),
             "duplicate account record"
@@ -396,7 +394,7 @@ fn decode_records(
     } else {
         anyhow::ensure!(entries.is_empty(), "account records have no committed root");
     }
-    let state = history::decode(value, &mut repaired_fields)?;
+    let state: ClientLocalState = serde_json::from_value(value)?;
     if let Some(root) = &committed {
         anyhow::ensure!(
             root.current_generation == state.current_generation
@@ -405,7 +403,6 @@ fn decode_records(
             "account cursor and publication root differ"
         );
     }
-    let history_repairs = history::repairs(&state, &entries, &repaired_fields)?;
     Ok(Checkpoint {
         incarnation: committed.map(|root| root.incarnation).unwrap_or_default(),
         root,
@@ -413,7 +410,6 @@ fn decode_records(
         records: entries,
         physical,
         tree,
-        history_repairs,
     })
 }
 

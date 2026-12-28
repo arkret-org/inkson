@@ -105,11 +105,7 @@ Current status and remaining tracked items:
 
 - OIDC callback handling is wired via `Route::AuthCallback` (`src/views/login.rs`),
   with password and passkey verification owned by `coauth`.
-- Encrypted history recovery (`1156`) and MLS admission claim attestation /
-  cross-station Welcome delivery (`0927`) are tracked in `arkret-work`
-  (`tasks/impl-active/2026-11-08-1156-recoverable-content-production.md` and
-  `tasks/impl-active/2026-11-30-0927-mls-admission-claim-attestation.md`);
-  remaining client capability gaps are tracked in `CAPABILITY-MIGRATION.md`.
+- The active implementation tasks in cowork track remaining client capability gaps.
 
 ## Content recovery and local MLS checkpoints
 

@@ -157,7 +157,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "applets.actions_placeholder",
         "approved actions, comma or newline separated",
     );
-    dict.set("applets.allow_ghost", "allow Applet-managed Ghost Actors");
     dict.set("applets.preview_plan", "Preview plan");
     dict.set("applets.install", "Install applet");
     dict.set(
@@ -187,7 +186,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("applets.configure_recover", "Check original result");
     dict.set("applets.configure_cancel", "Cancel this request");
     dict.set("applets.configure_retry", "Retry original request");
-    dict.set("applets.uninstall", "Uninstall");
     dict.set(
         "applets.trace_empty",
         "No events observed for this applet yet.",

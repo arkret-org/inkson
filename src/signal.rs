@@ -180,11 +180,9 @@ fn reserve_signal_counter_block_in_file(
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-// A Web Lock serializes callers, but does not refresh a renderer's localStorage
-// cache. Keep the lock for old clients and commit the shared high-water in IDB.
 function openSignalCounters() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("inkson.signal_sequence.v2", 1);
+    const request = indexedDB.open("inkson.signal_sequence.v1", 1);
     let blocked = false;
     request.onblocked = () => {
       blocked = true;
@@ -209,8 +207,7 @@ export async function reserveSignalSequenceBlock(key, blockSize, minimum, allowM
   return navigator.locks.request(key, {mode: "exclusive"}, async () => {
     const db = await openSignalCounters();
     try {
-      const staleFence = new Error("Signal allocator fence is missing or corrupt; recovery is required");
-      const reserve = () => new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         const tx = db.transaction("counters", "readwrite", {durability: "strict"});
         let reserved;
         let failure;
@@ -221,31 +218,25 @@ export async function reserveSignalSequenceBlock(key, blockSize, minimum, allowM
         read.onsuccess = () => {
           try {
             if (tx.durability !== "strict") throw new Error("Strict Signal counter durability unavailable");
-            // This permanent nonnumeric fence stops legacy readers and detects
-            // a missing database even when an old MLS snapshot says zero.
-            const marker = "indexeddb:v2";
-            const legacy = localStorage.getItem(key);
-            const fresh = read.result === undefined;
-            if (fresh && (legacy === marker || (legacy === null && !allowMissing))) {
-              throw new Error("Signal nonce allocator is missing; recovery is required");
+            // The independent marker detects loss of either store. It never
+            // supplies a counter value, even on first use after a restart.
+            const marker = "indexeddb:v1";
+            const fence = localStorage.getItem(key);
+            const encoded = read.result;
+            const fresh = encoded === undefined;
+            if (fresh && (!allowMissing || fence !== null)) {
+              throw new Error("Signal allocator is missing; recovery is required");
             }
-            if (!fresh && legacy !== marker) {
-              throw staleFence;
+            if (!fresh && fence !== marker) {
+              throw new Error("Signal allocator fence is missing or corrupt; recovery is required");
             }
-            const encoded = fresh ? legacy : read.result;
-            if (encoded !== null && (typeof encoded !== "string" || !/^(0|[1-9][0-9]*)$/.test(encoded))) {
+            if (!fresh && (typeof encoded !== "string" || !/^[1-9][0-9]*$/.test(encoded))) {
               throw new Error("Signal counter state is corrupt");
             }
-            if (!fresh && (encoded === null || encoded === "0")) throw new Error("Signal counter state is corrupt");
-            const first = encoded === null ? minimum : BigInt(encoded);
+            const first = fresh ? minimum : BigInt(encoded);
             if (first < minimum) throw new Error("Signal counter state rolled back; recovery is required");
             const next = first + blockSize;
             if (next > 18446744073709551615n) throw new Error("Signal payload_sequence exhausted");
-            // An old nonce high-water may already have regressed across tabs.
-            // Never seed an active encryption domain from that unprovable floor.
-            if (fresh && legacy !== null && key.includes(".nonce:")) {
-              throw new Error("Legacy Signal nonce allocator cannot prove continuity; recovery is required");
-            }
             if (fresh) localStorage.setItem(key, marker);
             counters.put(next.toString(), key);
             reserved = first.toString();
@@ -255,16 +246,6 @@ export async function reserveSignalSequenceBlock(key, blockSize, minimum, allowM
           }
         };
       });
-      // On first use the durable row can become visible before the one-time
-      // fence reaches another renderer. Recheck both, never trusting a timeout.
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await reserve();
-        } catch (error) {
-          if (error !== staleFence || attempt >= 4) throw error;
-          await new Promise(resolve => setTimeout(resolve, 10 << attempt));
-        }
-      }
     } finally {
       db.close();
     }

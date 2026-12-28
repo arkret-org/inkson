@@ -1060,8 +1060,12 @@ async fn encrypted_metadata_only_patch_does_not_require_mls_snapshot() {
 
     assert!(patched.is_plaintext());
     assert_eq!(seal_against_accepted_epoch(patched, &mls_events), patch);
-    let _ = mls_events;
-    assert!(state.load().local_identity.is_none());
+    assert!(
+        serde_json::to_value(state.load())
+            .unwrap()
+            .get("local_identity")
+            .is_none()
+    );
 }
 
 #[tokio::test]

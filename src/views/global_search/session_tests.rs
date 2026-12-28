@@ -131,16 +131,23 @@ async fn unrelated_presentation_revisions_keep_results_and_the_pending_search_ow
 #[tokio::test(flavor = "current_thread")]
 async fn local_private_material_withdraws_results_without_advancing_the_current_cut() {
     let (_directory, store, account, original) = authorized_store().await;
-    let principal = account.authority.principal_id.to_string();
+    let pending = crate::sidecar::PendingSidecarSubmission {
+        access: None,
+        controller_account_id: account.authority.clone(),
+        sidecar_id: arkret_sdk::RealmId::from_event_id(&original.event.event_id),
+        source_strand_id: arkret_sdk::StrandId::from_event_id(&original.event.event_id).to_string(),
+        exchange_handle: Some(original.event.event_id.to_string()),
+        request_context: None,
+        message_id: "search-private-source".into(),
+        local_operation_id: "search-operation".into(),
+    };
     let (mut dom, harness) = mount(store, account);
     settle(&mut dom, &harness, 1).await;
     let (context, search) = harness.handles.borrow().clone().unwrap();
     let generation = context.state_store.read(|store| store.current_generation());
     context.state_store.write(|store| {
-        store.save_plain_local_data(
-            format!("sidecar_context_locator:{principal}:search-private-source"),
-            json!({"internal_locator":original.event.event_id}).to_string(),
-        );
+        crate::sidecar::save_pending_sidecar_submission(store, "search-private-source", &pending)
+            .unwrap();
     });
     context.state_revision.revise(|value| *value += 1);
     dom.app.flush().unwrap();

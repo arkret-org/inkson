@@ -179,15 +179,3 @@ mod browser {
         value.as_string().unwrap_or_else(|| format!("{value:?}"))
     }
 }
-
-#[cfg(all(test, target_arch = "wasm32"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn gate_states_are_closed_and_distinct() {
-        assert_ne!(LeaderState::Pending, LeaderState::Leader);
-        assert_ne!(LeaderState::Leader, LeaderState::Follower);
-        assert_ne!(LeaderState::Follower, LeaderState::Unavailable);
-    }
-}

@@ -102,17 +102,15 @@ async function accountEntries(page: Page, keys: string[], writes: [string, strin
   }, { keys, writes });
 }
 
-// A historical writer stored the whole sequence in one leaf. Its root, physical
-// record, chunk length and digests all agree. Only the middle row has an old schema.
-function legacyHistory(scope: string) {
+function currentHistory(scope: string) {
   const incarnation = "019a0000-0000-7000-8000-000000000001";
   const prefix = `inkson.current.v1/accounts/${scope}/incarnations/${incarnation}`;
   const blob = "019a0000-0000-7000-8000-000000000002";
-  const path = ["raw_operations"];
+  const path = ["raw_operations", "0".repeat(20)];
   const row = (operation_id: string) => ({
     operation_id, realm_id: null, received_at: "2026-01-01T00:00:00Z", payload: {},
   });
-  const bytes = Buffer.from(JSON.stringify([row("history-before"), { retired: true }, row("history-after")]));
+  const bytes = Buffer.from(JSON.stringify(row("history-entry")));
   // Keys are in canonical JSON order for the authenticated record hash.
   const record = { blob, bytes: bytes.length, chunks: 1, digest: `sha256:${sha(bytes).toString("hex")}`, path };
   const leaf = Buffer.concat([Buffer.from("inkson.account.v1/leaf\0"), sha(JSON.stringify(path)), sha(JSON.stringify(record))]);
@@ -144,14 +142,14 @@ async function selectLight(page: Page) {
   await expect(page.getByRole("radio", { name: "Light", exact: true })).toBeChecked();
 }
 
-restartTest("incompatible IndexedDB history survives cold startup, a new write and browser restart", async ({
+restartTest("IndexedDB history survives cold startup, a new write and browser restart", async ({
   page, playwright, profileDirectory, baseURL, channel,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await stopApp(page);
   const scope = scopeOf(await activeAuthority(page));
-  const { prefix, writes } = legacyHistory(scope);
+  const { prefix, writes } = currentHistory(scope);
   await accountEntries(page, [], writes);
   await selectLight(page);
   await expect.poll(() => readRow(page, prefix, ["plain_local_data", "theme"])).toBe("light");
@@ -166,9 +164,7 @@ restartTest("incompatible IndexedDB history survives cold startup, a new write a
     await cold.goto("/settings/theme");
     await expect(cold.getByRole("radio", { name: "Light", exact: true })).toBeChecked();
     expect(await readRow(cold, prefix, ["plain_local_data", "theme"])).toBe("light");
-    for (const [index, id] of ["history-before", "history-after"].entries()) {
-      expect(await readRow(cold, prefix, ["raw_operations", String(index).padStart(20, "0")])).toMatchObject({ operation_id: id });
-    }
+    expect(await readRow(cold, prefix, ["raw_operations", "0".repeat(20)])).toMatchObject({ operation_id: "history-entry" });
     expect(await accountEntries(cold, [recordKey(prefix, ["raw_operations"])])).toEqual([null]);
     await test.info().attach("settings-after-browser-restart", { body: await cold.screenshot(), contentType: "image/png" });
   } finally {

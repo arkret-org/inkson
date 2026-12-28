@@ -289,22 +289,10 @@ pub(crate) fn raw_operation_kind(payload: &Value) -> Option<&str> {
     payload.get("kind").and_then(Value::as_str)
 }
 
-/// Persisted shape of the device identity. Production callers store this
-/// record in [`crate::secure_key_store::SecureKeyStore`]; plaintext
-/// `state.json` storage is retained only for tests and explicitly enabled
-/// development fallback.
-///
-/// This replaces the deterministic `[42; 32]` demo seed used by older Move
-/// builder prototypes. Fresh installs generate via
-/// `getrandom::fill` on first access; existing dev installs that still
-/// hold a `[42; 32]` cache are simply broken - they regenerate the next
-/// time the store is loaded with no record present (Arkret v1 protocol is
-/// pre-release, with no migration path).
+/// Device identity record held exclusively in the secure key store.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalIdentityRecord {
-    /// Hex-encoded 32-byte ed25519 seed. Production callers persist this
-    /// record in `SecureKeyStore`; the field remains serializable for
-    /// test fixtures and the explicit plaintext development fallback.
+    /// Hex-encoded 32-byte ed25519 seed.
     pub seed_hex: String,
     /// `did:key:z<multibase>` derived from the seed's verifying key.
     pub did_key: String,
@@ -998,11 +986,6 @@ pub struct ClientLocalState {
     pub realm_authority_basis: imbl::OrdMap<String, PersistedRealmAuthorityBasis>,
     #[serde(default)]
     pub push_registration: Option<PushRegistrationState>,
-    /// Per-device ed25519 identity. Generated + persisted on first access
-    /// via `LocalStateStore::ensure_local_identity`. Move builders read
-    /// this in place of the historical `[42; 32]` demo seed.
-    #[serde(default)]
-    pub local_identity: Option<LocalIdentityRecord>,
     /// Complete last-verified device evidence plus the matching accepted
     /// authoring generation. Absence means authoring is not initialized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1519,7 +1502,6 @@ impl Default for ClientLocalState {
             stream_cursors: imbl::OrdMap::new(),
             realm_authority_basis: imbl::OrdMap::new(),
             push_registration: None,
-            local_identity: None,
             device_authoring_authority: None,
             move_submissions: imbl::OrdMap::new(),
             plain_local_data: imbl::OrdMap::new(),

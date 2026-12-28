@@ -1,81 +1,21 @@
 use super::*;
 
 impl LocalStateStore {
-    /// Load — or generate + persist — the device identity. First call on
-    /// a fresh install fills `getrandom::fill` 32-byte seed, derives the
-    /// `did:key`, and writes the record to disk. Subsequent calls return
-    /// the persisted identity. If the persisted record is malformed (e.g.
-    /// hand-edited or truncated) this regenerates and overwrites — the
-    /// alternative is bricking the client, and Arkret v1 is pre-release
-    /// so there is no user-facing key recovery story to preserve.
+    /// Load or create the device identity in the active secure store.
     pub fn ensure_local_identity(&mut self) -> anyhow::Result<LocalIdentity> {
-        #[cfg(not(test))]
-        {
-            let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
-            self.ensure_local_identity_with_secure_store(secure_store.as_ref())
-        }
-        #[cfg(test)]
-        {
-            self.ensure_local_identity_in_plaintext_state()
-        }
+        let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
+        self.ensure_local_identity_with_secure_store(secure_store.as_ref())
     }
 
     pub fn ensure_local_identity_with_secure_store(
         &mut self,
         secure_store: &dyn crate::secure_key_store::SecureKeyStore,
     ) -> anyhow::Result<LocalIdentity> {
-        self.ensure_cached_loaded();
-        if let Some(record) = load_identity_record_from_secure_store(secure_store) {
+        if let Some(record) = load_identity_record_from_secure_store(secure_store)? {
             return LocalIdentity::from_record(&record);
         }
-
-        if self.cached.local_identity.is_some() {
-            tracing::warn!("discarding plaintext local identity seed");
-            self.cached.local_identity = None;
-            let _ = self.flush();
-        }
-
         let identity = LocalIdentity::generate()?;
-        let record = identity.to_record();
-        match store_identity_record_in_secure_store(secure_store, &record) {
-            Ok(()) => {
-                self.cached.local_identity = None;
-                let _ = self.flush();
-                Ok(identity)
-            }
-            // Unit tests only — `plaintext_identity_seed_fallback_allowed()` is
-            // `cfg!(test)`, so a shipped build always takes the `Err` arm below.
-            Err(error) if plaintext_identity_seed_fallback_allowed() => {
-                tracing::warn!(
-                    ?error,
-                    "secure identity store unavailable; using the test-only plaintext identity fallback",
-                );
-                self.cached.local_identity = Some(record);
-                let _ = self.flush();
-                Ok(identity)
-            }
-            Err(error) => Err(anyhow::anyhow!(
-                "secure identity store unavailable and plaintext identity fallback is disabled: {error}"
-            )),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn ensure_local_identity_in_plaintext_state(
-        &mut self,
-    ) -> anyhow::Result<LocalIdentity> {
-        self.ensure_cached_loaded();
-        if let Some(record) = self.cached.local_identity.as_ref() {
-            match LocalIdentity::from_record(record) {
-                Ok(id) => return Ok(id),
-                Err(err) => {
-                    tracing::warn!("local_identity record corrupted ({err}); regenerating");
-                }
-            }
-        }
-        let identity = LocalIdentity::generate()?;
-        self.cached.local_identity = Some(identity.to_record());
-        let _ = self.flush();
+        store_identity_record_in_secure_store(secure_store, &identity.to_record())?;
         Ok(identity)
     }
 

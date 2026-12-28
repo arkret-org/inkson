@@ -12,7 +12,6 @@ html, body, #app { min-width: 0; min-height: 100%; }
    into blocks when style values are applied after mounting. */
 .auth-station-field { display: contents; }
 .sidebar-tab-search label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.sidebar-tab-search .sapid-field { min-width: 0; width: 100%; }
 .realm-tree-list { display: grid; gap: 6px; }
 .shell.app .recovery-setup-banner { position: fixed; top: calc(var(--topbar-h, 52px) + 12px); left: calc(var(--sidebar-w, 320px) + 16px); right: 16px; z-index: var(--layer-toast); max-width: 760px; }
 .shell.app.sidebar-collapsed .recovery-setup-banner { left: calc(var(--sidebar-collapsed-w, 72px) + 16px); }

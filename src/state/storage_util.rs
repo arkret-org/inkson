@@ -154,29 +154,11 @@ pub(crate) fn active_user_local_store()
 
 pub(crate) fn load_identity_record_from_secure_store(
     secure_store: &dyn crate::secure_key_store::SecureKeyStore,
-) -> Option<LocalIdentityRecord> {
-    #[cfg(target_arch = "wasm32")]
-    if let Err(error) =
-        crate::secure_key_store::require_wasm_indexeddb_ed25519_seed_store(secure_store)
-    {
-        tracing::warn!(?error, "secure identity read refused on wasm");
-        return None;
-    }
-    let user_store = match active_user_local_store() {
-        Ok(user_store) => user_store,
-        Err(error) => {
-            tracing::warn!(?error, "secure identity read skipped without user scope");
-            return None;
-        }
-    };
-    match user_store.load_secret(secure_store, LocalStateStore::SECURE_IDENTITY_KEY) {
-        Ok(Some(json)) => serde_json::from_str(&json).ok(),
-        Ok(None) => None,
-        Err(error) => {
-            tracing::warn!(?error, "secure identity read failed");
-            None
-        }
-    }
+) -> anyhow::Result<Option<LocalIdentityRecord>> {
+    crate::secure_key_store::require_wasm_indexeddb_ed25519_seed_store(secure_store)?;
+    let record = active_user_local_store()?
+        .load_secret(secure_store, LocalStateStore::SECURE_IDENTITY_KEY)?;
+    Ok(record.as_deref().map(serde_json::from_str).transpose()?)
 }
 
 pub(crate) fn store_identity_record_in_secure_store(
@@ -294,19 +276,6 @@ pub(crate) fn load_session_grant_from_secure_store(
     secure_store: &dyn crate::secure_key_store::SecureKeyStore,
 ) -> Result<Option<PersistedSessionGrant>, crate::secure_key_store::SecureKeyStoreError> {
     load_session_grant_from_user_secure_store(&active_user_local_store()?, secure_store)
-}
-
-/// Whether the device identity seed may live in the plaintext local-state
-/// blob instead of the [`SecureKeyStore`](crate::secure_key_store::SecureKeyStore).
-///
-/// Unit tests only, on every target. A shipped build — debug or release,
-/// native or wasm — has **no** way to turn this on: when the secure store is
-/// unavailable, identity bootstrap fails with a diagnosable error rather than
-/// silently writing an Ed25519 seed where a disk dump can read it. There is
-/// deliberately no environment variable, config key, or feature that relaxes
-/// this; a developer without a working keyring is meant to fix the keyring.
-pub(crate) fn plaintext_identity_seed_fallback_allowed() -> bool {
-    cfg!(test)
 }
 
 #[cfg(test)]

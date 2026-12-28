@@ -395,7 +395,7 @@ jobs:
 
           temporary = Path(os.environ["RUNNER_TEMP"])
           metadata = json.loads((temporary / "inkson-e2e-metadata.json").read_text())
-          package_id = next(package["id"] for package in metadata["packages"] if package["name"] == "inkson")
+          package_id = next(package["id"] for package in metadata["packages"] if package["name"] == "inkson-wire-tool")
           artifacts = [json.loads(line) for line in (temporary / "inkson-e2e-build.jsonl").read_text().splitlines()]
           executables = [Path(artifact["executable"]).resolve() for artifact in artifacts
                          if artifact.get("reason") == "compiler-artifact"

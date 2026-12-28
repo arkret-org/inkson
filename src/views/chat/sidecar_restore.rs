@@ -447,7 +447,6 @@ pub(super) fn sidecar_restore(
                             mls_context:Some(view.mls_context.clone()),
                             native_mls_ready: false,
                             effective_endpoints:vec![],
-                            migrated_draft: String::new(),
                             opened_at: crate::clock::now_utc(),
                         });
                     if solo {

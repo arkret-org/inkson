@@ -994,13 +994,17 @@ fn clear_account_scoped_preserves_device_level_and_session_grant_state() {
         "ak.saved_item.test".to_owned(),
         serde_json::json!({ "kind": "saved_item" }),
     );
-    // Device-level state that MUST survive. ensure_local_identity
-    // generates a fresh seed + DID and persists the record under
-    // local_identity — the canonical device-level field this helper
-    // is responsible for not nuking.
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let secure = crate::secure_key_store::MemorySecureKeyStore::new();
+    let user = crate::secure_key_store::UserLocalStore::new(
+        test_authority("did:web:alice.example"),
+        test_device_id(),
+    )
+    .unwrap();
+    user.activate();
     let identity = store
-        .ensure_local_identity()
-        .expect("ensure_local_identity should succeed in plaintext mode");
+        .ensure_local_identity_with_secure_store(&secure)
+        .unwrap();
     let grant = PersistedSessionGrant {
         session_grant: crate::identity::account_auth::grant_dpop::test_session_grant_secret(
             "alice.grant",
@@ -1042,13 +1046,11 @@ fn clear_account_scoped_preserves_device_level_and_session_grant_state() {
         state.plain_local_data.is_empty(),
         "plain_local_data is account-scoped and should be wiped"
     );
-    assert!(
-        state.local_identity.is_some(),
-        "device identity must survive an account-level wipe"
-    );
     assert_eq!(
-        state.local_identity.as_ref().unwrap().did_key,
-        identity.local_signing_did,
+        store
+            .ensure_local_identity_with_secure_store(&secure)
+            .unwrap(),
+        identity
     );
     assert_eq!(state.session_grant.as_ref(), Some(&grant));
 }

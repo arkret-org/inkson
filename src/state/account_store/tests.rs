@@ -39,7 +39,7 @@ fn state(cursor: &str) -> ClientLocalState {
     state
 }
 
-// Model a writer that committed an authentic record using a previous schema.
+// Model a malformed record with valid chunk and root digests.
 // Simply changing chunk bytes would exercise the integrity gate instead.
 fn replace_committed_value(
     backend: &Backend,
@@ -79,78 +79,50 @@ fn replace_committed_value(
 }
 
 #[tokio::test]
-async fn incompatible_history_keeps_neighbors_and_survives_an_incremental_write_and_reopen() {
+async fn malformed_history_rejects_the_checkpoint_without_rewriting_it() {
     let backend = Backend::open_test(path("history")).await.unwrap();
-    let mut initial = state("committed");
-    let operation = |id: usize| crate::state::RawOperationRecord {
-        operation_id: id.to_string(),
-        realm_id: None,
-        received_at: arkret_canonical::Timestamp::now(),
-        payload: serde_json::json!({}),
-    };
-    initial.raw_operations = (0..4).map(operation).collect();
-    initial.primary_handle = "old label".into();
-    let display: crate::state::MemberHandleCacheEntry = serde_json::from_value(serde_json::json!({
-        "subject_account_id": crate::test_support::authority_at_station(
-            "did:web:alice.example", "ak:did_core:web:station.example"),
-        "fetched_at": "2026-01-01T00:00:00.000Z",
-        "cache_expires_at": "2026-01-02T00:00:00.000Z"
-    }))
-    .unwrap();
-    initial
-        .member_handle_cache
-        .insert("valid".into(), display.clone());
-    initial
-        .member_handle_cache
-        .insert("obsolete".into(), display.clone());
-    let mut checkpoint = put(&backend, "account", initial);
-    for (index, bytes) in [(1, b"{".as_slice()), (2, br#"{"retired":true}"#.as_slice())] {
-        replace_committed_value(
-            &backend,
-            &mut checkpoint,
-            &["raw_operations".into(), format!("{index:020}")],
-            bytes,
+    for bytes in [b"{".as_slice(), br#"{"retired":true}"#.as_slice()] {
+        let mut initial = state("committed");
+        initial.raw_operations = (0..3)
+            .map(|id| crate::state::RawOperationRecord {
+                operation_id: id.to_string(),
+                realm_id: None,
+                received_at: arkret_canonical::Timestamp::now(),
+                payload: serde_json::json!({}),
+            })
+            .collect();
+        let mut checkpoint = put(&backend, "account", initial.clone());
+        let path = ["raw_operations".into(), format!("{:020}", 1)];
+        replace_committed_value(&backend, &mut checkpoint, &path, bytes);
+        assert!(load(&backend, "account").is_err());
+        assert_eq!(
+            backend.get_sync(&root_key("account")).unwrap(),
+            checkpoint.root
+        );
+        let valid = serde_json::to_vec(&initial.raw_operations[1]).unwrap();
+        replace_committed_value(&backend, &mut checkpoint, &path, &valid);
+        let restored = load(&backend, "account").unwrap();
+        assert_eq!(restored.state.raw_operations, initial.raw_operations);
+        assert!(
+            plan("account", &restored, restored.state.clone())
+                .unwrap()
+                .writes
+                .is_empty()
         );
     }
-    replace_committed_value(
-        &backend,
-        &mut checkpoint,
-        &["primary_handle".into()],
-        b"123",
-    );
-    replace_committed_value(
-        &backend,
-        &mut checkpoint,
-        &["member_handle_cache".into(), "obsolete".into()],
-        b"{}",
-    );
-    let recovered = load(&backend, "account").unwrap();
-    let mut next = recovered.state.clone();
-    assert_eq!(
-        next.raw_operations
-            .iter()
-            .map(|op| op.operation_id.as_str())
-            .collect::<Vec<_>>(),
-        ["0", "3"]
-    );
-    assert!(next.primary_handle.is_empty());
-    assert_eq!(next.member_handle_cache.len(), 1);
-    assert_eq!(next.member_handle_cache["valid"], display);
-    assert_eq!(next.sync_cursor, checkpoint.state.sync_cursor);
-    assert_eq!(
-        next.mls_pending_keypackage_consumes,
-        checkpoint.state.mls_pending_keypackage_consumes
-    );
-    next.raw_operations.push(operation(4));
-    next.primary_handle = "current".into();
-    let update = plan("account", &recovered, next.clone()).unwrap();
-    backend
-        .apply_checked_sync(Some(update.check), update.deletes, update.writes)
-        .unwrap();
-    let reopened = load(&backend, "account").unwrap();
-    assert_eq!(reopened.state, next);
-    assert!(reopened.history_repairs.is_empty());
-    assert!(plan("account", &reopened, next).unwrap().writes.is_empty());
+}
+
+#[test]
+fn history_records_require_individual_canonical_paths() {
+    let mut value = serde_json::to_value(ClientLocalState::default()).unwrap();
+    for path in [
+        vec!["raw_operations".into()],
+        vec!["notification_projection".into(), "1".into()],
+        vec!["member_handle_cache".into()],
+        vec!["read_cursors".into(), "key".into(), "nested".into()],
+    ] {
+        assert!(install_json(&mut value, &path, Value::Null).is_err());
+    }
 }
 
 #[tokio::test]

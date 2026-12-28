@@ -440,14 +440,5 @@ fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.quarantine", "Pending Review");
     dict.set("route.applets", "Applets");
 
-    dict.set("route.settings.server", "Account & server");
-    dict.set("route.settings.storage", "Device storage");
-    dict.set("route.settings.encryption", "Security");
-    dict.set("route.settings.mimi", "Integrations");
-    dict.set("route.settings.privacy", "Privacy & sharing");
-    dict.set("route.settings.invite_policy", "Who can invite me");
-    dict.set("route.settings.blocklist", "Blocked actors");
-    dict.set("route.settings.capabilities", "Capabilities");
     dict.set("route.settings.theme", "Appearance & language");
-    dict.set("route.settings.release", "Diagnostics");
 }
