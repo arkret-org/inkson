@@ -653,6 +653,16 @@ async fn empty_checkpoint_publishes_connection_only_after_durable_save_under_ori
             cursor: batch.cursor.clone(),
             station_cas: Default::default(),
         };
+        let fresh = || {
+            projector
+                .ctx
+                .state_store
+                .read(LocalStateStore::blocklist_freshness_known)
+        };
+        projector.blocklist_catchup.complete();
+        assert!(fresh());
+        projector.invalidate_sidecar_access().await.unwrap();
+        assert!(!fresh());
         let cursors = PausedCheckpointStore {
             inner: projector.ctx.client_runtime.cursors(),
             saved: Default::default(),
@@ -661,6 +671,7 @@ async fn empty_checkpoint_publishes_connection_only_after_durable_save_under_ori
         };
         let replace_while_pending = async {
             cursors.saved.notified().await;
+            assert!(!fresh(), "pending checkpoint cannot authorize a Signal");
             assert!(probe.status.borrow().is_empty());
             assert!(probe.events.borrow().is_empty());
             match variant {
@@ -695,6 +706,7 @@ async fn empty_checkpoint_publishes_connection_only_after_durable_save_under_ori
             variant == 1,
             "variant {variant}: {result:?}"
         );
+        assert_eq!(fresh(), variant == 0, "variant {variant}");
         if variant == 0 {
             assert_eq!(*probe.status.borrow(), vec![SyncStatusEvent::Online]);
             assert_eq!(
@@ -1088,6 +1100,11 @@ fn blocklist_folder_checkpoint_requires_durable_valid_batch() {
     assert!(!store.blocklist_freshness_known());
     current.finish_checkpoint(Ok(()), true, true).unwrap();
     assert!(!store.blocklist_freshness_known());
+    current.finish_checkpoint(Ok(()), false, true).unwrap();
+    old.suspend();
+    assert!(store.blocklist_freshness_known());
+    current.finish_checkpoint(Ok(()), false, false).unwrap();
+    assert!(!store.blocklist_freshness_known());
     let blocked_path = std::env::temp_dir().join(format!(
         "blocklist-unwritable-{}",
         crate::operation::uuid_v7()
@@ -1121,6 +1138,9 @@ fn blocklist_folder_checkpoint_requires_durable_valid_batch() {
             true,
         )
         .unwrap_err();
+    assert!(!store.blocklist_freshness_known());
+    failed.suspend();
+    failed.finish_checkpoint(Ok(()), false, true).unwrap();
     assert!(!store.blocklist_freshness_known());
     let fenced = store.begin_blocklist_catchup();
     fenced.finish_checkpoint(Ok(()), false, false).unwrap();

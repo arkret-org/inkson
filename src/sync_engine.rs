@@ -1080,6 +1080,9 @@ mod refresh_read_cursors;
 
 impl AccountBatchProjector for InksonAccountProjector {
     async fn invalidate_sidecar_access(&self) -> garth::Result<()> {
+        // The runner also calls this hook for Account transport interruptions
+        // without a selected private stream.
+        self.blocklist_catchup.suspend();
         if let Some(id) = self
             .selected_private_stream()
             .and_then(|stream| stream.realm_id())
@@ -1245,6 +1248,10 @@ impl InksonAccountProjector {
                 .read(LocalStateStore::current_generation)
                 != generation
             {
+                tracing::warn!(
+                    stage = "verify_generation",
+                    "Account verification superseded before checkpoint"
+                );
                 return Err(garth::Error::AuthorityCutBehind);
             }
             self.validate_station_cas_batch(batch).await?;

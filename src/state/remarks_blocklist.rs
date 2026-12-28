@@ -25,16 +25,31 @@ impl BlocklistCatchup {
         reset: bool,
         active: bool,
     ) -> garth::Result<()> {
-        if durable.is_err() || reset {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            if state.scope == self.scope && state.attempt == self.attempt {
-                state.valid = false;
-                state.caught_up = false;
-            }
-        } else if active {
+        if durable.is_err() {
+            self.invalidate();
+        } else if reset || !active {
+            self.suspend();
+        } else {
             self.complete();
         }
         durable
+    }
+
+    // Garth retries a disconnected or reset subscription with the same
+    // projector. Require a new durable checkpoint before sending again.
+    pub(crate) fn suspend(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.scope == self.scope && state.attempt == self.attempt {
+            state.caught_up = false;
+        }
+    }
+
+    fn invalidate(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.scope == self.scope && state.attempt == self.attempt {
+            state.caught_up = false;
+            state.valid = false;
+        }
     }
 
     pub(crate) fn complete(&self) {
@@ -47,11 +62,7 @@ impl BlocklistCatchup {
 
 impl Drop for BlocklistCatchup {
     fn drop(&mut self) {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        if state.scope == self.scope && state.attempt == self.attempt {
-            state.caught_up = false;
-            state.valid = false;
-        }
+        self.invalidate();
     }
 }
 

@@ -1,5 +1,13 @@
 use super::*;
 
+fn account_current_error(stage: &'static str, error: anyhow::Error) -> garth::Error {
+    let classified = crate::state::current_index::current_stage_error(error);
+    if matches!(classified, garth::Error::AuthorityCutBehind) {
+        tracing::warn!(stage, "Account verification superseded before checkpoint");
+    }
+    classified
+}
+
 impl InksonAccountProjector {
     // Run only after the authenticated subscription is attached. Collect one
     // complete cut before exposing any row, then merge concurrent deliveries.
@@ -225,9 +233,6 @@ impl InksonAccountProjector {
     /// frame, so the two never disagree.
     pub(super) async fn reset_account_context(&self) -> garth::Result<()> {
         self.invalidate_sidecar_access().await?;
-        self.ctx
-            .state_store
-            .read(LocalStateStore::invalidate_blocklist_freshness);
         let location = self
             .ctx
             .state_store
@@ -368,12 +373,12 @@ impl InksonAccountProjector {
                 Some(verified),
             )
             .await
-            .map_err(crate::state::current_index::current_stage_error)?;
+            .map_err(|error| account_current_error("stage_frame", error))?;
         let previous_generation = current_stage.previous_generation();
         let response = AccountFrameStep::new(
             current_stage
                 .filtered_frame()
-                .map_err(crate::state::current_index::current_stage_error)?
+                .map_err(|error| account_current_error("filtered_frame", error))?
                 .clone(),
             cursor.to_owned(),
         )
@@ -390,7 +395,7 @@ impl InksonAccountProjector {
                 }
                 Ok(())
             })
-            .map_err(crate::state::current_index::current_stage_error)?;
+            .map_err(|error| account_current_error("verify_checkpoint", error))?;
         current_stage.arm_account_commit();
         let local_account = self.ctx.account.authority.clone();
         let mut journal_failure = None;
