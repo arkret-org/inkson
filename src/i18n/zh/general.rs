@@ -666,6 +666,31 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("sidecar.action.attach_strand", "挂载话题");
     dict.set("sidecar.action.attached", "已挂载当前话题");
     dict.set("sidecar.action.attach_failed", "无法挂载当前话题");
+    dict.set("sidecar.devices.open", "添加我的另一台设备");
+    dict.set("sidecar.devices.checking", "正在核对设备和读者…");
+    dict.set(
+        "sidecar.devices.stopped",
+        "未确认添加结果。请刷新设备和读者后重试。",
+    );
+    dict.set("sidecar.devices.none", "没有可添加的已验证设备。");
+    dict.set("sidecar.devices.choose", "选择一台设备，核对后再确认。");
+    dict.set("sidecar.devices.review", "核对这台设备");
+    dict.set("sidecar.devices.owners", "组内的主人设备及授权记录");
+    dict.set("sidecar.devices.selected", "已选择的 Agent");
+    dict.set("sidecar.devices.effective", "已生效的 Agent 端点");
+    dict.set("sidecar.devices.no_agents", "无");
+    dict.set("sidecar.devices.target", "将添加的唯一设备及授权记录");
+    dict.set("sidecar.devices.generation", "设备代次");
+    dict.set(
+        "sidecar.devices.warning",
+        "这台设备接收并安装邀请后，可以读取此私聊的新消息并发言。仅恢复历史记录无需添加设备。",
+    );
+    dict.set("sidecar.devices.confirm", "确认仅添加这台设备");
+    dict.set("sidecar.devices.cancel", "取消");
+    dict.set(
+        "sidecar.devices.sent",
+        "已提交设备邀请。目标设备完成安装和确认后才能实时收发。",
+    );
     dict.set("sidecar.action.owner_only", "切换为仅自己");
     dict.set("sidecar.action.solo_failed", "无法切换为独用");
     dict.set(

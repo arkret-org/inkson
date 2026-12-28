@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+mod device_access;
 mod solo_notes;
 use super::*;
 use crate::presentation::widgets::{empty, paragraph, plain, reactive_distinct};
@@ -218,6 +219,7 @@ pub(super) fn users_panel(
             )
         }
     });
+    let device_invitation = scope.cage(None::<String>);
     let access_context = context.clone();
     let access_scope = scope.downgrade();
     let access = reactive_distinct(access, move |scope, (session, handle, agents, security)| {
@@ -399,6 +401,13 @@ pub(super) fn users_panel(
         let project = !session.effective_endpoints.is_empty();
         let mut children = vec![
             if project { controls } else { empty() },
+            device_access::panel(
+                scope,
+                access_context.clone(),
+                session.clone(),
+                action_busy,
+                device_invitation,
+            ),
             solo_notes::panel(scope, access_context.clone(), session.clone(), action_busy),
             status_line,
             subhead("Sidecar members"),

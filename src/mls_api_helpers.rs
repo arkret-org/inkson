@@ -218,14 +218,7 @@ pub(crate) fn build_mls_keypackage_claim_request(
     authority: Option<&crate::mls::private_admission::ClaimAuthority>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let requester_core_id = principal_core_id(requester)?;
-    let signer = crate::event_signer::active_signer()
-        .ok_or_else(|| anyhow::anyhow!("KeyPackage claim requires an active device signer"))?;
-    let requester_did = arkret_sdk::Did::new(signer.signer_did().to_owned())?;
-    anyhow::ensure!(
-        arkret_sdk::project_did_to_core_id(&requester_did)? == requester_core_id,
-        "active device signer DID does not project to the KeyPackage claim requester"
-    );
-    let verification_method = signer.verification_method_for_principal(&requester_did)?;
+    let (signer, verification_method) = claim_signer(&requester_core_id)?;
     build_mls_keypackage_claim_request_with_requester(
         target_principal_id,
         effective_scope,
@@ -244,6 +237,55 @@ pub(crate) fn build_mls_keypackage_claim_request(
         target_agent,
         target_membership_commit_id,
         authority,
+        None,
+    )
+}
+
+fn claim_signer(
+    requester: &arkret_sdk::DidCoreId,
+) -> anyhow::Result<(
+    std::sync::Arc<crate::event_signer::InksonEventSigner>,
+    arkret_sdk::DidUrl,
+)> {
+    let signer = crate::event_signer::active_signer()
+        .ok_or_else(|| anyhow::anyhow!("KeyPackage claim requires an active device signer"))?;
+    let requester_did = arkret_sdk::Did::new(signer.signer_did().to_owned())?;
+    anyhow::ensure!(
+        arkret_sdk::project_did_to_core_id(&requester_did)? == *requester,
+        "active device signer DID does not project to the KeyPackage claim requester"
+    );
+    let verification_method = signer.verification_method_for_principal(&requester_did)?;
+    Ok((signer, verification_method))
+}
+
+pub(crate) fn build_sidecar_device_claim(
+    owner: &arkret_sdk::AccountId,
+    requester: &arkret_sdk::DeviceId,
+    authorization: &arkret_sdk::EventId,
+    target: &arkret_sdk::DeviceId,
+    scope: &arkret_sdk::ScopeRef,
+    allocation: &arkret_sdk::SidecarDeviceAllocation,
+) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
+    let (signer, verification_method) = claim_signer(&owner.principal_id)?;
+    build_mls_keypackage_claim_request_with_requester(
+        owner.principal_id.as_str(),
+        scope,
+        owner.principal_id.clone(),
+        ClaimRequester::Device {
+            requester_device_id: requester.clone(),
+            device_authorize_event_id: authorization.clone(),
+            verification_method,
+            signer: signer.as_ref(),
+        },
+        owner.station_id.as_str(),
+        owner.station_id.as_str(),
+        &generate_mls_claim_request_token()?,
+        Some(target.as_str()),
+        scope.canonical_mls_group_id()?.as_str(),
+        None,
+        None,
+        None,
+        Some(Box::new(allocation.clone())),
     )
 }
 
@@ -270,6 +312,7 @@ fn build_mls_keypackage_claim_request_with_requester(
     target_agent: Option<&arkret_sdk::MlsEndpointIdentity>,
     target_membership_commit_id: Option<&arkret_sdk::StreamCommitId>,
     authority: Option<&crate::mls::private_admission::ClaimAuthority>,
+    sidecar_device_allocation: Option<Box<arkret_sdk::SidecarDeviceAllocation>>,
 ) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let target_device_ids = target_device_id
         .map(str::trim)
@@ -318,8 +361,8 @@ fn build_mls_keypackage_claim_request_with_requester(
     use crate::mls::private_admission::ClaimAuthority;
     let allocation = authority.map(|ClaimAuthority::Leaf(value)| value.clone());
     let unsigned = arkret_sdk::PeerKeyPackagesClaimFields {
-        sidecar_device_allocation: None,
-        leaf_allocation: allocation.clone(),
+        sidecar_device_allocation,
+        leaf_allocation: allocation,
         target_membership_commit_id: target_membership_commit_id.cloned(),
         target_actor_id: None,
         requester_actor_id: None,
@@ -400,8 +443,8 @@ fn build_mls_keypackage_claim_request_with_requester(
         }
     }
     let body = arkret_sdk::KeyPackagesClaimRequestBody {
-        sidecar_device_allocation: None,
-        leaf_allocation: allocation,
+        sidecar_device_allocation: unsigned.sidecar_device_allocation,
+        leaf_allocation: unsigned.leaf_allocation,
         target_membership_commit_id: unsigned.target_membership_commit_id,
         target_actor_id: unsigned.target_actor_id,
         requester_actor_id: unsigned.requester_actor_id,

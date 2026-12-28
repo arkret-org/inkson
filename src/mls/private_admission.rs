@@ -638,6 +638,51 @@ pub(crate) async fn freeze_sidecar_claim(
             recipient.admission_generation,
         ),
     )?);
+    freeze_original(key, body).await
+}
+
+/// Reopening the same confirmation after a lost response must replay the
+/// original signed bytes, including the requester authorization and token.
+pub(crate) async fn freeze_sidecar_device_claim(
+    body: arkret_sdk::KeyPackagesClaimRequestBody,
+) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
+    body.validate_shape()?;
+    let scope = crate::secure_key_store::active_device_seed_scope()
+        .context("active device is unavailable")?;
+    let arkret_sdk::PeerKeyPackageRequesterAuthorization::Device {
+        requester_device_id,
+        device_authorize_event_id,
+        ..
+    } = &body.requester_authorization
+    else {
+        anyhow::bail!("Sidecar requires a device claim")
+    };
+    let allocation = body
+        .sidecar_device_allocation
+        .as_deref()
+        .context("missing Sidecar device allocation")?;
+    ensure!(
+        body.requester_account_id.as_ref() == Some(&scope.authority)
+            && body.target_account_id.as_ref() == Some(&scope.authority)
+            && requester_device_id == &scope.device_id,
+        "Sidecar device claim changed account or requester"
+    );
+    let key = local(&scope)?.secret_key(&slot(
+        "sidecar-device-claim",
+        &(
+            &body.intended_scope,
+            &body.target_device_ids,
+            device_authorize_event_id,
+            allocation,
+        ),
+    )?);
+    freeze_original(key, body).await
+}
+
+async fn freeze_original(
+    key: String,
+    body: arkret_sdk::KeyPackagesClaimRequestBody,
+) -> anyhow::Result<arkret_sdk::KeyPackagesClaimRequestBody> {
     let store = default_secure_key_store("inkson");
     let previous = store.read_secret_bytes_durable(&key).await?;
     if let Some(raw) = &previous {
@@ -650,7 +695,11 @@ pub(crate) async fn freeze_sidecar_claim(
             expected.expires_at = saved.expires_at;
             ensure!(
                 saved.unsigned_request() == expected
-                    && saved.service_binding == body.service_binding,
+                    && saved.service_binding == body.service_binding
+                    && matches!((&saved.requester_authorization, &body.requester_authorization),
+                        (arkret_sdk::PeerKeyPackageRequesterAuthorization::Device { requester_device_id:a, device_authorize_event_id:x, .. },
+                         arkret_sdk::PeerKeyPackageRequesterAuthorization::Device { requester_device_id:b, device_authorize_event_id:y, .. })
+                            if a==b && x==y),
                 "Pending Sidecar claim changed authorization"
             );
             return Ok(saved);

@@ -2,6 +2,8 @@
 //! never be opened for a Sidecar; its accepted participant cut binds both the
 //! private RFC 9420 state and the producer-signed Genesis.
 
+pub(crate) mod device;
+
 use anyhow::Context as _;
 use arkret_models_collaboration::sidecar_operations::SidecarMlsGenesisSubmission;
 
@@ -570,6 +572,70 @@ where
     unreachable!("bounded preparation loop returns on its last attempt")
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn submit_single_add(
+    submitter: &crate::event_submit::EventSubmitter,
+    state: &StateStoreHandle,
+    authority: &arkret_sdk::AccountId,
+    device: &arkret_sdk::DeviceId,
+    scope: &arkret_sdk::ScopeRef,
+    binding: &arkret_sdk::MlsGovernanceBindingPayload,
+    claim_id: &str,
+    outcome: &arkret_sdk::KeyPackagesClaimResponseBody,
+    guard: &dyn Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<arkret_sdk::EventId> {
+    guard()?;
+    let [claim] = outcome.claims.as_slice() else {
+        anyhow::bail!("Expected one Sidecar endpoint")
+    };
+    let secure = crate::secure_key_store::default_secure_key_store("inkson");
+    let draft = state
+        .read(|store| {
+            crate::mls::admission::build_admission_events_with_binding(
+                store,
+                secure.as_ref(),
+                scope,
+                authority,
+                authority.principal_id.as_str(),
+                device,
+                claim,
+                claim_id,
+                &outcome.claim_receipt,
+                Some(binding),
+            )
+        })
+        .map_err(anyhow::Error::msg)?;
+    let authored = submitter
+        .author_for_direct_submission(&draft.commit)
+        .await?;
+    guard()?;
+    let commit_id = authored.event().event_id.clone();
+    trace_preparation_stage("endpoint_add_authored");
+    let welcomes = (draft.welcomes)(authored.event()).map_err(anyhow::Error::msg)?;
+    guard()?;
+    anyhow::ensure!(
+        welcomes.len() == 1
+            && welcomes[0].recipient_endpoint == claim.endpoint
+            && welcomes[0].recipient_actor_id == claim.actor_id
+            && outcome.claim_receipt.expires_at > arkret_canonical::Timestamp::now(),
+        "Sidecar Welcome target changed or claim expired"
+    );
+    submitter
+        .submit_mls_commit(
+            authored,
+            welcomes,
+            device.clone(),
+            draft.authority_hints,
+            state,
+            draft.public_material,
+            draft.staged_checkpoint,
+        )
+        .await?;
+    trace_preparation_stage("endpoint_add_submitted");
+    guard()?;
+    Ok(commit_id)
+}
+
 async fn reconcile_sidecar_mls_attempt(
     api: &crate::transport::TransportClient,
     state: &StateStoreHandle,
@@ -793,43 +859,10 @@ async fn reconcile_sidecar_mls_attempt(
             "Sidecar claim changed the complete Agent ActorId"
         );
         guard()?;
-        let draft = state
-            .read(|store| {
-                crate::mls::admission::build_admission_events_with_binding(
-                    store,
-                    secure.as_ref(),
-                    &scope,
-                    authority,
-                    authority.principal_id.as_str(),
-                    device,
-                    claim,
-                    &claim_id,
-                    &outcome.claim_receipt,
-                    Some(&binding),
-                )
-            })
-            .map_err(anyhow::Error::msg)?;
-        let authored = submitter
-            .author_for_direct_submission(&draft.commit)
-            .await?;
-        guard()?;
-        let commit_id = authored.event().event_id.clone();
-        trace_preparation_stage("endpoint_add_authored");
-        let welcomes = (draft.welcomes)(authored.event()).map_err(anyhow::Error::msg)?;
-        guard()?;
-        submitter
-            .submit_mls_commit(
-                authored,
-                welcomes,
-                device.clone(),
-                draft.authority_hints,
-                state,
-                draft.public_material,
-                draft.staged_checkpoint,
-            )
-            .await?;
-        trace_preparation_stage("endpoint_add_submitted");
-        guard()?;
+        let commit_id = submit_single_add(
+            &submitter, state, authority, device, &scope, &binding, &claim_id, &outcome, &guard,
+        )
+        .await?;
         // Roster repair must use the accepted post-Add epoch. Do not
         // substitute a concurrent writer's commit or a changed selection.
         let installed = garth::sidecar_query::get(

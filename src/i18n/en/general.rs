@@ -883,6 +883,40 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("sidecar.action.attach_strand", "Attach thread");
     dict.set("sidecar.action.attached", "Thread attached");
     dict.set("sidecar.action.attach_failed", "Could not attach thread");
+    dict.set("sidecar.devices.open", "Add another device of mine");
+    dict.set("sidecar.devices.checking", "Checking devices and readers…");
+    dict.set(
+        "sidecar.devices.stopped",
+        "Could not confirm the addition. Check devices and readers again.",
+    );
+    dict.set(
+        "sidecar.devices.none",
+        "No other verified devices are available.",
+    );
+    dict.set(
+        "sidecar.devices.choose",
+        "Choose one device to review before confirming.",
+    );
+    dict.set("sidecar.devices.review", "Review this device");
+    dict.set(
+        "sidecar.devices.owners",
+        "Owner devices and authorizations in the group",
+    );
+    dict.set("sidecar.devices.selected", "Selected Agents");
+    dict.set("sidecar.devices.effective", "Active Agent endpoints");
+    dict.set("sidecar.devices.no_agents", "None");
+    dict.set(
+        "sidecar.devices.target",
+        "Only this device and authorization will be added",
+    );
+    dict.set("sidecar.devices.generation", "Device generation");
+    dict.set("sidecar.devices.warning", "Once this device accepts the invitation, it can read new messages and write here. History recovery works without adding a device.");
+    dict.set("sidecar.devices.confirm", "Confirm adding only this device");
+    dict.set("sidecar.devices.cancel", "Cancel");
+    dict.set(
+        "sidecar.devices.sent",
+        "Invitation submitted. Live access starts once the device installs and acknowledges it.",
+    );
     dict.set("sidecar.action.owner_only", "Switch to solo");
     dict.set("sidecar.action.solo_failed", "Could not switch to solo");
     dict.set(

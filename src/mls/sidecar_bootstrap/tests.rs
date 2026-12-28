@@ -821,12 +821,40 @@ fn sidecar_repair_matching_cut_is_noop_and_missing_endpoint_does_not_self_update
         .unwrap()
         .is_none()
     );
+    let next = arkret_sdk::MlsGovernanceBindingPayload::realm(
+        f.scope.realm_id().unwrap().clone(),
+        Some(f.base.clone()),
+        2,
+        3,
+        1,
+    )
+    .unwrap();
+    expected.push((
+        ActorId::account(f.authority.clone()),
+        arkret_sdk::MlsEndpointIdentity::human_device(
+            f.authority.principal_id.clone(),
+            arkret_sdk::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000099").unwrap(),
+        ),
+        Some(event(98)),
+    ));
+    assert_eq!(
+        sidecar_repair_plan(
+            false,
+            &f.authority,
+            &f.device,
+            &leaves,
+            &expected,
+            &f.accepted,
+            &next
+        )
+        .unwrap(),
+        SidecarRepairPlan::Refresh
+    );
     expected.push((
         ActorId::account(account("new-agent")),
         agent("new-agent", 35).endpoint_identity(),
         None,
     ));
-    let next = binding(&f.scope, Some(f.base.clone()), 2, 3);
     assert!(
         stage_sidecar_repair(
             false,
@@ -1032,4 +1060,143 @@ async fn sidecar_prepare_retry_is_bounded_and_never_retries_unknown_write_outcom
         .is_err()
     );
     assert_eq!(attempts, 1);
+}
+
+#[test]
+fn device_review_separates_candidates_and_rejects_unverified_or_hidden_readers() {
+    use device::{Device, audience};
+    let f = fixture();
+    let leaves = f.owner.verified_leaf_bindings().unwrap();
+    let mut agents = Vec::new();
+    let mut inventory = Vec::new();
+    for leaf in &leaves {
+        match &leaf.endpoint {
+            arkret_sdk::MlsEndpointIdentity::HumanDevice { device_id, .. } => {
+                inventory.push(Device {
+                    id: device_id.clone(),
+                    authorization: leaf.device_authorize_event_id.clone().unwrap(),
+                })
+            }
+            arkret_sdk::MlsEndpointIdentity::AgentRuntime {
+                verification_method,
+                agent_key_authorize_event_id,
+                ..
+            } => agents.push(
+                arkret_models_collaboration::sidecar::SidecarEffectiveEndpoint {
+                    agent_account_id: leaf.actor_id.as_account_id().unwrap().clone(),
+                    admission_generation: 1,
+                    endpoint: arkret_wire::EndpointId::AgentRuntime {
+                        verification_method: verification_method.clone(),
+                    },
+                    authorization_event_ref: agent_key_authorize_event_id.clone(),
+                    history_floor: 0,
+                },
+            ),
+            _ => unreachable!(),
+        }
+    }
+    let owner = inventory[0].clone();
+    let sibling = Device {
+        id: DeviceId::new("ak:device:01964137-0000-7000-8000-000000000099").unwrap(),
+        authorization: event(88),
+    };
+    inventory.push(sibling.clone());
+    assert_eq!(
+        audience(&f.authority, &f.device, &inventory, &leaves, &agents).unwrap(),
+        (vec![owner], vec![sibling.clone()])
+    );
+    assert!(audience(&f.authority, &sibling.id, &inventory, &leaves, &agents).is_err());
+    assert!(audience(&f.authority, &f.device, &inventory, &leaves, &agents[1..]).is_err());
+    inventory[0].authorization = event(89);
+    assert!(audience(&f.authority, &f.device, &inventory, &leaves, &agents).is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn device_claim_signs_one_exact_allocation_and_replays_original_after_lost_response() {
+    use std::sync::Arc;
+
+    use crate::mls::private_admission::freeze_sidecar_device_claim as freeze;
+    use crate::secure_key_store::{DefaultSecureKeyStoreTestGuard, DeviceSeedScopeTestGuard};
+    let f = fixture();
+    let _scope = DeviceSeedScopeTestGuard::replace(Some((&f.authority, &f.device)));
+    let _secure = DefaultSecureKeyStoreTestGuard::replace(Arc::new(MemorySecureKeyStore::new()));
+    let signer = crate::event_signer::build_ed25519_signer_with_verification_method(
+        [44u8; 32],
+        "did:web:controller.example",
+        "did:web:controller.example#device",
+    );
+    let _guard = crate::event_signer::ActiveSignerTestGuard::replace(Some(Arc::new(signer)));
+    let target = DeviceId::new("ak:device:01964137-0000-7000-8000-000000000099").unwrap();
+    let allocation = arkret_sdk::SidecarDeviceAllocation {
+        device_generation: 2,
+        device_authorize_event_id: event(88),
+        genesis_event_id: f.genesis.clone(),
+        base_group_state_event_id: f.base.clone(),
+        epoch: 2,
+        permission_commit_id: Some(arkret_sdk::StreamCommitId::from_digest([8; 32])),
+    };
+    let sign = || {
+        crate::mls_api_helpers::build_sidecar_device_claim(
+            &f.authority,
+            &f.device,
+            &event(34),
+            &target,
+            &f.scope,
+            &allocation,
+        )
+        .unwrap()
+    };
+    let body = freeze(sign()).await.unwrap();
+    assert_eq!(body.target_device_ids, [target.clone()]);
+    assert_eq!(body.sidecar_device_allocation.as_deref(), Some(&allocation));
+    assert!(
+        body.leaf_allocation.is_none()
+            && body.target_agent_account_id.is_none()
+            && body.target_membership_commit_id.is_none()
+    );
+    let verify = |input: &arkret_sdk::KeyPackagesClaimRequestBody| {
+        let arkret_sdk::PeerKeyPackageRequesterAuthorization::Device {
+            signature,
+            verification_method,
+            ..
+        } = &input.requester_authorization
+        else {
+            panic!("expected device")
+        };
+        let bytes = arkret_sdk::keypackage_claim_authorization_signing_bytes(
+            &input.unsigned_request(),
+            &input.service_binding,
+            &input.requester_authorization,
+        )
+        .unwrap();
+        arkret_signatures::keypackages::verify_keypackage_signing_input(
+            &ed25519_dalek::SigningKey::from_bytes(&[44; 32])
+                .verifying_key()
+                .to_bytes(),
+            verification_method.as_str(),
+            &bytes,
+            signature,
+        )
+        .is_ok()
+    };
+    assert!(verify(&body));
+    for index in 0..6 {
+        let mut changed = body.clone();
+        let a = changed.sidecar_device_allocation.as_mut().unwrap();
+        match index {
+            0 => a.device_generation += 1,
+            1 => a.device_authorize_event_id = event(91),
+            2 => a.genesis_event_id = event(92),
+            3 => a.base_group_state_event_id = event(93),
+            4 => a.epoch += 1,
+            _ => a.permission_commit_id = None,
+        }
+        assert!(!verify(&changed));
+    }
+    let retry = sign();
+    assert_ne!(retry.claim_request_token, body.claim_request_token);
+    assert_eq!(
+        serde_json::to_vec(&freeze(retry).await.unwrap()).unwrap(),
+        serde_json::to_vec(&body).unwrap()
+    );
 }
