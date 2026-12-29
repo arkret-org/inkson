@@ -124,6 +124,7 @@ pub(crate) struct Session<'a> {
     pub sidecar: &'a arkret_sdk::RealmId,
     pub source: &'a str,
     pub active: &'a dyn Fn() -> bool,
+    pub live: &'a dyn Fn() -> bool,
     pub fence: &'a AuthoringSessionFence,
 }
 
@@ -135,6 +136,43 @@ impl Session<'_> {
                 && self.fence.belongs_to_account(self.owner)
                 && self.fence.signer.device_id() == Some(self.requester.as_str()),
             "Sidecar session changed"
+        );
+        Ok(())
+    }
+    fn check_live(&self, review: &Review) -> Result<()> {
+        self.check()?;
+        ensure!(
+            (self.live)()
+                && self.state.read(|store| {
+                    !store.current_reset_required()
+                        && store.persist_error().is_none()
+                        && store.active_authority().as_ref() == Some(self.owner)
+                        && store.live_sidecar_position(self.sidecar.as_str()).is_some()
+                        && store
+                            .mls_checkpoint_for_scope(&self.scope())
+                            .is_some_and(|c| {
+                                c.epoch == review.allocation.epoch
+                                    && c.group_state_event_id.as_ref()
+                                        == Some(&review.allocation.base_group_state_event_id)
+                            })
+                        && store
+                            .verified_sidecar_inputs(self.sidecar.as_str())
+                            .ok()
+                            .and_then(|(snapshot, _)| {
+                                crate::current_projection::current_mls_group(
+                                    &snapshot.current_state_entries,
+                                    &self.scope(),
+                                )
+                            })
+                            .is_some_and(|group| {
+                                group.epoch == review.allocation.epoch
+                                    && group.current_mls_commit_event_ref
+                                        == review.allocation.base_group_state_event_id
+                                    && group.current_key_access_revision == review.revision
+                                    && group.covered_key_access_revision == review.revision
+                            })
+                }),
+            "Private account window changed before submission"
         );
         Ok(())
     }
@@ -188,7 +226,7 @@ impl Session<'_> {
                 );
                 Ok(crate::sidecar::host_ready(s, view))
             })?;
-            if ready {
+            if ready && (self.live)() {
                 return Ok(());
             }
             crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(250)).await;
@@ -350,6 +388,7 @@ impl Session<'_> {
             "Previous Sidecar Add is pending"
         );
         self.recheck(review).await?;
+        self.check_live(review)?;
         let a = &review.allocation;
         let next = a.epoch.checked_add(1).context("Sidecar epoch overflow")?;
         let binding = arkret_sdk::MlsGovernanceBindingPayload::realm(
@@ -368,12 +407,15 @@ impl Session<'_> {
             a,
         )?;
         let body = crate::mls::private_admission::freeze_sidecar_device_claim(body).await?;
-        self.check()?;
+        self.check_live(review)?;
         let http = self.api.sdk_http_client()?;
+        super::trace_preparation_stage("owner_device_claim_started");
         let raw = http.keypackages_claim(&body).await?;
+        super::trace_preparation_stage("owner_device_claim_received");
         self.check()?;
         let clients = crate::transport::EndpointClients::from_http(http);
         let result = clients.mls().verify_claim(body, raw).await?;
+        super::trace_preparation_stage("owner_device_claim_verified");
         self.check()?;
         let [claim] = result.claims.as_slice() else {
             anyhow::bail!("Expected one owner device package")
@@ -389,6 +431,7 @@ impl Session<'_> {
             "Claim changed the confirmed device"
         );
         self.recheck(review).await?;
+        super::trace_preparation_stage("owner_device_audience_rechecked");
         let commit = super::submit_single_add(
             &submitter,
             self.state,
@@ -398,7 +441,7 @@ impl Session<'_> {
             &binding,
             result.claim_receipt.claim_request_token.as_str(),
             &result,
-            &|| self.check(),
+            &|| self.check_live(review),
         )
         .await?;
         let installed = self.current().await?;

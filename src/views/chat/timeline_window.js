@@ -57,8 +57,9 @@ export class TimelineLayout {
 
 export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   const feed = document.getElementById(config.feed_id);
-  const list = feed?.querySelector('.virtual-timeline');
+  let list = feed?.querySelector('.virtual-timeline');
   if (!feed || !list) return;
+  let writtenHeight = null, serializedHeight = null;
   let heights = new Map(), layout = new TimelineLayout(), generation = 0, indices = new Map();
   let frame = 0, last = '', disposed = false, awaiting = false;
   let followed = config.follows_latest !== false, pendingOffset = null, lastFocus = null;
@@ -82,7 +83,11 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   const mutations = new MutationObserver(() => { observePreviews(); schedule(); });
   resize.observe(feed);
   // Streaming text changes are already covered by row/preview resize events.
-  mutations.observe(feed, { childList: true, subtree: true });
+  const observeList = () => {
+    mutations.observe(feed, { childList: true, subtree: true });
+    mutations.observe(list, { attributes: true, attributeFilter: ['style'] });
+  };
+  observeList();
   observePreviews();
   document.addEventListener('visibilitychange', schedule);
   const onScroll = () => {
@@ -99,6 +104,15 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   function update() {
     frame = 0;
     if (disposed || !feed.isConnected) return;
+    const mounted = feed.querySelector('.virtual-timeline');
+    if (!mounted) return;
+    if (mounted !== list) {
+      list = mounted;
+      mutations.disconnect();
+      observeList();
+      writtenHeight = serializedHeight = null;
+      last = '';
+    }
     const bounds = feed.getBoundingClientRect();
     const offset = list.getBoundingClientRect().top - bounds.top + feed.scrollTop;
     const rowRects = new Map();
@@ -130,9 +144,16 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
     if (pendingOffset === null && originShift) pendingOffset = feed.scrollTop + originShift;
     previousOrigin = offset;
     previousTotal = layout.total();
-    const height = layout.total() + 'px';
-    if (list.style.height !== height || pendingOffset !== null) {
-      if (list.style.height !== height) list.style.height = height;
+    // CSSOM can round fractional pixels. Remember both the exact layout value
+    // and its readback so only a layout change or an external edit writes again.
+    const height = layout.total();
+    const resizeList = writtenHeight !== height || list.style.height !== serializedHeight;
+    if (resizeList || pendingOffset !== null) {
+      if (resizeList) {
+        list.style.height = height + 'px';
+        writtenHeight = height;
+        serializedHeight = list.style.height;
+      }
       if (pendingOffset !== null) {
         feed.scrollTop = pendingOffset === 'latest' ? Number.MAX_SAFE_INTEGER : pendingOffset;
         pendingOffset = null;

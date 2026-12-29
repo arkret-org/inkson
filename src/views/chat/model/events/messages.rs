@@ -374,7 +374,7 @@ pub(super) fn chat_message_from_event_with_proof(
     state_store: Option<&LocalStateStore>,
     decrypt_identity: Option<(&arkret_sdk::AccountId, &str, &arkret_sdk::DeviceId)>,
     mut proof_verdict: ChatProofVerdict,
-    private_source: Option<&str>,
+    display_strand: Option<&str>,
 ) -> Option<ChatMessage> {
     let candidates = message_candidates(event);
     let is_redaction_tombstone = message_is_redaction_tombstone(&candidates);
@@ -441,8 +441,9 @@ pub(super) fn chat_message_from_event_with_proof(
     } else {
         state_store.and_then(|store| {
             let message_id = message_protocol_message_id_from_candidates(&candidates)?;
-            let strand_id = private_source
-                .or_else(|| first_string_in_candidates(&candidates, &["strand_id"]))?;
+            // A private echo is displayed on the source card, but the author
+            // stored its body under the accepted Event's own Realm and Strand.
+            let strand_id = first_string_in_candidates(&candidates, &["strand_id"])?;
             store.private_plaintext_for(message_realm, strand_id, &format!("message:{message_id}"))
         })
     };
@@ -538,7 +539,7 @@ pub(super) fn chat_message_from_event_with_proof(
         .unwrap_or("event:unknown")
         .to_owned();
     let protocol_message_id = message_protocol_message_id_from_candidates(&candidates);
-    let strand_id = private_source
+    let strand_id = display_strand
         .or_else(|| first_string_in_candidates(&candidates, &["strand_id"]))
         .or_else(|| {
             event
@@ -643,6 +644,44 @@ pub(super) fn chat_message_from_event_with_proof(
         mentions: mentions_from_candidates(&candidates),
         crypto_state,
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn private_echo_uses_the_accepted_strand_for_content_and_the_card_for_display() {
+    let event_id =
+        |byte| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [byte; 32]);
+    let realm = arkret_sdk::RealmId::from_event_id(&event_id(1));
+    let private = arkret_sdk::StrandId::from_event_id(&event_id(2));
+    let source = arkret_sdk::StrandId::from_event_id(&event_id(3));
+    let id = event_id(4);
+    let key = format!("message:{}", arkret_sdk::MessageId::from_event_id(&id));
+    let event = serde_json::json!({
+        "event_id": id,
+        "kind": "ak.message.create",
+        "scope_ref": { "kind": "realm", "realm_id": realm },
+        "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:alice.example","station_id":"ak:did_core:web:principal.example"}},
+        "payload": { "strand_id": private, "encrypted_content": true }
+    });
+    let project = |store: &LocalStateStore| {
+        chat_message_from_event_with_proof(
+            realm.as_str(),
+            &event,
+            Some(store),
+            None,
+            ChatProofVerdict::Verified,
+            Some(source.as_str()),
+        )
+        .unwrap()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut store = LocalStateStore::with_path(temp.path().join("state"));
+    store.save_private_plaintext(realm.as_str(), source.as_str(), &key, "wrong strand");
+    assert!(project(&store).body.is_empty());
+    store.save_private_plaintext(realm.as_str(), private.as_str(), &key, "private body");
+    let row = project(&store);
+    assert_eq!(row.strand_id, source.as_str());
+    assert_eq!(row.body, "private body");
 }
 
 pub(crate) fn chat_messages_from_events_with_sidecar(

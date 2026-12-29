@@ -284,11 +284,15 @@ pub(super) fn users_panel(
     });
     // Refresh member labels independently of a pending device review. Authority
     // changes must still retire the review and all actions for the old session.
+    let confirming = scope.cage(None);
     let access = scope.bond({
         let context = context.clone();
         move || {
             (
-                snapshot.get().sidecar_session,
+                device_access::panel_session(
+                    snapshot.get().sidecar_session,
+                    confirming.get().as_ref(),
+                ),
                 context.session_generation.get(),
             )
         }
@@ -297,6 +301,11 @@ pub(super) fn users_panel(
     let access_context = context.clone();
     let access_scope = scope.downgrade();
     let access = reactive_distinct(access, move |scope, (session, _generation)| {
+        // Replacing this subtree cancels its tasks, including any previous
+        // confirmation. Do not carry a pin across an account or audience change.
+        if confirming.get_untracked().is_some() {
+            confirming.revise(|slot| *slot = None);
+        }
         let Some(session) = session else {
             return empty();
         };
@@ -481,6 +490,7 @@ pub(super) fn users_panel(
                 session.clone(),
                 action_busy,
                 device_invitation,
+                confirming,
             ),
             solo_notes::panel(scope, access_context.clone(), session.clone(), action_busy),
             status_line,
