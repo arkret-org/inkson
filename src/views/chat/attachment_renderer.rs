@@ -2,10 +2,10 @@
 use arkret_models_crypto::{EncryptedAttachment, EncryptedAttachmentGroupStateRef};
 
 use super::*;
-use crate::attachments::received::ReadFailure;
+use crate::attachments::received::{FileDemand, ReadFailure};
 
-// A row can rebuild its body while the timeline catches up. Remember only
-// explicit intent within this timeline, never verified bytes or a grant.
+// A row can rebuild its body while the timeline catches up. Only an explicit
+// file request can bridge an in-flight read. Never reuse a grant or plaintext.
 // File downloads consume intent once. Long text remains expanded on remount
 // and goes through the same authenticated load again, without a download.
 type FileRequest = (
@@ -14,18 +14,38 @@ type FileRequest = (
     arkret_sdk::BlobRef,
     arkret_sdk::ContentBlockKind,
 );
+struct PendingFile {
+    key: FileRequest,
+    waiting: bool,
+    demand: Option<Rc<FileDemand>>,
+}
+
 #[derive(Clone, Default)]
-pub(super) struct FileRequests(std::rc::Rc<std::cell::RefCell<Vec<(FileRequest, bool)>>>);
+pub(super) struct FileRequests(std::rc::Rc<std::cell::RefCell<Vec<PendingFile>>>);
 impl FileRequests {
     fn requested(&self, key: &FileRequest) -> bool {
-        self.0.borrow().iter().any(|(k, _)| k == key)
+        self.0.borrow().iter().any(|item| &item.key == key)
     }
 
     fn begin(&self, key: &FileRequest) {
         let mut items = self.0.borrow_mut();
-        if !items.iter().any(|(k, _)| k == key) {
-            items.push((key.clone(), false));
+        if !items.iter().any(|item| &item.key == key) {
+            items.push(PendingFile {
+                key: key.clone(),
+                waiting: false,
+                demand: (key.3 == arkret_sdk::ContentBlockKind::File)
+                    .then(|| Rc::new(FileDemand::default())),
+            });
         }
+    }
+
+    fn demand(&self, key: &FileRequest) -> Option<Rc<FileDemand>> {
+        self.0
+            .borrow()
+            .iter()
+            .find(|item| &item.key == key && !item.waiting)?
+            .demand
+            .clone()
     }
 
     // A row rebuild must not retry a refused original on the user's behalf.
@@ -33,19 +53,26 @@ impl FileRequests {
         self.0
             .borrow()
             .iter()
-            .any(|(k, waiting)| k == key && *waiting)
+            .any(|item| &item.key == key && item.waiting)
     }
 
     fn set_waiting(&self, key: &FileRequest, waiting: bool) {
-        if let Some((_, value)) = self.0.borrow_mut().iter_mut().find(|(k, _)| k == key) {
-            *value = waiting;
+        if let Some(item) = self.0.borrow_mut().iter_mut().find(|item| &item.key == key) {
+            item.waiting = waiting;
+            if waiting && let Some(demand) = item.demand.take() {
+                demand.cancel();
+            } else if !waiting && item.key.3 == arkret_sdk::ContentBlockKind::File {
+                item.demand.get_or_insert_with(Default::default);
+            }
         }
     }
 
     fn take(&self, key: &FileRequest) -> bool {
         let mut pending = self.0.borrow_mut();
-        if let Some(i) = pending.iter().position(|(v, _)| v == key) {
-            pending.swap_remove(i);
+        if let Some(i) = pending.iter().position(|item| &item.key == key) {
+            if let Some(demand) = pending.swap_remove(i).demand {
+                demand.cancel();
+            }
             true
         } else {
             false
@@ -283,6 +310,7 @@ async fn load_verified_attachment(
     session: Rc<crate::presentation::InksonContext>,
     source: &AuthenticatedMessageContent,
     descriptor: &EncryptedAttachment,
+    demand: Option<&Rc<FileDemand>>,
 ) -> anyhow::Result<std::rc::Rc<crate::attachments::artifact::Artifact>> {
     anyhow::ensure!(
         matches!(descriptor, EncryptedAttachment::WholeFile(_))
@@ -300,11 +328,14 @@ async fn load_verified_attachment(
         .ok_or_else(|| anyhow::anyhow!("no attachment account"))?;
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
     let cache_epoch = session.received_attachments.epoch();
+    let file = demand.map(Rc::downgrade);
     let active = {
         let session = session.clone();
         let account = Some(account.clone());
         move || {
-            fence.check_session_identity().is_ok()
+            file.as_ref()
+                .is_none_or(|owner| owner.upgrade().is_some_and(|request| request.active()))
+                && fence.check_session_identity().is_ok()
                 && session.received_attachments.epoch() == cache_epoch
                 && session.session_matches(generation, &account)
         }
@@ -378,26 +409,34 @@ async fn load_verified_attachment(
             arkret_crypto::blob_aead::StreamDecryptor::new(descriptor, &key, &resolver)?;
         let reference = stream.blob_ref.clone();
         let current = active.clone();
+        let transport_session = own.clone();
         let block = source.content.clone();
         let staged = session
             .received_attachments
-            .get(cache_key.clone(), async move {
+            .get_for(demand, cache_key.clone(), async move {
                 let mut staged =
                     crate::attachments::artifact::Builder::new("application/octet-stream", false)?;
                 let mut text =
                     (block.kind == arkret_sdk::ContentBlockKind::LongText).then(TextIntegrity::new);
                 for batch in segments.batches() {
                     anyhow::ensure!(current(), "attachment session changed");
-                    let bytes = clients
-                        .blob()
-                        .download_attachment_range(
-                            &reference,
-                            segments.offset(batch.start),
-                            segments.length(&batch),
-                            segments.total(),
-                        )
-                        .await
-                        .map_err(ReadFailure::blob)?;
+                    let blob = clients.blob();
+                    let mut request = std::pin::pin!(blob.download_attachment_range(
+                        &reference,
+                        segments.offset(batch.start),
+                        segments.length(&batch),
+                        segments.total(),
+                    ));
+                    // Recheck the original client before every poll, including
+                    // a suspended range resumed by a freshly verified row.
+                    let bytes = std::future::poll_fn(|cx| {
+                        if !current() || transport_session.check_session().is_err() {
+                            return std::task::Poll::Ready(Err(ReadFailure::Failed));
+                        }
+                        request.as_mut().poll(cx).map_err(ReadFailure::blob)
+                    })
+                    .await?;
+                    transport_session.check_session()?;
                     anyhow::ensure!(current(), "attachment session changed");
                     for (index, part) in segments.parts(batch, &bytes) {
                         let plaintext =
@@ -667,9 +706,21 @@ fn verified_attachment(
             {
                 return Ok(Err(ReadFailure::OriginalUnavailable));
             }
-            let artifact = load_verified_attachment(context.clone(), &source, &descriptor)
-                .await
-                .map_err(ReadFailure::classify);
+            let demand = current_request
+                .as_ref()
+                .and_then(|(requests, key)| requests.demand(key));
+            let artifact =
+                load_verified_attachment(context.clone(), &source, &descriptor, demand.as_ref())
+                    .await
+                    .map_err(ReadFailure::classify);
+            if demand.as_ref().is_some_and(|request| !request.active()) {
+                return Ok(Err(ReadFailure::Failed));
+            }
+            if artifact.is_err()
+                && let Some(demand) = demand
+            {
+                demand.release();
+            }
             if !context.session_matches(generation, &account) {
                 return Ok(Err(ReadFailure::Failed));
             }
@@ -1301,11 +1352,16 @@ mod demand_tests {
         );
         requests.begin(&key);
         requests.begin(&key);
+        let first = requests.demand(&key).unwrap();
         requests.set_waiting(&key, true);
+        assert!(!first.active());
         let rebuilt = requests.clone();
         assert!(rebuilt.waiting_for_retry(&key));
         assert!(!rebuilt.waiting_for_retry(&(2, key.1.clone(), key.2.clone(), key.3.clone())));
         rebuilt.set_waiting(&key, false);
+        let next = rebuilt.demand(&key).unwrap();
+        assert!(next.active());
+        assert!(!Rc::ptr_eq(&first, &next));
         assert!(!requests.waiting_for_retry(&key));
         assert!(!rebuilt.take(&(2, key.1.clone(), key.2.clone(), key.3.clone())));
         assert!(!rebuilt.take(&(
@@ -1315,6 +1371,7 @@ mod demand_tests {
             key.3.clone()
         )));
         assert!(rebuilt.take(&key));
+        assert!(!next.active());
         assert!(!requests.take(&key));
 
         let mut text = key.clone();

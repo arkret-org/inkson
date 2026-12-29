@@ -1,11 +1,12 @@
-//! Session-local, verified ciphertext. Only active consumers own a pending transfer.
+//! Session-local, verified ciphertext. An explicit download remains a consumer across virtual row
+//! changes.
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use futures_util::FutureExt;
-use futures_util::future::{LocalBoxFuture, WeakShared};
+use futures_util::future::{LocalBoxFuture, Shared, WeakShared};
 
 use super::artifact::Builder;
 
@@ -70,9 +71,51 @@ impl ReadFailure {
     }
 }
 
+/// Owned by a single explicit file request on the timeline. Holding a paused
+/// transfer does not poll it, issue new ranges or authorize a replacement row.
+#[derive(Default)]
+pub(crate) struct FileDemand {
+    held: RefCell<Option<Shared<Transfer>>>,
+    cancelled: Cell<bool>,
+}
+
+impl FileDemand {
+    pub(crate) fn release(&self) {
+        self.held.borrow_mut().take();
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.cancelled.set(true);
+        self.release();
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        !self.cancelled.get()
+    }
+}
+
+struct PendingTransfer {
+    read: WeakShared<Transfer>,
+    owner: Option<Weak<FileDemand>>,
+}
+
+impl PendingTransfer {
+    fn resume(&self) -> Option<Shared<Transfer>> {
+        if let Some(owner) = &self.owner
+            && !owner.upgrade()?.active()
+        {
+            return None;
+        }
+        self.read.upgrade()
+    }
+}
+
 pub(crate) struct Downloads {
+    // Only the latest transfer can bridge a gap. A new transfer displaces
+    // the idle one before acquiring a permit, even across timelines.
+    handoff: RefCell<Weak<FileDemand>>,
     epoch: Cell<u64>,
-    pending: RefCell<HashMap<String, WeakShared<Transfer>>>,
+    pending: RefCell<HashMap<String, PendingTransfer>>,
     complete: RefCell<VecDeque<(String, Rc<Builder>)>>,
     permits: Rc<tokio::sync::Semaphore>,
 }
@@ -80,6 +123,7 @@ pub(crate) struct Downloads {
 impl Default for Downloads {
     fn default() -> Self {
         Self {
+            handoff: RefCell::default(),
             epoch: Cell::new(0),
             pending: Default::default(),
             complete: Default::default(),
@@ -89,7 +133,14 @@ impl Default for Downloads {
 }
 
 impl Downloads {
+    fn release_handoff(&self) {
+        if let Some(demand) = self.handoff.take().upgrade() {
+            demand.release();
+        }
+    }
+
     pub(crate) fn clear(&self) {
+        self.release_handoff();
         self.epoch.set(self.epoch.get().wrapping_add(1));
         self.pending.borrow_mut().clear();
         self.complete.borrow_mut().clear();
@@ -105,11 +156,23 @@ impl Downloads {
         self.epoch.get()
     }
 
-    pub(crate) async fn get(
+    #[cfg(test)]
+    async fn get(
         &self,
         key: String,
         fetch: impl Future<Output = anyhow::Result<Builder>> + 'static,
     ) -> anyhow::Result<Rc<Builder>> {
+        self.get_for(None, key, fetch).await
+    }
+
+    pub(crate) async fn get_for(
+        &self,
+        demand: Option<&Rc<FileDemand>>,
+        key: String,
+        fetch: impl Future<Output = anyhow::Result<Builder>> + 'static,
+    ) -> anyhow::Result<Rc<Builder>> {
+        let active = || demand.is_none_or(|request| request.active());
+        anyhow::ensure!(active(), "file request cancelled");
         {
             let mut complete = self.complete.borrow_mut();
             if let Some(index) = complete.iter().position(|(id, _)| id == &key)
@@ -123,8 +186,8 @@ impl Downloads {
         let epoch = self.epoch();
         let transfer = {
             let mut pending = self.pending.borrow_mut();
-            pending.retain(|_, transfer| transfer.upgrade().is_some());
-            if let Some(existing) = pending.get(&key).and_then(WeakShared::upgrade) {
+            pending.retain(|_, transfer| transfer.resume().is_some());
+            if let Some(existing) = pending.get(&key).and_then(PendingTransfer::resume) {
                 existing
             } else {
                 let permits = self.permits.clone();
@@ -135,12 +198,40 @@ impl Downloads {
                 .boxed_local()
                 .shared();
                 if let Some(weak) = transfer.downgrade() {
-                    pending.insert(key.clone(), weak);
+                    pending.insert(
+                        key.clone(),
+                        PendingTransfer {
+                            read: weak,
+                            owner: demand.map(Rc::downgrade),
+                        },
+                    );
                 }
                 transfer
             }
         };
-        let data = transfer.await?;
+        // Upgrade the exact pending key *before* dropping the previous
+        // owner. Reattachment still follows the caller's fresh checks.
+        self.release_handoff();
+        if let Some(demand) = demand {
+            demand.held.replace(Some(transfer.clone()));
+            self.handoff.replace(Rc::downgrade(demand));
+        }
+        let mut read = transfer.clone();
+        let result = std::future::poll_fn(|cx| {
+            if !active() || epoch != self.epoch() {
+                return std::task::Poll::Ready(Err(ReadFailure::Failed));
+            }
+            std::pin::Pin::new(&mut read).poll(cx)
+        })
+        .await;
+        if let Some(demand) = demand {
+            demand
+                .held
+                .borrow_mut()
+                .take_if(|held| held.ptr_eq(&transfer));
+        }
+        anyhow::ensure!(active(), "file request cancelled");
+        let data = result?;
         anyhow::ensure!(epoch == self.epoch(), "attachment cache was cleared");
         let mut complete = self.complete.borrow_mut();
         if data.size() <= CACHE_BYTES && !complete.iter().any(|(id, _)| id == &key) {
@@ -305,6 +396,64 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn cancelled_file_cannot_resume_or_satisfy_a_new_click() {
+        let downloads = Downloads::default();
+        let old = Rc::new(FileDemand::default());
+        let (ready, wait) = tokio::sync::oneshot::channel::<()>();
+        let mut pending = Box::pin(downloads.get_for(Some(&old), "file".into(), async {
+            wait.await?;
+            panic!("cancelled read resumed")
+        }));
+        assert!(poll!(&mut pending).is_pending());
+        old.cancel();
+        ready.send(()).unwrap();
+        let next = Rc::new(FileDemand::default());
+        downloads
+            .get_for(Some(&next), "file".into(), async {
+                Builder::new("application/octet-stream", false)
+            })
+            .await
+            .unwrap();
+        assert!(pending.await.is_err());
+        assert!(
+            downloads
+                .get_for(Some(&old), "file".into(), async {
+                    panic!("cancelled request was restarted")
+                })
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn paused_file_releases_on_clear_or_competing_read() {
+        for clear in [true, false] {
+            let downloads = Downloads::default();
+            let request = Rc::new(FileDemand::default());
+            let (ready, wait) = tokio::sync::oneshot::channel::<()>();
+            let mut pending = Box::pin(downloads.get_for(Some(&request), "file".into(), async {
+                wait.await?;
+                unreachable!()
+            }));
+            assert!(poll!(&mut pending).is_pending());
+            drop(pending);
+            assert!(!ready.is_closed());
+            if clear {
+                downloads.clear();
+            } else {
+                downloads
+                    .get("other".into(), async {
+                        Builder::new("application/octet-stream", false)
+                    })
+                    .await
+                    .unwrap();
+            }
+            assert!(ready.is_closed());
+            assert_eq!(downloads.permits.available_permits(), 2);
+        }
     }
 
     #[tokio::test]
