@@ -24,25 +24,63 @@ fn prune_historical_mls_author_states(state: &mut ClientLocalState) {
     }
 }
 
-fn attach_group_state_ref_to_snapshot(
-    state: &mut ClientLocalState,
-    effective_scope_key: &str,
-    record: &MlsGroupStateRefRecord,
-) -> bool {
-    let Some(snapshot) = state.mls_local_checkpoints.get_mut(effective_scope_key) else {
-        return false;
-    };
-    if snapshot.group_id != record.group_id
-        || snapshot.epoch != record.epoch
-        || snapshot.group_state_event_id.as_ref() == Some(&record.event_id)
-    {
-        return false;
-    }
-    snapshot.group_state_event_id = Some(record.event_id.clone());
-    true
-}
-
 impl LocalStateStore {
+    fn bind_checkpoint(
+        &self,
+        snapshot: &mut garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
+        admission: u64,
+        event: Option<arkret_sdk::EventId>,
+    ) -> Result<(), String> {
+        if snapshot.admission_epoch == admission && snapshot.group_state_event_id == event {
+            return Ok(());
+        }
+        #[cfg(test)]
+        if !self.test_checkpoint_secret.is_empty() {
+            return snapshot
+                .rebind(&self.test_checkpoint_secret, admission, event)
+                .map_err(|error| error.to_string());
+        }
+        let account = self
+            .active_authority()
+            .ok_or("MLS checkpoint requires an active account")?;
+        let secure = crate::secure_key_store::default_secure_key_store("inkson");
+        let secret = zeroize::Zeroizing::new(
+            crate::mls::runtime::load_account_mls_secret(secure.as_ref(), &account)
+                .map_err(|error| error.to_string())?
+                .ok_or("MLS checkpoint secret unavailable")?
+                .secret,
+        );
+        snapshot
+            .rebind(&secret, admission, event)
+            .map_err(|error| error.to_string())
+    }
+
+    fn attach_group_state_ref_to_snapshot(
+        &mut self,
+        key: &str,
+        record: &MlsGroupStateRefRecord,
+    ) -> Result<bool, String> {
+        let Some(snapshot) = self.cached.mls_local_checkpoints.get(key) else {
+            return Ok(false);
+        };
+        if snapshot.group_id != record.group_id
+            || snapshot.epoch != record.epoch
+            || snapshot.group_state_event_id.as_ref() == Some(&record.event_id)
+        {
+            return Ok(false);
+        }
+        let mut next = snapshot.clone();
+        self.bind_checkpoint(
+            &mut next,
+            snapshot.admission_epoch,
+            Some(record.event_id.clone()),
+        )?;
+        self.cached
+            .mls_local_checkpoints
+            .insert(key.to_owned(), next);
+        Ok(true)
+    }
+
     /// Reserve the original intent before its first network request. A second
     /// caller or a resumed operation must use the same canonical request.
     pub(crate) fn reserve_recovery_scope_intent(
@@ -195,7 +233,8 @@ impl LocalStateStore {
                 return Err("late Welcome conflicts with the accepted historical epoch".into());
             }
             let mut historical = envelope;
-            historical.group_state_event_id = Some(accepted_event_id.clone());
+            let admission = historical.admission_epoch;
+            self.bind_checkpoint(&mut historical, admission, Some(accepted_event_id.clone()))?;
             let record = MlsGroupStateRefRecord {
                 group_id: historical.group_id.clone(),
                 epoch: historical.epoch,
@@ -318,7 +357,7 @@ impl LocalStateStore {
     ) -> Result<(), String> {
         self.ensure_cached_loaded();
         self.absorb_mls_receive_overlay();
-        envelope.group_state_event_id = Some(accepted_event_id.clone());
+        let mut admission = envelope.admission_epoch;
         validate_checkpoint_group(&envelope.group_id)?;
         let scope_key = mls_scope_checkpoint_key(effective_scope)?;
         if let Some(current) = self.cached.mls_local_checkpoints.get(&scope_key) {
@@ -328,15 +367,8 @@ impl LocalStateStore {
                     envelope.epoch, current.epoch
                 ));
             }
-            envelope.admission_epoch = current.admission_epoch;
-            if !matches!(effective_scope, arkret_sdk::ScopeRef::Call { .. })
-                && current.group_id == envelope.group_id
-                && current.epoch != envelope.epoch
-            {
-                self.cached.mls_historical_checkpoints.insert(
-                    historical_mls_state_key(&scope_key, &current.group_id, current.epoch),
-                    current.clone(),
-                );
+            if current.group_id == envelope.group_id {
+                admission = current.admission_epoch;
             }
         }
         let record = MlsGroupStateRefRecord {
@@ -363,6 +395,19 @@ impl LocalStateStore {
                     record.epoch
                 ));
             }
+        }
+        self.bind_checkpoint(&mut envelope, admission, Some(accepted_event_id.clone()))?;
+        if let Some(current) = self.cached.mls_local_checkpoints.get(&scope_key)
+            && !matches!(effective_scope, arkret_sdk::ScopeRef::Call { .. })
+            && current.group_id == envelope.group_id
+            && current.epoch != envelope.epoch
+        {
+            self.cached.mls_historical_checkpoints.insert(
+                historical_mls_state_key(&scope_key, &current.group_id, current.epoch),
+                current.clone(),
+            );
+        }
+        if let Some(current) = self.cached.mls_group_state_refs.get(&scope_key) {
             if current.epoch < record.epoch {
                 let history_key =
                     historical_mls_state_key(&scope_key, &current.group_id, current.epoch);
@@ -515,23 +560,26 @@ impl LocalStateStore {
         self.absorb_mls_receive_overlay();
         validate_checkpoint_group(&envelope.group_id)?;
         let key = mls_scope_checkpoint_key(effective_scope)?;
+        let mut admission = envelope.admission_epoch;
+        let mut event = envelope.group_state_event_id.clone();
         if let Some(current) = self.cached.mls_local_checkpoints.get(&key)
             && current.group_id == envelope.group_id
         {
-            envelope.admission_epoch = current.admission_epoch;
+            admission = current.admission_epoch;
             // Ratchet/history write-backs do not change the accepted epoch.
             // Re-encrypting the local state must retain its accepted-event
             // anchor even when the auxiliary group-state index is absent.
-            if current.epoch == envelope.epoch && envelope.group_state_event_id.is_none() {
-                envelope.group_state_event_id = current.group_state_event_id.clone();
+            if current.epoch == envelope.epoch && current.group_state_event_id.is_some() {
+                event = current.group_state_event_id.clone();
             }
         }
         if let Some(record) = self.cached.mls_group_state_refs.get(&key)
             && record.group_id == envelope.group_id
             && record.epoch == envelope.epoch
         {
-            envelope.group_state_event_id = Some(record.event_id.clone());
+            event = Some(record.event_id.clone());
         }
+        self.bind_checkpoint(&mut envelope, admission, event)?;
         if let Some(current) = self.cached.mls_local_checkpoints.get(&key)
             && current.group_id == envelope.group_id
             && current.epoch < envelope.epoch
@@ -1086,16 +1134,20 @@ impl LocalStateStore {
         };
         let previous_snapshot =
             self.mls_checkpoint_for_scope_and_group(effective_scope, &envelope.group_id);
-        if previous_snapshot
+        if let Some(previous) = previous_snapshot
             .as_ref()
-            .is_some_and(|previous| previous.epoch == envelope.epoch)
+            .filter(|previous| previous.epoch == envelope.epoch)
         {
-            // Application decrypt advances only the receive ratchet. Keep the
-            // already verified Event anchor for this exact group and epoch;
-            // encrypt_state() creates a new envelope with that field empty.
-            envelope.group_state_event_id = self
+            let event = self
                 .mls_group_state_ref_for_scope(effective_scope, &envelope.group_id, envelope.epoch)
-                .ok();
+                .ok()
+                .or_else(|| previous.group_state_event_id.clone());
+            if self
+                .bind_checkpoint(&mut envelope, previous.admission_epoch, event)
+                .is_err()
+            {
+                return;
+            }
         }
         let Ok(realm_id) = mls_scope_checkpoint_key(effective_scope) else {
             return;
@@ -1233,12 +1285,12 @@ impl LocalStateStore {
                     "accepted MLS Genesis conflicts with the installed state reference".into(),
                 );
             }
+            self.attach_group_state_ref_to_snapshot(&scoped_key, &record)?;
             if self.cached.mls_group_state_refs.get(&scoped_key) != Some(&record) {
                 self.cached
                     .mls_group_state_refs
                     .insert(scoped_key.clone(), record.clone());
             }
-            attach_group_state_ref_to_snapshot(&mut self.cached, &scoped_key, &record);
         }
         self.cached.mls_genesis_emitted.insert(scoped_key);
         self.persist_e2ee_plaintext_cache_if_ready();
@@ -1455,26 +1507,28 @@ impl LocalStateStore {
                     ));
                 }
                 let current = current.clone();
-                if attach_group_state_ref_to_snapshot(&mut self.cached, &key, &current) {
+                if self.attach_group_state_ref_to_snapshot(&key, &current)? {
                     self.flush()
                         .map_err(|error| format!("persist MLS group-state reference: {error}"))?;
                 }
                 return Ok(());
             }
-            let history_key = historical_mls_state_key(&key, &current.group_id, current.epoch);
-            self.cached
-                .mls_historical_group_state_refs
-                .insert(history_key, current.clone());
         }
         let record = MlsGroupStateRefRecord {
             group_id: group_id.to_owned(),
             epoch,
             event_id,
         };
+        self.attach_group_state_ref_to_snapshot(&key, &record)?;
+        if let Some(current) = self.cached.mls_group_state_refs.get(&key) {
+            let history_key = historical_mls_state_key(&key, &current.group_id, current.epoch);
+            self.cached
+                .mls_historical_group_state_refs
+                .insert(history_key, current.clone());
+        }
         self.cached
             .mls_group_state_refs
             .insert(key.clone(), record.clone());
-        attach_group_state_ref_to_snapshot(&mut self.cached, &key, &record);
         prune_historical_mls_author_states(&mut self.cached);
         self.flush()
             .map_err(|error| format!("persist MLS group-state reference: {error}"))
@@ -1699,7 +1753,44 @@ mod tests {
             std::process::id(),
             arkret_canonical::Timestamp::now().as_nanosecond()
         ));
-        (LocalStateStore::with_path(&path), path)
+        let mut store = LocalStateStore::with_path(&path);
+        store.test_checkpoint_secret = "test-secret".into();
+        (store, path)
+    }
+
+    #[test]
+    fn late_receipt_requires_the_original_secret_before_publishing_a_reference() {
+        let (mut store, _) = temp_store("receipt-binding");
+        let scope = realm_scope();
+        let original = checkpoint(1, b"accepted");
+        store
+            .save_mls_checkpoint_for_scope(&scope, original.clone())
+            .unwrap();
+        let id = event_id("bbbb");
+        store.test_checkpoint_secret = "wrong".into();
+        assert!(
+            store
+                .record_mls_group_state_ref_for_scope(&scope, "AQID", 1, id.clone())
+                .is_err()
+        );
+        assert_eq!(store.mls_checkpoint_for_scope(&scope), Some(original));
+        assert!(
+            store
+                .mls_group_state_ref_for_scope(&scope, "AQID", 1)
+                .is_err()
+        );
+        store.test_checkpoint_secret = "test-secret".into();
+        store
+            .record_mls_group_state_ref_for_scope(&scope, "AQID", 1, id.clone())
+            .unwrap();
+        let sealed = store.mls_checkpoint_for_scope(&scope).unwrap();
+        assert_eq!(sealed.group_state_event_id.as_ref(), Some(&id));
+        assert_eq!(
+            garth::mls::checkpoint::decrypt_envelope(&sealed, "test-secret")
+                .unwrap()
+                .as_slice(),
+            b"accepted"
+        );
     }
 
     fn realm_scope() -> arkret_sdk::ScopeRef {
@@ -1884,7 +1975,9 @@ mod tests {
             .into(),
         );
         let mut advanced = checkpoint(2, b"advanced");
-        advanced.group_state_event_id = Some(event_id("bbbb"));
+        advanced
+            .rebind("test-secret", advanced.epoch, Some(event_id("bbbb")))
+            .unwrap();
         {
             let mut overlay = store.lock_mls_receive_overlay();
             overlay.snapshots.insert(key.clone(), advanced);

@@ -245,7 +245,17 @@ fn fixture_with_revoked_device(add_revoked: bool) -> RepairFixture {
     let secret =
         crate::mls::runtime::load_or_create_account_mls_secret(&secure, &authority).unwrap();
     state
-        .install_accepted_mls_transition(&scope, checkpoint(&owner, &scope, &secret), &base)
+        .install_accepted_mls_transition(
+            &scope,
+            {
+                let mut initial = checkpoint(&owner, &scope, &secret);
+                initial
+                    .rebind(&secret, initial.epoch, Some(base.clone()))
+                    .unwrap();
+                initial
+            },
+            &base,
+        )
         .unwrap();
     let expected = owner
         .verified_leaf_bindings()

@@ -578,3 +578,28 @@ async fn localstorage_queue_is_not_imported_into_the_secure_store() {
     );
     storage.remove_item(&key).expect("remove test fixture");
 }
+
+#[wasm_bindgen_test(async)]
+async fn scoped_sdk_key_observes_durable_rotation_and_deletion_across_handles() {
+    let service = format!("inkson-sdk-key-{}", js_sys::Date::now());
+    let writer = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    let reader =
+        garth::SdkKeyStoreAdapter::new(IndexedDbSecureKeyStore::new_async(&service).await.unwrap());
+    assert!(reader.inner().requires_async_commit());
+    for bytes in [b"one", b"two"] {
+        writer
+            .store_secret_bytes_durable("key", bytes)
+            .await
+            .unwrap();
+        reader
+            .with_committed_key("key", |view| {
+                assert_eq!(view.load("key").unwrap().as_slice(), bytes);
+                assert!(view.delete("key").is_err());
+                assert!(view.store("key", b"replacement").is_err());
+            })
+            .await
+            .unwrap();
+    }
+    writer.delete_secret_durable("key").await.unwrap();
+    assert!(reader.with_committed_key("key", |_| ()).await.is_err());
+}

@@ -47,7 +47,7 @@ impl EventSubmitter {
         let record = resumed.export_state_record()?;
         let mut salt = [0_u8; 16];
         getrandom::fill(&mut salt)?;
-        let mut checkpoint = garth::mls::checkpoint::encrypt_state(
+        let mut checkpoint = local.binding().seal_now(
             &checkpoint.scope_key,
             &record.group_id,
             record.epoch,
@@ -55,8 +55,6 @@ impl EventSubmitter {
             &secret,
             &salt,
         )?;
-        checkpoint.group_state_event_id = local.group_state_event_id.clone();
-        checkpoint.admission_epoch = local.admission_epoch;
         checkpoint.epoch_started_at = local.epoch_started_at;
         checkpoint.app_messages_observed = local.app_messages_observed;
         let barrier = state.write(|store| {

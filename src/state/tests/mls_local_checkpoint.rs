@@ -27,6 +27,7 @@ fn stale_secure_creator_cache_cannot_replace_the_accepted_private_checkpoint() {
         let secure = MemorySecureKeyStore::new();
         let mut store = LocalStateStore::with_path(path.clone());
         store.switch_test_account("did:web:alice.example");
+        store.test_checkpoint_secret = "secret".into();
         let group = scope.canonical_mls_group_id().unwrap().to_string();
         let old = encrypt_state(
             realm.as_str(),
@@ -56,8 +57,15 @@ fn stale_secure_creator_cache_cannot_replace_the_accepted_private_checkpoint() {
         store
             .mark_mls_genesis_emitted_for_scope_with_event(&scope, &event)
             .unwrap();
-        let mut expected = winning;
-        expected.group_state_event_id = Some(event.clone());
+        let expected = store.mls_checkpoint_for_scope(&scope).unwrap();
+        assert_eq!(expected.group_state_event_id.as_ref(), Some(&event));
+        assert_ne!(expected.nonce_hex, winning.nonce_hex);
+        assert_eq!(
+            garth::mls::checkpoint::decrypt_envelope(&expected, "secret")
+                .unwrap()
+                .as_slice(),
+            b"winning attempt"
+        );
         store
             .hydrate_e2ee_plaintext_cache_with_secure_store(&secure)
             .unwrap();
@@ -115,9 +123,10 @@ fn receive_ratchet_preserves_exact_accepted_group_state_event() {
         arkret_sdk::EventId::new("ak:event:AapALysveT_m0ubp6kTGkXSK9371_ilR-kAJwNFmxyjr").unwrap();
     let mut initial =
         encrypt_state(realm, "abcd", 1, b"initial", "secret", b"initial-salt").unwrap();
-    initial.group_state_event_id = Some(event.clone());
+    initial.rebind("secret", 1, Some(event.clone())).unwrap();
     let mut store = LocalStateStore::with_path(path.clone());
     store.switch_test_account("did:web:alice.example");
+    store.test_checkpoint_secret = "secret".into();
     store.save_mls_checkpoint(realm, initial).unwrap();
 
     let advanced =

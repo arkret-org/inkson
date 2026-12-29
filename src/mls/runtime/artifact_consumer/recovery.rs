@@ -437,7 +437,8 @@ pub(crate) async fn recover_remote_tail(
             api, state, &mut group, item, authority,
         )
         .await?;
-        let envelope = sealed_checkpoint(&transition, &group, &secret)?;
+        let envelope =
+            sealed_checkpoint(state, &item.event.event_id, &transition, &group, &secret)?;
         let (barrier, written_checkpoint) = state.write(|store| {
             tail.check_install(
                 store,

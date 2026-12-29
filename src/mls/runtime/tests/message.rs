@@ -901,6 +901,7 @@ pub(super) fn two_member_group_with_bob_snapshot(
         &context,
     );
     let secret = load_or_create_account_mls_secret(secure, &fixture::authority(bob_actor)).unwrap();
+    state.test_checkpoint_secret = secret.clone();
     let post_state = bob_group.export_state_record().unwrap();
     let serialized = serde_json::to_vec(&post_state).unwrap();
     let mut salt = [0u8; 16];
@@ -1371,6 +1372,7 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
         )
         .unwrap();
     let secret = load_or_create_account_mls_secret(&secure, &authority).unwrap();
+    state.test_checkpoint_secret = secret.clone();
     let checkpoint = |group: &arkret_sdk::ArkretMlsGroup| {
         let record = group.export_state_record().unwrap();
         garth::mls::checkpoint::encrypt_state(
@@ -1809,6 +1811,7 @@ fn encrypted_write_without_current_mls_group_is_fail_closed() {
 #[test]
 fn encrypted_write_with_snapshot_requires_existing_device_secret() {
     let mut state = temp_state_store("missing-secret");
+    state.test_checkpoint_secret = "other-device-secret".into();
     let store = MemorySecureKeyStore::new();
     let envelope = garth::mls::checkpoint::encrypt_state(
         "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
@@ -1888,6 +1891,7 @@ fn encrypted_write_uses_device_key_snapshot_when_ready() {
     )
     .unwrap();
     let mut state = temp_state_store("ready-encrypt");
+    state.test_checkpoint_secret = secret;
     state.save_mls_checkpoint(realm, envelope).unwrap();
     super::seed_current_group_state_ref(&mut state, realm);
     seed_complete_rfc9420_projection(&mut state, realm, actor);
@@ -2816,13 +2820,15 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
     };
     let reference = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x61; 32]);
     let mut requested = state.mls_checkpoint_for(realm).unwrap();
-    requested.group_state_event_id = Some(reference.clone());
     let secret = load_device_checkpoint_secret(
         &secure,
         &fixture::authority(bob_actor),
         &fixture::device_id(bob_device),
     )
     .unwrap();
+    requested
+        .rebind(&secret, requested.epoch, Some(reference.clone()))
+        .unwrap();
     let mut bob = crate::mls::persistence::restore_envelope(&requested, &secret, 1).unwrap();
     let first = alice
         .encrypt_payload(test_message_header(&alice, realm), b"first")
@@ -2842,7 +2848,9 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
         &[0x62; 16],
     )
     .unwrap();
-    received.group_state_event_id = Some(reference.clone());
+    received
+        .rebind(&secret, received.epoch, Some(reference.clone()))
+        .unwrap();
     assert_ne!(received.ciphertext_hex, requested.ciphertext_hex);
     assert!(require_unchanged_recovery_base(&received, &requested, &reference, 1).is_err());
     let frozen = refreeze_recovery_base(&received, &requested).unwrap();
@@ -2860,7 +2868,9 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
         &[0x63; 16],
     )
     .unwrap();
-    changed.group_state_event_id = Some(reference.clone());
+    changed
+        .rebind(&secret, changed.epoch, Some(reference.clone()))
+        .unwrap();
     // A receive after freezing still fences installation: the durable candidate
     // remains byte-for-byte untouched by this rejected installation attempt.
     let before = changed.clone();

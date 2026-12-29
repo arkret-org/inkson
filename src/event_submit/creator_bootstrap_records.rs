@@ -479,15 +479,30 @@ impl EventSubmitter {
         .map_err(anyhow::Error::from)?;
         let payload: arkret_sdk::MlsCommitPayload =
             serde_json::from_value(serde_json::to_value(&commit.event().payload)?)?;
-        staged_checkpoint.group_state_event_id =
-            payload.governance_binding().base_group_state_ref().cloned();
-        if let Some(base) =
-            state_store.read(|store| store.mls_checkpoint_for_scope(&commit.event().scope_ref))
-        {
-            staged_checkpoint.admission_epoch = base.admission_epoch;
-            staged_checkpoint.epoch_started_at = base.epoch_started_at;
-            staged_checkpoint.app_messages_observed = base.app_messages_observed;
-        }
+        let base = state_store
+            .read(|store| store.mls_checkpoint_for_scope(&commit.event().scope_ref))
+            .ok_or_else(|| anyhow::anyhow!("MLS commit requires a local base"))?;
+        let secure = crate::secure_key_store::default_secure_key_store("inkson");
+        let secret = zeroize::Zeroizing::new(crate::mls::runtime::load_device_checkpoint_secret(
+            secure.as_ref(),
+            &authority,
+            &device_id,
+        )?);
+        garth::mls::checkpoint::decrypt_envelope(&base, &secret)?;
+        let binding = payload.governance_binding();
+        anyhow::ensure!(
+            base.group_id == staged_checkpoint.group_id
+                && base.epoch == binding.previous_epoch()
+                && base.group_state_event_id.as_ref() == binding.base_group_state_ref(),
+            "MLS commit base changed"
+        );
+        staged_checkpoint.rebind(
+            &secret,
+            base.admission_epoch,
+            base.group_state_event_id.clone(),
+        )?;
+        staged_checkpoint.epoch_started_at = base.epoch_started_at;
+        staged_checkpoint.app_messages_observed = base.app_messages_observed;
         let outbound = self.outbound(OutboundLane::MlsCommit)?;
         outbound
             .store()

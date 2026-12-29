@@ -349,7 +349,7 @@ fn a_rotation_skips_an_undecryptable_realm_and_rewraps_the_rest() {
         b"salt",
     )
     .unwrap();
-    good.admission_epoch = 2;
+    good.rebind("old-secret", 2, None).unwrap();
     good.app_messages_observed = 3;
     let foreign = persistence::encrypt_state(
         "ak:realm:Afa-XWDzmMaAI5o0i4JEB845_F-vdio4zG-xF_FzJHK1",

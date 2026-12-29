@@ -220,7 +220,7 @@ async fn mls_retry_unit_and_pending_provider_survive_the_same_atomic_vault_cut()
         &[1; 16],
     )
     .unwrap();
-    checkpoint.group_state_event_id = Some(base);
+    checkpoint.rebind("test secret", 0, Some(base)).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("mls.json");
     let vault = InksonOutboundStore::for_test_path(path.clone());
@@ -975,4 +975,14 @@ async fn native_inspection_observes_other_handles_and_never_rewrites_or_accepts_
     std::fs::write(&path, b"{").unwrap();
     assert!(reader.outbound_snapshot().await.is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[tokio::test]
+async fn process_restart_preserves_outbound_claim() {
+    let home = tempfile::tempdir().unwrap();
+    garth::outbound::contract::assert_restart_contract(home.path(), |path| {
+        InksonOutboundStore::for_test_path(path.to_owned())
+    })
+    .await;
 }

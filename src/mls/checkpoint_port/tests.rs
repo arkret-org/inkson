@@ -26,15 +26,16 @@ fn fixture() -> (LocalStateStore, arkret_sdk::ScopeRef, Checkpoint) {
 }
 
 fn checkpoint(scope: &arkret_sdk::ScopeRef, epoch: u64) -> Checkpoint {
-    garth::mls::checkpoint::encrypt_state(
-        scope.effective_scope_key().unwrap(),
-        scope.canonical_mls_group_id().unwrap().as_str(),
-        epoch,
-        &[epoch as u8],
-        "device-secret",
-        b"read-race-salt",
-    )
-    .unwrap()
+    garth::mls::checkpoint::CheckpointBinding::new(1, None)
+        .seal_now(
+            scope.effective_scope_key().unwrap(),
+            scope.canonical_mls_group_id().unwrap().as_str(),
+            epoch,
+            &[epoch as u8],
+            "device-secret",
+            b"read-race-salt",
+        )
+        .unwrap()
 }
 
 fn handle(

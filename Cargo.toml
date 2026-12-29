@@ -381,7 +381,7 @@ arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", defa
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # Deterministic signed service-route fixtures for the media route-evaluator
 # tests (`src/media/service_route.rs`, `src/media/rtc.rs`). Test builds only.
-garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history"] }
+garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history", "outbound-contract-tests"] }
 regex = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

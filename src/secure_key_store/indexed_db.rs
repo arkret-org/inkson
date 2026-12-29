@@ -122,6 +122,10 @@ impl std::fmt::Debug for IndexedDbSecureKeyStore {
 }
 
 impl SecureKeyStore for IndexedDbSecureKeyStore {
+    fn requires_async_commit(&self) -> bool {
+        true
+    }
+
     fn store_secret_bytes(&self, key: &str, value: &[u8]) -> Result<(), SecureKeyStoreError> {
         // Authenticated client construction may publish the same DPoP/session
         // material on every request. Advancing the per-key revision for an
@@ -207,6 +211,7 @@ impl SecureKeyStore for IndexedDbSecureKeyStore {
                 &write_lock,
             )
             .await?;
+            Self::check_mutation(&self.mutations, key, revision)?;
             // A durable caller must never observe an uncommitted value through
             // the process cache. Publish it only after IndexedDB confirms the
             // transaction, and propagate a poisoned cache lock as a failure.

@@ -963,6 +963,11 @@ mod account_id;
 mod creator_transaction;
 
 impl OutboundQueueStore for InksonOutboundStore {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn outbound_path(&self) -> Option<&std::path::Path> {
+        Some(&self.path)
+    }
+
     fn outbound_snapshot(&self) -> BoxOutboundFuture<'_, garth::SendQueueSnapshot> {
         Box::pin(self.inspect_state(|state| {
             Ok(garth::SendQueueSnapshot {

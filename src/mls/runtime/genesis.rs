@@ -180,6 +180,10 @@ pub fn ensure_creator_mls_checkpoint_for_effective_scope_with_binding(
         &secret,
         None,
     )?;
+    #[cfg(test)]
+    {
+        state_store.test_checkpoint_secret = secret.clone();
+    }
     state_store
         .save_mls_checkpoint_for_scope(&effective_scope, snapshot)
         .map_err(MlsRuntimeError::Genesis)?;

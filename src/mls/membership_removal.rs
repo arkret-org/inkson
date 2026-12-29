@@ -165,6 +165,7 @@ mod removal_snapshot_tests {
         store
             .save_mls_checkpoint_for_scope(&scope, checkpoint)
             .unwrap();
+        store.test_checkpoint_secret = "secret".into();
         store
             .record_mls_group_state_ref_for_scope(&scope, &group_id, 1, base.clone())
             .unwrap();

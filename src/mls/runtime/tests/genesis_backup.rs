@@ -113,6 +113,7 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
         .save_mls_checkpoint_for_scope(&scope, checkpoint.clone())
         .unwrap();
     let base = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [22; 32]);
+    state.test_checkpoint_secret = secret.clone();
     state
         .record_mls_group_state_ref_for_scope(&scope, &checkpoint.group_id, 0, base.clone())
         .unwrap();
@@ -417,6 +418,7 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
     state
         .save_mls_checkpoint_for_scope(&scope, checkpoint)
         .unwrap();
+    state.test_checkpoint_secret = secret.clone();
     state
         .record_mls_group_state_ref_for_scope(
             &scope,

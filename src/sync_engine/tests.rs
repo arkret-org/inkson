@@ -1147,6 +1147,63 @@ fn blocklist_folder_checkpoint_requires_durable_valid_batch() {
     assert!(!store.blocklist_freshness_known());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn abrupt_exit_keeps_account_projection_and_cursor_together() {
+    const CHILD: &str = "INKSON_PROJECTION_CRASH_PATH";
+    let scope = garth::CursorScope::Account {
+        service_id: None,
+        actor_id: crate::mls_api_helpers::local_account_actor_id(
+            "did:webvh:z6mkfixture:alice.example",
+        )
+        .unwrap(),
+        device_id: arkret_sdk::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000001")
+            .unwrap(),
+    };
+    let checkpoint = garth::AccountCursorCheckpoint {
+        cursor: "ak:cursor:dmVyaWZpZWQtYWNjb3VudC1iYXRjaA".to_owned(),
+        station_cas: garth::StationCasProjection::default(),
+    };
+    if let Some(path) = std::env::var_os(CHILD) {
+        let mut store = LocalStateStore::with_path(std::path::PathBuf::from(path));
+        store
+            .verified_projection_transaction(|store| {
+                store.set_local_device_refresh_pending(true);
+                store
+                    .save_account_checkpoint(&scope, checkpoint.clone())
+                    .map_err(|error| error.to_string())?;
+                if std::env::var_os("INKSON_CRASH_BEFORE_COMMIT").is_some() {
+                    std::process::exit(71);
+                }
+                Ok::<_, String>(())
+            })
+            .unwrap();
+        std::process::exit(72);
+    }
+    let home = tempfile::tempdir().unwrap();
+    for before in [true, false] {
+        let path = home.path().join(format!("projection-{before}.json"));
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, &path)
+            .env_remove("INKSON_CRASH_BEFORE_COMMIT");
+        if before {
+            command.env("INKSON_CRASH_BEFORE_COMMIT", "1");
+        }
+        assert_eq!(
+            command.status().unwrap().code(),
+            Some(if before { 71 } else { 72 })
+        );
+        let restored = LocalStateStore::with_path(&path);
+        assert_eq!(restored.load().local_device_refresh_pending, !before);
+        assert_eq!(
+            restored.load_account_checkpoint(&scope).unwrap(),
+            (!before).then(|| checkpoint.clone())
+        );
+    }
+}
+
 #[test]
 fn account_product_and_checkpoint_rollback_or_commit_together() {
     let path = std::env::temp_dir().join(format!(

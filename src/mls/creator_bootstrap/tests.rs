@@ -44,20 +44,8 @@ const ACTOR: &str = "did:web:alice.example";
 const REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
 
 fn epoch_zero_snapshot(group_id: String) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
-    garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
-        scope_key: REALM.to_owned(),
-        group_id,
-        epoch: 0,
-        admission_epoch: 0,
-        group_state_event_id: None,
-        salt_hex: "00".repeat(16),
-        ciphertext_hex: "11".repeat(32),
-        nonce_hex: "22".repeat(12),
-        recorded_at: arkret_canonical::Timestamp::now(),
-        epoch_started_at: arkret_canonical::Timestamp::now(),
-        app_messages_observed: 0,
-        aead_version: garth::mls::checkpoint::AEAD_VERSION_CHACHA20_POLY1305,
-    }
+    garth::mls::checkpoint::encrypt_state(REALM, &group_id, 0, b"fixture", "secret", &[0; 16])
+        .unwrap()
 }
 
 #[test]
@@ -382,6 +370,7 @@ async fn accepted_genesis_publication_failure_never_completes_bootstrap() {
         realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
     };
     let mut store = LocalStateStore::with_path(path.clone());
+    store.test_checkpoint_secret = "secret".into();
     store
         .save_mls_checkpoint(
             REALM,
@@ -431,9 +420,17 @@ async fn accepted_genesis_publication_preserves_an_installed_later_epoch() {
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::new(REALM).unwrap(),
     };
-    let mut snapshot = epoch_zero_snapshot(scope.canonical_mls_group_id().unwrap().to_string());
-    snapshot.epoch = 1;
     let current = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x51; 32]);
+    let snapshot = garth::mls::checkpoint::CheckpointBinding::new(0, Some(current.clone()))
+        .seal_now(
+            REALM,
+            scope.canonical_mls_group_id().unwrap().as_str(),
+            1,
+            b"fixture",
+            "secret",
+            &[0; 16],
+        )
+        .unwrap();
     store
         .install_accepted_mls_transition(&scope, snapshot, &current)
         .unwrap()

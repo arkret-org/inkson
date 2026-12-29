@@ -1,2 +1,10 @@
 [alias]
 xtask = "run --locked --manifest-path xtask/Cargo.toml --"
+# Keep the normal dependency graph and optimized Wasm test profile intact.
+# Only the native application crate trades optimization for fast edit/test cycles.
+host-test = [
+    "test", "--locked", "--lib", "--timings",
+    "--config", "profile.test.package.inkson.opt-level=0",
+    "--config", "profile.test.package.inkson.incremental=true",
+    "--config", "profile.test.package.inkson.debug=0",
+]

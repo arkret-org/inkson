@@ -132,11 +132,12 @@ fn accepted_event() -> arkret_sdk::EventId {
 }
 
 fn handle(
-    store: crate::state::LocalStateStore,
+    mut store: crate::state::LocalStateStore,
 ) -> (
     StateStoreHandle,
     std::sync::Arc<std::sync::Mutex<crate::state::LocalStateStore>>,
 ) {
+    store.test_checkpoint_secret = "test-secret".into();
     let shared = std::sync::Arc::new(std::sync::Mutex::new(store));
     let read = shared.clone();
     let write = shared.clone();
@@ -1052,6 +1053,25 @@ async fn ordinary_welcome_signed_get_late_session_publishes_no_checkpoint_or_con
     });
     delivery.effective_scope = item.event.scope_ref.clone();
     delivery.commit_event_ref = item.event.event_id.clone();
+    // Bind this delivery to the producer of the actual signed fixture row.
+    let method = item
+        .event
+        .producer_proof
+        .as_ref()
+        .unwrap()
+        .verification_method
+        .clone();
+    let key = arkret_test_kit::keys::development_signing_key(method.as_str());
+    let mut unsigned = serde_json::to_value(&delivery).unwrap();
+    unsigned.as_object_mut().unwrap().remove("producer_proof");
+    delivery.producer_proof = arkret_signatures::detached_object::sign_detached_object(
+        &unsigned,
+        arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
+        method,
+        item.event.created_at,
+        &key,
+    )
+    .unwrap();
     let accepted = accepted_welcome_original(client, &delivery)
         .await
         .unwrap()
@@ -1078,8 +1098,15 @@ async fn ordinary_welcome_signed_get_late_session_publishes_no_checkpoint_or_con
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: recovery_realm_id(),
     };
-    let mut staged_checkpoint = checkpoint();
-    staged_checkpoint.scope_key = scope.require_realm_id().unwrap().to_string();
+    let staged_checkpoint = garth::mls::checkpoint::encrypt_state(
+        scope.require_realm_id().unwrap().as_str(),
+        "AQID",
+        1,
+        b"one",
+        "test-secret",
+        &[7; 16],
+    )
+    .unwrap();
     let error = record_joined_welcome_guarded(
         &state,
         &scope,

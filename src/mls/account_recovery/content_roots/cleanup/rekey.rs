@@ -584,15 +584,15 @@ fn encrypt_checkpoint(
     let mut salt = [0u8; 16];
     getrandom::fill(&mut salt)?;
     let serialized = zeroize::Zeroizing::new(serde_json::to_vec(record)?);
-    let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-        scope.effective_scope_key()?,
-        &record.group_id,
-        record.epoch,
-        &serialized,
-        secret,
-        &salt,
-    )?;
-    checkpoint.group_state_event_id = Some(reference.clone());
-    checkpoint.admission_epoch = record.epoch;
+    let checkpoint =
+        garth::mls::checkpoint::CheckpointBinding::new(record.epoch, Some(reference.clone()))
+            .seal_now(
+                scope.effective_scope_key()?,
+                &record.group_id,
+                record.epoch,
+                &serialized,
+                secret,
+                &salt,
+            )?;
     Ok(checkpoint)
 }

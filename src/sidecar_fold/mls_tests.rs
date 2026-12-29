@@ -155,6 +155,7 @@ impl MlsFixture {
             &[62; 16],
         )
         .unwrap();
+        store.test_checkpoint_secret = secret.clone();
         store
             .install_accepted_mls_transition(&scope, checkpoint, &accepted.event.event_id)
             .unwrap();

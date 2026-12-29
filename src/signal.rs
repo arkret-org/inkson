@@ -823,16 +823,18 @@ fn encrypt_signal_payload_with_reserved_nonce_in_store(
     let mut salt = [0_u8; 16];
     getrandom::fill(&mut salt)
         .map_err(|error| anyhow::anyhow!("generate Signal snapshot salt: {error}"))?;
-    let updated = garth::mls::checkpoint::encrypt_state(
-        realm_id,
-        &state.group_id,
-        state.epoch,
-        &state_bytes,
-        &snapshot_secret,
-        &salt,
-    )?
-    .carry_epoch_started_at(&snapshot)
-    .with_app_messages_observed(snapshot.app_messages_observed);
+    let updated = snapshot
+        .binding()
+        .seal_now(
+            realm_id,
+            &state.group_id,
+            state.epoch,
+            &state_bytes,
+            &snapshot_secret,
+            &salt,
+        )?
+        .carry_epoch_started_at(&snapshot)
+        .with_app_messages_observed(snapshot.app_messages_observed);
     let barrier = state_store
         .save_signal_mls_checkpoint(&header.scope_ref, updated)
         .map_err(anyhow::Error::msg)?;

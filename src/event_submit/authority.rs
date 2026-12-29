@@ -388,7 +388,11 @@ impl EventSubmitter {
             } else {
                 let mut salt = [0u8; 16];
                 getrandom::fill(&mut salt)?;
-                let cache = garth::mls::checkpoint::encrypt_state(
+                let cache = garth::mls::checkpoint::CheckpointBinding::new(
+                    0,
+                    Some(record.genesis_event_id().clone()),
+                )
+                .seal_now(
                     scope.effective_scope_key()?,
                     record.intent().mls_group_id().as_str(),
                     0,

@@ -256,6 +256,8 @@ pub struct LocalStateStore {
     /// [`MlsReceiveOverlay`]). Shared across clones like `persist_health` so
     /// a decrypt recorded through any handle is visible to every reader.
     mls_receive_overlay: Arc<Mutex<MlsReceiveOverlay>>,
+    #[cfg(test)]
+    pub(crate) test_checkpoint_secret: String,
     // Reuse only the authenticated prefix admitted by this live account session.
     // Never serialize these capabilities or recreate them from stored cursor bytes.
     sidecar_replicas: sidecar_commits::LivePrivateReplicas,
@@ -336,6 +338,8 @@ impl Clone for LocalStateStore {
             persist_health: Arc::clone(&self.persist_health),
             corrupt_account_scopes: Arc::clone(&self.corrupt_account_scopes),
             mls_receive_overlay: Arc::clone(&self.mls_receive_overlay),
+            #[cfg(test)]
+            test_checkpoint_secret: self.test_checkpoint_secret.clone(),
             sidecar_replicas: self.sidecar_replicas.clone(),
             e2ee_cache_clears: Arc::clone(&self.e2ee_cache_clears),
             e2ee_cache_reconciliations_seen: self.e2ee_cache_reconciliations_seen.clone(),
@@ -405,6 +409,8 @@ impl Default for LocalStateStore {
             persist_health: Arc::new(Mutex::new(None)),
             corrupt_account_scopes: Arc::new(Mutex::new(std::collections::BTreeSet::new())),
             mls_receive_overlay: Arc::new(Mutex::new(MlsReceiveOverlay::default())),
+            #[cfg(test)]
+            test_checkpoint_secret: String::new(),
             sidecar_replicas: Default::default(),
             e2ee_cache_clears: Arc::new(Mutex::new(Default::default())),
             e2ee_cache_reconciliations_seen: imbl::OrdSet::new(),

@@ -949,6 +949,7 @@ async fn encrypted_private_patch_with_ready_checkpoint_replaces_plaintext() {
     let base_group_state_ref = "ak:event:AZEvldDJcWI9IRHqP2BMibDDfc59Ax_LwrbsrQmeD6Ml";
     envelope.epoch_started_at = arkret_canonical::Timestamp::now();
     state.save_mls_checkpoint(realm, envelope).unwrap();
+    state.test_checkpoint_secret = secret.clone();
     state
         .record_mls_group_state_ref_for_effective_scope(
             realm,
@@ -1304,6 +1305,7 @@ async fn sidecar_track_patch_encrypts_with_only_the_native_sidecar_snapshot() {
     state
         .save_mls_checkpoint_for_scope(&effective_scope, snapshot)
         .expect("valid effective scope");
+    state.test_checkpoint_secret = secret.clone();
     state
         .record_mls_group_state_ref_for_scope(
             &effective_scope,

@@ -826,19 +826,19 @@ pub fn prepare_account_mls_secret_rotation(
         })?;
         // Re-wrapping does not advance the epoch: carry the epoch-start clock
         // so key rotation preserves the epoch age.
-        let mut rotated = persistence::encrypt_state(
-            &checkpoint.scope_key,
-            &checkpoint.group_id,
-            checkpoint.epoch,
-            &plaintext,
-            &new_secret,
-            &salt,
-        )
-        .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?
-        .carry_epoch_started_at(checkpoint)
-        .with_app_messages_observed(checkpoint.app_messages_observed);
-        rotated.admission_epoch = checkpoint.admission_epoch;
-        rotated.group_state_event_id = checkpoint.group_state_event_id.clone();
+        let rotated = checkpoint
+            .binding()
+            .seal_now(
+                &checkpoint.scope_key,
+                &checkpoint.group_id,
+                checkpoint.epoch,
+                &plaintext,
+                &new_secret,
+                &salt,
+            )
+            .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?
+            .carry_epoch_started_at(checkpoint)
+            .with_app_messages_observed(checkpoint.app_messages_observed);
         rewrapped_checkpoints.insert(realm_id.clone(), rotated);
     }
     Ok(AccountMlsSecretRotation {

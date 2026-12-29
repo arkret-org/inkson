@@ -220,7 +220,13 @@ async fn persist_installed_group(
     snapshot_secret: &str,
     accepted_event_id: arkret_sdk::EventId,
 ) -> Result<MlsInstallOutcome, String> {
-    let envelope = sealed_checkpoint(transition, group, snapshot_secret)?;
+    let envelope = sealed_checkpoint(
+        state,
+        &accepted_event_id,
+        transition,
+        group,
+        snapshot_secret,
+    )?;
     garth::mls::checkpoint_port::install_checkpoint(
         crate::mls::checkpoint_port::CheckpointPort {
             single_use_welcome: false,
@@ -253,7 +259,13 @@ async fn persist_joined_welcome(
     accepted_source: &AcceptedWelcomeCommit,
     authority: &arkret_sdk::AccountId,
 ) -> Result<MlsInstallOutcome, String> {
-    let envelope = sealed_checkpoint(transition, group, snapshot_secret)?;
+    let envelope = sealed_checkpoint(
+        state,
+        &accepted_event_id,
+        transition,
+        group,
+        snapshot_secret,
+    )?;
     record_joined_welcome_guarded(
         state,
         &transition.effective_scope,
@@ -320,6 +332,8 @@ async fn record_joined_welcome_guarded(
 /// The device-secret-encrypted checkpoint of `group` at the accepted
 /// transition's exact coordinate.
 fn sealed_checkpoint(
+    state: &StateStoreHandle,
+    accepted: &arkret_sdk::EventId,
     transition: &AcceptedMlsTransition,
     group: &arkret_sdk::ArkretMlsGroup,
     snapshot_secret: &str,
@@ -338,15 +352,25 @@ fn sealed_checkpoint(
     let mut salt = [0_u8; 16];
     getrandom::fill(&mut salt).map_err(describe)?;
     let encoded = serde_json::to_vec(&post_state).map_err(describe)?;
-    garth::mls::checkpoint::encrypt_state(
-        scope_key,
-        post_state.group_id.as_str(),
-        post_state.epoch,
-        &encoded,
-        snapshot_secret,
-        &salt,
-    )
-    .map_err(describe)
+    let mut admission = post_state.epoch;
+    if let Some(base) =
+        state.read(|store| store.mls_checkpoint_for_scope(&transition.effective_scope))
+        && base.group_id == post_state.group_id.as_str()
+        && base.epoch <= post_state.epoch
+    {
+        garth::mls::checkpoint::decrypt_envelope(&base, snapshot_secret).map_err(describe)?;
+        admission = base.admission_epoch;
+    }
+    garth::mls::checkpoint::CheckpointBinding::new(admission, Some(accepted.clone()))
+        .seal_now(
+            scope_key,
+            post_state.group_id.as_str(),
+            post_state.epoch,
+            &encoded,
+            snapshot_secret,
+            &salt,
+        )
+        .map_err(describe)
 }
 
 fn validate_installed_coordinate(

@@ -346,7 +346,7 @@ impl EventSubmitter {
         getrandom::fill(&mut salt)
             .map_err(|error| anyhow::anyhow!("MLS checkpoint salt: {error}"))?;
         let record = group.export_state_record()?;
-        let mut checkpoint = garth::mls::checkpoint::encrypt_state(
+        let mut checkpoint = local.binding().seal_now(
             &local.scope_key,
             &local.group_id,
             local.epoch,
@@ -354,8 +354,6 @@ impl EventSubmitter {
             &secret,
             &salt,
         )?;
-        checkpoint.group_state_event_id = local.group_state_event_id.clone();
-        checkpoint.admission_epoch = local.admission_epoch;
         checkpoint.epoch_started_at = local.epoch_started_at;
         checkpoint.app_messages_observed = local.app_messages_observed;
         let barrier = state.write(|store| {
@@ -412,20 +410,14 @@ impl EventSubmitter {
             });
             let outbound = self.outbound(lane)?;
             let mut snapshot = outbound.snapshot().await?;
-            // This lane's exclusive writer has just been acquired. No prior
-            // local submitter can still own a forwarding claim.
+            // Also fence senders in other processes before reclaiming the lane.
             if snapshot
                 .items
                 .iter()
                 .any(|item| item.status == SendQueueStatus::Forwarding)
             {
-                snapshot = outbound
-                    .store()
-                    .mutate_outbound(|queue| {
-                        queue.recover_in_flight_after_restart();
-                        Ok(queue.snapshot())
-                    })
-                    .await?;
+                outbound.store().recover_abandoned_claims().await?;
+                snapshot = outbound.snapshot().await?;
             }
             if lane == OutboundLane::MlsCommit
                 && snapshot.items.iter().any(|item| {

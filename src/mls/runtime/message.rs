@@ -753,17 +753,19 @@ fn persist_send_ratchet(
     let mut salt = [0_u8; 16];
     getrandom::fill(&mut salt)
         .map_err(|err| MlsRuntimeError::Encrypt(format!("MLS checkpoint salt: {err}")))?;
-    let new_envelope = garth::mls::checkpoint::encrypt_state(
-        realm_id,
-        &post_state.group_id,
-        post_state.epoch,
-        &serialized_state,
-        secret,
-        &salt,
-    )
-    .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?
-    .carry_epoch_started_at(previous)
-    .with_app_messages_observed(previous.app_messages_observed.saturating_add(sent));
+    let new_envelope = previous
+        .binding()
+        .seal_now(
+            realm_id,
+            &post_state.group_id,
+            post_state.epoch,
+            &serialized_state,
+            secret,
+            &salt,
+        )
+        .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?
+        .carry_epoch_started_at(previous)
+        .with_app_messages_observed(previous.app_messages_observed.saturating_add(sent));
     state_store
         .save_mls_checkpoint_for_scope(effective_scope, new_envelope.clone())
         .map_err(|error| MlsRuntimeError::Commit(error.to_string()))?;
