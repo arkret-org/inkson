@@ -104,11 +104,38 @@ impl EventSubmitter {
             "Private operation belongs to another stream"
         );
         if !item.status.is_terminal() {
+            let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
+            anyhow::ensure!(
+                fence.belongs_to_account(&frozen.controller_account_id),
+                "Private operation belongs to another session"
+            );
             self.drain_outbound().await?;
-            item = self
-                .retained_terminal_item(&outbound, item.event_id())
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("The original private request is still pending"))?;
+            // A drain can return before the frozen write's retry is due.
+            // Observe the durable sender without owning the writer, polling H
+            // or issuing another submission. A timeout preserves the journal.
+            let mut remaining = 60;
+            loop {
+                fence.check()?;
+                let settled = self
+                    .retained_terminal_item(&outbound, item.event_id())
+                    .await?;
+                fence.check()?;
+                if let Some(settled) = settled {
+                    anyhow::ensure!(
+                        settled.local_operation_id == item.local_operation_id
+                            && queued_event(&settled) == queued_event(&item),
+                        "Private operation changed during recovery"
+                    );
+                    item = settled;
+                    break;
+                }
+                anyhow::ensure!(
+                    remaining > 0,
+                    "The original private request is still pending"
+                );
+                remaining -= 1;
+                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(1)).await;
+            }
         }
         if matches!(
             item.submission.state,

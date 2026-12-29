@@ -190,6 +190,81 @@ fn controller_summary(
     Box::new(group().fill(children))
 }
 
+fn sidecar_members(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    snapshot: Bond<snapshot::ChatSnapshot>,
+    session: crate::sidecar::HostedSidecarState,
+) -> View {
+    let members = scope.bond(move || {
+        let current = snapshot.get();
+        (
+            context.account_primary_handle.get(),
+            current.sidecar_owned_agents,
+            current.sidecar_security_label,
+        )
+    });
+    reactive_distinct(members, move |_, (handle, agents, security)| {
+        let project = !session.effective_endpoints.is_empty();
+        let mut children = vec![
+            subhead("Sidecar members"),
+            Box::new(view().class("sidecar-access-row").fill((
+                view().fill((
+                    text().style(Style::new().font_weight(700.0)).content(
+                        if handle.trim().is_empty() {
+                            "You".to_owned()
+                        } else {
+                            handle
+                        },
+                    ),
+                    text().class("muted").content("Controller"),
+                )),
+                text().class("badge success").content("Active"),
+            ))) as View,
+        ];
+        for agent in agents.into_iter().filter(|_| project) {
+            let id = agent.principal_id.to_string();
+            let slug = agent
+                .agent_metadata
+                .as_ref()
+                .map(|metadata| metadata.agent_slug.trim().to_owned())
+                .filter(|slug| !slug.is_empty())
+                .unwrap_or_else(|| short_principal_label(&id));
+            let addressed = session
+                .addressed_agent_ids
+                .iter()
+                .any(|candidate| candidate == &id);
+            let mut identity =
+                vec![Box::new(text().style(Style::new().font_weight(700.0)).content(slug)) as View];
+            if let Some(selector) = agent_selector_label(&agent) {
+                identity.push(paragraph("muted", format!("@{selector}")));
+            }
+            identity.push(paragraph("muted mono", id));
+            children.push(Box::new(
+                view().class("sidecar-access-row sidecar-agent-row").fill((
+                    view().fill(identity),
+                    text()
+                        .class(if addressed { "badge accent" } else { "badge" })
+                        .content(if addressed {
+                            "Addressed now"
+                        } else {
+                            "Eligible agent"
+                        }),
+                )),
+            ));
+        }
+        children.extend([
+            if project {
+                paragraph("event info","Sidecar access is derived from your eligible Agents. The badge marks the Agent addressed by the current message.")
+            } else { empty() },
+            subhead("Encryption"),detail("Profile",security.unwrap_or_else(||"Opening".into()),""),
+            detail("Membership reconciliation",if session.membership_ready(){"Complete"}else{"Pending"},""),
+            detail("Private access",if session.membership_ready() {"Ready"} else {"Pending"}.to_owned(),""),
+        ]);
+        Box::new(group().fill(children))
+    })
+}
+
 pub(super) fn users_panel(
     scope: &Scope,
     context: Rc<InksonContext>,
@@ -207,22 +282,21 @@ pub(super) fn users_panel(
             }
         }
     });
+    // Refresh member labels independently of a pending device review. Authority
+    // changes must still retire the review and all actions for the old session.
     let access = scope.bond({
         let context = context.clone();
         move || {
-            let current = snapshot.get();
             (
-                current.sidecar_session,
-                context.account_primary_handle.get(),
-                current.sidecar_owned_agents,
-                current.sidecar_security_label,
+                snapshot.get().sidecar_session,
+                context.session_generation.get(),
             )
         }
     });
     let device_invitation = scope.cage(None::<String>);
     let access_context = context.clone();
     let access_scope = scope.downgrade();
-    let access = reactive_distinct(access, move |scope, (session, handle, agents, security)| {
+    let access = reactive_distinct(access, move |scope, (session, _generation)| {
         let Some(session) = session else {
             return empty();
         };
@@ -399,7 +473,7 @@ pub(super) fn users_panel(
             }
         });
         let project = !session.effective_endpoints.is_empty();
-        let mut children = vec![
+        let children = vec![
             if project { controls } else { empty() },
             device_access::panel(
                 scope,
@@ -410,60 +484,8 @@ pub(super) fn users_panel(
             ),
             solo_notes::panel(scope, access_context.clone(), session.clone(), action_busy),
             status_line,
-            subhead("Sidecar members"),
-            Box::new(view().class("sidecar-access-row").fill((
-                view().fill((
-                    text().style(Style::new().font_weight(700.0)).content(
-                        if handle.trim().is_empty() {
-                            "You".to_owned()
-                        } else {
-                            handle
-                        },
-                    ),
-                    text().class("muted").content("Controller"),
-                )),
-                text().class("badge success").content("Active"),
-            ))) as View,
+            sidecar_members(scope, access_context.clone(), snapshot, session),
         ];
-        for agent in agents.into_iter().filter(|_| project) {
-            let id = agent.principal_id.to_string();
-            let slug = agent
-                .agent_metadata
-                .as_ref()
-                .map(|metadata| metadata.agent_slug.trim().to_owned())
-                .filter(|slug| !slug.is_empty())
-                .unwrap_or_else(|| short_principal_label(&id));
-            let addressed = session
-                .addressed_agent_ids
-                .iter()
-                .any(|candidate| candidate == &id);
-            let mut identity =
-                vec![Box::new(text().style(Style::new().font_weight(700.0)).content(slug)) as View];
-            if let Some(selector) = agent_selector_label(&agent) {
-                identity.push(paragraph("muted", format!("@{selector}")));
-            }
-            identity.push(paragraph("muted mono", id));
-            children.push(Box::new(
-                view().class("sidecar-access-row sidecar-agent-row").fill((
-                    view().fill(identity),
-                    text()
-                        .class(if addressed { "badge accent" } else { "badge" })
-                        .content(if addressed {
-                            "Addressed now"
-                        } else {
-                            "Eligible agent"
-                        }),
-                )),
-            ));
-        }
-        children.extend([
-            if project {
-                paragraph("event info","Sidecar access is derived from your eligible Agents. The badge marks the Agent addressed by the current message.")
-            } else { empty() },
-            subhead("Encryption"),detail("Profile",security.unwrap_or_else(||"Opening".into()),""),
-            detail("Membership reconciliation",if session.membership_ready(){"Complete"}else{"Pending"},""),
-            detail("Private access",if session.membership_ready() {"Ready"} else {"Pending"}.to_owned(),""),
-        ]);
         Box::new(
             view()
                 .class("discussion-detail-section sidecar-access-section sidecar-access-panel")

@@ -252,10 +252,27 @@ pub(super) fn sidecar_reconciliation(
                     if !view.mls_context.current_controller_device_ready
                         && view.access_readiness == arkret_sdk::SidecarAccessReadiness::KeyMaterialPending
                     {
-                        // Recovery grants historical reads only. A sibling waits
-                        // for explicit admission and its own verified Welcome.
+                        // The private Add can arrive without a source Realm frame.
+                        // Historical access alone never installs a leaf. Drain this
+                        // device's own queue and re-read H after verified consumption.
                         state.read(|store| store.historical_content_rosters.retained_ready.notify_one());
-                        Ok(view)
+                        crate::app::bootstrap_mls_welcome_for_realm(
+                            context.clone(),
+                            base_url.clone(),
+                            credential.clone(),
+                            authority.principal_id.to_string(),
+                            authority.clone(),
+                            device_id.clone(),
+                            session.sidecar_id.to_string(),
+                            &state,
+                            Some(context.needs_mls_backup),
+                        )
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                        anyhow::ensure!(is_current(), "Private route changed");
+                        garth::sidecar_query::get(
+                            &api.sdk_http_client()?, &authority, &session.sidecar_id, Some(&realm_id),
+                        ).await.map_err(anyhow::Error::from)
                     } else if prepared {
                         Ok::<_, anyhow::Error>(view)
                     } else {

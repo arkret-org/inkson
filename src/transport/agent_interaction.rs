@@ -280,18 +280,35 @@ pub(crate) async fn save_private_access(
         });
     }
     fence.check()?;
-    crate::realm_events_engine::refresh_sidecar_history(
-        http,
-        &selection.owner,
-        request_epoch,
-        &selection.sidecar,
-        state_store.clone(),
-        || fence.check().is_ok(),
-    )
-    .await?;
+    // A concurrent commit can invalidate snapshot issuance after ensure or
+    // Add already succeeded. Retry only the signed read, never the mutation.
+    let session = fence.clone();
+    let guard: std::rc::Rc<dyn Fn() -> anyhow::Result<()>> =
+        std::rc::Rc::new(move || session.check());
+    let refresh = || async {
+        crate::mls::sidecar_bootstrap::retry_sidecar_preparation(
+            &guard,
+            || async {
+                crate::mls::sidecar_bootstrap::sidecar_snapshot_read(
+                    crate::realm_events_engine::refresh_sidecar_history(
+                        http,
+                        &selection.owner,
+                        request_epoch,
+                        &selection.sidecar,
+                        state_store.clone(),
+                        || fence.check().is_ok(),
+                    )
+                    .await
+                    .map_err(anyhow::Error::from),
+                )
+            },
+            || crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(2)),
+        )
+        .await
+    };
+    refresh().await?;
     fence.check()?;
     if selection.needs_confirmation {
-        let guard = fence.clone();
         let ready = crate::mls::sidecar_bootstrap::reconcile_sidecar_mls_with_guard(
             api,
             &state_store,
@@ -299,7 +316,7 @@ pub(crate) async fn save_private_access(
             &device,
             &accepted,
             &inline,
-            std::rc::Rc::new(move || guard.check()),
+            guard.clone(),
         )
         .await?;
         fence.check()?;
@@ -310,15 +327,7 @@ pub(crate) async fn save_private_access(
         );
         // Install the verified post-Add history before the composer checks
         // the encrypted send gate for the retained draft.
-        crate::realm_events_engine::refresh_sidecar_history(
-            http,
-            &selection.owner,
-            request_epoch,
-            &selection.sidecar,
-            state_store.clone(),
-            || fence.check().is_ok(),
-        )
-        .await?;
+        refresh().await?;
         fence.check()?;
         return Ok(ready);
     }

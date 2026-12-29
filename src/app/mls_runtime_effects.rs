@@ -569,6 +569,10 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 // An unrelated Account cursor is not admission work. These remain
                 // scheduling hints: reconciliation independently verifies accepted
                 // history and current endpoint authority before authoring anything.
+                // A cold founder can finish installing the accepted genesis
+                // after the last Realm frame. Re-evaluate its local checkpoint
+                // on creator commits even if the public epoch is still zero.
+                let _ = creator_resume_revision.get();
                 let _ = admit_pending.get();
                 let generation = context.session_generation.get();
                 let agent_revision = owned_agents_rev.get();
