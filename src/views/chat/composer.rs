@@ -336,6 +336,7 @@ pub(super) fn chat_composer(
     app: Rc<crate::presentation::InksonContext>,
     controller: ChatController,
     context: Bond<ChatComposerContext>,
+    probe: Bond<crate::views::secure_send::ScopeSendProbe>,
     available: Cage<bool>,
 ) -> View {
     use super::native::{block, button};
@@ -374,12 +375,17 @@ pub(super) fn chat_composer(
     scope.effect(move || {
         let preview = preview.get();
         let context = context.get();
+        // The send button blocks during a probe refresh. Do not use that
+        // temporary presentation state to cancel and resubmit the same Blob.
+        let same_plaintext_scope = preview.route == arkret_sdk::AgentMentionRoute::Shared
+            && preview.upload_scope.is_some()
+            && probe.get().plaintext_upload_scope == preview.upload_scope;
         let key = format!(
             "{:?}|{:?}|{:?}|{}",
             preview.upload_scope,
             preview.route,
             context.interaction_modes,
-            context.selected_channel_security_encrypted
+            context.selected_channel_security_encrypted && !same_plaintext_scope
         );
         if controller.attachment_target_key.get_untracked() != key {
             controller

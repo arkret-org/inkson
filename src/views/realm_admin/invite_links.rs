@@ -161,15 +161,29 @@ pub(crate) fn page(
         let prepare_context = context.clone();
         let prepare_enabled_context = prepare_context.clone();
         let prepare_realm = realm.clone();
+        let prepare_target = realm.clone();
         children.push(Box::new(
             sapid::button()
                 .unstyled()
                 .class("btn btn-primary realm-invite-link-prepare")
                 .label("Prepare invitation")
                 .enabled(scope.bond(move || {
+                    // Access can mount before the first complete Realm cut.
+                    // Keep the action unavailable until this account has the
+                    // target projection. The submitter still verifies signing.
+                    let _ = prepare_enabled_context.state_revision.get();
+                    let _ = prepare_enabled_context.realm_live_epoch.get();
+                    let Some(account) = prepare_enabled_context.active_account.get() else {
+                        return false;
+                    };
                     !busy.get()
-                        && prepare_enabled_context.active_account.get().is_some()
                         && pending.get().is_none()
+                        && prepare_enabled_context.state_store.read(|store| {
+                            store.active_authority().as_ref() == Some(&account.authority)
+                                && !store.current_reset_required()
+                                && store.current_product_view_ready(&prepare_target)
+                                && !store.realm_projection_is_invalid(&prepare_target)
+                        })
                 }))
                 .on_press(move || {
                     let Some(account) = prepare_context.active_account.get() else {
@@ -214,7 +228,9 @@ pub(crate) fn page(
                             },
                         )
                         .await;
-                        if !operation_context.session_matches(generation, &active) {
+                        if !operation_context.session_matches(generation, &active)
+                            || !pending.is_alive()
+                        {
                             return;
                         }
                         busy.revise(|value| *value = false);
@@ -662,6 +678,59 @@ mod join_retry_tests {
             input_owner.dispose();
             assert!(app.scope().is_alive());
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn prepare_waits_for_the_selected_accounts_complete_realm_projection() {
+        use crate::current_projection::RealmCurrentView;
+        use crate::test_support::{AccountFixture, complete_realm_baseline};
+        use crate::views::settings::restored_surface_tests::{class, enabled, harness};
+
+        let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+            std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::default()),
+        );
+        let (app, context, _directory) = harness();
+        let account = AccountFixture::new("did:web:alice.example").build();
+        context
+            .state_store
+            .write(|store| store.switch_active_account(&account))
+            .unwrap();
+        context
+            .active_account
+            .revise(|value| *value = Some(account));
+        let realm = arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [18; 32],
+        ));
+        app.mount(page(
+            app.scope(),
+            context.clone(),
+            Some(realm.to_string()),
+            None,
+        ))
+        .unwrap();
+        app.flush().unwrap();
+        let prepare = class(&app, "realm-invite-link-prepare");
+        assert!(!enabled(&app, prepare));
+
+        let mut rows = Vec::new();
+        complete_realm_baseline(&mut rows, arkret_sdk::RealmPurpose::Collaboration);
+        for complete in [false, true, false, true] {
+            let view = RealmCurrentView::new(realm.as_str(), rows.clone(), complete).unwrap();
+            context
+                .state_store
+                .write(|store| store.install_current_product_view(view))
+                .unwrap();
+            context.state_revision.revise(|value| *value += 1);
+            app.flush().unwrap();
+            assert_eq!(enabled(&app, prepare), complete);
+        }
+        context.active_account.revise(|value| {
+            *value = Some(AccountFixture::new("did:web:bob.example").build());
+        });
+        app.flush().unwrap();
+        assert!(!enabled(&app, prepare));
     }
 
     #[test]

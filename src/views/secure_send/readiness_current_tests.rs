@@ -97,3 +97,59 @@ fn verified_private_head_wakes_the_same_generation_probe_and_fences_revocation()
     changed.live_private_position = None;
     assert!(changed == blocked);
 }
+
+#[test]
+fn plaintext_upload_survives_only_same_scope_account_commit_refresh() {
+    use crate::mls::send_gate::MlsSendGate;
+
+    let realm = scope().effective_scope_key().unwrap().to_string();
+    let view = RealmCurrentView::new(&realm, vec![], true).unwrap();
+    let initial = key(Some(&view));
+    let mut previous = None;
+    let mut pending = initial.clone();
+    pending.generation += 1;
+    pending.commit_state = AccountCommitState::Pending;
+    assert_eq!(
+        pending.plaintext_upload_scope(&mut previous, None, true),
+        None
+    );
+    let plain = MlsSendGate::Plaintext;
+    assert_eq!(
+        initial.plaintext_upload_scope(&mut previous, Some(&plain), false),
+        Some(scope())
+    );
+    assert_eq!(
+        pending.plaintext_upload_scope(&mut previous, None, true),
+        Some(scope())
+    );
+    pending.commit_state = AccountCommitState::Ready;
+    assert_eq!(
+        pending.plaintext_upload_scope(&mut previous, None, true),
+        Some(scope())
+    );
+
+    let activated = RealmCurrentView::new(&realm, vec![row(1, 2)], true).unwrap();
+    let mut creator = pending.clone();
+    creator.creator_revision += 1;
+    let mut replaced = pending.clone();
+    replaced.ui_generation += 1;
+    let mut rolled_back = initial.clone();
+    rolled_back.generation -= 1;
+    for changed in [
+        key(None),
+        key(Some(&activated)),
+        creator,
+        replaced,
+        initial,
+        rolled_back,
+    ] {
+        let mut prior = previous.clone();
+        assert_eq!(changed.plaintext_upload_scope(&mut prior, None, true), None);
+        assert!(prior.is_none());
+    }
+    assert_eq!(
+        pending.plaintext_upload_scope(&mut previous, None, false),
+        None
+    );
+    assert!(previous.is_none());
+}

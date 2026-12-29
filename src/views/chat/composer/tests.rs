@@ -345,6 +345,7 @@ fn background_probe_preserves_activation_while_real_submission_stays_exclusive()
     let app = glory::App::memory();
     let scope = app.scope();
     let probe = scope.cage(crate::views::secure_send::ScopeSendProbe {
+        plaintext_upload_scope: None,
         gate: Some(crate::mls::send_gate::MlsSendGate::Plaintext),
         checking: false,
         blocked_reason: None,

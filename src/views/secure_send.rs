@@ -54,6 +54,36 @@ struct SendReadinessKey {
     )>,
 }
 
+impl SendReadinessKey {
+    // This only identifies an in-flight upload. Never return a cached gate to
+    // the composer or skip the durable gate before each Blob submission.
+    fn plaintext_upload_scope(
+        &self,
+        previous: &mut Option<Self>,
+        gate: Option<&crate::mls::send_gate::MlsSendGate>,
+        checking: bool,
+    ) -> Option<arkret_sdk::ScopeRef> {
+        use crate::current_projection::ScopeMlsCurrent;
+        use crate::mls::send_gate::MlsSendGate;
+
+        let refreshing = gate.is_none()
+            && checking
+            && self.scope_current == Some(ScopeMlsCurrent::NotActivated)
+            && self.checkpoint.is_none()
+            && previous.as_ref().is_some_and(|last| {
+                // Only account persistence can be in transition. All other
+                // coordinates must still match the verified plaintext scope.
+                let mut next = last.clone();
+                next.generation = self.generation;
+                next.commit_state = self.commit_state;
+                self.generation >= last.generation && next == *self
+            });
+        *previous =
+            (matches!(gate, Some(MlsSendGate::Plaintext)) || refreshing).then(|| self.clone());
+        previous.as_ref().and_then(|key| key.scope.clone())
+    }
+}
+
 fn scope_current_evidence(
     view: Option<&crate::current_projection::RealmCurrentView>,
     scope: &arkret_sdk::ScopeRef,
@@ -89,6 +119,7 @@ fn scope_current_evidence(
 
 #[derive(Clone)]
 pub(crate) struct ScopeSendProbe {
+    pub plaintext_upload_scope: Option<arkret_sdk::ScopeRef>,
     pub gate: Option<crate::mls::send_gate::MlsSendGate>,
     pub checking: bool,
     pub blocked_reason: Option<String>,
@@ -402,6 +433,7 @@ pub(crate) fn scope_send_probe(
             }
         }
     });
+    let plaintext_upload = RefCell::new(None);
     ui_scope.bond(move || {
         let current_key = key.get();
         result.with(|result| {
@@ -409,8 +441,20 @@ pub(crate) fn scope_send_probe(
                 .as_ref()
                 .filter(|(captured, _)| captured == &current_key);
             let committed_in_flight = current_key.commit_state == AccountCommitState::Pending;
+            let checking = (completed.is_none() || committed_in_flight)
+                && current_key.commit_state != AccountCommitState::Unavailable
+                && current_key.scope.is_some()
+                && !current_key.reset_required
+                && !current_key.detail_invalidated
+                && current_key.persistence_healthy;
+            let gate = completed.and_then(|(_, gate)| gate.as_ref().ok().cloned());
             ScopeSendProbe {
-                gate: completed.and_then(|(_, gate)| gate.as_ref().ok().cloned()),
+                plaintext_upload_scope: current_key.plaintext_upload_scope(
+                    &mut plaintext_upload.borrow_mut(),
+                    gate.as_ref(),
+                    checking,
+                ),
+                gate,
                 blocked_reason: if committed_in_flight
                     && current_key.scope.is_some()
                     && !current_key.reset_required
@@ -421,12 +465,7 @@ pub(crate) fn scope_send_probe(
                 } else {
                     completed.and_then(|(_, gate)| gate.as_ref().err().cloned())
                 },
-                checking: (completed.is_none() || committed_in_flight)
-                    && current_key.commit_state != AccountCommitState::Unavailable
-                    && current_key.scope.is_some()
-                    && !current_key.reset_required
-                    && !current_key.detail_invalidated
-                    && current_key.persistence_healthy,
+                checking,
             }
         })
     })

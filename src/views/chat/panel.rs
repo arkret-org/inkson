@@ -372,6 +372,7 @@ pub(super) fn target(
         snapshot,
         timeline,
         composer,
+        probe,
         right_panel,
         merged,
         available,
@@ -408,6 +409,7 @@ fn shell(
     snapshot: Bond<ChatSnapshot>,
     timeline: Bond<timeline_surface::ChatTimelineContext>,
     composer: Bond<composer::ChatComposerContext>,
+    probe: Bond<crate::views::secure_send::ScopeSendProbe>,
     right_panel: Cage<Option<DiscussionSidePanel>>,
     all_messages: Bond<Vec<ChatMessage>>,
     available: Cage<bool>,
@@ -910,7 +912,14 @@ fn shell(
         None => empty(),
     });
     let create = create_dialog(scope, context.clone(), props.clone(), controller);
-    let composer = composer::chat_composer(scope, context.clone(), controller, composer, available);
+    let composer = composer::chat_composer(
+        scope,
+        context.clone(),
+        controller,
+        composer,
+        probe,
+        available,
+    );
     Box::new(view().class(class).fill(vec![
         block("discussion-panel discussion-main-panel", main),
         side,
