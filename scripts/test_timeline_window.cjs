@@ -58,12 +58,81 @@ test('measured heights survive append and reorder by identity', () => {
   assert.equal(next.at(next.prefix(2) + 250), 2);
 });
 
+test('a rounded CSS height cannot strand an appended row outside the published window', () => {
+  let frame, mutation, bridge, published, measured = 125;
+  const nodes = [0, 1].map(i => ({
+    id: 'chat-message-' + i,
+    getBoundingClientRect: () => ({height: measured, top: i * 137, bottom: i * 137 + measured}),
+  }));
+  function makeList() {
+    let height = '0px';
+    return {
+      style: {
+        get height() { return height; },
+        set height(value) { height = Number(Number.parseFloat(value).toPrecision(6)) + 'px'; },
+      },
+      getBoundingClientRect: () => ({top: 0}),
+      querySelectorAll: () => nodes,
+    };
+  }
+  let list = makeList();
+  const feed = {
+    isConnected: true, clientHeight: 184, scrollTop: 0, scrollHeight: 409,
+    getBoundingClientRect: () => ({top: 0, bottom: 184, width: 640, height: 184}),
+    querySelector: selector => selector === '.virtual-timeline' ? list : null,
+    addEventListener() {}, removeEventListener() {},
+  };
+  class Observer { observe() {} unobserve() {} disconnect() {} }
+  const context = {
+    module: {exports: {}},
+    document: {getElementById: () => feed, addEventListener() {}, removeEventListener() {}},
+    ResizeObserver: Observer,
+    MutationObserver: class extends Observer { constructor(fn) { super(); mutation = fn; } },
+    requestAnimationFrame(fn) { frame = fn; return 1; },
+    cancelAnimationFrame() { frame = undefined; },
+  };
+  vm.runInNewContext(source, context);
+  bridge = context.module.exports.mountVirtualTimeline({feed_id: 'test', follows_latest: false}, value => {
+    published = value;
+    bridge.update({ack: true});
+  });
+  function pump() {
+    for (let i = 0; frame && i < 12; i++) {
+      const run = frame;
+      frame = undefined;
+      run();
+    }
+  }
+  bridge.update({generation: 1, keys: ['0', '1']});
+  pump();
+  assert.equal(published.end, 2);
+  measured = 132.515625;
+  bridge.update({generation: 2, keys: ['0', '1', '2']});
+  pump();
+  assert.equal(published.end, 3);
+  assert.equal(published.total, 409.03125);
+  assert.equal(frame, undefined);
+  list.style.height = '10px';
+  mutation();
+  pump();
+  assert.equal(list.style.height, '409.031px');
+  list = makeList();
+  mutation();
+  pump();
+  assert.equal(list.style.height, '409.031px');
+  assert.equal(frame, undefined);
+  bridge.dispose();
+});
+
 test('bridge settles after scrolling ten thousand rows, tracks follow intent, and releases observers', async () => {
   let bridge, nodes = [], sent = [], frames = new Map(), nextFrame = 0, observers = [], prefix = 20;
   const deliver = value => value.dispose ? bridge.dispose() : bridge.update(value);
   const list = { style: {height: '0px'}, querySelectorAll: () => nodes,
     getBoundingClientRect: () => ({top: prefix - feed.scrollTop}) };
-  const feed = {isConnected: true, clientHeight: 800, scrollTop: 0, listeners: new Map(),
+  let scrollTop = 0;
+  const feed = {isConnected: true, clientHeight: 800, listeners: new Map(),
+    get scrollTop() { return scrollTop; },
+    set scrollTop(value) { scrollTop = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)); },
     querySelector: () => list, getBoundingClientRect: () => ({top: 0, bottom: 800, height: 800, width: 640}),
     get scrollHeight() { return prefix + parseFloat(list.style.height); },
     addEventListener(name, fn) { this.listeners.set(name, fn); },
@@ -114,7 +183,7 @@ test('bridge settles after scrolling ten thousand rows, tracks follow intent, an
   prefix += 1000;
   observers[1].callback();
   await settle();
-  assert.equal(feed.scrollTop, feed.scrollHeight);
+  assert.equal(feed.scrollTop + feed.clientHeight, feed.scrollHeight);
   feed.scrollTop = 660000 + prefix;
   feed.listeners.get('scroll')();
   assert.equal(savedPositions.at(-1).top, feed.scrollTop);
