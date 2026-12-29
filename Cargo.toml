@@ -425,3 +425,29 @@ debug = 0
 strip = "debuginfo"
 incremental = false
 debug-assertions = false
+
+# Keep the application fast to rebuild while optimizing the CPU-heavy
+# dependency code used during browser recovery and device provisioning.
+[profile.wasm-dev.package.argon2]
+opt-level = 3
+
+[profile.wasm-dev.package.arkret-crypto]
+opt-level = 3
+
+[profile.wasm-dev.package.openmls]
+opt-level = 3
+
+[profile.wasm-dev.package.ed25519-dalek]
+opt-level = 3
+
+[profile.joint-e2e.package.argon2]
+opt-level = 3
+
+[profile.joint-e2e.package.arkret-crypto]
+opt-level = 3
+
+[profile.joint-e2e.package.openmls]
+opt-level = 3
+
+[profile.joint-e2e.package.ed25519-dalek]
+opt-level = 3
