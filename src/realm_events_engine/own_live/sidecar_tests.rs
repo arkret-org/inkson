@@ -368,6 +368,57 @@ async fn private_fold_requires_the_founding_discussion() {
 }
 
 #[tokio::test]
+async fn complete_local_private_cut_discovers_tail_without_project_or_account_frames() {
+    let _scope = DeviceSeedScopeTestGuard::replace(None);
+    let (_, _, key) = content_burst_fixture();
+    let f = fixture(30, &key);
+    let mut bodies = f.reads(None, 2, false);
+    // The first autonomous read sees no change. Only the timer can drive
+    // another read after that, since the local cut is already complete.
+    bodies.push(crate::test_support::committed_event::snapshot_response(
+        &f.snapshot(2),
+    ));
+    bodies.extend(f.reads(Some(2), 3, false));
+    let owner = f.rows[0].event.actor_id.as_account_id().unwrap().clone();
+    let (client, _, server) = http_for_account_observed(bodies, owner, None, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = local_store(&directory.path().join("private-no-hints.json"));
+    f.read(&client, &store).await.unwrap();
+    assert!(
+        !store
+            .lock()
+            .unwrap()
+            .has_pending_sidecar_history(f.sidecar.as_str())
+    );
+
+    // The server accepts only the bound private head and its exact tail reads.
+    let projector = test_projector(store.clone(), &f.project);
+    let active = || projector.realm_live_epoch.get() == 0;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        follow_private(
+            &f.project,
+            &projector,
+            &active,
+            Duration::from_millis(5),
+            |_| std::future::ready(Ok(client.http_client().unwrap())),
+        ),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(projector.realm_live_epoch.get(), 1);
+    let expected = &f.rows[3].commit;
+    assert_eq!(
+        f.replica(&store)
+            .head(&expected.stream_ref)
+            .unwrap()
+            .commit_id,
+        expected.commit_id
+    );
+}
+
+#[tokio::test]
 async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();

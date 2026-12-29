@@ -12,7 +12,7 @@ pub(super) mod sidecar_tests;
 pub(crate) use sidecar_tests::private_cut;
 
 const MAX_REPLAY_BYTES: usize = 64 * 1024 * 1024;
-const DISCOVERY_INTERVAL: Duration = Duration::from_secs(30);
+pub(super) const DISCOVERY_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_HINT_BATCH: usize = 64;
 const MAX_COVERED_HINTS: usize = 2048;
 
@@ -436,19 +436,12 @@ pub(super) async fn subscription<F: Fn() -> bool>(
     // The bounded hint subscription cannot notify every discovered stream.
     // Re-enumerate at rollover and while idle or busy so the first 64 cannot
     // permanently starve another stream. Only verified scans move checkpoints.
-    let complete = follow_once(client, http, realm, projector, ctx, is_active, current).await?;
+    follow_once(client, realm, projector, is_active, current).await?;
     // A verified cut is recovery progress even if the long-lived hint read
     // later times out. Healthy admission must not inherit old transport delays.
     backoff.reset();
     let mut coverage = None;
-    let discovery_delay = |complete| {
-        if complete {
-            DISCOVERY_INTERVAL
-        } else {
-            Duration::ZERO
-        }
-    };
-    let mut rediscovery = Box::pin(crate::runtime_helpers::sleep_for(discovery_delay(complete)));
+    let mut rediscovery = Box::pin(crate::runtime_helpers::sleep_for(DISCOVERY_INTERVAL));
     while is_active() {
         client.check_session()?;
         let frame = loop {
@@ -464,31 +457,13 @@ pub(super) async fn subscription<F: Fn() -> bool>(
             {
                 Either::Left(_) => {
                     coverage = None;
-                    let complete =
-                        follow_once(client, http, realm, projector, ctx, is_active, current)
-                            .await?;
+                    follow_once(client, realm, projector, is_active, current).await?;
                     backoff.reset();
-                    rediscovery =
-                        Box::pin(crate::runtime_helpers::sleep_for(discovery_delay(complete)));
+                    rediscovery = Box::pin(crate::runtime_helpers::sleep_for(DISCOVERY_INTERVAL));
                 }
                 Either::Right((Either::Left((frame, _)), _)) => break resume.hint_read(frame)?,
                 Either::Right(_) if !is_active() => return Ok(None),
-                Either::Right(_) => {
-                    client.check_session()?;
-                    let account = client.session()?.account_id();
-                    if projector
-                        .state_store
-                        .read(|s| {
-                            s.private_stream_for_project(account, realm.as_str())
-                                .map(|id| id.is_some_and(|id| s.has_pending_sidecar_history(&id)))
-                        })
-                        .map_err(protocol)?
-                    {
-                        coverage = None;
-                        refresh_sidecars(client, http, realm, projector, is_active, current)
-                            .await?;
-                    }
-                }
+                Either::Right(_) => client.check_session()?,
             }
         };
         client.check_session()?;
@@ -514,12 +489,8 @@ pub(super) async fn subscription<F: Fn() -> bool>(
             }
             if hints.discover {
                 coverage = None;
-                let complete =
-                    follow_once(client, http, realm, projector, ctx, is_active, current).await?;
+                follow_once(client, realm, projector, is_active, current).await?;
                 backoff.reset();
-                if !complete {
-                    rediscovery = Box::pin(crate::runtime_helpers::sleep_for(Duration::ZERO));
-                }
             }
             client.check_session()?;
             if ended {
@@ -624,13 +595,11 @@ pub(super) async fn subscription<F: Fn() -> bool>(
 
 async fn follow_once<F: Fn() -> bool>(
     client: &OwnStationStateClient,
-    http: &arkret_sdk::http_client::Client,
     realm: &arkret_sdk::RealmId,
     projector: &RealmIngestProjector,
-    _ctx: &RealmEventsEngineContext,
     is_active: &F,
     current: &mut OwnStationReplica,
-) -> garth::Result<bool> {
+) -> garth::Result<()> {
     client.check_session()?;
     let list_fence = projector
         .state_store
@@ -644,7 +613,7 @@ async fn follow_once<F: Fn() -> bool>(
         realm_id: realm.clone(),
     };
     if !is_active() {
-        return Ok(true);
+        return Ok(());
     }
     drain_from_snapshot(
         client,
@@ -657,10 +626,7 @@ async fn follow_once<F: Fn() -> bool>(
         Some(&list_fence),
     )
     .await?;
-    if is_active() {
-        refresh_sidecars(client, http, realm, projector, is_active, current).await?;
-    }
-    Ok(true)
+    Ok(())
 }
 
 async fn drain_hints<F: Fn() -> bool>(
@@ -1216,36 +1182,90 @@ async fn rollback_live_current_pointer(
     confirm_live_current_pointer(index, store, account, generation).await
 }
 
-pub(super) async fn refresh_sidecars<F: Fn() -> bool>(
-    client: &OwnStationStateClient,
-    http: &arkret_sdk::http_client::Client,
+/// Single-flight private reads run across project hint failures and reconnects.
+/// Only a verified local mapping can bypass directory discovery. Neither the
+/// mapping nor a directory entry replaces the session-bound current and scan.
+pub(super) async fn follow_private<F>(
     realm: &arkret_sdk::RealmId,
     projector: &RealmIngestProjector,
-    is_active: &F,
-    _current: &mut OwnStationReplica,
-) -> garth::Result<()> {
-    let sidecar = garth::sidecar_query::project_directory(
-        http,
-        client.session()?.account_id(),
-        realm,
-        || {
-            client.check_session()?;
-            Ok(is_active())
-        },
-    )
-    .await?;
-    if let Some(id) = sidecar {
-        if !is_active() {
-            return Ok(());
+    is_active: &impl Fn() -> bool,
+    discovery_interval: Duration,
+    provide: impl Fn(bool) -> F,
+) where
+    F: std::future::Future<Output = anyhow::Result<arkret_sdk::http_client::Client>>,
+{
+    let mut backoff = garth::ReconnectScope::Realm(realm).schedule();
+    let mut unauthorized = false;
+    while is_active() {
+        let result = async {
+            let http = provide(std::mem::take(&mut unauthorized))
+                .await
+                .map_err(crate::runtime_helpers::stream_error)?;
+            let client = crate::transport::own_station_results::client_for_http(&http).await?;
+            let account = client.session()?.account_id().clone();
+            let known = projector
+                .state_store
+                .read(|s| s.private_stream_for_project(&account, realm.as_str()))
+                .map_err(protocol)?;
+            let sidecar = match known {
+                Some(id) => Some(arkret_sdk::RealmId::new(id).map_err(protocol)?),
+                None => {
+                    garth::sidecar_query::project_directory(&http, &account, realm, || {
+                        client.check_session()?;
+                        Ok(is_active())
+                    })
+                    .await?
+                }
+            };
+            if let Some(id) = sidecar
+                && is_active()
+                && read_sidecar(&client, &id, &projector.state_store, is_active).await?
+                && is_active()
+            {
+                client.check_session()?;
+                projector
+                    .realm_live_epoch
+                    .update(|v| *v = v.wrapping_add(1));
+            }
+            Ok::<_, garth::Error>(account)
         }
-        client.check_session()?;
-        if read_sidecar(client, &id, &projector.state_store, is_active).await? {
-            projector
-                .realm_live_epoch
-                .update(|v| *v = v.wrapping_add(1));
+        .await;
+        let account = match result {
+            Ok(account) => {
+                backoff.reset();
+                account
+            }
+            Err(error) => {
+                unauthorized = garth::classify_error(&error) == garth::RunErrorClass::Unauthorized;
+                if !retry_after(&mut backoff, is_active, &error).await {
+                    return;
+                }
+                continue;
+            }
+        };
+        // Preserve fast catch-up for an Account frame ahead of local history.
+        // The independent timer also discovers a new head when no frame arrives.
+        let mut next = Box::pin(crate::runtime_helpers::sleep_for(discovery_interval));
+        while is_active() {
+            use futures_util::future::{Either, select};
+            if let Either::Left(_) = select(
+                &mut next,
+                Box::pin(crate::runtime_helpers::sleep_for(SUBSCRIBE_CANCEL_POLL)),
+            )
+            .await
+            {
+                break;
+            }
+            if projector.state_store.read(|s| {
+                s.private_stream_for_project(&account, realm.as_str())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|id| s.has_pending_sidecar_history(&id))
+            }) {
+                break;
+            }
         }
     }
-    Ok(())
 }
 
 pub(super) async fn read_sidecar<F: Fn() -> bool>(

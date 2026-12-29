@@ -216,7 +216,42 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
         realm_live_epoch: ctx.realm_live_epoch.clone(),
         message_stream_hub: ctx.message_stream_hub,
     };
-    let mut backoff = garth::ReconnectScope::Realm(&realm_id_typed).schedule();
+    // Both readers retire with this route. An unavailable project subscription
+    // or a slow public snapshot must not cancel an authorized private replay.
+    let project = follow_project(&realm_id_typed, &projector, &ctx, &is_active, &provide);
+    let private = own_live::follow_private(
+        &realm_id_typed,
+        &projector,
+        &is_active,
+        own_live::DISCOVERY_INTERVAL,
+        |unauthorized| {
+            let station = ctx.base_url.get();
+            let provider = &provide;
+            async move {
+                if unauthorized {
+                    crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(
+                        &station,
+                    )
+                    .await?;
+                }
+                provider(station).await
+            }
+        },
+    );
+    futures_util::pin_mut!(project, private);
+    let _ = futures_util::future::select(project, private).await;
+}
+
+async fn follow_project<F>(
+    realm_id_typed: &arkret_sdk::RealmId,
+    projector: &RealmIngestProjector,
+    ctx: &RealmEventsEngineContext,
+    is_active: impl Fn() -> bool,
+    provide: impl Fn(String) -> F,
+) where
+    F: std::future::Future<Output = anyhow::Result<arkret_sdk::http_client::Client>>,
+{
+    let mut backoff = garth::ReconnectScope::Realm(realm_id_typed).schedule();
     let mut replica = garth::own_station_results::OwnStationReplica::new(realm_id_typed.clone());
     let mut replica_session = None;
     let mut subscription_state = own_live::SubscriptionState::default();
@@ -266,9 +301,9 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
         match own_live::subscription(
             &own,
             &http,
-            &realm_id_typed,
-            &projector,
-            &ctx,
+            realm_id_typed,
+            projector,
+            ctx,
             &is_active,
             &mut replica,
             &mut subscription_state,
