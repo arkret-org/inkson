@@ -142,8 +142,7 @@ fn partial_archive_failure_preserves_submitted_outcomes_and_cancels_only_unsent_
 fn verified_response() -> crate::models::EventSubmissionProgress {
     let realm: arkret_sdk::RealmId = REALM.parse().unwrap();
     let actor = crate::test_support::account_actor("ak:did_core:web:alice.example");
-    let mut space = arkret_sdk::Space::create_object(realm.clone(), "board", "", actor);
-    space.title = None;
+    let mut space = arkret_sdk::Space::create_object(realm.clone(), "board", "Planning", actor);
     space.created_at = Some(crate::test_support::committed_event::fixture_time(2));
     let accepted = crate::test_support::committed_event::verified_realm_item(
         realm,

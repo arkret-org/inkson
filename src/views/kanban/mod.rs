@@ -508,10 +508,11 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
             })
         })
     };
+    let creation_scope = arkret_sdk::ScopeRef::Realm { realm_id: typed };
     let send = crate::views::secure_send::scope_send_probe(
         scope,
         app.clone(),
-        glory::Vary::from(Some(arkret_sdk::ScopeRef::Realm { realm_id: typed })),
+        glory::Vary::from(Some(creation_scope.clone())),
         glory::Vary::from(account.device_id.clone()),
     );
     let ready = {
@@ -567,8 +568,20 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         })
     };
     // Board creation immediately submits a Space and changes the route.
-    // Keep the draft open until this exact Realm has a completed send probe.
-    let create_ready = scope.bond(move || ready.get() && send.get().gate.is_some());
+    // Keep the draft until the content-root reader sees the same encrypted
+    // group as the durable probe, including after a same-generation refresh.
+    let create_ready = {
+        let app = app.clone();
+        scope.bond(move || {
+            let _ = app.state_revision.get();
+            let _ = app.realm_live_epoch.get();
+            ready.get()
+                && send.get().gate.as_ref().is_some_and(|gate| {
+                    app.state_store
+                        .read(|store| gate.content_view_ready(store, &creation_scope))
+                })
+        })
+    };
     let board = Board {
         app: app.clone(),
         controller,

@@ -24,6 +24,24 @@ pub(crate) enum MlsSendGate {
     Encrypted(arkret_wire::MlsGroupValue),
 }
 
+impl MlsSendGate {
+    /// Content roots consume the installed view. It may lag the durable cut,
+    /// but it can never authorize a send or decide plaintext on its own.
+    pub(crate) fn content_view_ready(
+        &self,
+        state: &LocalStateStore,
+        scope: &arkret_sdk::ScopeRef,
+    ) -> bool {
+        match self {
+            Self::Plaintext => true,
+            Self::Encrypted(expected) => {
+                &expected.effective_scope == scope
+                    && state.current_mls_group_for_scope(scope).as_ref() == Some(expected)
+            }
+        }
+    }
+}
+
 /// Why the gate cannot open for a new application body yet.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum MlsSendGateBlocked {

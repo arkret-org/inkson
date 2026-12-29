@@ -385,8 +385,7 @@ fn accepted_structure_originals_survive_checkpoint_reopen_and_replay() {
         "discussion".into(),
         arkret_sdk::StrandTrack::discussion_primary(),
     );
-    let mut space = arkret_sdk::Space::create_object(realm.clone(), "topic", "", actor);
-    space.title = None;
+    let mut space = arkret_sdk::Space::create_object(realm.clone(), "topic", "Discussion", actor);
     space.created_at = Some(crate::test_support::committed_event::fixture_time(2));
     let (bundle, keys, items) = crate::test_support::committed_event::verified_realm_fixture_as(
         realm.clone(),

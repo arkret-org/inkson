@@ -3,6 +3,40 @@
 use arkret_sdk::{SpaceMetadata, StrandMetadata, event_spec};
 
 use super::*;
+use crate::mls::send_gate::{MlsSendGate, MlsSendGateBlocked};
+
+/// Wait only for the selected product view. The durable gate must be resolved
+/// again after any suspension, before touching content roots or a sender key.
+async fn await_metadata_view(
+    store: &crate::runtime::input::StateStoreHandle,
+    scope: &arkret_sdk::ScopeRef,
+    authority: &arkret_sdk::AccountId,
+    gate: &MlsSendGate,
+    check_endpoint: impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let realm = scope.realm_id().context("Metadata has no Realm")?;
+    for _ in 0..60 {
+        check_endpoint()?;
+        let ready = store.read(|state| -> anyhow::Result<bool> {
+            anyhow::ensure!(
+                state.active_authority().as_ref() == Some(authority),
+                "Metadata crossed its Account fence"
+            );
+            anyhow::ensure!(
+                state.persist_error().is_none(),
+                "Local persistence has failed"
+            );
+            Ok(!state.current_reset_required()
+                && !state.realm_detail_invalidated(realm.as_str())
+                && gate.content_view_ready(state, scope))
+        })?;
+        if ready {
+            return Ok(());
+        }
+        crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+    }
+    Err(MlsSendGateBlocked::DetailBaselinePending.into())
+}
 
 impl EventSubmitter {
     /// Only resample read-only hydration checks. No metadata has been sealed,
@@ -11,7 +45,7 @@ impl EventSubmitter {
         &self,
         intent: &EventIntent,
         endpoint: &crate::secure_key_store::ActiveDeviceSeedScope,
-    ) -> anyhow::Result<crate::mls::send_gate::MlsSendGate> {
+    ) -> anyhow::Result<MlsSendGate> {
         let initial = crate::secure_key_store::active_device_seed_scope_snapshot()
             .filter(|(scope, _)| scope == endpoint)
             .ok_or_else(|| anyhow::anyhow!("Metadata device changed before current read"))?;
@@ -32,6 +66,7 @@ impl EventSubmitter {
         let realm = intent
             .realm_id_opt()
             .ok_or_else(|| anyhow::anyhow!("Metadata has no Realm"))?;
+        let mut waited_for: Option<MlsSendGate> = None;
         for attempt in 0..4 {
             check_endpoint()?;
             self.await_application_current(intent).await?;
@@ -45,34 +80,57 @@ impl EventSubmitter {
             )
             .await;
             check_endpoint()?;
-            let pending =
-                store.read(|state| -> anyhow::Result<bool> {
-                    anyhow::ensure!(
-                        state.active_authority().as_ref() == Some(&endpoint.authority),
-                        "Metadata crossed its Account fence"
-                    );
-                    anyhow::ensure!(
-                        state.persist_error().is_none(),
-                        "Local persistence has failed"
-                    );
-                    Ok(state.current_reset_required()
-                        || state.realm_detail_invalidated(realm.as_str()))
-                })?;
+            let (pending, view_ready) = store.read(|state| -> anyhow::Result<_> {
+                anyhow::ensure!(
+                    state.active_authority().as_ref() == Some(&endpoint.authority),
+                    "Metadata crossed its Account fence"
+                );
+                anyhow::ensure!(
+                    state.persist_error().is_none(),
+                    "Local persistence has failed"
+                );
+                Ok((
+                    state.current_reset_required()
+                        || state.realm_detail_invalidated(realm.as_str()),
+                    outcome
+                        .as_ref()
+                        .is_ok_and(|gate| gate.content_view_ready(state, intent.scope_ref())),
+                ))
+            })?;
             let outcome = outcome.and_then(|gate| {
                 if pending {
-                    Err(crate::mls::send_gate::MlsSendGateBlocked::DetailBaselinePending.into())
+                    Err(MlsSendGateBlocked::DetailBaselinePending.into())
                 } else {
                     Ok(gate)
                 }
             });
             match outcome {
+                Ok(gate) => {
+                    anyhow::ensure!(
+                        waited_for.as_ref().is_none_or(|expected| expected == &gate),
+                        "Metadata MLS current changed while waiting for the product view"
+                    );
+                    if view_ready {
+                        return Ok(gate);
+                    }
+                    if waited_for.is_some() || attempt == 3 {
+                        return Err(MlsSendGateBlocked::DetailBaselinePending.into());
+                    }
+                    await_metadata_view(
+                        store,
+                        intent.scope_ref(),
+                        &endpoint.authority,
+                        &gate,
+                        &check_endpoint,
+                    )
+                    .await?;
+                    waited_for = Some(gate);
+                }
                 Err(error)
                     if attempt < 3
-                        && error.downcast_ref::<crate::mls::send_gate::MlsSendGateBlocked>()
-                            == Some(
-                                &crate::mls::send_gate::MlsSendGateBlocked::DetailBaselinePending,
-                            ) => {}
-                result => return result,
+                        && error.downcast_ref::<MlsSendGateBlocked>()
+                            == Some(&MlsSendGateBlocked::DetailBaselinePending) => {}
+                Err(error) => return Err(error),
             }
         }
         unreachable!("the final read-only probe returns its outcome")
@@ -112,7 +170,7 @@ impl EventSubmitter {
             "Metadata belongs to another account"
         );
         let gate = self.await_metadata_send_gate(&intent, &endpoint).await?;
-        if matches!(gate, crate::mls::send_gate::MlsSendGate::Plaintext) {
+        if matches!(gate, MlsSendGate::Plaintext) {
             return Ok(intent);
         }
         let intent = self.prepare_content_intent(&intent).await?;
@@ -500,6 +558,88 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn metadata_view_fixture() -> (
+        crate::runtime::input::StateStoreHandle,
+        arkret_sdk::AccountId,
+        MlsSendGate,
+    ) {
+        use std::sync::Arc;
+
+        let mut state = crate::state::isolated_store_for_tests("metadata-view");
+        state.promote_accepted_context_for_test(
+            &arkret_sdk::Did::new("did:web:metadata-view.example").unwrap(),
+        );
+        let authority = state.active_authority().unwrap();
+        crate::test_support::install_accepted_mls_group_at_epoch(&mut state, &scope(), 1, 2);
+        let gate = MlsSendGate::Encrypted(state.current_mls_group_for_scope(&scope()).unwrap());
+        state.clear_current_product_view();
+        assert!(!state.realm_detail_invalidated(REALM));
+        assert!(MlsSendGate::Plaintext.content_view_ready(&state, &scope()));
+        assert!(!gate.content_view_ready(&state, &scope()));
+
+        let read = Arc::new(Mutex::new(state));
+        let write = read.clone();
+        let handle = crate::runtime::input::StateStoreHandle::new(
+            move |callback| callback(&read.lock().unwrap()),
+            move |callback| callback(&mut write.lock().unwrap()),
+        );
+        (handle, authority, gate)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn metadata_view_requires_the_exact_durable_group_before_sealing() {
+        let (handle, authority, gate) = metadata_view_fixture();
+        let scope = scope();
+        handle.write(|state| {
+            crate::test_support::install_accepted_mls_group_at_epoch(state, &scope, 1, 1);
+            assert!(!gate.content_view_ready(state, &scope));
+        });
+        let waiting = await_metadata_view(&handle, &scope, &authority, &gate, || Ok(()));
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            result = &mut waiting => panic!("stale product view opened the gate: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
+        handle.write(|state| {
+            crate::test_support::install_accepted_mls_group_at_epoch(state, &scope, 1, 2)
+        });
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        handle.read(|state| {
+            assert!(gate.content_view_ready(state, &scope));
+            assert!(state.load().raw_operations.is_empty());
+            assert!(state.mls_checkpoint_for_scope(&scope).is_none());
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn metadata_view_stops_at_session_change_during_hydration() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (handle, authority, gate) = metadata_view_fixture();
+        let scope = scope();
+        let first = AtomicBool::new(true);
+        let waiting = await_metadata_view(&handle, &scope, &authority, &gate, || {
+            anyhow::ensure!(first.swap(false, Ordering::SeqCst), "session replaced");
+            Ok(())
+        });
+        let error = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.to_string(), "session replaced");
+        handle.read(|state| {
+            assert!(state.load().raw_operations.is_empty());
+            assert!(state.mls_checkpoint_for_scope(&scope).is_none());
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     async fn exercise_metadata_hydration_race(replace_account: bool) {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::sync::{Arc, Mutex};
@@ -639,7 +779,7 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap(),
-                crate::mls::send_gate::MlsSendGate::Plaintext
+                MlsSendGate::Plaintext
             );
         }
         let store = data.lock().unwrap();
