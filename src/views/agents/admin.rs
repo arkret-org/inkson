@@ -236,6 +236,27 @@ fn creation(scope: &Scope, state: &AgentPage) -> View {
     )
 }
 
+/// A cold directory read can deliver the completed provision before connect
+/// has verified this Device. Both exports must wake up when that probe finishes.
+/// The caller still resolves the actual issuer generation for each export.
+fn runtime_controller(
+    scope: &Scope,
+    active: Cage<Option<crate::config::ActiveAccountContext>>,
+    checked: Cage<bool>,
+    needs_authorization: Cage<bool>,
+    controller: arkret_sdk::AccountId,
+) -> glory::Bond<Option<arkret_sdk::AccountId>> {
+    scope.bond(move || {
+        if !checked.get() || needs_authorization.get() {
+            return None;
+        }
+        active
+            .get()
+            .map(|account| account.authority)
+            .filter(|account| account == &controller)
+    })
+}
+
 fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: String) -> View {
     let context = state.context.clone();
     let mut children = vec![
@@ -352,7 +373,18 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
     ));
     let terminal = view.selected_status == "deactivated";
     if !terminal && let Some(key_state) = view.selected_key_state_owned.clone() {
-        let target = state.controller.runtime_target;
+        let controller = runtime_controller(
+            scope,
+            context.active_account,
+            context.device_authorization_check_complete,
+            context.needs_device_authorization,
+            key_state.controller_account_id.clone(),
+        );
+        let provision = state.controller.runtime_target;
+        let target = scope.bond(move || {
+            controller.get()?;
+            provision.get()
+        });
         let key = key_state.clone();
         children.push(reactive(target, move |_, target| {
             let Some((station, receipt)) = target else {
@@ -394,7 +426,13 @@ fn details_view(scope: &Scope, state: &AgentPage, view: AgentAdminView, id: Stri
                 Err(_) => empty(),
             }
         }));
-        children.push(runtime_key_section(scope, state, key_state, id.clone()));
+        children.push(runtime_key_section(
+            scope,
+            state,
+            key_state,
+            id.clone(),
+            controller,
+        ));
     }
     let enable = state.clone();
     let key = view.selected_key_state_owned.clone();

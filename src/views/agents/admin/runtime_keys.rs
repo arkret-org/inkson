@@ -5,6 +5,7 @@ pub(super) fn runtime_key_section(
     state: &AgentPage,
     key_state: KeyState,
     id: String,
+    controller: glory::Bond<Option<arkret_sdk::AccountId>>,
 ) -> View {
     let context = state.context.clone();
     let import_open = scope.cage(false);
@@ -249,25 +250,23 @@ pub(super) fn runtime_key_section(
             ));
             let provision = state.controller.runtime_target;
             let verify_state = key_state.clone();
-            let verify_ctx = context.clone();
             let key_id = format!("agent-key-{}", crate::operation::uuid_v7());
             let target = scope.bond(move || {
                 let (station, receipt) = provision.get()?;
-                let account = verify_ctx.active_account.get()?;
-                if account.authority != receipt.controller_account_id
+                let account = controller.get()?;
+                if account != receipt.controller_account_id
                     || receipt.agent_id != verify_state.agent_id
                 {
                     return None;
                 }
                 let selected = interactive_runtime_scope(
-                    &account.authority.principal_id,
+                    &account.principal_id,
                     &presets.get(),
                     &services.get(),
                     private_replies.get(),
                 )?;
                 let generation =
-                    crate::identity::endpoint_issuance::controller_generation(&account.authority)
-                        .ok()?;
+                    crate::identity::endpoint_issuance::controller_generation(&account).ok()?;
                 arkret_sdk::http_client::Client::agent_runtime_target(
                     &station,
                     &receipt,

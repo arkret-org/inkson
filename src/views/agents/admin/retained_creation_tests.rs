@@ -52,6 +52,46 @@ fn replacing_the_session_retires_the_agent_page_even_for_the_same_route() {
 }
 
 #[test]
+fn retained_agent_connection_observes_late_controller_verification_and_loss() {
+    let app = glory::App::memory();
+    let scope = app.scope();
+    let account = crate::test_support::AccountFixture::new("did:web:alice.example").build();
+    let active = scope.cage(Some(account.clone()));
+    let checked = scope.cage(false);
+    let needs_authorization = scope.cage(false);
+    let controller = runtime_controller(
+        scope,
+        active,
+        checked,
+        needs_authorization,
+        account.authority.clone(),
+    );
+    let visible = Rc::new(RefCell::new(None));
+    let rendered = visible.clone();
+    app.mount(reactive(controller, move |_, value| {
+        *rendered.borrow_mut() = value;
+        empty()
+    }))
+    .unwrap();
+    assert!(visible.borrow().is_none());
+
+    // No new directory read, form edit or selection change wakes this view.
+    checked.revise(|value| *value = true);
+    app.flush().unwrap();
+    assert_eq!(visible.borrow().as_ref(), Some(&account.authority));
+    needs_authorization.revise(|value| *value = true);
+    app.flush().unwrap();
+    assert!(visible.borrow().is_none());
+    needs_authorization.revise(|value| *value = false);
+    app.flush().unwrap();
+    assert_eq!(visible.borrow().as_ref(), Some(&account.authority));
+    let other = crate::test_support::AccountFixture::new("did:web:bob.example").build();
+    active.revise(|value| *value = Some(other));
+    app.flush().unwrap();
+    assert!(visible.borrow().is_none());
+}
+
+#[test]
 fn unrelated_agent_refresh_retains_the_live_creation_owner() {
     let app = glory::App::memory();
     let scope = app.scope();
