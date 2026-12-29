@@ -632,7 +632,6 @@ async fn submit_single_add(
         )
         .await?;
     trace_preparation_stage("endpoint_add_submitted");
-    guard()?;
     Ok(commit_id)
 }
 
@@ -863,6 +862,7 @@ async fn reconcile_sidecar_mls_attempt(
             &submitter, state, authority, device, &scope, &binding, &claim_id, &outcome, &guard,
         )
         .await?;
+        guard()?;
         // Roster repair must use the accepted post-Add epoch. Do not
         // substitute a concurrent writer's commit or a changed selection.
         let installed = garth::sidecar_query::get(

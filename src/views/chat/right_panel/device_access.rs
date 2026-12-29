@@ -16,12 +16,32 @@ enum Action {
     Confirm(Box<Review>),
 }
 
+// This key only keeps the disabled confirmation panel mounted. Readiness
+// for signing always comes from the live session and the verified store.
+pub(super) fn panel_session(
+    current: Option<HostedSidecarState>,
+    confirming: Option<&HostedSidecarState>,
+) -> Option<HostedSidecarState> {
+    if let (Some(live), Some(reviewed)) = (&current, confirming)
+        && reviewed.membership_ready()
+        && !live.native_mls_ready
+    {
+        let mut waiting = reviewed.clone();
+        waiting.native_mls_ready = false;
+        if live == &waiting {
+            return Some(reviewed.clone());
+        }
+    }
+    current
+}
+
 pub(super) fn panel(
     scope: &Scope,
     ctx: Rc<InksonContext>,
     session: HostedSidecarState,
     busy: Cage<bool>,
     completed: Cage<Option<String>>,
+    confirming: Cage<Option<HostedSidecarState>>,
 ) -> View {
     let generation = ctx.session_generation.get_untracked();
     let active = ctx.active_account.get_untracked();
@@ -49,15 +69,26 @@ pub(super) fn panel(
         let session = session.clone();
         let active = active.clone();
         let account = account.clone();
+        let confirmed = matches!(&action, Action::Confirm(_));
         busy.revise(|v| *v = true);
+        if confirmed {
+            confirming.revise(|slot| *slot = Some(session.clone()));
+        }
         completed.revise(|v| *v = None);
         status.revise(|v| *v = ctx.tr("sidecar.devices.checking"));
-        let _ = owner.spawn(async move {
+        if let Err(error) = owner.spawn(async move {
             let current = || {
                 busy.is_alive()
                     && ctx.session_matches(generation, &active)
-                    && ctx.hosted_sidecar.get_untracked().as_ref() == Some(&session)
+                    && panel_session(
+                        ctx.hosted_sidecar.get_untracked(),
+                        confirmed.then_some(&session),
+                    )
+                    .as_ref()
+                        == Some(&session)
             };
+            let live =
+                || current() && ctx.hosted_sidecar.get_untracked().as_ref() == Some(&session);
             let result = async {
                 let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
                 let api = crate::transport::auth::authed_api_ready(
@@ -74,6 +105,7 @@ pub(super) fn panel(
                     sidecar: &session.sidecar_id,
                     source: &session.source_realm_id,
                     active: &current,
+                    live: &live,
                     fence: &fence,
                 };
                 match action {
@@ -92,6 +124,9 @@ pub(super) fn panel(
             .await;
             if !busy.is_alive() {
                 return;
+            }
+            if confirmed {
+                confirming.revise(|slot| *slot = None);
             }
             busy.revise(|v| *v = false);
             if !current() {
@@ -123,7 +158,11 @@ pub(super) fn panel(
                     status.revise(|v| *v = ctx.tr("sidecar.devices.stopped"));
                 }
             }
-        });
+        }) {
+            confirming.revise(|slot| *slot = None);
+            busy.revise(|v| *v = false);
+            owner.report_error(error);
+        }
     });
     let controls = reactive_distinct(step, move |scope, state| {
         let enabled = scope.bond(move || !busy.get());
@@ -251,4 +290,86 @@ pub(super) fn panel(
             }
         }),
     )))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn only_a_confirmed_device_panel_survives_a_same_epoch_readiness_gap() {
+    let event =
+        |byte| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [byte; 32]);
+    let sidecar = arkret_sdk::RealmId::from_event_id(&event(2));
+    let reviewed = HostedSidecarState {
+        trace_id: "device-review".into(),
+        controller_account_id: crate::test_support::AccountFixture::new("did:web:alice.example")
+            .build()
+            .authority,
+        addressed_agent_ids: vec![],
+        addressed_agent_label: String::new(),
+        source_realm_id: arkret_sdk::RealmId::from_event_id(&event(1)).to_string(),
+        source_strand_id: arkret_sdk::StrandId::from_event_id(&event(3)).to_string(),
+        sidecar_id: sidecar.clone(),
+        access_readiness: arkret_sdk::SidecarAccessReadiness::Ready,
+        mls_context: Some(arkret_sdk::SidecarMlsContext {
+            mls_group_id: arkret_sdk::ScopeRef::Realm { realm_id: sidecar }
+                .canonical_mls_group_id()
+                .unwrap(),
+            epoch: 1,
+            genesis_event_ref: event(4),
+            current_controller_device_ready: true,
+        }),
+        native_mls_ready: true,
+        effective_endpoints: vec![],
+        opened_at: arkret_canonical::Timestamp::now(),
+    };
+    let mut gap = reviewed.clone();
+    gap.native_mls_ready = false;
+    assert_eq!(panel_session(Some(gap.clone()), None), Some(gap.clone()));
+    let app = glory::App::memory();
+    let scope = app.scope();
+    let source = scope.cage(Some(reviewed.clone()));
+    let confirmed = scope.cage(None);
+    let key = scope.bond(move || panel_session(source.get(), confirmed.get().as_ref()));
+    let mounts = Rc::new(std::cell::Cell::new(0));
+    let rendered = mounts.clone();
+    app.mount(reactive_distinct(key, move |_, _| {
+        rendered.set(rendered.get() + 1);
+        empty()
+    }))
+    .unwrap();
+    confirmed.revise(|slot| *slot = Some(reviewed.clone()));
+    for session in [gap.clone(), reviewed.clone(), gap.clone()] {
+        source.revise(|slot| *slot = Some(session));
+        app.flush().unwrap();
+        assert_eq!(mounts.get(), 1);
+    }
+    assert!(!source.get_untracked().unwrap().membership_ready());
+    for change in 0..5 {
+        let mut changed = gap.clone();
+        match change {
+            0 => changed.mls_context.as_mut().unwrap().epoch += 1,
+            1 => {
+                changed
+                    .mls_context
+                    .as_mut()
+                    .unwrap()
+                    .current_controller_device_ready = false
+            }
+            2 => changed.trace_id.push('x'),
+            3 => {
+                changed.controller_account_id =
+                    crate::test_support::AccountFixture::new("did:web:bob.example")
+                        .build()
+                        .authority
+            }
+            _ => changed.access_readiness = arkret_sdk::SidecarAccessReadiness::EpochUpdateRequired,
+        }
+        assert_eq!(
+            panel_session(Some(changed.clone()), Some(&reviewed)),
+            Some(changed.clone())
+        );
+        source.revise(|slot| *slot = Some(changed));
+        app.flush().unwrap();
+        assert_eq!(mounts.get(), change + 2);
+    }
+    assert!(panel_session(None, Some(&reviewed)).is_none());
 }
