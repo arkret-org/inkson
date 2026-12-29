@@ -478,7 +478,7 @@ fn install_browser_navigation(scope: &Scope, context: &Rc<InksonContext>) {
                 && let Some(message) = event.dyn_ref::<web_sys::MessageEvent>()
                 && message.data().as_string().as_deref() == Some("inkson-wakeup")
             {
-                crate::push::BLIND_WAKEUP.notify_one();
+                crate::push::wakeup::signal();
             }
         });
         if target

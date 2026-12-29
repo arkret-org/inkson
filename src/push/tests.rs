@@ -11,7 +11,14 @@ fn build_register_request_with_gateway(
     device_id: &str,
     gateway: &str,
 ) -> anyhow::Result<chime::ChimePushRegisterDeviceRequest> {
-    let push_key = "apns:0123456789abcdef0123456789abcdef";
+    build_with_token(device_id, gateway, "apns:0123456789abcdef0123456789abcdef")
+}
+
+fn build_with_token(
+    device_id: &str,
+    gateway: &str,
+    push_key: &str,
+) -> anyhow::Result<chime::ChimePushRegisterDeviceRequest> {
     let config = chime::PushDeviceConfig {
         account_id: None,
         device_id,
@@ -58,14 +65,17 @@ fn register_outcome(push_registration_handle: &str) -> PushRegisterDeviceRespons
 
 #[test]
 fn builds_chime_register_request() {
-    let request = build_register_request("dev_inkson").unwrap();
-    assert_eq!(request.device_id, "dev_inkson");
+    let request = build_register_request("ak:device:01904100-0000-7000-8000-000000000004").unwrap();
+    assert_eq!(
+        request.device_id.as_str(),
+        "ak:device:01904100-0000-7000-8000-000000000004"
+    );
     assert_eq!(request.app_id.as_deref(), Some("inkson"));
     assert_eq!(
         request.platform.as_deref(),
         Some(current_platform().as_str())
     );
-    assert!(!request.push_key.is_empty());
+    assert!(!request.push_key().is_empty());
     assert_eq!(
         request.push_gateway,
         "https://push.example/_arkret/edge/push/notify"
@@ -74,7 +84,9 @@ fn builds_chime_register_request() {
 
 #[test]
 fn register_request_rejects_an_empty_gateway_without_a_development_fallback() {
-    let error = build_register_request_with_gateway("dev_inkson", "").unwrap_err();
+    let error =
+        build_register_request_with_gateway("ak:device:01904100-0000-7000-8000-000000000004", "")
+            .unwrap_err();
     assert!(matches!(
         error.downcast_ref::<chime::PushRegistrationError>(),
         Some(chime::PushRegistrationError::MissingField("push_gateway"))
@@ -83,7 +95,7 @@ fn register_request_rejects_an_empty_gateway_without_a_development_fallback() {
 
 #[test]
 fn builds_persistable_registration_state() {
-    let request = build_register_request("dev_inkson").unwrap();
+    let request = build_register_request("ak:device:01904100-0000-7000-8000-000000000004").unwrap();
     let response = register_outcome("registration-test-inkson-001");
     let state = registration_state_from_response(&request, &response);
 
@@ -91,7 +103,10 @@ fn builds_persistable_registration_state() {
         state.push_registration_handle.as_deref(),
         Some("registration-test-inkson-001")
     );
-    assert_eq!(state.device_id, "dev_inkson");
+    assert_eq!(
+        state.device_id,
+        "ak:device:01904100-0000-7000-8000-000000000004"
+    );
     assert!(state.push_key_hash.starts_with("sha256:"));
     assert!(!state.push_key_hash.contains("placeholder"));
 }
@@ -108,7 +123,7 @@ fn builds_unregister_request_from_existing_state() {
     let state = registration_state_from_response(&request, &response);
     let unregister = build_unregister_request(device_id, Some(&state)).unwrap();
 
-    assert_eq!(unregister.device_id, device_id);
+    assert_eq!(unregister.device_id.as_str(), device_id);
     assert_eq!(
         unregister.push_registration_handle.as_str(),
         "registration-test-inkson-001"
@@ -132,19 +147,27 @@ fn placeholder_push_key_predicate_matches_known_markers() {
 
 #[test]
 fn ensure_production_register_rejects_placeholder_keys() {
-    let mut request = build_register_request("dev_inkson").unwrap();
-    request.push_key = "desktop:inkson-dev-placeholder-token".to_owned();
+    let request = build_with_token(
+        "ak:device:01904100-0000-7000-8000-000000000004",
+        "https://push.example/_arkret/edge/push/notify",
+        "desktop:inkson-dev-placeholder-token",
+    )
+    .unwrap();
     let err = ensure_production_register_request(&request)
         .expect_err("default scaffold push key must be rejected");
     let message = err.to_string();
-    assert!(message.contains("dev_inkson"));
+    assert!(message.contains("ak:device:01904100-0000-7000-8000-000000000004"));
     assert!(message.contains("placeholder"));
 }
 
 #[test]
 fn ensure_production_register_accepts_real_keys() {
-    let mut request = build_register_request("dev_inkson").unwrap();
-    request.push_key = "apns:5dccd5b9c8be12a8d10dc1ad6c0a3a8d".to_owned();
+    let request = build_with_token(
+        "ak:device:01904100-0000-7000-8000-000000000004",
+        "https://push.example/_arkret/edge/push/notify",
+        "apns:5dccd5b9c8be12a8d10dc1ad6c0a3a8d",
+    )
+    .unwrap();
     ensure_production_register_request(&request).expect("real push key must be accepted");
 }
 
@@ -173,7 +196,7 @@ fn blind_wakeup_payload_lint_rejects_stable_identifiers() {
 
 #[test]
 fn push_status_label_treats_state_without_registration_handle_as_registered() {
-    let request = build_register_request("dev_inkson").unwrap();
+    let request = build_register_request("ak:device:01904100-0000-7000-8000-000000000004").unwrap();
     let response = register_outcome("registration-test-inkson-001");
     let mut state = registration_state_from_response(&request, &response);
     // Local incomplete state is not a successful protocol response.

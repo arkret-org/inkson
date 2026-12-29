@@ -285,9 +285,6 @@ pub fn decode_vapid_application_server_key(value: &str) -> anyhow::Result<Vec<u8
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) static BLIND_WAKEUP: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
-#[cfg(target_arch = "wasm32")]
 async fn web_push_subscribe(
     service_worker_path: &str,
     vapid_application_server_key: Option<&str>,

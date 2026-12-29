@@ -10,8 +10,13 @@ fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
         .iter()
         .filter(|item| {
             notification_unread(item, snapshot)
-                && alert_sound(item, snapshot, None, arkret_canonical::Timestamp::now())
-                    != chime::NotificationSound::None
+                && alert_sound(
+                    item,
+                    snapshot,
+                    None,
+                    arkret_canonical::Timestamp::now(),
+                    &mut Default::default(),
+                ) != chime::NotificationSound::None
         })
         .count()
 }
@@ -19,6 +24,7 @@ fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
 #[derive(Default)]
 pub(crate) struct AlertHistory {
     generation: Option<u64>,
+    evaluator: chime::NotificationEvaluator,
     seen: std::collections::HashSet<String>,
 }
 
@@ -43,6 +49,9 @@ impl AlertHistory {
     ) -> chime::NotificationSound {
         use chime::NotificationSound;
         let notify = self.generation.replace(generation) == Some(generation) && enabled;
+        if !notify {
+            self.evaluator = Default::default();
+        }
         let mut sound = NotificationSound::None;
         let now = arkret_canonical::Timestamp::now();
         let mut seen =
@@ -54,7 +63,7 @@ impl AlertHistory {
                 && sound != NotificationSound::Critical
                 && notification_unread(item, state)
             {
-                let next = alert_sound(item, state, store, now);
+                let next = alert_sound(item, state, store, now, &mut self.evaluator);
                 if next != NotificationSound::None {
                     sound = next;
                 }
@@ -119,8 +128,13 @@ fn alert_sound(
     state: &ClientLocalState,
     store: Option<&crate::state::LocalStateStore>,
     now: arkret_canonical::Timestamp,
+    evaluator: &mut chime::NotificationEvaluator,
 ) -> chime::NotificationSound {
     use chime::NotificationSound;
+    let is_sidecar = value.realm_id().is_some_and(|id| {
+        state.verified_sidecar_current.contains_key(id)
+            || state.verified_sidecar_current_watermarks.contains_key(id)
+    });
     let realm_watch_level = value
         .realm_id()
         .and_then(|id| state.realm_watch_levels.get(id).copied());
@@ -148,6 +162,9 @@ fn alert_sound(
     });
     let mut context = chime::NotificationEvalContext {
         now: Some(now),
+        is_sidecar,
+        assigned_to_actor: value.notification_kind() == arkret_sdk::NotificationKind::Assignment,
+        schedule_target: value.notification_kind() == arkret_sdk::NotificationKind::Schedule,
         realm_watch_level,
         notification_kind: crate::state::projection::notifications::notification_kind_wire(
             &value.notification_kind(),
@@ -164,16 +181,20 @@ fn alert_sound(
         context.event_kind = event.kind.as_str().to_owned();
         context.sender_actor_id = Some(event.actor_id.clone());
         context.scope_ref = Some(event.scope_ref.clone());
-        context.strand_id = event
-            .payload
-            .get("strand_id")
-            .and_then(Value::as_str)
-            .and_then(|s| arkret_sdk::StrandId::new(s).ok());
-        context.strand_track = event
-            .payload
-            .get("track_name")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        if !is_sidecar {
+            context.strand_id = event
+                .payload
+                .get("strand_id")
+                .or_else(|| event.payload.get("creation_context")?.get("strand_id"))
+                .and_then(Value::as_str)
+                .or_else(|| value.strand_id())
+                .and_then(|s| arkret_sdk::StrandId::new(s).ok());
+            context.strand_tracks = arkret_push::push_rule_core::notification_tracks(
+                &event.kind,
+                &event.payload,
+                context.strand_id.as_ref(),
+            );
+        }
         if matches!(
             event.kind,
             arkret_sdk::EventKind::MessageCreate | arkret_sdk::EventKind::MessageRevise
@@ -221,7 +242,7 @@ fn alert_sound(
             return NotificationSound::None;
         }
     }
-    let decision = chime::evaluate_notification(
+    let decision = evaluator.evaluate(
         state.notification_push_rules.as_ref(),
         state.notification_dnd_settings.as_ref(),
         &context,

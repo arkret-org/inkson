@@ -9,14 +9,7 @@ use crate::state::StoredNotification;
 pub(super) async fn resolve_pending(projector: &InksonAccountProjector) {
     let mut retry_after = BTreeMap::new();
     loop {
-        let wait = crate::runtime_helpers::sleep_for(Duration::from_secs(1));
-        #[cfg(target_arch = "wasm32")]
-        tokio::select! {
-            () = wait => {},
-            () = crate::push::BLIND_WAKEUP.notified() => {},
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        wait.await;
+        crate::runtime_helpers::sleep_for(Duration::from_secs(1)).await;
         if !projector.fence() {
             return;
         }

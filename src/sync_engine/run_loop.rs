@@ -46,6 +46,7 @@ pub async fn run_sync_engine(
     ));
 
     let pending_device_pull = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut wakeups = crate::push::wakeup::Wakeups::subscribe();
     while provider.is_active() {
         let blocklist_catchup = ctx
             .state_store
@@ -119,7 +120,17 @@ pub async fn run_sync_engine(
                 // Independent of subscription delivery and current-index compaction:
                 // a slow or withheld original must not stall the Account cursor.
                 let index = current_index_maintenance(&provider, &projector);
-                let senders = notification_senders::resolve_pending(&projector);
+                let senders = async {
+                    tokio::select! {
+                        () = notification_senders::resolve_pending(&projector) => {},
+                        () = wakeups.next_sync() => {
+                            // Let the owner stop at a safe checkpoint. Only the
+                            // fenced subscription can resume the durable cursor.
+                            projector.control.cancel();
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                };
                 let deposits = crate::runtime::boxed_future_from(|| {
                     maintain_root_deposits(&provider, &projector, &device_id)
                 });

@@ -4,6 +4,7 @@ mod binding;
 mod gateway;
 mod request;
 mod token_provider;
+pub(crate) mod wakeup;
 
 // Expose the push API as the module's public surface.
 // Imports kept at the module root so the (glob-importing) `tests`
@@ -17,6 +18,7 @@ pub use binding::*;
 pub use gateway::*;
 pub use request::*;
 pub use token_provider::*;
+pub use wakeup::receive_blind_wakeup;
 
 #[cfg(test)]
 use crate::secure_key_store::SecureKeyStore;

@@ -76,7 +76,7 @@ pub fn is_placeholder_push_key(key: &str) -> bool {
 pub fn ensure_production_register_request(
     request: &ChimePushRegisterDeviceRequest,
 ) -> anyhow::Result<()> {
-    if is_placeholder_push_key(&request.push_key) {
+    if is_placeholder_push_key(request.push_key()) {
         anyhow::bail!(
             "refusing to register device {device_id}: push_key is a development placeholder. \
              Provide a real OS / Web Push token via CHASK_PUSH_KEY or the platform integration \

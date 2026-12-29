@@ -136,9 +136,8 @@ impl std::fmt::Debug for ChimeSessionGrantHeaders {
 /// return the resulting `PushRegistrationState` for the caller to persist.
 ///
 /// On non-wasm targets the chime client uses reqwest+rustls+tokio. On
-/// wasm32 the same client routes through reqwest's fetch-backed wasm32
-/// backend (no rustls, no tokio runtime), so the browser build drives a
-/// real HTTP POST to the Station.
+/// wasm32 the same client routes through the browser Fetch API (no rustls, no tokio runtime), so
+/// the browser build drives a real HTTP POST to the Station.
 pub async fn register_via_chime(
     mut ctx: RegisterContext,
     persisted_grant: Option<PersistedSessionGrant>,
@@ -157,11 +156,14 @@ pub async fn register_via_chime(
         .await
         .map_err(PushRegistrationError::Other)?;
     request.request_id = Some(
-        pending
-            .route
-            .request_id()
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("ak:request:{}", crate::operation::uuid_v7())),
+        arkret_wire::RequestId::new(
+            pending
+                .route
+                .request_id()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("ak:request:{}", crate::operation::uuid_v7())),
+        )
+        .map_err(|error| PushRegistrationError::Other(error.into()))?,
     );
     let digest = request
         .registration_intent_digest()
@@ -173,7 +175,7 @@ pub async fn register_via_chime(
                     &ctx,
                     &session_grant,
                     digest.clone(),
-                    request.request_id.clone(),
+                    request.request_id.as_ref().map(ToString::to_string),
                     Some(&request),
                 )
                 .await
@@ -862,10 +864,16 @@ mod tests {
 
     #[test]
     fn build_request_uses_floria_url_as_push_gateway() {
-        let request =
-            build_register_request(&ctx("dev_inkson"), "apns:01234567890abcdef").expect("build");
-        assert_eq!(request.device_id, "dev_inkson");
-        assert_eq!(request.push_key, "apns:01234567890abcdef");
+        let request = build_register_request(
+            &ctx("ak:device:01904100-0000-7000-8000-000000000004"),
+            "apns:01234567890abcdef",
+        )
+        .expect("build");
+        assert_eq!(
+            request.device_id.as_str(),
+            "ak:device:01904100-0000-7000-8000-000000000004"
+        );
+        assert_eq!(request.push_key(), "apns:01234567890abcdef");
         assert_eq!(
             request.push_gateway,
             "https://push.example/_arkret/edge/push/notify"
@@ -879,7 +887,7 @@ mod tests {
 
     #[test]
     fn empty_gateway_context_uses_runtime_config_or_fails_closed() {
-        let mut c = ctx("dev_inkson");
+        let mut c = ctx("ak:device:01904100-0000-7000-8000-000000000004");
         c.floria_gateway_url = "   ".to_owned();
         let configured = floria_gateway_url();
         let result = build_register_request(&c, "apns:01234567890abcdef");
@@ -926,7 +934,7 @@ mod tests {
 
     #[test]
     fn missing_grant_fails_closed_before_register() {
-        let mut context = ctx("dev_inkson");
+        let mut context = ctx("ak:device:01904100-0000-7000-8000-000000000004");
         let store = isolated_store("missing-grant");
         let err =
             resolve_chime_session_grant(&mut context, store.session_grant().as_ref()).unwrap_err();
@@ -951,9 +959,11 @@ mod tests {
     fn placeholder_resolved_token_is_rejected_by_guard() {
         // Even if a buggy provider hands back a placeholder marker, the
         // production guard MUST reject it before we POST.
-        let request =
-            build_register_request(&ctx("dev_inkson"), "desktop:inkson-dev-placeholder-token")
-                .unwrap();
+        let request = build_register_request(
+            &ctx("ak:device:01904100-0000-7000-8000-000000000004"),
+            "desktop:inkson-dev-placeholder-token",
+        )
+        .unwrap();
         let err = ensure_production_register_request(&request).unwrap_err();
         assert!(err.to_string().contains("placeholder"));
     }
