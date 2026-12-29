@@ -36,7 +36,7 @@ where
                 (self.guard)(store)?;
                 let account = store.active_authority();
                 let generation = store.current_generation();
-                let session_epoch = crate::identity::device_directory::cache_epoch();
+                let session_epoch = crate::identity::device_directory::session_cache_epoch();
                 let barrier = match &install.consume {
                     Some(consume) => store.install_accepted_mls_welcome(
                         &install.scope,
@@ -68,7 +68,7 @@ impl StagedCheckpoint<'_> {
     fn same_session(&self, store: &LocalStateStore) -> bool {
         store.active_authority() == self.account
             && store.current_generation() == self.generation
-            && crate::identity::device_directory::cache_epoch() == self.session_epoch
+            && crate::identity::device_directory::session_cache_epoch() == self.session_epoch
     }
 }
 

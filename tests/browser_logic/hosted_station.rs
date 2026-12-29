@@ -1,9 +1,5 @@
-#![cfg(target_arch = "wasm32")]
-
 use inkson::config::{ClientConfig, station_options_for};
 use wasm_bindgen_test::*;
-
-wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test]
 fn hosted_station_seeds_fresh_config_and_rejects_invalid_metadata() {

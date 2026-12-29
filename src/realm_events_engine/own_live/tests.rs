@@ -432,13 +432,20 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
     local.retain_encrypted_original(&plain.event);
     let store = Arc::new(Mutex::new(local));
     let projector = test_projector(store.clone(), &realm);
-    crate::mls::history_exchange::reconcile(&client, &projector.state_store, &realm, &snapshot)
-        .await
-        .unwrap();
+    // Keep the reconciliation future off the unoptimized test thread's stack.
+    let reconcile = || {
+        crate::runtime::boxed_future_from(|| {
+            crate::mls::history_exchange::reconcile(
+                &client,
+                &projector.state_store,
+                &realm,
+                &snapshot,
+            )
+        })
+    };
+    reconcile().await.unwrap();
     for _ in 0..20 {
-        crate::mls::history_exchange::reconcile(&client, &projector.state_store, &realm, &snapshot)
-            .await
-            .unwrap();
+        reconcile().await.unwrap();
     }
     assert_eq!(
         observed.lock().unwrap().len(),
@@ -449,10 +456,9 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
         .lock()
         .unwrap()
         .retain_encrypted_original(&original_event);
-    let error =
-        crate::mls::history_exchange::reconcile(&client, &projector.state_store, &realm, &snapshot)
-            .await
-            .expect_err("an encrypted parent cannot recover a key without a durable MLS baseline");
+    let error = reconcile()
+        .await
+        .expect_err("an encrypted parent cannot recover a key without a durable MLS baseline");
     assert!(
         error
             .to_string()
@@ -477,9 +483,7 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
         .historical_content_rosters
         .note_keys_changed();
     assert!(
-        crate::mls::history_exchange::reconcile(&client, &projector.state_store, &realm, &snapshot)
-            .await
-            .is_err(),
+        reconcile().await.is_err(),
         "a key change must reenter the native original read"
     );
 }

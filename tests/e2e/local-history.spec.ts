@@ -74,8 +74,8 @@ async function accountEntries(page: Page, keys: string[], writes: [string, strin
       if (!(wrappingKey instanceof CryptoKey) || wrappingKey.extractable) throw new Error("Missing device wrapping key");
       const encrypted = await Promise.all(writes.map(async ([key, value]) => {
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const bytes = new TextEncoder().encode(JSON.stringify([key, value]));
-        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrappingKey, bytes));
+        const bytes = new TextEncoder().encode(value);
+        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", additionalData: new TextEncoder().encode(key), iv }, wrappingKey, bytes));
         return { key, envelope: { iv, ct } };
       }));
       if (encrypted.length) {
@@ -91,10 +91,8 @@ async function accountEntries(page: Page, keys: string[], writes: [string, strin
       return await Promise.all(keys.map(async key => {
         const entry = await request(store.get(key));
         if (!entry) return null;
-        const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: entry.iv }, wrappingKey, entry.ct);
-        const [boundKey, value] = JSON.parse(new TextDecoder().decode(plain));
-        if (boundKey !== key || typeof value !== "string") throw new Error("Invalid account record binding");
-        return value as string;
+        const plain = await crypto.subtle.decrypt({ name: "AES-GCM", additionalData: new TextEncoder().encode(key), iv: entry.iv }, wrappingKey, entry.ct);
+        return new TextDecoder("utf-8", { fatal: true }).decode(plain);
       }));
     } finally {
       db.close();
@@ -120,7 +118,7 @@ function currentHistory(scope: string) {
   };
   const writes: [string, string][] = [
     [rootKey(scope), JSON.stringify(root)], [recordKey(prefix, path), JSON.stringify(record)],
-    [`${prefix}/chunks/${blob}/0000000000`, bytes.toString("hex")],
+    [`${prefix}/chunks/${blob}/0000000000`, bytes.toString("utf8")],
   ];
   return { prefix, writes };
 }
@@ -131,7 +129,7 @@ async function readRow(page: Page, prefix: string, path: string[]) {
   const { blob, chunks } = JSON.parse(metadata);
   expect(chunks).toBe(1);
   const [chunk] = await accountEntries(page, [`${prefix}/chunks/${blob}/0000000000`]);
-  return chunk && JSON.parse(Buffer.from(chunk, "hex").toString("utf8"));
+  return chunk && JSON.parse(chunk);
 }
 
 async function selectLight(page: Page) {

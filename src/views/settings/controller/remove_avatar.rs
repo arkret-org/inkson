@@ -12,7 +12,7 @@ impl SettingsController {
         api_token: String,
         first_profile_display_name: String,
     ) {
-        let page_owner = self.owner.clone();
+        let context = self.context.clone();
 
         let SettingsController {
             settings_session,
@@ -27,84 +27,84 @@ impl SettingsController {
             ..
         } = self;
         let started_session = settings_session.capture();
-        {
-            let current_owner = page_owner.clone();
-            if let Some(scope) = current_owner.upgrade() {
-                super::super::widgets::spawn(&scope, async move {
-                    if !settings_session.is_current(&started_session) {
-                        return;
-                    }
-                    let authority_evidence =
-                        state_store.read(|store| store.recovery_material_evidence());
-                    let result = async {
-                        crate::transport::auth::with_event_submitter(
-                            &base,
-                            api_token.clone(),
-                            move |submitter| async move {
-                                crate::transport::account::update_profile(
-                                    &submitter,
-                                    authority_evidence.as_ref(),
-                                    &first_profile_display_name,
-                                    None,
-                                    None,
-                                    Some(""),
-                                )
-                                .await
-                            },
+        if started_session.base_url() != base || started_session.session_credential() != api_token {
+            return;
+        }
+        context.spawn_session_write(async move {
+            if !settings_session.is_current(&started_session) {
+                return;
+            }
+            let authority_evidence = state_store.read(|store| store.recovery_material_evidence());
+            let result = async {
+                crate::transport::auth::with_event_submitter(
+                    &base,
+                    api_token.clone(),
+                    move |submitter| async move {
+                        crate::transport::account::update_profile(
+                            &submitter,
+                            authority_evidence.as_ref(),
+                            &first_profile_display_name,
+                            None,
+                            None,
+                            Some(""),
                         )
                         .await
-                        .map_err(|error| anyhow::anyhow!(error.display()))
+                    },
+                )
+                .await
+                .map_err(|error| anyhow::anyhow!(error.display()))
+            }
+            .await;
+            if !settings_session.is_current(&started_session) {
+                return;
+            }
+            match result {
+                Ok(_) => {
+                    if !account_avatar.accepted(&started_session, None) {
+                        return;
                     }
+                    state_store.write(|store| store.save_plain_local_data("avatar_blob_ref", ""));
+                    revise_if_mounted(profile_avatar_blob_ref, |value| value.clear());
+                    revise_if_mounted(avatar_refresh_nonce, |value| *value += 1);
+                    let local_theme = theme.get();
+                    let mirror_result = push_client_ui_account_data_with_avatar(
+                        base,
+                        api_token,
+                        local_theme,
+                        Some(String::new()),
+                        settings_session,
+                        started_session.clone(),
+                    )
                     .await;
                     if !settings_session.is_current(&started_session) {
                         return;
                     }
-                    match result {
-                        Ok(_) => {
-                            if !account_avatar.accepted(&started_session, None) {
-                                return;
-                            }
-                            state_store
-                                .write(|store| store.save_plain_local_data("avatar_blob_ref", ""));
-                            profile_avatar_blob_ref.revise(|value| value.clear());
-                            avatar_refresh_nonce.revise(|value| *value += 1);
-                            let local_theme = theme.get();
-                            let mirror_result = push_client_ui_account_data_with_avatar(
-                                base,
-                                api_token,
-                                local_theme,
-                                Some(String::new()),
-                                settings_session,
-                                started_session.clone(),
-                            )
-                            .await;
-                            if !settings_session.is_current(&started_session) {
-                                return;
-                            }
-                            pending_avatar_crop.revise(|value| *value = None);
-                            avatar_removing.revise(|value| *value = false);
-                            avatar_cache_status.revise(|value| {
-                                *value = match mirror_result {
-                                    Ok(()) => crate::i18n::tr("settings.avatar.removed"),
-                                    Err(error) => format!(
-                                        "Avatar removed; preference synchronization failed: {error}"
-                                    ),
-                                };
-                            });
-                        }
-                        Err(err) => {
-                            avatar_removing.revise(|value| {
-                                *value = false;
-                            });
-                            avatar_cache_status.revise(|value| {
-                                *value = format!("Avatar removal failed: {err}");
-                            });
-                            tracing::warn!("avatar profile clear failed: {err}");
-                        }
-                    }
-                });
+                    revise_if_mounted(pending_avatar_crop, |value| *value = None);
+                    revise_if_mounted(avatar_removing, |value| *value = false);
+                    revise_if_mounted(avatar_cache_status, |value| {
+                        *value = match mirror_result {
+                            Ok(()) => crate::i18n::tr("settings.avatar.removed"),
+                            Err(error) => format!(
+                                "{}: {error}",
+                                crate::i18n::tr("settings.avatar.mirror_remove_failed")
+                            ),
+                        };
+                    });
+                }
+                Err(err) => {
+                    revise_if_mounted(avatar_removing, |value| {
+                        *value = false;
+                    });
+                    revise_if_mounted(avatar_cache_status, |value| {
+                        *value = format!(
+                            "{}: {err}",
+                            crate::i18n::tr("settings.avatar.remove_failed")
+                        );
+                    });
+                    tracing::warn!("avatar profile clear failed: {err}");
+                }
             }
-        };
+        });
     }
 
     /// Serialize writes and fence their completion against the live session roots.

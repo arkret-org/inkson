@@ -13,8 +13,7 @@ use arkret_models_kernel::governance::realm_governance::{
 use glory::{Cage, Scope};
 
 use crate::organization::{
-    OrganizationStatementInput, load_organization_control_key,
-    sign_organization_statement,
+    OrganizationStatementInput, load_organization_control_key, sign_organization_statement,
 };
 use crate::presentation::{InksonContext, View};
 use crate::transport::auth::with_authed_sdk_client;
@@ -581,65 +580,63 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>, realm: String) -> 
         }
         stack(
             "settings-content-stack organization-admin-tools",
-            vec![
-                card(
-                    scope,
-                    context.clone(),
-                    "Bind organization to this Realm",
-                    vec![
-                        options,
-                        choice(
-                            scope,
-                            context.clone(),
-                            "org-bind-relationship-select",
-                            "Relationship",
-                            relationship,
-                            RELATIONSHIP_CHOICES
-                                .iter()
-                                .map(|(slug, label)| (slug.to_string(), label.to_string()))
-                                .collect(),
-                            bind_enabled,
-                            move |next| {
-                                relationship.revise(|value| {
-                                    *value = next;
-                                })
-                            },
-                        ),
-                        stack("metric-grid org-bind-scopes", scope_controls),
-                        toggle(
-                            scope,
-                            context.clone(),
-                            "org-bind-revoke-toggle",
-                            "Revoke a prior statement",
-                            revoke,
-                            bind_enabled,
-                            move |next| {
-                                revoke.revise(|value| {
-                                    *value = next;
-                                })
-                            },
-                        ),
-                        input(
-                            scope,
-                            context.clone(),
-                            "org-bind-revokes-id",
-                            "Revokes statement id",
-                            prior,
-                            revoke,
-                        ),
-                        action(
-                            scope,
-                            context.clone(),
-                            "org-bind-submit",
-                            "Bind organization / Revoke binding",
-                            "primary",
-                            bind_enabled,
-                            move || bind_action.bind(),
-                        ),
-                        status(bind.status_msg),
-                    ],
-                ),
-            ],
+            vec![card(
+                scope,
+                context.clone(),
+                "Bind organization to this Realm",
+                vec![
+                    options,
+                    choice(
+                        scope,
+                        context.clone(),
+                        "org-bind-relationship-select",
+                        "Relationship",
+                        relationship,
+                        RELATIONSHIP_CHOICES
+                            .iter()
+                            .map(|(slug, label)| (slug.to_string(), label.to_string()))
+                            .collect(),
+                        bind_enabled,
+                        move |next| {
+                            relationship.revise(|value| {
+                                *value = next;
+                            })
+                        },
+                    ),
+                    stack("metric-grid org-bind-scopes", scope_controls),
+                    toggle(
+                        scope,
+                        context.clone(),
+                        "org-bind-revoke-toggle",
+                        "Revoke a prior statement",
+                        revoke,
+                        bind_enabled,
+                        move |next| {
+                            revoke.revise(|value| {
+                                *value = next;
+                            })
+                        },
+                    ),
+                    input(
+                        scope,
+                        context.clone(),
+                        "org-bind-revokes-id",
+                        "Revokes statement id",
+                        prior,
+                        revoke,
+                    ),
+                    action(
+                        scope,
+                        context.clone(),
+                        "org-bind-submit",
+                        "Bind organization / Revoke binding",
+                        "primary",
+                        bind_enabled,
+                        move || bind_action.bind(),
+                    ),
+                    status(bind.status_msg),
+                ],
+            )],
         )
     });
     stack("settings-content-stack", vec![rows, forms])

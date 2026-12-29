@@ -618,12 +618,12 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 };
                 let schedule = admission_schedule.clone();
                 let device_revision = context.device_directory_revision.get_untracked();
-                let directory_epoch = crate::identity::device_directory::session_cache_epoch();
+                let session_epoch = crate::identity::device_directory::session_cache_epoch();
                 let read_context = context.clone();
                 if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
                     let mut round_schedule = std::mem::take(&mut *schedule.borrow_mut());
                     round_schedule.begin(
-                        (generation, device_revision, directory_epoch, agent_revision),
+                        (generation, device_revision, session_epoch, agent_revision),
                         &candidate_realms,
                     );
                     let round_schedule_ref = &mut round_schedule;
@@ -636,7 +636,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                         let expected_account = Some(account.clone());
                         let current = || read_context.session_matches(generation, &expected_account)
                             && read_context.device_directory_revision.get_untracked() == device_revision
-                            && crate::identity::device_directory::session_cache_epoch() == directory_epoch
+                            && crate::identity::device_directory::session_cache_epoch() == session_epoch
                             && owned_agents_rev.get_untracked() == agent_revision;
                         let mut devices = crate::mls::admission_reconcile::AdmissionDevices::new(&account, &current, round_schedule_ref);
                         for (realm_id, checkpoint) in candidate_realms {

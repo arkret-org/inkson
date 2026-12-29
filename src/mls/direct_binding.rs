@@ -1,13 +1,5 @@
 //! Apply the verified Direct Conversation resolution to local send authority.
 
-/// Test-feature diagnostics contain fixed stage/outcome values only.
-pub(crate) fn diagnostic_stage(stage: &'static str, outcome: &'static str) {
-    #[cfg(feature = "wasm-localstorage-secrets-test")]
-    tracing::warn!(stage, outcome, "Direct binding stage diagnostic");
-    #[cfg(not(feature = "wasm-localstorage-secrets-test"))]
-    let _ = (stage, outcome);
-}
-
 /// Read the last verified exact-pair binding for display and encryption.
 pub(crate) fn message_authority(
     store: &crate::state::LocalStateStore,

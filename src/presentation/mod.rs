@@ -36,3 +36,7 @@ pub(crate) fn current_context() -> Option<std::rc::Rc<InksonContext>> {
 pub(crate) fn require_current_context() -> anyhow::Result<std::rc::Rc<InksonContext>> {
     current_context().ok_or_else(|| anyhow::anyhow!("the application session owner is unavailable"))
 }
+
+pub(crate) fn revise_if_mounted<T: 'static>(field: glory::Cage<T>, update: impl FnOnce(&mut T)) {
+    let _ = field.try_revise(update);
+}

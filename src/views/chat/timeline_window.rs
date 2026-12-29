@@ -147,9 +147,7 @@ mod browser {
             .unwrap_or_else(|error| scope.report_error(error));
         let owner = scope.downgrade();
         let _=scope.spawn(async move {
-            for _ in 0..120 {
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(16)).await;
-                if owner.upgrade().is_none(){return;}
+            let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED)).await;
                 let callback_bridge=bridge.clone();let callback_generation=generation.clone();
                 let publish=Closure::wrap(Box::new(move |value:JsValue| {
                     let candidate=js_sys::JSON::stringify(&value).ok().and_then(|value|value.as_string()).and_then(|value|serde_json::from_str::<TimelineWindow>(&value).ok());
@@ -163,6 +161,8 @@ mod browser {
                 };
                 let saved = save_position.clone();
                 let position = Closure::wrap(Box::new(move |top, follows| saved(top, follows)) as Box<dyn FnMut(f64, bool)>);
+            for _ in 0..120 {
+                if owner.upgrade().is_none(){return;}
                 match mount_virtual_timeline(&configuration,publish.as_ref().unchecked_ref(),position.as_ref().unchecked_ref()) {
                     Ok(controller) if !controller.is_undefined() && !controller.is_null() => {
                         let next=Bridge{controller,_publish:publish,_position:position};
@@ -171,7 +171,7 @@ mod browser {
                         next.update(&json!({"generation":generation.get(),"focus":focus,"keys":rows.iter().map(|row|message_row::presentation_key(&row.id)).collect::<Vec<_>>()}));
                         *bridge.borrow_mut()=Some(next);return;
                     }
-                    Ok(_) => {},
+                    Ok(_) => crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(16)).await,
                     Err(error) => {tracing::warn!(?error,"timeline presentation host failed");return;}
                 }
             }

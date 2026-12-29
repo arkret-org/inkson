@@ -190,31 +190,6 @@ pub(crate) async fn should_resume_creator_genesis(
     Ok(false)
 }
 
-/// Explicitly start MLS after Realm creation. This does not change the
-/// `ak.realm.create` payload; only an accepted Genesis activates the scope.
-/// Allocate the recovery future through a factory: the create UI, bootstrap,
-/// durable FSM and vault decoder otherwise exceed the browser's WASM stack.
-pub(crate) async fn start_creator_realm_mls_genesis(
-    api: &crate::transport::TransportClient,
-    state_store: &StateStoreHandle,
-    realm_id: &str,
-    authority: &arkret_sdk::AccountId,
-    device_id: &arkret_sdk::DeviceId,
-) -> Result<(), String> {
-    crate::runtime::boxed_future_from(|| {
-        bootstrap_creator_realm_mls_genesis(
-            api,
-            state_store,
-            realm_id,
-            authority,
-            device_id,
-            true,
-            false,
-        )
-    })
-    .await
-}
-
 /// Only the user retry action may reopen an independently verified terminal
 /// rejection. A delayed initial activation must retain that rejection.
 pub(crate) async fn retry_creator_realm_mls_genesis(

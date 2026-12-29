@@ -243,12 +243,7 @@ pub(super) fn plan(scope: &str, old: &Checkpoint, state: ClientLocalState) -> an
                     digest: arkret_sdk::canonical::sha256_digest(&bytes),
                 };
                 for (index, chunk) in bytes.chunks(CHUNK_BYTES).enumerate() {
-                    // The shared KV authenticates UTF-8 payloads. Hex bounds expansion
-                    // and avoids splitting a multi-byte JSON character at a chunk cut.
-                    writes.push((
-                        chunk_key(&data_scope, &blob, index as u32),
-                        hex::encode(chunk).into_bytes(),
-                    ));
+                    writes.push((chunk_key(&data_scope, &blob, index as u32), chunk.to_vec()));
                 }
                 let metadata = serde_json::to_vec(&record)?;
                 anyhow::ensure!(
@@ -321,6 +316,14 @@ fn install_json(root: &mut Value, path: &[String], value: Value) -> anyhow::Resu
                     && index == 4
                     && path[1] == "channels"
                     && ["seen", "mutated"].contains(&path[3].as_str()))
+                || (index == 4
+                    && path[..4]
+                        == [
+                            "demand_sync",
+                            "notification_baseline",
+                            "pending",
+                            "live_overrides",
+                        ])
             {
                 anyhow::ensure!(last, "nested account set record");
                 array.push(value);
@@ -460,8 +463,8 @@ fn load_snapshot(
                 let chunk = backend
                     .get_sync(&chunk_key(scope, &record.blob, index))?
                     .ok_or_else(|| anyhow::anyhow!("account record chunk missing"))?;
-                anyhow::ensure!(chunk.len() <= CHUNK_BYTES * 2, "oversized account chunk");
-                data.extend(hex::decode(chunk)?);
+                anyhow::ensure!(chunk.len() <= CHUNK_BYTES, "oversized account chunk");
+                data.extend(chunk);
             }
             records.push((key, record, data));
         }
@@ -567,8 +570,8 @@ async fn load_async_attempt(backend: &Backend, scope: &str) -> anyhow::Result<Ch
                     .get(&chunk_key(scope, &record.blob, index))
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("account record chunk missing"))?;
-                anyhow::ensure!(chunk.len() <= CHUNK_BYTES * 2, "oversized account chunk");
-                data.extend(hex::decode(chunk)?);
+                anyhow::ensure!(chunk.len() <= CHUNK_BYTES, "oversized account chunk");
+                data.extend(chunk);
             }
             records.push((key, record, data));
         }
@@ -1124,8 +1127,8 @@ fn record_value(
         let chunk = snapshot
             .get_sync(&chunk_key(scope, &record.blob, index))?
             .ok_or_else(|| anyhow::anyhow!("account record chunk missing"))?;
-        anyhow::ensure!(chunk.len() <= CHUNK_BYTES * 2, "oversized account chunk");
-        bytes.extend(hex::decode(chunk)?);
+        anyhow::ensure!(chunk.len() <= CHUNK_BYTES, "oversized account chunk");
+        bytes.extend(chunk);
     }
     anyhow::ensure!(
         bytes.len() == record.bytes

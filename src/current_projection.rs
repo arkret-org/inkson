@@ -191,10 +191,7 @@ pub(crate) fn read_receipt_policy_from_current(
     let mut matching = entries
         .iter()
         .filter(|entry| selector_of(entry) == &selector);
-    let policy = if let Some(CurrentState::Value {
-        revision, value, ..
-    }) = matching.next()
-    {
+    let policy = if let Some(CurrentState::Value { value, .. }) = matching.next() {
         anyhow::ensure!(
             matching.next().is_none(),
             "duplicate receipt-policy current"

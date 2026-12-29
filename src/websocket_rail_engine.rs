@@ -196,10 +196,10 @@ where
     };
     let mut state = WebSocketConnectionState::new();
     let mut ingress = WebSocketFrameIngress::new(advertised_max_frame_bytes, None);
-    let mut drain = None;
+    let mut drain: Option<arkret_canonical::Timestamp> = None;
     let mut reconnect = None;
     loop {
-        if !is_active() || ctx.effect.is_cancelled() {
+        if !is_active() || ctx.effect.is_cancelled() || connection.is_closed() {
             let _ = socket.close(WebSocketCloseCode::Normal, "cancelled").await;
             return (WebSocketCloseCode::Normal, reconnect);
         }
@@ -229,19 +229,23 @@ where
             }
             continue;
         }
-        let inbound = {
-            use futures_util::future::{Either, select};
-            match select(
-                socket.recv(),
-                Box::pin(crate::runtime_helpers::sleep_for(Duration::from_millis(
-                    100,
-                ))),
-            )
-            .await
-            {
-                Either::Left((inbound, _)) => inbound,
-                Either::Right(_) => continue,
+        let deadline = async {
+            if let Some(at) = drain {
+                let millis = at
+                    .as_millisecond()
+                    .saturating_sub(crate::clock::now_utc().as_millisecond());
+                crate::runtime_helpers::sleep_for(Duration::from_millis(millis.max(0) as u64))
+                    .await;
+            } else {
+                std::future::pending::<()>().await;
             }
+        };
+        let inbound = tokio::select! {
+            biased;
+            _ = ctx.effect.cancelled() => continue,
+            _ = deadline => continue,
+            _ = connection.command_available() => continue,
+            inbound = socket.recv() => inbound,
         };
         if !is_active() {
             return (WebSocketCloseCode::Normal, reconnect);

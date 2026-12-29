@@ -877,7 +877,12 @@ impl Fixture {
         revision.commit_id = head.commit_id.clone();
         match scenario {
             "archived" => value["state"] = json!(ObjectState::Archived),
-            "redacted" => value["state"] = json!(ObjectState::Redacted),
+            "redacted" => {
+                value["state"] = json!(ObjectState::Redacted);
+                value["state_changed_at"] = json!(canonical::format_timestamp_canonical(at(11)));
+                value.as_object_mut().unwrap().remove("metadata");
+                serde_json::from_value::<Strand>(value.clone()).unwrap();
+            }
             "wrong_id" => {
                 value["id"] = json!(StrandId::from_event_id(&EventId::from_digest(
                     DigestSuite::Sha256,

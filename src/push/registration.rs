@@ -34,7 +34,7 @@
 //! }, persisted_grant, holder, evidence).await?;
 //! ```
 
-use arkret_push::{PushRegisterDeviceResponseBody, PushUnregisterDeviceResponseBody};
+use arkret_push::PushRegisterDeviceResponseBody;
 use chime::{
     ArkretPushClient, ChimePushRegisterDeviceRequest, GatewayBinding, PushDeviceConfig,
     PushGatewayType, PushPreferences, PushRegistrationState, build_register_device_request,
@@ -206,13 +206,21 @@ pub async fn register_via_chime(
     })
 }
 
-pub async fn unregister_via_chime(
+pub(crate) struct UnregisterOutcome(PendingWrite);
+
+impl UnregisterOutcome {
+    pub(crate) async fn acknowledge_persisted(mut self) -> anyhow::Result<()> {
+        self.0.commit().await
+    }
+}
+
+pub(crate) async fn unregister_via_chime(
     ctx: UnregisterContext,
     persisted_grant: Option<PersistedSessionGrant>,
     holder: Option<DpopHandle>,
     registration: Option<chime::PushRegistrationState>,
     evidence: Option<crate::state::RecoveryMaterialEvidence>,
-) -> Result<PushUnregisterDeviceResponseBody, PushRegistrationError> {
+) -> Result<UnregisterOutcome, PushRegistrationError> {
     let mut grant_ctx = RegisterContext {
         station_url: ctx.station_url.clone(),
         floria_gateway_url: String::new(),
@@ -243,7 +251,7 @@ pub async fn unregister_via_chime(
     let digest = request
         .registration_intent_digest()
         .map_err(|e| PushRegistrationError::Other(e.into()))?;
-    let response = loop {
+    loop {
         request.event = Some(
             pending
                 .prepare(&grant_ctx, &session_grant, digest.clone(), None, None)
@@ -251,7 +259,7 @@ pub async fn unregister_via_chime(
                 .map_err(PushRegistrationError::Other)?,
         );
         match client.unregister_device_with_request(&request).await {
-            Ok(response) => break response,
+            Ok(_) => break,
             Err(error) => {
                 if !pending
                     .rebase_after_conflict(&error, Some(request.push_registration_handle.as_str()))
@@ -264,12 +272,8 @@ pub async fn unregister_via_chime(
                 request.event = None;
             }
         }
-    };
-    pending
-        .commit()
-        .await
-        .map_err(PushRegistrationError::Other)?;
-    Ok(response.body)
+    }
+    Ok(UnregisterOutcome(pending))
 }
 
 // Persist the signed Event before sending. An interrupted write must retry
@@ -284,6 +288,7 @@ struct RouteState {
     // in the same durable CAS as the re-signed Event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retry_from_revision: Option<u64>,
+    retry_intent_digest: Option<arkret_wire::Hash>,
     request_id: Option<String>,
     event: Option<arkret_wire::Event>,
 }
@@ -316,6 +321,13 @@ impl RouteState {
         request_id: Option<&str>,
         digest: &arkret_wire::Hash,
     ) -> anyhow::Result<Option<&arkret_wire::Event>> {
+        if self.retry_from_revision.is_some() {
+            anyhow::ensure!(
+                self.retry_intent_digest.as_ref() == Some(digest)
+                    && self.request_id.as_deref() == request_id,
+                "push retry must preserve the original intent"
+            );
+        }
         let Some(event) = &self.event else {
             return Ok(None);
         };
@@ -349,6 +361,7 @@ impl RouteState {
         self.event = None;
         self.request_id = None;
         self.retry_from_revision = None;
+        self.retry_intent_digest = None;
         Ok(())
     }
 }
@@ -554,6 +567,14 @@ impl PendingWrite {
         else {
             return false;
         };
+        let Some(digest) = event
+            .payload
+            .get("registration_intent_digest")
+            .and_then(|value| serde_json::from_value::<arkret_wire::Hash>(value.clone()).ok())
+        else {
+            return false;
+        };
+        self.route.retry_intent_digest = Some(digest);
         self.route.retry_from_revision = Some(self.route.revision);
         self.route.revision = revision;
         self.route.event = None;
@@ -665,7 +686,7 @@ async fn resolve_real_token(_ctx: &RegisterContext) -> Result<String, PushRegist
     };
     let platform = provider.platform();
 
-    match resolve_provider_push_token(None).await {
+    match resolve_provider_push_token(option_env!("INKSON_VAPID_PUBLIC_KEY")).await {
         Ok(Some(token)) if !token.is_empty() => Ok(token),
         Ok(_) => Err(PushRegistrationError::NoRealToken {
             platform,
@@ -691,7 +712,10 @@ pub fn build_register_request(
     let binding = GatewayBinding::new(PushGatewayType::Standard, push_gateway);
     let prefs = PushPreferences {
         enabled: true,
-        allow_insecure_loopback_push_gateway: true,
+        allow_insecure_loopback_push_gateway: cfg!(any(
+            debug_assertions,
+            feature = "joint-loopback-discovery"
+        )),
         gateways: vec![binding.clone()],
         ..Default::default()
     };
@@ -795,6 +819,44 @@ mod tests {
             ),
             stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
+        }
+    }
+
+    #[test]
+    fn crashed_rebase_preserves_intent_and_retry_budget() {
+        let digest = |bytes: &[u8]| {
+            arkret_wire::Hash::new(arkret_sdk::canonical::sha256_digest(bytes)).unwrap()
+        };
+        for id in [Some("request".to_owned()), None] {
+            let route = RouteState {
+                revision: 7,
+                retry_from_revision: Some(3),
+                retry_intent_digest: Some(digest(b"original")),
+                request_id: id.clone(),
+                ..Default::default()
+            };
+            let mut restored: RouteState =
+                serde_json::from_slice(&serde_json::to_vec(&route).unwrap()).unwrap();
+            assert!(
+                restored
+                    .pending(id.as_deref(), &digest(b"original"))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                restored
+                    .pending(id.as_deref(), &digest(b"rotated"))
+                    .is_err()
+            );
+            assert!(
+                restored
+                    .pending(Some("changed"), &digest(b"original"))
+                    .is_err()
+            );
+            assert_eq!(restored.retry_from_revision, Some(3));
+            restored.commit().unwrap();
+            assert!(restored.retry_intent_digest.is_none());
+            assert!(restored.retry_from_revision.is_none());
         }
     }
 

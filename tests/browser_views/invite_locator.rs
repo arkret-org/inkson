@@ -1,12 +1,10 @@
 //! Production invite controls mounted in the browser DOM.
-#![cfg(all(target_arch = "wasm32", feature = "web"))]
 use std::rc::Rc;
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
-#[path = "support/glory_web.rs"]
-mod glory_web;
-wasm_bindgen_test_configure!(run_in_browser);
+
+use super::glory_web;
 #[wasm_bindgen_test(async)]
 async fn browser_revoke_removes_url_qr_and_disables_revoke_then_generate_disables_both() {
     let root = glory_web::root();

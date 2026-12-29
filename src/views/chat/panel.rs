@@ -179,10 +179,9 @@ pub(super) fn target(
             merged,
             visible,
             probe.get(),
-            agent_modes::Modes::new(),
         )
     });
-    let mode_key = scope.bond(move || before_modes.get().mode_key);
+    let mode_key = scope.bond(move || before_modes.with(|projection| projection.mode_key.clone()));
     let modes = agent_modes::agent_modes(
         scope,
         context.clone(),
@@ -195,22 +194,7 @@ pub(super) fn target(
             "realm_chat_composer"
         },
     );
-    let snapshot_context = context.clone();
-    let snapshot_props = props.clone();
-    let snapshot_account = account.clone();
-    let snapshot = scope.bond(move || {
-        super::snapshot::snapshot(
-            &snapshot_context,
-            &snapshot_props,
-            controller,
-            &snapshot_account,
-            private,
-            merged,
-            visible,
-            probe.get(),
-            modes.get(),
-        )
-    });
+    let snapshot = scope.bond(move || before_modes.get().with_modes(modes.get()));
     let close_context = context.clone();
     let close_realm = props.selected_realm_id.clone();
     let close_account = account.clone();
@@ -350,30 +334,17 @@ pub(super) fn target(
             if !ready {
                 return crate::presentation::widgets::empty();
             };
-            let initial = snapshot.get_untracked();
             effects::chat_effects(
                 scope,
-                effect_context.clone(),
-                controller,
-                effect_account.authority.clone(),
-                effect_account.principal_id().to_string(),
-                effect_account.device_id.clone(),
-                effect_props.selected_realm_id.clone(),
-                effect_props.initial_strand_id.clone(),
-                String::new(),
-                ordinary,
-                basis,
-                effect_context.sync_cursor,
-                effect_context.realm_live_epoch,
-                effect_context.frontier_state,
-                initial.agent_participation_sync_key.clone(),
-                initial.readable_participation_agent_ids.clone(),
-                initial.participant_ids_for_presence.clone(),
-                initial.account_display_label.clone(),
-                initial.has_remote_presence,
-                initial.presence_sync_key.clone(),
-                effect_context.token,
-                snapshot,
+                effects::ChatEffects {
+                    context: effect_context.clone(),
+                    controller,
+                    account: &effect_account,
+                    props: &effect_props,
+                    ordinary_timeline: ordinary,
+                    timeline_basis: basis,
+                    live_snapshot: snapshot,
+                },
             );
             crate::presentation::widgets::empty()
         });
@@ -445,7 +416,7 @@ fn shell(
     use crate::presentation::widgets::{empty, line, paragraph, plain, reactive_distinct};
     let shell_props = props.clone();
     let class = scope.bond(move || {
-        let sidecar = snapshot.get().sidecar_session.is_some();
+        let sidecar = snapshot.with(|s| s.sidecar_session.is_some());
         let right = (!shell_props.embedded || sidecar) && right_panel.get().is_some();
         format!(
             "discussion-shell chat-panel{}{}{}{}{}",
@@ -461,7 +432,7 @@ fn shell(
             },
             if sidecar { " sidecar-mode" } else { "" },
             if right { "" } else { " right-collapsed" },
-            if snapshot.get().shared_sync_finished {
+            if snapshot.with(|s| s.shared_sync_finished) {
                 " initial-sync-complete"
             } else {
                 " initial-sync-pending"
@@ -500,7 +471,7 @@ fn shell(
     }
     let embedded = props.embedded;
     let access_available =
-        scope.bond(move || !embedded || snapshot.get().sidecar_session.is_some());
+        scope.bond(move || !embedded || snapshot.with(|s| s.sidecar_session.is_some()));
     actions.push(reactive_distinct(access_available, move |_, visible| {
         if !visible {
             return empty();
@@ -526,7 +497,7 @@ fn shell(
         )
     }));
     let title = reactive_distinct(
-        scope.bond(move || snapshot.get().sidecar_security_label),
+        scope.bond(move || snapshot.with(|s| s.sidecar_security_label.clone())),
         move |scope, sidecar_label| {
             let sidecar = sidecar_label.is_some();
             let mut row = Vec::new();
@@ -544,7 +515,7 @@ fn shell(
             row.push(crate::presentation::widgets::heading(
                 1,
                 "discussion-title",
-                scope.bond(move || snapshot.get().selected_channel_name),
+                scope.bond(move || snapshot.with(|s| s.selected_channel_name.clone())),
             ));
             let mut stack = vec![line("discussion-title-row", row)];
             if sidecar {
@@ -584,22 +555,28 @@ fn shell(
     );
     let typing_context = context.clone();
     let typing = scope.bond(move || {
-        let names = controller
-            .typing_actors
-            .get()
-            .into_iter()
-            .filter(|actor| Some(actor) != snapshot.get().self_presence_actor.as_ref())
-            .map(|actor| {
+        let actors = controller.typing_actors.get();
+        if actors.is_empty() {
+            return String::new();
+        }
+        let names = snapshot.with(|live| {
+            controller.presence_labels.with(|labels| {
                 typing_context.state_store.read(|store| {
-                    display_label_for_actor(
-                        store,
-                        &snapshot.get().participants_for_messages,
-                        &controller.presence_labels.get(),
-                        &actor,
-                    )
+                    actors
+                        .iter()
+                        .filter(|actor| Some(*actor) != live.self_presence_actor.as_ref())
+                        .map(|actor| {
+                            display_label_for_actor(
+                                store,
+                                &live.participants_for_messages,
+                                labels,
+                                actor,
+                            )
+                        })
+                        .collect::<Vec<_>>()
                 })
             })
-            .collect::<Vec<_>>();
+        });
         if names.is_empty() {
             String::new()
         } else {

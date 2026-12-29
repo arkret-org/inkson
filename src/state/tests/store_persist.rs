@@ -896,26 +896,36 @@ fn local_state_store_keeps_thread_read_cursors_separate() {
     );
 }
 
-#[test]
-fn local_state_store_persists_push_registration_state() {
+#[tokio::test]
+async fn local_state_store_persists_push_registration_state() {
     let path = temp_state_path("push-registration");
     let mut store = LocalStateStore::with_path(path.clone());
-    store.save_push_registration(PushRegistrationState {
-        revision: 1,
-        account_id: None,
-        push_registration_handle: Some(arkret_wire::OpaqueLocalId::new("push:local").unwrap()),
-        device_id: "dev_inkson".to_owned(),
-        platform: Some("desktop".to_owned()),
-        app_id: Some("inkson".to_owned()),
-        push_gateway: "https://push.example/_arkret/edge/push/notify".to_owned(),
-        push_key_hash: "sha256:abc".to_owned(),
-        push_key_preview: "desktop:<redacted,len=5>".to_owned(),
-        registered_at: Some("2026-04-29T00:00:00.000Z".to_owned()),
-        expires_at: None,
-        last_success_at: Some("2026-04-29T00:00:00.000Z".to_owned()),
-    });
+    store
+        .replace_push_registration(
+            &None,
+            Some(PushRegistrationState {
+                revision: 1,
+                account_id: None,
+                push_registration_handle: Some(
+                    arkret_wire::OpaqueLocalId::new("push:local").unwrap(),
+                ),
+                device_id: "dev_inkson".to_owned(),
+                platform: Some("desktop".to_owned()),
+                app_id: Some("inkson".to_owned()),
+                push_gateway: "https://push.example/_arkret/edge/push/notify".to_owned(),
+                push_key_hash: "sha256:abc".to_owned(),
+                push_key_preview: "desktop:<redacted,len=5>".to_owned(),
+                registered_at: Some("2026-04-29T00:00:00.000Z".to_owned()),
+                expires_at: None,
+                last_success_at: Some("2026-04-29T00:00:00.000Z".to_owned()),
+            }),
+        )
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
 
-    let mut reader = LocalStateStore::with_path(path);
+    let mut reader = LocalStateStore::with_path(path.clone());
     let state = reader.push_registration().expect("push registration");
     assert_eq!(
         state.push_registration_handle.as_deref(),
@@ -923,7 +933,18 @@ fn local_state_store_persists_push_registration_state() {
     );
     assert_eq!(state.device_id, "dev_inkson");
 
-    reader.clear_push_registration();
+    assert!(reader.replace_push_registration(&None, None).is_err());
+    reader
+        .replace_push_registration(&Some(state), None)
+        .unwrap()
+        .wait()
+        .await
+        .unwrap();
+    assert!(
+        LocalStateStore::with_path(path)
+            .push_registration()
+            .is_none()
+    );
     assert!(reader.push_registration().is_none());
 }
 

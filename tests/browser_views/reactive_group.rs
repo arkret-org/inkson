@@ -1,5 +1,4 @@
 //! Production reactive regions must remain boxless in the actual browser DOM.
-#![cfg(all(target_arch = "wasm32", feature = "web"))]
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -7,8 +6,6 @@ use std::rc::Rc;
 use glory::prelude::*;
 use inkson::presentation::widgets::{empty, reactive};
 use wasm_bindgen_test::*;
-
-wasm_bindgen_test_configure!(run_in_browser);
 
 fn element_order(parent: &web_sys::Element) -> Vec<String> {
     let mut order = Vec::new();

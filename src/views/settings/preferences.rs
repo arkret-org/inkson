@@ -272,7 +272,9 @@ pub(super) fn notifications(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 move || {
                                     if sound.get_untracked() {
                                         crate::notification_sound::initialize_notification_audio();
-                                        crate::notification_sound::play_notification_sound();
+                                        crate::notification_sound::play_notification_sound(
+                                            chime::NotificationSound::Default,
+                                        );
                                     }
                                 },
                             ),

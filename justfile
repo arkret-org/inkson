@@ -80,9 +80,14 @@ gate *args:
 
 # Run the browser-only wasm-bindgen integration tests. Requires
 # the wasm-bindgen-test-runner matching Cargo.lock and a WebDriver-compatible Chrome install.
-[env("CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER", "wasm-bindgen-test-runner")]
 test-wasm:
-    cargo test --locked --target wasm32-unknown-unknown --features web --test mls_data_plane_wasm --test wasm_indexed_db_capacity --test wasm_hosted_station
+    python scripts/test_wasm.py
+
+bench-smoke:
+    cargo test --locked --lib -- --include-ignored --nocapture --test-threads=1 current_index_capacity_for_one_hundred_and_thousand_realms account_cursor_transaction_is_bounded_at_realm_and_member_scale calendar_patch_timings
+
+measure-client *args:
+    python scripts/measure_client.py {{args}}
 
 # Run Playwright e2e tests.
 e2e:

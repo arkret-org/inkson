@@ -22,10 +22,11 @@ export function initializeNotificationAudio() {(() => {
       return state.ctx;
     };
 
-    state.play = () => {
+    state.play = (critical = false) => {
       const ctx = context();
       if (ctx.state !== "running") {
         state.pending = true;
+        state.critical = critical;
         return false;
       }
       const start = ctx.currentTime;
@@ -37,8 +38,8 @@ export function initializeNotificationAudio() {(() => {
 
       const tone = ctx.createOscillator();
       tone.type = "sine";
-      tone.frequency.setValueAtTime(784, start);
-      tone.frequency.setValueAtTime(1046.5, start + 0.09);
+      tone.frequency.setValueAtTime(critical ? 1046.5 : 784, start);
+      tone.frequency.setValueAtTime(critical ? 1568 : 1046.5, start + 0.09);
       tone.connect(gain);
       tone.start(start);
       tone.stop(start + 0.23);
@@ -51,7 +52,7 @@ export function initializeNotificationAudio() {(() => {
       const ctx = context();
       const afterResume = () => {
         if (state.pending && state.play) {
-          state.play();
+          state.play(state.critical);
         }
       };
       if (ctx.state === "suspended") {
@@ -71,14 +72,14 @@ export function initializeNotificationAudio() {(() => {
     }
   } catch (_) {}
 })();}
-export function playNotificationSound() {(() => {
+export function playNotificationSound(critical) {(() => {
   try {
     const key = "__inksonNotificationAudio";
     if (!window[key]) {
       return;
     }
     const state = window[key];
-    if (state.play && state.play()) {
+    if (state.play && state.play(critical)) {
       return;
     }
     state.pending = true;

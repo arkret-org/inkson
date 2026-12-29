@@ -175,8 +175,8 @@ fn submit_pending(
     });
     let original_account = write.current.account.clone();
     let original_generation = write.current.session_generation;
-    if let Some(scope) = owner.upgrade() {
-        crate::views::settings::widgets::spawn(&scope, async move {
+    if owner.upgrade().is_some() {
+        context.clone().spawn_session_write(async move {
             let base = context.base_url.get();
             let result =
                 crate::transport::auth::with_authed_sdk_client(&base, token.get(), |http| {
@@ -191,7 +191,7 @@ fn submit_pending(
                         if write.signed.is_none() {
                             // No queue/network submission exists before this one-shot authoring
                             // completes.
-                            awaiting.revise(|value| {
+                            crate::presentation::revise_if_mounted(awaiting, |value| {
                                 *value = None;
                             });
                             author_policy_once(&mut write.signed, || {
@@ -205,7 +205,7 @@ fn submit_pending(
                             )?;
                             // Freeze the proof as well as the Event identity before any network
                             // submission.
-                            awaiting.revise(|value| {
+                            crate::presentation::revise_if_mounted(awaiting, |value| {
                                 *value = Some(write.clone());
                             });
                         }
@@ -228,7 +228,7 @@ fn submit_pending(
                                 anyhow::anyhow!("Submission omits its final result")
                             })?,
                             Err(error) if definitive_policy_refusal(&error) => {
-                                awaiting.revise(|value| {
+                                crate::presentation::revise_if_mounted(awaiting, |value| {
                                     *value = None;
                                 });
                                 return Ok(None);
@@ -239,7 +239,7 @@ fn submit_pending(
                             accepted.is_committed(),
                             "The original Policy is still pending"
                         );
-                        awaiting.revise(|value| {
+                        crate::presentation::revise_if_mounted(awaiting, |value| {
                             *value = None;
                         });
                         let reread = read_policy(
@@ -276,7 +276,7 @@ fn submit_pending(
                     }
                 })
                 .await;
-            if check_session(&context, &original_account, original_generation).is_err() {
+            if !busy.is_alive() || check_session(&context, &original_account, original_generation).is_err() {
                 return;
             }
             match result {
@@ -284,7 +284,7 @@ fn submit_pending(
                     loaded.revise(|value| {
                         *value = Some(current);
                     });
-                    awaiting.revise(|value| {
+                    crate::presentation::revise_if_mounted(awaiting, |value| {
                         *value = None;
                     });
                     message.revise(|value|{*value="Policy committed and exact current confirmed. Business actions still require their own current checks.".into();});
@@ -293,7 +293,7 @@ fn submit_pending(
                     loaded.revise(|value| {
                         *value = None;
                     });
-                    awaiting.revise(|value| {
+                    crate::presentation::revise_if_mounted(awaiting, |value| {
                         *value = None;
                     });
                     message.revise(|value|{*value="The original Policy was rejected. Read current and confirm a new edit; no automatic overwrite occurred.".into();});

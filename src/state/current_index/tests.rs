@@ -297,7 +297,9 @@ async fn concurrent_current_publication_retries_without_installing_stale_rows() 
 }
 static NEXT_TEST_PATH: AtomicU64 = AtomicU64::new(0);
 const REALM: &str = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
-const COMMIT: &str = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+#[path = "../../../tests/support/current_page.rs"]
+mod current_page;
+use current_page::{COMMIT, commit_at, realm_delta_entry, row};
 #[test]
 fn exact_current_generation_accepts_signed_snapshot_and_preserves_invalidation_guards() {
     let realm: arkret_sdk::RealmId = REALM.parse().unwrap();
@@ -386,23 +388,6 @@ fn device_authorization_is_local_to_device_and_generation_is_global() {
         target_of(&CurrentSelector::DeviceGeneration),
         CurrentTarget::Realm
     );
-}
-fn commit_at(position: u64) -> arkret_sdk::StreamCommitId {
-    if position == 1 {
-        COMMIT.parse().unwrap()
-    } else {
-        arkret_sdk::StreamCommitId::from_digest(arkret_sdk::canonical::sha256_bytes(
-            position.to_be_bytes(),
-        ))
-    }
-}
-
-fn row(revision: u64, removed: bool) -> CurrentState {
-    serde_json::from_value(json!({
-        "selector":{"kind":"realm_profile"},
-        "revision":{"commit_id":commit_at(revision),"stream_position":revision},
-        "value":{"schema":"ak.schema.realm_profile.v1","title":if removed {"Changed"} else {"Initial"}}
-    })).unwrap()
 }
 fn mls_group_row(realm: &str, revision: u64) -> CurrentState {
     serde_json::from_value(json!({
@@ -526,19 +511,6 @@ fn realm_frame(
         json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{realm:entry}}),
     )
     .unwrap()
-}
-fn realm_delta_entry(
-    realm: &str,
-    entries: Vec<CurrentState>,
-    stream_heads: serde_json::Value,
-) -> serde_json::Value {
-    let current = arkret_models_collaboration::sync_frames::current_states::AccountStateView {
-        realm_id: realm.parse().unwrap(),
-        governance_generation: 1,
-        stream_heads: serde_json::from_value(stream_heads).unwrap(),
-        entries,
-    };
-    json!({"current": current})
 }
 fn members_baseline(snapshot: &str, cut: u64, complete: bool) -> serde_json::Value {
     baseline(snapshot, cut, complete)
@@ -698,7 +670,7 @@ async fn isolated_stream_never_installs_its_current_or_coverage() {
 
     // The same current over a verified (non-preview) window installs.
     let mut verified = frame(vec![row(1, false)], Some(baseline(CURSORS[1], 1, true)));
-    let mut window = preview_window;
+    let window = preview_window;
     verified
         .realms_page
         .as_mut()
@@ -719,7 +691,7 @@ async fn unresolved_preview_realm_never_blocks_a_verified_sibling_realm() {
     let path = path();
     let index = index(&path, 0).await;
     let window = |realm: &str, preview: bool| {
-        let mut window = json!({
+        let window = json!({
             "stream_ref":{"kind":"realm","realm_id":realm},
             "head_commit_id":COMMIT,
             "next_position":2,

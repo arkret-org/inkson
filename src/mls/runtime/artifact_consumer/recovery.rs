@@ -457,9 +457,7 @@ pub(crate) async fn recover_remote_tail(
                 .ok_or("MLS recovery installation did not store its checkpoint")?;
             Ok::<_, String>((barrier, written))
         })?;
-        let published = barrier.wait().await.map_err(describe);
-        state.write(|_| {});
-        published?;
+        barrier.wait().await.map_err(describe)?;
         tail.check_session()?;
         base_ref = item.event.event_id.clone();
         expected_checkpoint = written_checkpoint;

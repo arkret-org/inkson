@@ -23,20 +23,17 @@ async function privateNavigationCache(page: Page) {
       const names = await result(db.transaction('entries').objectStore('entries').getAllKeys());
       const read = async (name: string) => {
         const entry = await result(db.transaction('entries').objectStore('entries').get(name));
-        const raw = await crypto.subtle.decrypt({name:'AES-GCM',iv:entry.iv},key,entry.ct);
-        const [bound, value] = JSON.parse(new TextDecoder().decode(raw));
-        if(bound !== name) throw new Error('Local evidence key mismatch');
-        return value as string;
+        return crypto.subtle.decrypt({name:'AES-GCM',iv:entry.iv,additionalData:new TextEncoder().encode(name)},key,entry.ct);
       };
       const caches: unknown[] = [];
       for (const name of names) {
         if(typeof name !== 'string' || !name.includes('/records/plain_local_data/')) continue;
-        const row = JSON.parse(await read(name));
+        const row = JSON.parse(new TextDecoder().decode(await read(name)));
         if(row.path?.[1] !== 'realm_navigation_preferences.v1') continue;
         const chunks: number[] = [];
         for(let index=0; index<row.chunks; index++) {
-          const hex = await read(`${name.split('/records/')[0]}/chunks/${row.blob}/${String(index).padStart(10,'0')}`);
-          chunks.push(...hex.match(/../g)!.map(value=>parseInt(value,16)));
+          const chunk = await read(`${name.split('/records/')[0]}/chunks/${row.blob}/${String(index).padStart(10,'0')}`);
+          chunks.push(...new Uint8Array(chunk));
         }
         caches.push(JSON.parse(JSON.parse(new TextDecoder().decode(new Uint8Array(chunks)))));
       }

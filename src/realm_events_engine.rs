@@ -440,10 +440,6 @@ pub struct VerifiedAccountFrame {
     own_pages: Vec<garth::own_station_results::OwnStationScanPage>,
     own_replicas: BTreeMap<StreamRef, garth::own_station_results::OwnStationReplica>,
     own_client: Option<arkret_sdk::http_client::own_station_results::OwnStationStateClient>,
-    own_windows: Vec<(
-        arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
-        usize,
-    )>,
     current_snapshots: BTreeMap<String, VerifiedCurrentSnapshot>,
     pub(crate) private_snapshots: BTreeMap<arkret_sdk::RealmId, VerifiedCurrentSnapshot>,
     pub(crate) pin_disclosures: BTreeMap<String, PinDisclosureTransition>,
@@ -453,8 +449,8 @@ pub struct VerifiedAccountFrame {
     >,
 }
 
-/// Live reader cuts for Pin disclosure continuity and independently admitted
-/// history windows for interrupted batches. Neither is serialized as wire evidence.
+/// Live reader cuts and stream prefixes for Pin disclosure continuity.
+/// Independent history windows are read again on each retry.
 #[derive(Default)]
 pub(crate) struct AccountRecoveryHistory {
     current_by_realm: BTreeMap<
@@ -465,72 +461,6 @@ pub(crate) struct AccountRecoveryHistory {
         ),
     >,
     prefixes: BTreeMap<StreamRef, garth::own_station_results::OwnStationReplica>,
-    windows: BTreeMap<StreamRef, RecoveredAccountWindow>,
-}
-
-struct RecoveredAccountWindow {
-    session: arkret_sdk::http_client::own_station_results::OwnStationSessionSnapshot,
-    window: arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
-    replica: garth::own_station_results::OwnStationReplica,
-    pages: Vec<garth::own_station_results::OwnStationScanPage>,
-}
-
-impl AccountRecoveryHistory {
-    /// Only committed reader cuts carry over to the next independent Account batch.
-    pub(crate) fn retain_complete_cuts(&mut self) {
-        self.windows.clear();
-    }
-    pub(crate) fn retain(&mut self, proof: &mut VerifiedAccountFrame) -> garth::Result<()> {
-        proof.check_session()?;
-        let Some(client) = &proof.own_client else {
-            return Ok(());
-        };
-        let session = client.session()?.clone();
-        let mut pages = std::mem::take(&mut proof.own_pages).into_iter();
-        for (window, count) in std::mem::take(&mut proof.own_windows) {
-            let pages: Vec<_> = pages.by_ref().take(count).collect();
-            if proof
-                .own_replicas
-                .get(&window.stream_ref)
-                .is_some_and(|replica| replica.is_sidecar())
-            {
-                continue;
-            }
-            if let Some(replica) = proof.own_replicas.remove(&window.stream_ref) {
-                self.windows.insert(
-                    window.stream_ref.clone(),
-                    RecoveredAccountWindow {
-                        session: session.clone(),
-                        window,
-                        replica,
-                        pages,
-                    },
-                );
-            }
-        }
-        // Retention is bounded across the entire batch, not per Realm/window.
-        let mut bytes = 0usize;
-        for window in self.windows.values() {
-            if let Some(snapshot) = window.replica.snapshot() {
-                bytes = bytes.saturating_add(
-                    serde_json::to_vec(snapshot)
-                        .map_err(|error| garth::Error::Protocol(error.to_string()))?
-                        .len(),
-                );
-            }
-            for page in &window.pages {
-                bytes = bytes.saturating_add(
-                    serde_json::to_vec(page.rows()?)
-                        .map_err(|error| garth::Error::Protocol(error.to_string()))?
-                        .len(),
-                );
-            }
-        }
-        if bytes > 64 * 1024 * 1024 || self.windows.len() > 128 {
-            self.windows.clear();
-        }
-        Ok(())
-    }
 }
 
 /// A successful Garth continuity check between complete head snapshots in one live reader session.
@@ -659,6 +589,7 @@ impl VerifiedAccountFrame {
     }
 
     /// The caller holds the batch's verified projection transaction.
+    #[cfg(test)]
     pub(crate) fn stage_independent_public_history(
         &self,
         store: &mut crate::state::LocalStateStore,
@@ -768,8 +699,6 @@ impl VerifiedAccountFrame {
         *blocked = self.degraded_streams.clone();
         self.own_replicas
             .retain(|stream, _| !blocked.contains_key(stream));
-        self.own_windows
-            .retain(|(window, _)| !blocked.contains_key(&window.stream_ref));
         self.own_pages.retain(|page| {
             page.rows().is_ok_and(|rows| {
                 rows.iter()

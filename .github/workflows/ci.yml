@@ -22,7 +22,7 @@ jobs:
   wasm-browser:
     name: WebAssembly browser tests
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - name: Install Python for locked TOML tool resolution
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -121,12 +121,12 @@ jobs:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
           CHROMEDRIVER: ${{ steps.setup-chrome.outputs.chromedriver-path }}
           WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ runner.temp }}/inkson-webdriver.json
-          WASM_BINDGEN_TEST_TIMEOUT: "120"
-        run: >-
-          cargo test --locked --target wasm32-unknown-unknown --features web
-          --test mls_data_plane_wasm
-          --test wasm_indexed_db_capacity
-          --test wasm_hosted_station
+          WASM_BINDGEN_TEST_TIMEOUT: "300"
+          # Each integration target embeds the client. Avoid duplicating DWARF
+          # and keep simultaneous WASM links within the hosted runner's memory.
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_BUILD_JOBS: "2"
+        run: python scripts/test_wasm.py
 
   rust-and-web:
     name: Rust tests and web build
@@ -342,6 +342,12 @@ jobs:
           path: inkson/artifacts/ci-native-read-evidence/
           if-no-files-found: ignore
 
+      - name: Check client transport boundaries
+        working-directory: inkson
+        run: |
+          python scripts/check_view_boundaries.py --self-test
+          python scripts/check_view_boundaries.py
+
       - name: Check formatting
         working-directory: inkson
         run: cargo +nightly fmt -p inkson -- --check
@@ -377,11 +383,26 @@ jobs:
 
       - name: Web build
         working-directory: inkson
-        run: cargo xtask build web
+        run: cargo xtask build web --deny-unused
 
       - name: Install Playwright browser
         working-directory: inkson
         run: npx playwright install --with-deps chromium
+
+      - name: Check browser locks, worker activation and timeline visibility
+        working-directory: inkson
+        run: npm run test:layout -- browser-runtime --repeat-each=3
+
+      - name: Measure cold startup, WASM and storage
+        working-directory: inkson
+        run: python scripts/measure_client.py --profile wasm-dev
+
+      - name: Preserve client performance measurements
+        uses: actions/upload-artifact@v7
+        with:
+          name: inkson-client-performance
+          path: inkson/artifacts/performance/client.json
+          if-no-files-found: error
 
       - name: Build the native E2E fixture verifier once
         working-directory: inkson

@@ -46,8 +46,10 @@ struct LeaseRecord {
     expires_at_ms: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct KeyPackageMaintenanceLease {
+    #[cfg(target_arch = "wasm32")]
+    _lock: crate::web_lock::WebLock,
     scope: String,
     owner_id: String,
     fence: u64,
@@ -131,15 +133,35 @@ pub(crate) async fn acquire(
     let scope = endpoint_scope(base_url, authority, device_id)?;
     let owner_id =
         crate::random::base64url_token(24, "generate KeyPackage maintenance lease owner")?;
+    #[cfg(not(target_arch = "wasm32"))]
     let now_ms = crate::clock::now_utc().as_millisecond();
 
     #[cfg(not(target_arch = "wasm32"))]
     let fence = acquire_native(&scope, &owner_id, now_ms)?;
 
     #[cfg(target_arch = "wasm32")]
-    let fence = acquire_browser(&scope, &owner_id, now_ms).await?;
+    let Some(lock) =
+        crate::web_lock::WebLock::try_acquire(&format!("{BROWSER_KEY_PREFIX}{scope}.cas"))
+            .await
+            .map_err(anyhow::Error::msg)?
+    else {
+        return Ok(None);
+    };
+    #[cfg(target_arch = "wasm32")]
+    let fence = Some(
+        acquire_browser_js(
+            &format!("{BROWSER_KEY_PREFIX}{scope}"),
+            &owner_id,
+            crate::clock::now_utc().as_millisecond() as f64,
+            LEASE_TTL_MILLIS as f64,
+        )
+        .map_err(|e| anyhow::anyhow!("acquire KeyPackage maintenance lease: {e:?}"))?
+            as u64,
+    );
 
     Ok(fence.map(|fence| KeyPackageMaintenanceLease {
+        #[cfg(target_arch = "wasm32")]
+        _lock: lock,
         scope,
         owner_id,
         fence,
@@ -152,7 +174,12 @@ impl KeyPackageMaintenanceLease {
         let released = release_native(&self.scope, &self.owner_id, self.fence)?;
 
         #[cfg(target_arch = "wasm32")]
-        let released = release_browser(&self.scope, &self.owner_id, self.fence).await?;
+        let released = release_browser_js(
+            &format!("{BROWSER_KEY_PREFIX}{}", self.scope),
+            &self.owner_id,
+            self.fence as f64,
+        )
+        .map_err(|e| anyhow::anyhow!("release KeyPackage maintenance lease: {e:?}"))?;
 
         if !released {
             anyhow::bail!("KeyPackage maintenance lease was replaced before the cycle completed");
@@ -237,7 +264,7 @@ const BROWSER_KEY_PREFIX: &str = "inkson.keypackage_maintenance.v1.";
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-const liveKeyPackageMaintenanceLeases = new Map();
+
 
 function readKeyPackageMaintenanceState(storage, key) {
   const encoded = storage.getItem(key);
@@ -253,100 +280,44 @@ function readKeyPackageMaintenanceState(storage, key) {
   return state;
 }
 
-export async function acquireKeyPackageMaintenanceLease(key, ownerId, nowMs, ttlMs) {
-  if (!globalThis.navigator?.locks) {
-    throw new Error("Web Locks API is required for atomic KeyPackage maintenance");
-  }
-  let acquired, refused;
-  const result = new Promise((resolve, reject) => { acquired = resolve; refused = reject; });
-  // Hold the actual endpoint lock for the full maintenance cycle. Navigation
-  // releases it even when Rust cannot finish its asynchronous release path.
-  const holding = globalThis.navigator.locks.request(`${key}.cas`,
-    {mode: "exclusive", ifAvailable: true}, async lock => {
-      if (lock === null) { acquired(null); return; }
-      const storage = globalThis.localStorage;
-      if (!storage) throw new Error("localStorage is unavailable");
-      const state = readKeyPackageMaintenanceState(storage, key);
-      // Possession of this lock proves the prior browser holder has stopped;
-      // a stale durable expiry must not fence the replacement document out.
-      const fence = state.fence + 1;
-      if (!Number.isSafeInteger(fence)) throw new Error("KeyPackage maintenance lease fence exhausted");
-      state.fence = fence;
-      state.lease = {owner_id: ownerId, fence, expires_at_ms: nowMs + ttlMs};
-      storage.setItem(key, JSON.stringify(state));
-      let release;
-      const held = new Promise(resolve => { release = resolve; });
-      liveKeyPackageMaintenanceLeases.set(key, {ownerId, fence, release});
-      acquired(JSON.stringify({fence}));
-      await held;
-    });
-  holding.catch(refused);
-  return await result;
+export function acquireKeyPackageMaintenanceLease(key, ownerId, nowMs, ttlMs) {
+  const storage = globalThis.localStorage;
+  if (!storage) throw new Error("localStorage is unavailable");
+  const state = readKeyPackageMaintenanceState(storage, key);
+  // Possession of this lock proves the prior browser holder has stopped;
+  // a stale durable expiry must not fence the replacement document out.
+  const fence = state.fence + 1;
+  if (!Number.isSafeInteger(fence)) throw new Error("KeyPackage maintenance lease fence exhausted");
+  state.fence = fence;
+  state.lease = {owner_id: ownerId, fence, expires_at_ms: nowMs + ttlMs};
+  storage.setItem(key, JSON.stringify(state));
+  return fence;
 }
 
-export async function releaseKeyPackageMaintenanceLease(key, ownerId, fence) {
-  const live = liveKeyPackageMaintenanceLeases.get(key);
-  if (!live || live.ownerId !== ownerId || live.fence !== fence) return false;
-  try {
-    const storage = globalThis.localStorage;
-    if (!storage) throw new Error("localStorage is unavailable");
-    const state = readKeyPackageMaintenanceState(storage, key);
-    if (state.lease?.owner_id !== ownerId || state.lease?.fence !== fence) return false;
-    state.lease = null;
-    storage.setItem(key, JSON.stringify(state));
-    return true;
-  } finally {
-    liveKeyPackageMaintenanceLeases.delete(key);
-    live.release();
-  }
+export function releaseKeyPackageMaintenanceLease(key, ownerId, fence) {
+  const storage = globalThis.localStorage;
+  const state = readKeyPackageMaintenanceState(storage, key);
+  if (state.lease?.owner_id !== ownerId || state.lease?.fence !== fence) return false;
+  state.lease = null;
+  storage.setItem(key, JSON.stringify(state));
+  return true;
 }
-
 "#)]
 extern "C" {
     #[wasm_bindgen::prelude::wasm_bindgen(catch, js_name = acquireKeyPackageMaintenanceLease)]
-    async fn acquire_browser_js(
+    fn acquire_browser_js(
         key: &str,
         owner_id: &str,
         now_ms: f64,
         ttl_ms: f64,
-    ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
+    ) -> Result<f64, wasm_bindgen::JsValue>;
 
     #[wasm_bindgen::prelude::wasm_bindgen(catch, js_name = releaseKeyPackageMaintenanceLease)]
-    async fn release_browser_js(
+    fn release_browser_js(
         key: &str,
         owner_id: &str,
         fence: f64,
-    ) -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn acquire_browser(scope: &str, owner_id: &str, now_ms: i64) -> anyhow::Result<Option<u64>> {
-    let key = format!("{BROWSER_KEY_PREFIX}{scope}");
-    let value = acquire_browser_js(&key, owner_id, now_ms as f64, LEASE_TTL_MILLIS as f64)
-        .await
-        .map_err(|error| anyhow::anyhow!("acquire KeyPackage maintenance lease: {error:?}"))?;
-    if value.is_null() || value.is_undefined() {
-        return Ok(None);
-    }
-    let encoded = value.as_string().ok_or_else(|| {
-        anyhow::anyhow!("KeyPackage maintenance lease acquisition returned a non-string")
-    })?;
-    let value: serde_json::Value = serde_json::from_str(&encoded)?;
-    let fence = value
-        .get("fence")
-        .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| anyhow::anyhow!("KeyPackage maintenance lease returned no fence"))?;
-    Ok(Some(fence))
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn release_browser(scope: &str, owner_id: &str, fence: u64) -> anyhow::Result<bool> {
-    let key = format!("{BROWSER_KEY_PREFIX}{scope}");
-    release_browser_js(&key, owner_id, fence as f64)
-        .await
-        .map_err(|error| anyhow::anyhow!("release KeyPackage maintenance lease: {error:?}"))?
-        .as_bool()
-        .ok_or_else(|| anyhow::anyhow!("KeyPackage maintenance release returned a non-boolean"))
+    ) -> Result<bool, wasm_bindgen::JsValue>;
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 //! runs, never how it is issued or how its failure is reported.
 
 use super::*;
+use crate::presentation::revise_if_mounted;
 use crate::runtime_helpers::boxed_future;
 
 /// Local projection only. The private introduction and route never enter it.
@@ -99,7 +100,6 @@ pub(super) async fn fetch_owned_agent_rows(
 }
 
 pub(super) fn spawn_set_agent_interaction(
-    owner: glory::ui::WeakScope,
     presentation: Rc<InksonContext>,
     base: String,
     api_token: String,
@@ -112,52 +112,49 @@ pub(super) fn spawn_set_agent_interaction(
     if pending.get_untracked().contains(&agent_id) {
         return;
     }
-    pending.revise(|agents| {
+    revise_if_mounted(pending, |agents| {
         agents.insert(agent_id.clone());
     });
     let account = presentation.active_account.get().map(|a| a.authority);
-    status_msg.revise(|value| {
+    revise_if_mounted(status_msg, |value| {
         *value = "Updating Agent interaction mode…".into();
     });
-    if let Some(scope) = owner.upgrade() {
-        crate::views::settings::widgets::spawn(&scope, async move {
-            let result = crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| {
-                let agent_id = agent_id.clone();
-                async move {
-                    let controller =
-                        account.ok_or_else(|| anyhow::anyhow!("account session is unavailable"))?;
-                    let agent = arkret_sdk::AccountId::new(
-                        arkret_sdk::DidCoreId::new(agent_id)?,
-                        controller.station_id.clone(),
-                    );
-                    crate::transport::agent_interaction::write(
-                        &http,
-                        arkret_sdk::RealmId::new(realm)?,
-                        agent,
-                        controller,
-                        mode,
-                    )
-                    .await
-                }
-            })
-            .await;
-            match result {
-                Ok(response) => status_msg.revise(|value| {
-                    *value = format!("Agent group interaction is {:?}", response.interaction_mode);
-                }),
-                Err(error) => status_msg.revise(|value| {
-                    *value = format!("Agent interaction update failed: {}", error.display());
-                }),
+    presentation.clone().spawn_session_write(async move {
+        let result = crate::transport::auth::with_authed_sdk_client(&base, api_token, |http| {
+            let agent_id = agent_id.clone();
+            async move {
+                let controller =
+                    account.ok_or_else(|| anyhow::anyhow!("account session is unavailable"))?;
+                let agent = arkret_sdk::AccountId::new(
+                    arkret_sdk::DidCoreId::new(agent_id)?,
+                    controller.station_id.clone(),
+                );
+                crate::transport::agent_interaction::write(
+                    &http,
+                    arkret_sdk::RealmId::new(realm)?,
+                    agent,
+                    controller,
+                    mode,
+                )
+                .await
             }
-            pending.revise(|agents| {
-                agents.remove(&agent_id);
-            });
+        })
+        .await;
+        match result {
+            Ok(response) => revise_if_mounted(status_msg, |value| {
+                *value = format!("Agent group interaction is {:?}", response.interaction_mode);
+            }),
+            Err(error) => revise_if_mounted(status_msg, |value| {
+                *value = format!("Agent interaction update failed: {}", error.display());
+            }),
+        }
+        revise_if_mounted(pending, |agents| {
+            agents.remove(&agent_id);
         });
-    };
+    });
 }
 
 pub(super) fn spawn_set_agent_realm_behavior(
-    owner: glory::ui::WeakScope,
     presentation: Rc<InksonContext>,
     base: String,
     api_token: String,
@@ -172,7 +169,7 @@ pub(super) fn spawn_set_agent_realm_behavior(
     let realm_id = match arkret_sdk::RealmId::new(realm.clone()) {
         Ok(realm_id) => realm_id,
         Err(err) => {
-            status_msg.revise(|value| {
+            revise_if_mounted(status_msg, |value| {
                 *value = format!("invalid realm id: {err:?}");
             });
             return;
@@ -183,118 +180,112 @@ pub(super) fn spawn_set_agent_realm_behavior(
     if pending.get_untracked().contains(&agent_id) {
         return;
     }
-    pending.revise(|agents| {
+    revise_if_mounted(pending, |agents| {
         agents.insert(agent_id.clone());
     });
-    status_msg.revise(|value| {
+    revise_if_mounted(status_msg, |value| {
         *value = "Updating Agent behavior…".to_owned();
     });
     let generation = presentation.session_generation.get_untracked();
     let session = crate::identity::device_directory::session_cache_epoch();
     let account = presentation.active_account.get_untracked();
-    if let Some(scope) = owner.upgrade() {
-        crate::views::settings::widgets::spawn(&scope, async move {
-            let current = || {
-                presentation.session_matches(generation, &account)
-                    && crate::identity::device_directory::session_cache_epoch() == session
-            };
-            if !current() {
-                return;
-            }
-            let scope = ParticipationScope::Realm { realm_id };
-            let result = crate::transport::auth::with_event_submitter(
-                &base,
-                api_token.clone(),
-                |submitter| {
-                    let scope = scope.clone();
-                    let agent_id = agent_id.clone();
-                    let controller = account.as_ref().map(|active| &active.authority);
-                    async move {
-                        crate::transport::account::set_agent_participation(
-                            &submitter,
-                            &agent_id,
-                            scope,
-                            garth::agent_participation::Change::Replace {
-                                selection,
-                                replace_input,
-                            },
-                            || {
-                                anyhow::ensure!(
-                                    current() && controller == Some(submitter.authority()?),
-                                    "Participation session changed"
-                                );
-                                Ok(())
-                            },
-                        )
-                        .await
-                    }
-                },
-            )
-            .await;
-            if !current() {
-                return;
-            }
-            use garth::agent_participation::Outcome;
-            let invalidate = matches!(
-                &result,
-                Ok(Outcome::Accepted(None) | Outcome::Conflict(None))
-            );
-            let (view, message) = match result {
-                Ok(Outcome::Unchanged) => (None, "Realm behavior unchanged.".to_owned()),
-                Ok(Outcome::Accepted(None)) => (
-                    None,
-                    "Realm behavior accepted. Refresh to see current settings.".to_owned(),
-                ),
-                Ok(Outcome::Accepted(Some(outcome))) => {
-                    let message = format!(
-                        "Realm behavior updated for {}",
-                        short_protocol_id(&outcome.agent_id)
-                    );
-                    (Some(std::sync::Arc::new(outcome)), message)
+    presentation.clone().spawn_session_write(async move {
+        let current = || {
+            presentation.session_matches(generation, &account)
+                && crate::identity::device_directory::session_cache_epoch() == session
+        };
+        if !current() {
+            return;
+        }
+        let scope = ParticipationScope::Realm { realm_id };
+        let result =
+            crate::transport::auth::with_event_submitter(&base, api_token.clone(), |submitter| {
+                let scope = scope.clone();
+                let agent_id = agent_id.clone();
+                let controller = account.as_ref().map(|active| &active.authority);
+                async move {
+                    crate::transport::account::set_agent_participation(
+                        &submitter,
+                        &agent_id,
+                        scope,
+                        garth::agent_participation::Change::Replace {
+                            selection,
+                            replace_input,
+                        },
+                        || {
+                            anyhow::ensure!(
+                                current() && controller == Some(submitter.authority()?),
+                                "Participation session changed"
+                            );
+                            Ok(())
+                        },
+                    )
+                    .await
                 }
-                Ok(Outcome::Conflict(refreshed)) => (
-                    refreshed.map(std::sync::Arc::new),
-                    "Realm behavior changed elsewhere. Review current settings before retrying."
-                        .to_owned(),
-                ),
-                Err(error) => (
-                    None,
-                    format!("Realm behavior update failed: {}", error.display()),
-                ),
-            };
-            if !current() {
-                return;
+            })
+            .await;
+        if !current() {
+            return;
+        }
+        use garth::agent_participation::Outcome;
+        let invalidate = matches!(
+            &result,
+            Ok(Outcome::Accepted(None) | Outcome::Conflict(None))
+        );
+        let (view, message) = match result {
+            Ok(Outcome::Unchanged) => (None, "Realm behavior unchanged.".to_owned()),
+            Ok(Outcome::Accepted(None)) => (
+                None,
+                "Realm behavior accepted. Refresh to see current settings.".to_owned(),
+            ),
+            Ok(Outcome::Accepted(Some(outcome))) => {
+                let message = format!(
+                    "Realm behavior updated for {}",
+                    short_protocol_id(&outcome.agent_id)
+                );
+                (Some(std::sync::Arc::new(outcome)), message)
             }
-            if let (Some(view), Some(active)) = (view, account.as_ref()) {
-                let (policy, bits, version) =
-                    mention_state_from_view(&active.authority, &view, &realm);
-                owned_agents.revise(|rows| {
-                    if let Some(row) = rows
-                        .iter_mut()
-                        .find(|row| row.agent_id == view.agent_id.as_str())
-                    {
-                        row.mention_policy = policy;
-                        row.selection = bits;
-                        row.replace_input = version;
-                    }
-                });
-            } else if invalidate {
-                owned_agents.revise(|rows| {
-                    if let Some(row) = rows.iter_mut().find(|row| row.agent_id == agent_id) {
-                        row.replace_input = None;
-                        row.mention_policy = AgentMentionPolicy::Unknown;
-                    }
-                });
-            }
-            presentation
-                .participation_revision
-                .revise(|revision| *revision = revision.wrapping_add(1));
-            status_msg.revise(|value| *value = message);
-            pending.revise(|agents| {
-                agents.remove(&agent_id);
+            Ok(Outcome::Conflict(refreshed)) => (
+                refreshed.map(std::sync::Arc::new),
+                "Realm behavior changed elsewhere. Review current settings before retrying."
+                    .to_owned(),
+            ),
+            Err(error) => (
+                None,
+                format!("Realm behavior update failed: {}", error.display()),
+            ),
+        };
+        if !current() {
+            return;
+        }
+        if let (Some(view), Some(active)) = (view, account.as_ref()) {
+            let (policy, bits, version) = mention_state_from_view(&active.authority, &view, &realm);
+            revise_if_mounted(owned_agents, |rows| {
+                if let Some(row) = rows
+                    .iter_mut()
+                    .find(|row| row.agent_id == view.agent_id.as_str())
+                {
+                    row.mention_policy = policy;
+                    row.selection = bits;
+                    row.replace_input = version;
+                }
             });
+        } else if invalidate {
+            revise_if_mounted(owned_agents, |rows| {
+                if let Some(row) = rows.iter_mut().find(|row| row.agent_id == agent_id) {
+                    row.replace_input = None;
+                    row.mention_policy = AgentMentionPolicy::Unknown;
+                }
+            });
+        }
+        presentation
+            .participation_revision
+            .revise(|revision| *revision = revision.wrapping_add(1));
+        revise_if_mounted(status_msg, |value| *value = message);
+        revise_if_mounted(pending, |agents| {
+            agents.remove(&agent_id);
         });
-    };
+    });
 }
 
 /// Recover from `invite_live_target_occupied` (`governance-objects.md` §5.3).
@@ -400,8 +391,7 @@ pub(super) enum RealmMembersCommand {
 /// Signals every members-panel write folds its outcome back into.
 #[derive(Clone)]
 pub(super) struct RealmMembersController {
-    pub(super) owner: glory::ui::WeakScope,
-    pub(super) token: Cage<String>,
+    pub(super) context: Rc<InksonContext>,
     pub(super) status_msg: Cage<String>,
     pub(super) permission_status: Cage<String>,
     pub(super) sync_cursor: Cage<String>,
@@ -433,19 +423,13 @@ impl RealmMembersController {
             if !draft.begin(target_id.clone()) {
                 return;
             }
-            self.agent_add_state.revise(|value| {
+            revise_if_mounted(self.agent_add_state, |value| {
                 *value = draft;
             });
         }
-        let token = self.token;
-        let api_token = token.get();
-        let owner = self.owner.clone();
-        if let Some(scope) = owner.upgrade() {
-            crate::views::settings::widgets::spawn(
-                &scope,
-                self.command_task(context, api_token, command),
-            );
-        };
+        let root = self.context.clone();
+        let api_token = root.token.get_untracked();
+        root.spawn_session_write(self.command_task(context, api_token, command));
     }
 
     // Construct only the selected future. A shared async match reserves stack for
@@ -555,11 +539,11 @@ impl RealmMembersController {
                 self.sync_cursor.revise(|value| {
                     *value = String::new();
                 });
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("left {realm_id}; local cache cleared");
                 });
             }
-            Err(err) => self.status_msg.revise(|value| {
+            Err(err) => revise_if_mounted(self.status_msg, |value| {
                 *value = format!("leave failed: {}", err.display());
             }),
         }
@@ -621,11 +605,11 @@ impl RealmMembersController {
                      required",
                 );
                 let past = if ban { "banned" } else { "kicked" };
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("{past} {target_label}{suffix}");
                 });
             }
-            Err(err) => self.status_msg.revise(|value| {
+            Err(err) => revise_if_mounted(self.status_msg, |value| {
                 *value = format!("{verb} failed: {}", err.display());
             }),
         }
@@ -667,13 +651,13 @@ impl RealmMembersController {
                 self.sync_cursor.revise(|value| {
                     *value = String::new();
                 });
-                self.agent_add_state.revise(|value| {
+                revise_if_mounted(self.agent_add_state, |value| {
                     *value = AgentAddState::Idle;
                 });
-                self.agent_add_modal_open.revise(|value| {
+                revise_if_mounted(self.agent_add_modal_open, |value| {
                     *value = false;
                 });
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("added agent {target_label} to Realm{suffix}");
                 });
             }
@@ -690,10 +674,10 @@ impl RealmMembersController {
                 } else {
                     format!("agent add failed: {}", err.display())
                 };
-                self.agent_add_state.revise(|value| {
+                revise_if_mounted(self.agent_add_state, |value| {
                     *value = AgentAddState::Failed(message.clone());
                 });
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = message;
                 });
             }
@@ -743,11 +727,11 @@ impl RealmMembersController {
                 self.sync_cursor.revise(|value| {
                     *value = String::new();
                 });
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("removed agent {target_label} from Realm{suffix}");
                 });
             }
-            Err(err) => self.status_msg.revise(|value| {
+            Err(err) => revise_if_mounted(self.status_msg, |value| {
                 *value = format!("agent remove failed: {}", err.display());
             }),
         }
@@ -770,7 +754,7 @@ impl RealmMembersController {
         let request_realm = realm_id.clone();
         let request_invite_id = invite_id.clone();
         let Some(request_invitee) = direct_invitee.clone() else {
-            self.status_msg.revise(|value| {
+            revise_if_mounted(self.status_msg, |value| {
                 *value = "The accepted directed invitation target is unavailable; refresh before cancelling.".into();
             });
             return;
@@ -806,19 +790,19 @@ impl RealmMembersController {
                         }),
                     )
                 });
-                let mut next_members = self.members.get();
+                let mut next_members = self.members.try_get().unwrap_or_default();
                 next_members.retain(|profile| {
                     profile.invite_id.as_deref() != Some(invite_id.as_str())
                         && !(profile.actor_id == member_id && profile.is_pending_invite())
                 });
-                self.members.revise(|value| {
+                revise_if_mounted(self.members, |value| {
                     *value = next_members;
                 });
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("cancelled invite for {member_label}");
                 });
             }
-            Err(err) => self.status_msg.revise(|value| {
+            Err(err) => revise_if_mounted(self.status_msg, |value| {
                 *value = format!("cancel invite failed: {}", err.display());
             }),
         }
@@ -839,7 +823,7 @@ impl RealmMembersController {
         let api = match crate::transport::auth::authed_api(&base_url, api_token) {
             Ok(api) => api,
             Err(err) => {
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = crate::i18n::tr("realm_admin.invite_bad_server")
                         .replace("{error}", &err.to_string());
                 });
@@ -865,7 +849,7 @@ impl RealmMembersController {
             }
         }
         if !ok_invites.is_empty() {
-            let mut next_members = self.members.get();
+            let mut next_members = self.members.try_get().unwrap_or_default();
             self.state_store.write(|store| {
                 for (account, event_id, invite_id) in ok_invites {
                     let did = arkret_sdk::ActorId::account(account.clone()).to_string();
@@ -883,23 +867,23 @@ impl RealmMembersController {
                     );
                 }
             });
-            self.members.revise(|value| {
+            revise_if_mounted(self.members, |value| {
                 *value = next_members;
             });
         }
-        self.selected_contacts.revise(|value| {
+        revise_if_mounted(self.selected_contacts, |value| {
             *value = BTreeSet::new();
         });
         if ok == total {
-            self.invite_modal_open.revise(|value| {
+            revise_if_mounted(self.invite_modal_open, |value| {
                 *value = false;
             });
-            self.status_msg.revise(|value| {
+            revise_if_mounted(self.status_msg, |value| {
                 *value =
                     crate::i18n::tr("realm_admin.invite_sent").replace("{ok}", &ok.to_string());
             });
         } else {
-            self.status_msg.revise(|value| {
+            revise_if_mounted(self.status_msg, |value| {
                 *value = crate::i18n::tr("realm_admin.invite_partial")
                     .replace("{ok}", &ok.to_string())
                     .replace("{total}", &total.to_string())
@@ -923,7 +907,7 @@ impl RealmMembersController {
         let api = match authed_api_with_sync(&base_url, api_token, wait_for) {
             Ok(api) => api,
             Err(error) => {
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("invalid server URL: {error}");
                 });
                 return;
@@ -935,7 +919,7 @@ impl RealmMembersController {
         {
             Ok(did) => did,
             Err(error) => {
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!(
                         "invite target resolve failed: {}",
                         crate::api_error::display_user_facing(&error)
@@ -959,14 +943,14 @@ impl RealmMembersController {
         {
             Ok(event) => event,
             Err(err) => {
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = format!("invite failed: {err:#}");
                 });
                 return;
             }
         };
         let op_id = submit_event.local_operation_id().to_string();
-        self.status_msg.revise(|value| {
+        revise_if_mounted(self.status_msg, |value| {
             *value = format!("submitting invite for {invitee_label}");
         });
         match api.dispatch_new_invite(&submit_event, &invitee).await {
@@ -986,34 +970,41 @@ impl RealmMembersController {
                 let record = match serde_json::to_value(&receipt) {
                     Ok(value) => value,
                     Err(error) => {
-                        self.status_msg.revise(|value|*value=format!("invite accepted but its local receipt could not be recorded: {error}"));
+                        revise_if_mounted(self.status_msg, |value| {
+                            *value = format!(
+                                "invite accepted but its local receipt could not be recorded: {error}"
+                            )
+                        });
                         return;
                     }
                 };
                 self.state_store.write(|store| {
                     store.append_raw_operation(op_id.clone(), Some(realm_id), record)
                 });
-                let mut next_members = self.members.get();
+                let mut next_members = self.members.try_get().unwrap_or_default();
                 upsert_pending_invite_profile(
                     &mut next_members,
                     &arkret_sdk::ActorId::account(invitee.account_id().clone()).to_string(),
                     Some(&invitee_label),
                     Some(&invite_id),
                 );
-                self.members.revise(|value| {
+                revise_if_mounted(self.members, |value| {
                     *value = next_members;
                 });
-                self.invite_target.revise(|value| {
+                revise_if_mounted(self.invite_target, |value| {
                     *value = String::new();
                 });
-                self.invite_modal_open.revise(|value| {
+                revise_if_mounted(self.invite_modal_open, |value| {
                     *value = false;
                 });
-                self.status_msg.revise(|value|{*value=format!(
-                    "invited {} (pending) fact {}; {}; MLS admission will reconcile after acceptance",
-                    invitee_label,
-                    short_protocol_id(&op_id), invite_delivery_summary(&delivery)
-                );});
+                revise_if_mounted(self.status_msg, |value| {
+                    *value = format!(
+                        "invited {} (pending) fact {}; {}; MLS admission will reconcile after acceptance",
+                        invitee_label,
+                        short_protocol_id(&op_id),
+                        invite_delivery_summary(&delivery)
+                    );
+                });
             }
             Err(error) => {
                 // A live-target collision is not a generic failure:
@@ -1033,7 +1024,7 @@ impl RealmMembersController {
                         crate::api_error::display_user_facing(&error)
                     ),
                 };
-                self.status_msg.revise(|value| {
+                revise_if_mounted(self.status_msg, |value| {
                     *value = message;
                 });
             }

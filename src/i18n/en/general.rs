@@ -1,6 +1,25 @@
 use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
+    dict.set("startup.check", "Opening Inkson securely");
+    dict.set(
+        "startup.check_detail",
+        "Checking whether another Inkson tab is already active…",
+    );
+    dict.set("startup.follower", "Inkson is already open");
+    dict.set("startup.follower_detail", "Another tab owns this browser profile. To protect encrypted state, this tab will not start synchronization.");
+    dict.set("startup.unavailable", "Inkson could not start safely");
+    dict.set("startup.unavailable_detail", "This browser cannot guarantee a single encrypted-state writer. Close other Inkson tabs, then retry.");
+    dict.set("startup.try_again", "Try again");
+    dict.set(
+        "chat.stream.truncated",
+        " Preview truncated; waiting for final message.",
+    );
+    dict.set(
+        "chat.stream.stalled",
+        " Generation paused; waiting for an update.",
+    );
+    dict.set("chat.stream.generating", "Generating…");
     dict.set("owned.allowed", "Local check allows this");
     dict.set("owned.unknown", "Local check inconclusive");
     dict.set("owned.pending", "Withdrawal is unconfirmed");

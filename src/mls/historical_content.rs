@@ -348,21 +348,6 @@ pub(crate) async fn prepare_retained_realm(
     Ok(())
 }
 
-pub(crate) async fn prepare_accepted_page_for_http(
-    http: &arkret_sdk::http_client::Client,
-    state: &crate::runtime::input::StateStoreHandle,
-    page: &impl crate::transport::own_station_results::AcceptedPageRows,
-) {
-    let result = async {
-        let source = crate::transport::own_station_results::client_for_http(http).await?;
-        prepare_accepted_page(&source, state, page).await
-    }
-    .await;
-    if let Err(error) = result {
-        tracing::warn!(%error, "public historical attribution remains pending");
-    }
-}
-
 pub(crate) async fn read_public_epoch(
     source: &OwnStationStateClient,
     state: &crate::runtime::input::StateStoreHandle,

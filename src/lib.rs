@@ -73,6 +73,8 @@ pub(crate) mod payload;
 pub(crate) mod pcr_authority;
 mod signing_stamp;
 pub(crate) mod station_connection;
+#[cfg(target_arch = "wasm32")]
+mod web_lock;
 // The former `offline` / `offline_queue` modules (P3B.5
 // offline write queue + drain worker) were removed — the entire chain
 // (enqueue helpers, drain worker, pending badge) had zero production

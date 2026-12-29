@@ -13,7 +13,7 @@ impl Backend {
     pub(crate) async fn open_test(path: std::path::PathBuf) -> anyhow::Result<Self> {
         tokio::task::spawn_blocking(move || {
             let conn=Connection::open(path)?;
-            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS current_entries(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;")?;
+            conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS current_entries(key TEXT PRIMARY KEY,value BLOB NOT NULL) WITHOUT ROWID;")?;
             Ok(Self{connection:Arc::new(Mutex::new(conn)),key:Arc::new([37;32])})
         }).await?
     }
@@ -47,7 +47,7 @@ impl Backend {
         #[cfg(not(test))]
         let mut conn = conn;
         conn.busy_timeout(std::time::Duration::from_secs(15))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS current_entries(key TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;")?;
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS current_entries(key TEXT PRIMARY KEY,value BLOB NOT NULL) WITHOUT ROWID;")?;
         #[cfg(test)]
         let key = [37; 32];
         #[cfg(not(test))]
@@ -86,7 +86,7 @@ impl Backend {
             .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("account index lock poisoned"))?;
-        let raw: Option<String> = conn
+        let raw: Option<Vec<u8>> = conn
             .query_row(
                 "SELECT value FROM current_entries WHERE key=?1",
                 [key],
@@ -114,7 +114,7 @@ impl Backend {
                 after.unwrap_or(""),
                 limit as i64
             ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
         )?;
         rows.map(|row| {
             let (key, value) = row?;
@@ -127,14 +127,14 @@ impl Backend {
             .connection
             .lock()
             .map_err(|_| anyhow::anyhow!("account raw lock poisoned"))?;
-        let raw: Option<String> = conn
+        let raw: Option<Vec<u8>> = conn
             .query_row(
                 "SELECT value FROM current_entries WHERE key=?1",
                 [key],
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(raw.map(String::into_bytes))
+        Ok(raw)
     }
     pub(crate) fn apply_checked_sync(
         &self,
@@ -165,7 +165,7 @@ impl Backend {
             .map_err(|_| anyhow::anyhow!("account index lock poisoned"))?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some((key, expected)) = check {
-            let raw: Option<String> = tx
+            let raw: Option<Vec<u8>> = tx
                 .query_row(
                     "SELECT value FROM current_entries WHERE key=?1",
                     [&key],
@@ -173,7 +173,7 @@ impl Backend {
                 )
                 .optional()?;
             let actual = if raw_check {
-                raw.map(String::into_bytes)
+                raw
             } else {
                 raw.map(|value| self.unpack(&key, value)).transpose()?
             };
@@ -186,8 +186,7 @@ impl Backend {
             tx.execute("DELETE FROM current_entries WHERE key=?1", [key])?;
         }
         for (write_index, (key, value)) in writes.into_iter().enumerate() {
-            let plain = serde_json::to_string(&(&key, String::from_utf8(value)?))?;
-            let wrapped = crate::secure_key_store::wrap_secret(&plain, &self.key)?;
+            let wrapped = crate::secure_key_store::wrap_bytes(&value, key.as_bytes(), &self.key)?;
             tx.execute("INSERT INTO current_entries(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,wrapped])?;
             #[cfg(test)]
             if write_index == 1
@@ -213,12 +212,9 @@ impl Backend {
         let this = self.clone();
         tokio::task::spawn_blocking(move || this.apply_checked_sync(check, deletes, writes)).await?
     }
-    fn unpack(&self, key: &str, value: String) -> anyhow::Result<Vec<u8>> {
-        let plain = crate::secure_key_store::unwrap_secret(&value, &self.key)?
-            .ok_or_else(|| anyhow::anyhow!("current entry authentication failed"))?;
-        let (bound_key, payload): (String, String) = serde_json::from_str(&plain)?;
-        anyhow::ensure!(bound_key == key, "current entry key binding differs");
-        Ok(payload.into_bytes())
+    fn unpack(&self, key: &str, value: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+        crate::secure_key_store::unwrap_bytes(&value, key.as_bytes(), &self.key)?
+            .ok_or_else(|| anyhow::anyhow!("current entry authentication failed"))
     }
     pub(crate) async fn get(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
         let this = self.clone();
@@ -228,7 +224,7 @@ impl Backend {
                 .connection
                 .lock()
                 .map_err(|_| anyhow::anyhow!("current index lock poisoned"))?;
-            let raw: Option<String> = conn
+            let raw: Option<Vec<u8>> = conn
                 .query_row(
                     "SELECT value FROM current_entries WHERE key=?1",
                     [&key],
@@ -254,7 +250,7 @@ impl Backend {
         tokio::task::spawn_blocking(move || {
             let conn=this.connection.lock().map_err(|_|anyhow::anyhow!("current index lock poisoned"))?;
             let mut statement=conn.prepare("SELECT key,value FROM current_entries WHERE key>=?1 AND key<?2 AND key>?3 ORDER BY key LIMIT ?4")?;
-            let rows=statement.query_map(params![lower,format!("{prefix}~"),after,limit as i64],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?;
+            let rows=statement.query_map(params![lower,format!("{prefix}~"),after,limit as i64],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Vec<u8>>(1)?)))?;
             let mut out=Vec::new();
             for row in rows {let (key,value)=row?;let bytes=this.unpack(&key,value)?;out.push((key,bytes));}
             Ok(out)
@@ -300,7 +296,7 @@ pub(crate) struct Snapshot<'a> {
 }
 impl Snapshot<'_> {
     pub(crate) fn get_sync(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
-        let raw: Option<String> = self
+        let raw: Option<Vec<u8>> = self
             .connection
             .query_row(
                 "SELECT value FROM current_entries WHERE key=?1",
@@ -328,7 +324,7 @@ impl Snapshot<'_> {
                 after.unwrap_or(""),
                 limit as i64
             ],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
         )?;
         rows.map(|row| {
             let (key, value) = row?;
@@ -354,6 +350,14 @@ impl Backend {
         transaction.commit()?;
         Ok(result)
     }
+    #[cfg(test)]
+    pub(crate) fn with_wrong_key_for_test(&self) -> Self {
+        Self {
+            connection: self.connection.clone(),
+            key: Arc::new([0x91; 32]),
+        }
+    }
+
     #[cfg(any(test, feature = "spec-conformance"))]
     pub(crate) fn execute_for_test(&self, sql: &str) -> anyhow::Result<()> {
         self.connection

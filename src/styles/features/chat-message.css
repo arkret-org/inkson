@@ -360,7 +360,7 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
-  min-height: 24px;
+  min-height: 28px;
   line-height: var(--leading-tight);
   padding-right: 40px;
 }

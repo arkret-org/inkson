@@ -1,9 +1,8 @@
 use super::*;
 
 impl IndexedDbSecureKeyStore {
-    pub(super) async fn load_or_derive_wrapping_key(
+    pub(super) async fn load_or_generate_wrapping_key(
         db: &web_sys::IdbDatabase,
-        service_name: &str,
     ) -> Result<wasm_bindgen::JsValue, SecureKeyStoreError> {
         // Read the existing CryptoKey if present; else generate +
         // store. IndexedDB preserves the `extractable: false`
@@ -11,26 +10,11 @@ impl IndexedDbSecureKeyStore {
         if let Some(existing) =
             Self::idb_get_value(db, Self::OBJECT_STORE_KEYS, Self::WRAPPING_KEY_PRIMARY).await?
         {
-            // DECISIVE DIAGNOSTIC: if the wrapping key persists across reloads we
-            // hit this branch every time after first install, and encrypted
-            // entries stay decryptable. If instead we keep falling through to the
-            // "derived fresh" branch below on every reload, the persisted
-            // `primary` CryptoKey is NOT surviving the IndexedDB round-trip — that
-            // is the wrapping-key instability that orphans the MLS init key.
-            tracing::debug!(target: "secure_store", "wrapping key: LOADED existing primary (stable across reloads)");
             return Ok(existing);
         }
-        tracing::warn!(target: "secure_store", "wrapping key: DERIVED FRESH primary (no existing found — if this fires on EVERY reload, the key is not persisting and all prior entries are orphaned)");
-        let key = Self::derive_fresh_wrapping_key(service_name).await?;
-        // Atomic store-if-absent (`add`, NOT `put`). A second store that
-        // initialises concurrently may have derived and persisted its own
-        // random-salt wrapping key while we were deriving ours; a blind `put`
-        // would OVERWRITE it, orphaning every entry that store already encrypted
-        // (the next load decrypts them with the wrong key → `OperationError` →
-        // the secret silently vanishes, e.g. the MLS KeyPackage init key →
-        // "no local KeyPackage identity state"). `add` fails when "primary"
-        // already exists, so the first writer wins and every instance converges
-        // on the one wrapping key.
+        let key = Self::generate_wrapping_key().await?;
+        // Only the first writer may install a primary. Replacing it would
+        // orphan every secret already encrypted by a concurrent initializer.
         match Self::idb_add_value(
             db,
             Self::OBJECT_STORE_KEYS,
@@ -50,11 +34,9 @@ impl IndexedDbSecureKeyStore {
         }
     }
 
-    pub(super) async fn derive_fresh_wrapping_key(
-        service_name: &str,
-    ) -> Result<wasm_bindgen::JsValue, SecureKeyStoreError> {
-        use js_sys::{Array, Object, Reflect, Uint8Array};
-        use wasm_bindgen::{JsCast, JsValue};
+    async fn generate_wrapping_key() -> Result<wasm_bindgen::JsValue, SecureKeyStoreError> {
+        use js_sys::{Array, Object, Reflect};
+        use wasm_bindgen::JsValue;
         let window = web_sys::window().ok_or(SecureKeyStoreError::Unsupported(
             "web_sys::window unavailable",
         ))?;
@@ -62,82 +44,16 @@ impl IndexedDbSecureKeyStore {
             .crypto()
             .map_err(|err| browser_store_error("crypto", err))?
             .subtle();
-        // Step 1: import the service_name bytes as a PBKDF2 base key.
-        let base_material = Uint8Array::new_with_length(service_name.len() as u32);
-        base_material.copy_from(service_name.as_bytes());
-        let pbkdf2_usages = Array::new();
-        pbkdf2_usages.push(&JsValue::from_str("deriveKey"));
-        let base_key_promise = subtle
-            .import_key_with_str(
-                "raw",
-                base_material.as_ref(),
-                "PBKDF2",
-                false,
-                &JsValue::from(pbkdf2_usages),
-            )
-            .map_err(|err| {
-                SecureKeyStoreError::Backend(format!("subtle.importKey PBKDF2: {err:?}"))
-            })?;
-        let base_key =
-            Self::await_web_crypto_promise(base_key_promise, "subtle.importKey PBKDF2").await?;
-        // Step 2: deriveKey → AES-GCM 256, extractable=false.
-        let mut salt = [0u8; Self::SALT_BYTES];
-        getrandom::fill(&mut salt)
-            .map_err(|err| SecureKeyStoreError::Backend(format!("getrandom salt: {err}")))?;
-        let salt_array = Uint8Array::new_with_length(Self::SALT_BYTES as u32);
-        salt_array.copy_from(&salt);
-        let derive_algo = Object::new();
-        Reflect::set(
-            &derive_algo,
-            &JsValue::from_str("name"),
-            &JsValue::from_str("PBKDF2"),
-        )
-        .map_err(|err| SecureKeyStoreError::Backend(format!("derive name set: {err:?}")))?;
-        Reflect::set(&derive_algo, &JsValue::from_str("salt"), &salt_array)
-            .map_err(|err| SecureKeyStoreError::Backend(format!("derive salt set: {err:?}")))?;
-        Reflect::set(
-            &derive_algo,
-            &JsValue::from_str("iterations"),
-            &JsValue::from_f64(Self::PBKDF2_ITERATIONS as f64),
-        )
-        .map_err(|err| SecureKeyStoreError::Backend(format!("derive iter set: {err:?}")))?;
-        Reflect::set(
-            &derive_algo,
-            &JsValue::from_str("hash"),
-            &JsValue::from_str("SHA-256"),
-        )
-        .map_err(|err| SecureKeyStoreError::Backend(format!("derive hash set: {err:?}")))?;
-        let derived_algo = Object::new();
-        Reflect::set(
-            &derived_algo,
-            &JsValue::from_str("name"),
-            &JsValue::from_str("AES-GCM"),
-        )
-        .map_err(|err| SecureKeyStoreError::Backend(format!("derived name set: {err:?}")))?;
-        Reflect::set(
-            &derived_algo,
-            &JsValue::from_str("length"),
-            &JsValue::from_f64(256.0),
-        )
-        .map_err(|err| SecureKeyStoreError::Backend(format!("derived length set: {err:?}")))?;
-        let aes_usages = Array::new();
-        aes_usages.push(&JsValue::from_str("encrypt"));
-        aes_usages.push(&JsValue::from_str("decrypt"));
-        let base_key_typed: web_sys::CryptoKey = base_key.dyn_into().map_err(|_| {
-            SecureKeyStoreError::Backend("PBKDF2 importKey did not yield CryptoKey".to_owned())
-        })?;
-        let derive_promise = subtle
-            .derive_key_with_object_and_object(
-                &derive_algo,
-                &base_key_typed,
-                &derived_algo,
-                false,
-                &JsValue::from(aes_usages),
-            )
-            .map_err(|err| browser_store_error("subtle.deriveKey", err))?;
-        let derived =
-            Self::await_web_crypto_promise(derive_promise, "subtle.deriveKey PBKDF2").await?;
-        Ok(derived)
+        let algorithm = Object::new();
+        Reflect::set(&algorithm, &"name".into(), &"AES-GCM".into())
+            .map_err(|err| browser_store_error("AES-GCM name", err))?;
+        Reflect::set(&algorithm, &"length".into(), &JsValue::from_f64(256.0))
+            .map_err(|err| browser_store_error("AES-GCM length", err))?;
+        let usages = Array::of2(&"encrypt".into(), &"decrypt".into());
+        let promise = subtle
+            .generate_key_with_object(&algorithm, false, &usages)
+            .map_err(|err| browser_store_error("subtle.generateKey", err))?;
+        Self::await_web_crypto_promise(promise, "subtle.generateKey AES-GCM").await
     }
 
     pub(super) async fn load_and_decrypt_cache(
@@ -179,7 +95,7 @@ impl IndexedDbSecureKeyStore {
         }
         // Self-heal. If the wrapping key decrypted at least one entry it IS the
         // valid key, so the failures are entries a transient second store
-        // encrypted under a different random-salt key before this one won — now
+        // encrypted under a different wrapping key before this one won — now
         // permanently undecryptable ghosts. Purge them so their values
         // re-bootstrap cleanly (DPoP repaired from the signing seed, the MLS
         // KeyPackage republished with a fresh init key) instead of staying dead

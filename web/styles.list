@@ -18,6 +18,10 @@ src/styles/components/utilities.css
 src/styles/components/semantic-host.css
 src/styles/features/app-shell.css
 src/styles/features/sidebar-nav.css
+src/styles/features/sidebar-rows.css
+src/styles/features/sidebar-switcher.css
+src/styles/features/workspace-shell.css
+src/styles/features/sidebar-realm-contents.css
 src/styles/features/topbar.css
 src/styles/features/account-page.css
 src/styles/features/command-palette.css

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use glory::prelude::*;
 
 use super::*;
-use crate::presentation::{InksonContext, SharedStateStore};
+use crate::presentation::{InksonContext, SharedStateStore, revise_if_mounted};
 
 /// Signals the settings writes fold their outcome back into.
 #[derive(Clone)]

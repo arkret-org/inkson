@@ -155,13 +155,13 @@ pub(super) fn chat_timeline(
                             if card.truncated {
                                 body.push(paragraph(
                                     "message-stream-truncated",
-                                    " Preview truncated; waiting for final message.",
+                                    crate::i18n::tr("chat.stream.truncated"),
                                 ));
                             }
                             if card.stalled {
                                 body.push(paragraph(
                                     "message-stream-stalled",
-                                    " Generation paused; waiting for an update.",
+                                    crate::i18n::tr("chat.stream.stalled"),
                                 ));
                             }
                             block(
@@ -175,7 +175,10 @@ pub(super) fn chat_timeline(
                                         "message-meta",
                                         vec![
                                             paragraph("message-sender", card.sender_actor_id),
-                                            paragraph("message-stream-badge", "Generating…"),
+                                            paragraph(
+                                                "message-stream-badge",
+                                                crate::i18n::tr("chat.stream.generating"),
+                                            ),
                                         ],
                                     ),
                                     block("msg-body", body),

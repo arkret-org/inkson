@@ -9,6 +9,7 @@ use arkret_models_collaboration::sync_frames::websocket::WebSocketTransportActio
 #[cfg(not(target_arch = "wasm32"))]
 use arkret_wire::websocket_binding::WEBSOCKET_HARD_MAX_FRAME_BYTES;
 use arkret_wire::websocket_binding::WebSocketCloseCode;
+#[cfg(not(target_arch = "wasm32"))]
 use garth::websocket::CLIENT_MAX_FRAME_BYTES;
 #[cfg(test)]
 use garth::websocket::WebSocketTransportSelector;

@@ -831,7 +831,6 @@ fn private_view_requires_mls_context() {
     let (_, _, key) = content_burst_fixture();
     let f = fixture_at_host(44, 45, &key);
     let snapshot = f.snapshot(2);
-    use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
     let (_, value) = snapshot.sidecar_history_definition().unwrap();
     let missing = serde_json::json!({"sidecar":value,"access_readiness":"ready","effective_endpoints":[],"main_strand_id":arkret_sdk::StrandId::from_event_id(&f.rows[1].event.event_id)});
     assert!(serde_json::from_value::<arkret_sdk::SidecarView>(missing).is_err());

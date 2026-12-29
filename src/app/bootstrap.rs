@@ -686,6 +686,9 @@ async fn publish_fresh_local_mls_key_package_batch(
             return Ok((vec![], None));
         }
         let mut records = Vec::with_capacity(count);
+        #[cfg(target_arch = "wasm32")]
+        let mut private_keys =
+            zeroize::Zeroizing::new(Vec::<(String, Option<Vec<u8>>)>::with_capacity(count));
         for _ in 0..count {
             let identity =
                 crate::mls_api_helpers::ordinary_mls_identity(authority.clone(), device_id.clone())
@@ -697,13 +700,26 @@ async fn publish_fresh_local_mls_key_package_batch(
             let private_state = identity
                 .export_private_state()
                 .map_err(|error| format!("export MLS KeyPackage identity state: {error}"))?;
-            // Durably persist the init private key BEFORE the KeyPackage is advertised
-            // to the server (below). The init key lives IndexedDB-only with no
-            // localStorage mirror, and the plain sync store is fire-and-forget — an
-            // unload/reload race would drop it and leave every Welcome addressed to this
-            // KeyPackage permanently undecryptable ("no local KeyPackage identity
-            // state"). Awaiting the durable write closes that gap: once the server holds
-            // the KeyPackage, the local init key is guaranteed on disk.
+            // Fresh keys are exclusively owned by this unpublished batch.
+            // IndexedDB commits them together with the upload journal.
+            #[cfg(target_arch = "wasm32")]
+            {
+                use base64::Engine as _;
+                if private_state.is_empty() {
+                    return Err("empty MLS KeyPackage private state".into());
+                }
+                let slot = crate::mls::runtime::mls_key_package_identity_state_key(
+                    authority,
+                    device_id,
+                    &keypackage_ref,
+                )
+                .map_err(|error| error.to_string())?;
+                let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(&private_state)
+                    .into_bytes();
+                private_keys.push((slot, Some(bytes)));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             crate::mls::runtime::store_mls_key_package_identity_state_durable(
                 secure_store,
                 authority,
@@ -737,12 +753,13 @@ async fn publish_fresh_local_mls_key_package_batch(
             records,
         };
         let bytes = serde_json::to_vec(&batch).map_err(|e| e.to_string())?;
-        // The CAS publishes one complete batch only after every private key is durable.
-        if !secure_store
-            .compare_exchange_secret_bytes_durable(&key, old.as_ref().map(|b| b.as_slice()), &bytes)
-            .await
-            .map_err(|e| e.to_string())?
-        {
+        let expected = old.as_ref().map(|b| b.as_slice());
+        #[cfg(target_arch = "wasm32")]
+        let freeze =
+            secure_store.compare_exchange_records_durable(&key, expected, &bytes, &private_keys);
+        #[cfg(not(target_arch = "wasm32"))]
+        let freeze = secure_store.compare_exchange_secret_bytes_durable(&key, expected, &bytes);
+        if !freeze.await.map_err(|e| e.to_string())? {
             return Err("Another runtime froze a KeyPackage batch".into());
         }
         (batch, bytes)

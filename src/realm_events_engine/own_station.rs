@@ -168,7 +168,6 @@ fn verified_sidecar_project(
     account: &arkret_sdk::AccountId,
     id: &arkret_sdk::RealmId,
 ) -> garth::Result<arkret_sdk::RealmId> {
-    use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
     let (snapshot, _) = store
         .verified_sidecar_inputs(id.as_str())
         .map_err(protocol)?;
@@ -259,7 +258,6 @@ pub(crate) async fn recover_isolated_stream(
     admit_stream_window(
         &client,
         Some(&response),
-        &mut Default::default(),
         &mut proof,
         &window,
         vec![],
@@ -483,7 +481,6 @@ async fn admit_account_delta(
             .insert(w.stream_ref.clone(), replica.clone());
         accepted.own_replicas.insert(w.stream_ref.clone(), replica);
         accepted.own_pages.push(page);
-        accepted.own_windows.push((w.clone(), 1));
     }
     if !claimed.is_empty() {
         return Err(protocol("Account originals outside stream windows"));
@@ -597,7 +594,6 @@ pub(super) async fn account_frame(
             admit_window(
                 &client,
                 response.as_ref(),
-                recovery,
                 &mut accepted,
                 window,
                 rows,
@@ -748,7 +744,6 @@ pub(super) async fn account_frame(
         admit_window(
             &client,
             response.as_ref(),
-            recovery,
             &mut accepted,
             window,
             entry.committed_events.iter().collect(),
@@ -775,16 +770,13 @@ pub(super) async fn account_frame(
 async fn admit_window(
     client: &OwnStationStateClient,
     response: Option<&super::OwnRealmSnapshot>,
-    recovery: &mut super::AccountRecoveryHistory,
     accepted: &mut VerifiedAccountFrame,
     window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
     rows: Vec<&CommittedEventView>,
     is_sidecar: bool,
 ) -> garth::Result<()> {
-    let result = admit_stream_window(
-        client, response, recovery, accepted, window, rows, is_sidecar, None,
-    )
-    .await;
+    let result =
+        admit_stream_window(client, response, accepted, window, rows, is_sidecar, None).await;
     match result {
         Err(error) if isolated_read_failure(&error) => {
             client.session()?;
@@ -797,62 +789,39 @@ async fn admit_window(
 async fn admit_stream_window(
     client: &OwnStationStateClient,
     response: Option<&super::OwnRealmSnapshot>,
-    recovery: &mut super::AccountRecoveryHistory,
     accepted: &mut VerifiedAccountFrame,
     window: &arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow,
     rows: Vec<&CommittedEventView>,
     is_sidecar: bool,
     checkpoint: Option<&arkret_sdk::CommitStreamHead>,
 ) -> garth::Result<()> {
-    let session = client.session()?;
+    client.session()?;
     let snapshot = response.map(|r| r.value()).transpose()?;
-    // Exact frozen windows may reuse their already admitted capabilities.
-    // A different local provider/grant or window requires fresh self reads.
-    let cached = recovery.windows.remove(&window.stream_ref).filter(|saved| {
-        // Retrying private history must recheck the exact basis at H even when a
-        // later current cut or local session happens to look identical.
-        !is_sidecar
-            && saved.window == *window
-            && &saved.session == session
-            && saved.replica.snapshot() == snapshot
-            && saved.pages.iter().all(|page| page.session() == session)
-    });
-    let (mut replica, cached_pages) = match cached {
-        Some(saved) => (saved.replica, Some(saved.pages)),
-        None => (
-            if is_sidecar {
-                let StreamRef::Realm { realm_id } = &window.stream_ref else {
-                    return Err(protocol(
-                        "Private subscription window does not select a Sidecar Realm",
-                    ));
-                };
-                OwnStationReplica::for_sidecar(realm_id.clone())
-            } else {
-                OwnStationReplica::for_stream(window.stream_ref.clone())
-            },
-            None,
-        ),
+    let mut replica = if is_sidecar {
+        let StreamRef::Realm { realm_id } = &window.stream_ref else {
+            return Err(protocol(
+                "Private subscription window does not select a Sidecar Realm",
+            ));
+        };
+        OwnStationReplica::for_sidecar(realm_id.clone())
+    } else {
+        OwnStationReplica::for_stream(window.stream_ref.clone())
     };
     // Fresh current disclosure must still cover the admitted history;
     // install_bound_snapshot rejects a changed session, rollback or fork.
     if let Some(response) = response {
         replica.install_bound_snapshot(response)?;
     }
-    let pages = match cached_pages {
-        Some(pages) => Some(pages),
-        None => {
-            match crate::runtime::boxed_future_from(|| {
-                window_pages_after(client, response, &mut replica, window, checkpoint)
-            })
-            .await
-            {
-                Err(error) if error.is_stream_interruption() => {
-                    accepted.isolate(window)?;
-                    return Ok(());
-                }
-                other => other?,
-            }
+    let pages = match crate::runtime::boxed_future_from(|| {
+        window_pages_after(client, response, &mut replica, window, checkpoint)
+    })
+    .await
+    {
+        Err(error) if error.is_stream_interruption() => {
+            accepted.isolate(window)?;
+            return Ok(());
         }
+        other => other?,
     };
     let Some(pages) = pages else {
         accepted.isolate(window)?;
@@ -902,7 +871,6 @@ async fn admit_stream_window(
     accepted
         .own_replicas
         .insert(window.stream_ref.clone(), replica);
-    accepted.own_windows.push((window.clone(), pages.len()));
     accepted.own_pages.extend(pages);
 
     Ok(())

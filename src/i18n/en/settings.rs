@@ -519,6 +519,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.avatar.zoom", "Zoom");
     dict.set("settings.avatar.pan_x", "Horizontal");
     dict.set("settings.avatar.pan_y", "Vertical");
+    dict.set(
+        "settings.avatar.mirror_update_failed",
+        "Avatar updated, but preference sync failed",
+    );
+    dict.set(
+        "settings.avatar.mirror_remove_failed",
+        "Avatar removed, but preference sync failed",
+    );
+    dict.set("settings.avatar.remove_failed", "Avatar removal failed");
     dict.set("settings.avatar.error", "Avatar upload failed");
     dict.set("settings.account.identity", "Account identity");
     dict.set("settings.profile.display_name", "Display name");

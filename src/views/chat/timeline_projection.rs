@@ -331,7 +331,7 @@ pub(super) fn timeline_projection_basis(
         let _ = context.realm_live_epoch.get();
         let _ = context.state_revision.get();
         let next = read();
-        if published.get_untracked() != next {
+        if published.with_untracked(|previous| previous != &next) {
             published.revise(|value| *value = next);
         }
     });

@@ -59,16 +59,10 @@ impl IndexedDbSecureKeyStore {
     pub(super) const OBJECT_STORE_ENTRIES: &'static str = "entries";
     pub(super) const OBJECT_STORE_KEYS: &'static str = "wrapping_keys";
     pub(super) const WRAPPING_KEY_PRIMARY: &'static str = "primary";
-    /// Key-derivation parameters. PBKDF2 over a stable installation
-    /// salt → AES-GCM 256-bit non-extractable key. Iterations are
-    /// 100k to keep init cost bounded; in-origin attackers don't
-    /// benefit from raising it.
-    pub(super) const PBKDF2_ITERATIONS: u32 = 100_000;
-    pub(super) const SALT_BYTES: usize = 16;
     const OPEN_DB_TIMEOUT_MS: i32 = 12_000;
     pub(super) const WEB_CRYPTO_TIMEOUT_MS: u64 = 12_000;
 
-    /// Open / create the IndexedDB database, derive (or recover) the
+    /// Open / create the IndexedDB database, generate (or recover) the
     /// non-extractable AES-GCM wrapping key, then decrypt every
     /// existing entry into the in-process cache. Returns a fully
     /// initialised store ready for sync access via the
@@ -77,8 +71,8 @@ impl IndexedDbSecureKeyStore {
         let db_name = format!("inkson.secret.{service_name}");
         Self::trace_bootstrap_stage("1/3 open IndexedDB");
         let db = Self::open_db(&db_name).await?;
-        Self::trace_bootstrap_stage("2/3 load or derive wrapping key");
-        let crypto_key = Self::load_or_derive_wrapping_key(&db, service_name).await?;
+        Self::trace_bootstrap_stage("2/3 load or generate wrapping key");
+        let crypto_key = Self::load_or_generate_wrapping_key(&db).await?;
         Self::trace_bootstrap_stage("3/3 decrypt cached entries");
         let cache = Self::load_and_decrypt_cache(&db, &crypto_key).await?;
         Self::trace_bootstrap_stage("ready");
@@ -297,6 +291,18 @@ impl IndexedDbSecureKeyStore {
         let db: web_sys::IdbDatabase = result.dyn_into().map_err(|_| {
             SecureKeyStoreError::Backend("open did not return IdbDatabase".to_owned())
         })?;
+        let close = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(
+            |event: web_sys::Event| {
+                if let Some(db) = event
+                    .target()
+                    .and_then(|t| t.dyn_into::<web_sys::IdbDatabase>().ok())
+                {
+                    db.close();
+                }
+            },
+        )
+        .into_js_value();
+        db.set_onversionchange(Some(close.unchecked_ref()));
         Ok(db)
     }
 

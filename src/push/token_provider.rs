@@ -285,6 +285,9 @@ pub fn decode_vapid_application_server_key(value: &str) -> anyhow::Result<Vec<u8
 }
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) static BLIND_WAKEUP: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(target_arch = "wasm32")]
 async fn web_push_subscribe(
     service_worker_path: &str,
     vapid_application_server_key: Option<&str>,
@@ -309,13 +312,30 @@ async fn web_push_subscribe(
         .dyn_into()
         .map_err(|_| anyhow::anyhow!("serviceWorker.register did not return a registration"))?;
 
+    let ready = sw_container
+        .ready()
+        .map_err(|err| anyhow::anyhow!("serviceWorker.ready unavailable: {err:?}"))?;
+    let active = tokio::select! {
+        result = JsFuture::from(ready) => result
+            .map_err(|err| anyhow::anyhow!("serviceWorker.ready failed: {err:?}"))?,
+        () = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(15)) =>
+            anyhow::bail!("service worker activation timed out"),
+    };
+    let active: ServiceWorkerRegistration = active
+        .dyn_into()
+        .map_err(|_| anyhow::anyhow!("invalid active service worker registration"))?;
+    anyhow::ensure!(
+        active.scope() == registration.scope(),
+        "unexpected service worker scope"
+    );
+
     // Step 2 — subscribe via PushManager with userVisibleOnly + the
     // optional VAPID `applicationServerKey`. The W3C Push API requires
     // `applicationServerKey` to be either a base64url string or a
     // BufferSource — Chromium / Firefox both accept a `Uint8Array`, so
     // we always feed the raw bytes through `js_sys::Uint8Array::from`
     // which produces a `BufferSource` view the API accepts.
-    let push_manager: PushManager = registration
+    let push_manager: PushManager = active
         .push_manager()
         .map_err(|err| anyhow::anyhow!("registration.pushManager unavailable: {err:?}"))?;
     let opts = PushSubscriptionOptionsInit::new();

@@ -104,9 +104,7 @@ pub(super) async fn assert_original_read(
             }
             "missing_founder" => reply_founding["committed_events"] = json!([rows[0]]),
             "wrong_floor" => reply_founding["readable_floor"]["oldest_position"] = json!(1),
-            "altered_native_log" => {
-                reply_logs["proof"][0]["proofValue"] = json!("zForged")
-            }
+            "altered_native_log" => reply_logs["proof"][0]["proofValue"] = json!("zForged"),
             _ => {}
         }
         let mut bodies = vec![reply_current, first.clone()];

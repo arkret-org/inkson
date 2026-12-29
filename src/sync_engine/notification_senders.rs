@@ -9,7 +9,14 @@ use crate::state::StoredNotification;
 pub(super) async fn resolve_pending(projector: &InksonAccountProjector) {
     let mut retry_after = BTreeMap::new();
     loop {
-        crate::runtime_helpers::sleep_for(Duration::from_secs(1)).await;
+        let wait = crate::runtime_helpers::sleep_for(Duration::from_secs(1));
+        #[cfg(target_arch = "wasm32")]
+        tokio::select! {
+            () = wait => {},
+            () = crate::push::BLIND_WAKEUP.notified() => {},
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        wait.await;
         if !projector.fence() {
             return;
         }
@@ -17,30 +24,32 @@ pub(super) async fn resolve_pending(projector: &InksonAccountProjector) {
         retry_after.retain(|_, until| *until > now);
         let account = &projector.ctx.account.authority;
         let pending = projector.ctx.state_store.read(|store| {
-            let state = store.load();
-            if state.client_blocklist.is_empty() {
-                return Vec::new();
-            }
-            let mut seen = BTreeSet::new();
-            state
-                .notification_projection
-                .iter()
-                .rev()
-                .filter_map(|item| {
-                    let StoredNotification::Event { notification, .. } = item else {
-                        return None;
-                    };
-                    if notification.actor_id.as_account_id() != Some(account)
-                        || crate::notification_sound::notification_filter(item, &state).is_some()
-                    {
-                        return None;
-                    }
-                    let arkret_sdk::NotificationSource::Event(source) = &notification.source;
-                    let id = &source.source_event_id;
-                    (!retry_after.contains_key(id) && seen.insert(id.clone())).then(|| id.clone())
-                })
-                .take(8)
-                .collect::<Vec<_>>()
+            store.with_unoverlaid_account_fields(|state| {
+                if state.client_blocklist.is_empty() {
+                    return Vec::new();
+                }
+                let mut seen = BTreeSet::new();
+                state
+                    .notification_projection
+                    .iter()
+                    .rev()
+                    .filter_map(|item| {
+                        let StoredNotification::Event { notification, .. } = item else {
+                            return None;
+                        };
+                        if notification.actor_id.as_account_id() != Some(account)
+                            || crate::notification_sound::notification_filter(item, state).is_some()
+                        {
+                            return None;
+                        }
+                        let arkret_sdk::NotificationSource::Event(source) = &notification.source;
+                        let id = &source.source_event_id;
+                        (!retry_after.contains_key(id) && seen.insert(id.clone()))
+                            .then(|| id.clone())
+                    })
+                    .take(8)
+                    .collect::<Vec<_>>()
+            })
         });
         if pending.is_empty() {
             continue;

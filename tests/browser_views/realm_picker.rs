@@ -1,14 +1,12 @@
 //! The production controlled preference picker mounted in a browser.
-#![cfg(all(target_arch = "wasm32", feature = "web"))]
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use glory::Cage;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_test::*;
-#[path = "support/glory_web.rs"]
-mod glory_web;
-wasm_bindgen_test_configure!(run_in_browser);
+
+use super::glory_web;
 type Options = Vec<(String, String)>;
 type Handles = (Cage<Options>, Cage<String>);
 fn realm(byte: u8) -> String {

@@ -468,6 +468,31 @@ fn install_browser_navigation(scope: &Scope, context: &Rc<InksonContext>) {
     let Some(window) = web_sys::window() else {
         return;
     };
+    // A push is only a hint. The authenticated subscription still owns the
+    // cursor and all notification data, including the sender evidence.
+    if let Ok(target) = js_sys::Reflect::get(window.navigator().as_ref(), &"serviceWorker".into())
+        .and_then(|value| value.dyn_into::<web_sys::EventTarget>())
+    {
+        let callback = Closure::new(|event: web_sys::Event| {
+            if event.is_trusted()
+                && let Some(message) = event.dyn_ref::<web_sys::MessageEvent>()
+                && message.data().as_string().as_deref() == Some("inkson-wakeup")
+            {
+                crate::push::BLIND_WAKEUP.notify_one();
+            }
+        });
+        if target
+            .add_event_listener_with_callback("message", callback.as_ref().unchecked_ref())
+            .is_ok()
+            && let Err(error) = scope.retain(Listener {
+                event: "message",
+                target,
+                callback,
+            })
+        {
+            scope.report_error(error);
+        }
+    }
     let title_context = context.clone();
     scope.effect(move || {
         let route = title_context.route.get();

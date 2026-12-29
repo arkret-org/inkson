@@ -9,10 +9,7 @@ use arkret_models_crypto::{
     RecoveryWelcomeRealmSummary, SecurityTransaction, SecurityTransactionCreateRequestBody,
 };
 use arkret_models_identity::RecoveryCompletionGrantRequestBody;
-use arkret_wire::{
-    BackupSeriesId, Base64UrlString, Did, EventAdmissionSubmission, EventId, Hash, SchemaId,
-    TransactionId,
-};
+use arkret_wire::{Base64UrlString, Did, EventId, SchemaId, TransactionId};
 use garth::{SecurityTransactionEngine, SecurityTransactionStore, SecurityTransactionTransport};
 use zeroize::{Zeroize, Zeroizing};
 

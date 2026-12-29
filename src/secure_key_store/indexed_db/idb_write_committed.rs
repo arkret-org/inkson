@@ -209,6 +209,14 @@ impl IndexedDbSecureKeyStore {
         crypto_key: &wasm_bindgen::JsValue,
         plain: &[u8],
     ) -> Result<(Vec<u8>, Vec<u8>), SecureKeyStoreError> {
+        Self::subtle_encrypt_bound(crypto_key, plain, b"").await
+    }
+
+    pub(super) async fn subtle_encrypt_bound(
+        crypto_key: &wasm_bindgen::JsValue,
+        plain: &[u8],
+        aad: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), SecureKeyStoreError> {
         use js_sys::{Object, Reflect, Uint8Array};
         use wasm_bindgen::{JsCast, JsValue};
         let window = web_sys::window().ok_or(SecureKeyStoreError::Unsupported(
@@ -224,6 +232,11 @@ impl IndexedDbSecureKeyStore {
         let iv_array = Uint8Array::new_with_length(12);
         iv_array.copy_from(&iv);
         let algo = Object::new();
+        if !aad.is_empty() {
+            Reflect::set(&algo, &"additionalData".into(), &Uint8Array::from(aad)).map_err(
+                |err| SecureKeyStoreError::Backend(format!("AES-GCM additional data: {err:?}")),
+            )?;
+        }
         Reflect::set(
             &algo,
             &JsValue::from_str("name"),
@@ -255,6 +268,14 @@ impl IndexedDbSecureKeyStore {
         crypto_key: &wasm_bindgen::JsValue,
         packed: &[u8],
     ) -> Result<Vec<u8>, SecureKeyStoreError> {
+        Self::subtle_decrypt_bound(crypto_key, packed, b"").await
+    }
+
+    pub(super) async fn subtle_decrypt_bound(
+        crypto_key: &wasm_bindgen::JsValue,
+        packed: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, SecureKeyStoreError> {
         use js_sys::{Object, Reflect, Uint8Array};
         use wasm_bindgen::{JsCast, JsValue};
         if packed.len() < 12 {
@@ -273,6 +294,11 @@ impl IndexedDbSecureKeyStore {
         let iv_array = Uint8Array::new_with_length(12);
         iv_array.copy_from(iv);
         let algo = Object::new();
+        if !aad.is_empty() {
+            Reflect::set(&algo, &"additionalData".into(), &Uint8Array::from(aad)).map_err(
+                |err| SecureKeyStoreError::Backend(format!("AES-GCM additional data: {err:?}")),
+            )?;
+        }
         Reflect::set(
             &algo,
             &JsValue::from_str("name"),

@@ -60,6 +60,52 @@ fn notification_baseline_resumes_after_restart_and_preserves_local_read() {
     first
         .apply_notification_frame(&page(vec![row.clone()], false), &actor, &joined)
         .unwrap();
+    let before = first.cached.demand_sync.clone();
+    let event = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [42; 32]);
+    let second = arkret_sdk::derive_notification_projection_id(
+        actor.as_account_id().unwrap(),
+        &arkret_sdk::ScopeRef::Realm {
+            realm_id: REALM.parse().unwrap(),
+        },
+        &event,
+        arkret_sdk::OrdinaryNotificationKind::Message,
+    )
+    .unwrap();
+    let mut another = row.clone();
+    another["id"] = json!(second);
+    another["data"]["source_event_id"] = json!(event);
+    first
+        .apply_notification_frame(&page(vec![another.clone()], false), &actor, &joined)
+        .unwrap();
+    let mut changes = super::super::account_items::Changes::default();
+    first
+        .cached
+        .demand_sync
+        .durable_changes(&before, &mut changes)
+        .unwrap();
+    assert_eq!(changes.0.len(), 1);
+    assert_eq!(
+        changes.0[0].path,
+        [
+            "demand_sync",
+            "notification_baseline",
+            "pending",
+            "rows",
+            second.as_str()
+        ]
+    );
+    // A live deletion must survive restart and suppress a late frozen row.
+    first
+        .apply_notification_frame(
+            &frame(json!({
+                "kind":"delta","cursor":"ak:cursor:Yg","notifications":{"deltas":[
+                    {"id":second,"action":"remove","data":{"reason_code":"source_removed"}}
+                ]}
+            })),
+            &actor,
+            &joined,
+        )
+        .unwrap();
     first.set_notification_read(id.to_string(), true);
     first.flush().unwrap();
     let path = first.path.clone();
@@ -67,8 +113,9 @@ fn notification_baseline_resumes_after_restart_and_preserves_local_read() {
     drop(first);
     let mut reopened = Box::new(LocalStateStore::with_path(path));
     reopened
-        .apply_notification_frame(&page(vec![], true), &actor, &joined)
+        .apply_notification_frame(&page(vec![another], true), &actor, &joined)
         .unwrap();
+    assert_eq!(reopened.notification_projection().len(), 1);
     assert_eq!(
         reopened.notification_projection()[0].notification_id(),
         id.as_str()

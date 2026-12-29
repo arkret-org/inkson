@@ -448,3 +448,28 @@ impl TestApp {
         self.app.flush()
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn session_write_survives_page_disposal_but_stops_on_account_generation_change() {
+    for switch in [false, true] {
+        let (_directory, mut app, controller, (_, _, _, generation)) = mounted().await;
+        let page = app.scope().child().unwrap();
+        let status = page.cage(false);
+        let completed = app.scope().cage(false);
+        let (send, receive) = tokio::sync::oneshot::channel();
+        controller.context.spawn_session_write(async move {
+            receive.await.unwrap();
+            revise_if_mounted(status, |flag| *flag = true);
+            completed.revise(|flag| *flag = true);
+        });
+        settle(&mut app).await;
+        page.dispose();
+        if switch {
+            generation.revise(|value| *value += 1);
+        }
+        send.send(()).unwrap();
+        settle(&mut app).await;
+        assert_eq!(completed.get_untracked(), !switch);
+        assert!(!status.is_alive());
+    }
+}

@@ -1,6 +1,25 @@
 use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
+    dict.set("startup.check", "正在安全启动 Inkson");
+    dict.set(
+        "startup.check_detail",
+        "正在检查是否有其他 Inkson 标签页运行中…",
+    );
+    dict.set("startup.follower", "Inkson 已打开");
+    dict.set(
+        "startup.follower_detail",
+        "其他标签页正在使用此浏览器配置。为保护加密数据，此标签页不会启动同步。",
+    );
+    dict.set("startup.unavailable", "Inkson 无法安全启动");
+    dict.set(
+        "startup.unavailable_detail",
+        "此浏览器无法保证只有一个标签页写入加密数据。请关闭其他 Inkson 标签页后重试。",
+    );
+    dict.set("startup.try_again", "重试");
+    dict.set("chat.stream.truncated", "预览已截断，正在等待完整消息。");
+    dict.set("chat.stream.stalled", "生成已暂停，正在等待更新。");
+    dict.set("chat.stream.generating", "生成中…");
     dict.set("attention.full_chat", "返回完整会话");
     dict.set("attention.inviter", "邀请人");
     dict.set("attention.invites", "待处理邀请");

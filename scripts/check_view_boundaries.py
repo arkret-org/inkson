@@ -142,6 +142,24 @@ def check_source(label: str, source: str) -> list[str]:
     return violations
 
 
+DIRECT_TRANSPORT = re.compile(
+    r"\bcrate\s*::\s*transport\b|\b(?:with_authed_api|with_authed_sdk_client|with_event_submitter)\b"
+)
+
+
+def transport_counts(root: Path) -> dict[str, int]:
+    counts = {}
+    for area in ("views", "components", "app", "presentation"):
+        for path in (root / "src" / area).rglob("*.rs"):
+            if "tests" in path.parts or path.name == "tests.rs" or path.name.endswith("_tests.rs"):
+                continue
+            production = strip_cfg_test_items(strip_comments(path.read_text(encoding="utf-8")))
+            count = len(DIRECT_TRANSPORT.findall(production))
+            if count:
+                counts[path.relative_to(root).as_posix()] = count
+    return counts
+
+
 def run_self_test() -> int:
     alias_sample = """
 use crate::transport::own_station_results as osr;
@@ -164,6 +182,8 @@ mod tests {
     fn ok() { let _: Option<OwnStationStateClient> = None; }
 }
 """
+    if len(DIRECT_TRANSPORT.findall(alias_sample + "with_event_submitter()")) != 2:
+        return 1
     alias_hits = check_source("alias_sample.rs", alias_sample)
     wrapper_hits = check_source("wrapper_sample.rs", wrapper_sample)
     legal_hits = check_source("legal_sample.rs", legal_sample)
@@ -190,6 +210,17 @@ def main() -> int:
         return run_self_test()
 
     violations: list[str] = []
+    limits = {}
+    for row in (args.root / "scripts/view_transport_counts.txt").read_text(encoding="utf-8").splitlines():
+        name, count = row.rsplit(" ", 1)
+        limits[name] = int(count)
+    current = transport_counts(args.root)
+    for name in sorted(limits.keys() | current.keys()):
+        actual, limit = current.get(name, 0), limits.get(name, 0)
+        if actual > limit:
+            violations.append(f"{name}: new direct transport access ({actual} > {limit})")
+        elif actual < limit:
+            violations.append(f"{name}: lower the transport baseline from {limit} to {actual}")
     for rel_path in MIGRATED_VIEWS:
         target = args.root / rel_path
         if not target.is_file():
@@ -202,7 +233,7 @@ def main() -> int:
             print(violation, file=sys.stderr)
         return 1
 
-    print(f"OK: {len(MIGRATED_VIEWS)} migrated view files satisfy verified-query boundaries.")
+    print(f"OK: {len(MIGRATED_VIEWS)} migrated views and {len(current)} files with existing transport access checked.")
     return 0
 
 

@@ -177,6 +177,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let Some(scope) = owner.upgrade() else { return };
         let current_gen = sync_generation.get();
         let session_gen = station.session_generation.get();
+        let profile = profiles.get().active_profile_id;
         let base = base_url.get();
         let authenticated = !token.get().trim().is_empty();
         let selector = station
@@ -189,6 +190,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             Some((
                 current_gen,
                 session_gen,
+                profile.clone(),
                 base.clone(),
                 selector.descriptor()?.clone(),
             ))

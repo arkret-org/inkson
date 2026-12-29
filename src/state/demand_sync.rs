@@ -362,6 +362,7 @@ impl LocalStateStore {
     pub(crate) fn sync_requested_realm_list_after(&self) -> Option<Cursor> {
         self.cached.demand_sync.requested_list_after.clone()
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn sync_realm_list_snapshot(&self) -> Option<String> {
         self.cached.demand_sync.list_snapshot.clone()
     }
@@ -922,10 +923,28 @@ impl DemandSyncState {
             Some(&old.global_snapshot),
             Some(&self.global_snapshot),
         )?;
+        let previous = &old.notification_baseline;
+        let next = &self.notification_baseline;
+        let path = vec!["demand_sync".into(), "notification_baseline".into()];
         changes.scalar(
-            vec!["demand_sync".into(), "notification_baseline".into()],
-            Some(&old.notification_baseline),
-            Some(&self.notification_baseline),
+            path.clone(),
+            Some(&previous.checkpoint_header()),
+            Some(&next.checkpoint_header()),
+        )?;
+        let mut rows = path.clone();
+        rows.extend(["pending".into(), "rows".into()]);
+        changes.map(
+            rows,
+            previous.pending_rows(),
+            next.pending_rows(),
+            |changes, key, before, after| changes.scalar(key, before, after),
+        )?;
+        let mut overrides = path;
+        overrides.extend(["pending".into(), "live_overrides".into()]);
+        changes.set_optional(
+            overrides,
+            previous.pending_overrides(),
+            next.pending_overrides(),
         )?;
         changes.map(
             vec!["demand_sync".into(), "channels".into()],

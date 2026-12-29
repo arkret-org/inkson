@@ -354,13 +354,13 @@ pub(crate) async fn deliver_owed_keypackage_consumes(
         (
             store.active_authority(),
             store.current_generation(),
-            crate::identity::device_directory::cache_epoch(),
+            crate::identity::device_directory::session_cache_epoch(),
         )
     });
     let current = |store: &crate::state::LocalStateStore| {
         store.active_authority() == session.0
             && store.current_generation() == session.1
-            && crate::identity::device_directory::cache_epoch() == session.2
+            && crate::identity::device_directory::session_cache_epoch() == session.2
     };
     // A cancelled installer may leave an exact pending tuple in the single-writer
     // queue. Retry its durable barrier before reading commands from storage.

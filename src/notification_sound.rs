@@ -1,7 +1,6 @@
 mod projection;
 pub(crate) use projection::{
-    cursor_covers, notification_filter, notification_suppressed, notification_unread,
-    unread_alert_count,
+    AlertHistory, cursor_covers, notification_filter, notification_suppressed, notification_unread,
 };
 
 use crate::state::LocalStateStore;
@@ -19,14 +18,6 @@ pub fn set_notification_sound_enabled(store: &mut LocalStateStore, enabled: bool
     store.save_plain_local_data(NOTIFICATION_SOUND_ENABLED_KEY, enabled.to_string());
 }
 
-pub fn should_play_notification_sound(
-    previous_unread: Option<usize>,
-    current_unread: usize,
-    enabled: bool,
-) -> bool {
-    enabled && previous_unread.is_some_and(|previous| current_unread > previous)
-}
-
 fn private_bool_preference(value: Option<String>, default_value: bool) -> bool {
     match value.as_deref().map(str::trim) {
         Some("true" | "1" | "yes" | "on") => true,
@@ -41,7 +32,7 @@ extern "C" {
     #[wasm_bindgen::prelude::wasm_bindgen(js_name=initializeNotificationAudio)]
     fn initialize_web_audio();
     #[wasm_bindgen::prelude::wasm_bindgen(js_name=playNotificationSound)]
-    fn play_web_sound();
+    fn play_web_sound(critical: bool);
 }
 
 pub fn initialize_notification_audio() {
@@ -49,10 +40,15 @@ pub fn initialize_notification_audio() {
     initialize_web_audio();
 }
 
-pub fn play_notification_sound() {
+pub fn play_notification_sound(sound: chime::NotificationSound) {
+    if sound == chime::NotificationSound::None {
+        return;
+    }
     #[cfg(target_arch = "wasm32")]
-    play_web_sound();
-    #[cfg(not(target_arch = "wasm32"))]
+    play_web_sound(sound == chime::NotificationSound::Critical);
+    #[cfg(target_os = "windows")]
+    play_windows_sound(sound);
+    #[cfg(not(any(target_arch = "wasm32", target_os = "windows")))]
     {
         let path = match crate::presentation::host::asset_directory() {
             Ok(directory) => directory.join("notification.wav"),
@@ -63,11 +59,6 @@ pub fn play_notification_sound() {
         };
         std::thread::spawn(move || {
             use std::process::{Command, Stdio};
-            #[cfg(target_os = "windows")]
-            let result = {
-                use std::os::windows::process::CommandExt;
-                Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","(New-Object System.Media.SoundPlayer $env:INKSON_NOTIFICATION_SOUND).PlaySync()"]).env("INKSON_NOTIFICATION_SOUND",&path).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()
-            };
             #[cfg(target_os = "macos")]
             let result = Command::new("afplay")
                 .arg(&path)
@@ -102,6 +93,35 @@ pub fn play_notification_sound() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn play_windows_sound(sound: chime::NotificationSound) {
+    use windows_sys::Win32::Media::Audio::{
+        PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT,
+    };
+    // Both sources have static lifetimes, including during asynchronous playback.
+    let (source, mode) = if sound == chime::NotificationSound::Critical {
+        (windows_sys::core::w!("SystemHand"), SND_ALIAS)
+    } else {
+        (
+            include_bytes!("../assets/notification.wav").as_ptr().cast(),
+            SND_MEMORY,
+        )
+    };
+    // SAFETY: The alias is NUL terminated, the embedded RIFF buffer remains
+    // valid for the entire process, and neither mode takes a module handle.
+    #[allow(unsafe_code)]
+    let played = unsafe {
+        PlaySoundW(
+            source,
+            std::ptr::null_mut(),
+            mode | SND_ASYNC | SND_NODEFAULT,
+        )
+    };
+    if played == 0 {
+        tracing::warn!("Windows notification playback failed");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,14 +137,5 @@ mod tests {
 
         set_notification_sound_enabled(&mut store, true);
         assert!(notification_sound_enabled(&store));
-    }
-
-    #[test]
-    fn should_play_only_when_enabled_and_unread_count_increases() {
-        assert!(!should_play_notification_sound(None, 1, true));
-        assert!(!should_play_notification_sound(Some(1), 1, true));
-        assert!(!should_play_notification_sound(Some(2), 1, true));
-        assert!(!should_play_notification_sound(Some(1), 2, false));
-        assert!(should_play_notification_sound(Some(1), 2, true));
     }
 }

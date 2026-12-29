@@ -97,7 +97,13 @@ async fn transaction_abort_and_independent_cas() -> anyhow::Result<()> {
             .is_err(),
         "injected transaction committed"
     );
-    let reopened = Backend::open(CurrentIndexLocation {}).await?;
+    // Reject a stale writer even when it replays a previously aborted batch.
+    let stale = (
+        plan.check.clone(),
+        plan.deletes.clone(),
+        plan.writes.clone(),
+    );
+    let reopened = Backend::independent_for_test().await?;
     anyhow::ensure!(
         load_async(&reopened, &scope).await?.state == stable.state,
         "abort advanced cursor or MLS tuple"
@@ -113,11 +119,24 @@ async fn transaction_abort_and_independent_cas() -> anyhow::Result<()> {
         load_async(&reopened, &scope).await?.state == next,
         "reopen lost jointly committed data"
     );
+    // The committed writer and an aborted retry target the same original root.
+    anyhow::ensure!(
+        reopened
+            .apply_checked(Some(stale.0), stale.1, stale.2)
+            .await
+            .is_err(),
+        "stale aborted transaction was accepted after the durable root moved"
+    );
+    let verified = Backend::independent_for_test().await?;
+    anyhow::ensure!(
+        load_async(&verified, &scope).await?.state == next,
+        "late retry changed durable state"
+    );
     let decrypted = garth::mls::checkpoint::decrypt_envelope(
         &next.mls_local_checkpoints["scope"],
         "device-secret",
     )?;
-    anyhow::ensure!(&decrypted[..] == b"new", "MLS recovery bytes changed");
+    anyhow::ensure!(decrypted.as_slice() == b"new", "MLS recovery bytes changed");
 
     let base = load_async(&reopened, &scope).await?;
     let mut a_state = state("writer-a");
@@ -126,7 +145,7 @@ async fn transaction_abort_and_independent_cas() -> anyhow::Result<()> {
     b_state.current_generation = 1;
     let a = super::plan(&scope, &base, a_state.clone())?;
     let b = super::plan(&scope, &base, b_state.clone())?;
-    let other = Backend::open(CurrentIndexLocation {}).await?;
+    let other = Backend::independent_for_test().await?;
     let (a, b) = tokio::join!(
         backend.apply_checked(Some(a.check), a.deletes, a.writes),
         other.apply_checked(Some(b.check), b.deletes, b.writes)
@@ -140,6 +159,8 @@ async fn transaction_abort_and_independent_cas() -> anyhow::Result<()> {
         winner == if a.is_ok() { a_state } else { b_state },
         "losing writer partially changed the winner"
     );
+    other.close_for_test();
+    reopened.close_for_test();
     Ok(())
 }
 
@@ -278,7 +299,7 @@ async fn product_publication_and_cancelled_waiter() -> anyhow::Result<()> {
 
 async fn gc_restart() -> anyhow::Result<()> {
     let scope = unique("gc");
-    let backend = Backend::open(CurrentIndexLocation {}).await?;
+    let backend = Backend::independent_for_test().await?;
     let mut initial = state("gc");
     initial
         .plain_local_data

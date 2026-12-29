@@ -597,6 +597,24 @@ impl InksonContext {
         }
     }
 
+    /// Keep accepted commands alive across navigation. Check the originating
+    /// account before each poll, including resumptions after network I/O.
+    pub(crate) fn spawn_session_write(self: &Rc<Self>, future: impl Future<Output = ()> + 'static) {
+        let context = self.clone();
+        let account = self.active_account.get_untracked();
+        let generation = self.session_generation.get_untracked();
+        let mut task = Box::pin(future);
+        if let Err(error) = self.spawn(std::future::poll_fn(move |cx| {
+            if context.session_matches(generation, &account) {
+                task.as_mut().poll(cx)
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })) {
+            tracing::error!(?error, "could not schedule session write");
+        }
+    }
+
     pub fn session_matches(&self, generation: u64, account: &Option<ActiveAccountContext>) -> bool {
         self.session_generation.is_alive()
             && self.session_generation.get_untracked() == generation

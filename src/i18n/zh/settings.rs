@@ -462,6 +462,15 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.avatar.zoom", "缩放");
     dict.set("settings.avatar.pan_x", "水平");
     dict.set("settings.avatar.pan_y", "垂直");
+    dict.set(
+        "settings.avatar.mirror_update_failed",
+        "头像已更新，但偏好同步失败",
+    );
+    dict.set(
+        "settings.avatar.mirror_remove_failed",
+        "头像已移除，但偏好同步失败",
+    );
+    dict.set("settings.avatar.remove_failed", "移除头像失败");
     dict.set("settings.avatar.error", "头像上传失败");
     dict.set("settings.theme.effective", "当前生效：{theme}");
 }

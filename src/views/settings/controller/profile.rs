@@ -54,7 +54,9 @@ impl SettingsController {
         api_token: String,
         first_profile_display_name: String,
     ) {
-        let _context = self.context.clone();
+        let settings_session = self.settings_session;
+        let started_session = settings_session.capture();
+        let context = self.context.clone();
         let page_owner = self.owner.clone();
 
         let SettingsController {
@@ -82,59 +84,62 @@ impl SettingsController {
             });
             return;
         }
+        if started_session.base_url() != base || started_session.session_credential() != api_token {
+            return;
+        }
         profile_text_saving.revise(|value| {
             *value = true;
         });
         profile_text_status.revise(|value| {
             *value = crate::i18n::tr("settings.profile.saving");
         });
-        {
-            let current_owner = page_owner.clone();
-            if let Some(scope) = current_owner.upgrade() {
-                super::super::widgets::spawn(&scope, async move {
-                    let authority_evidence =
-                        state_store.read(|store| store.recovery_material_evidence());
-                    let result = async {
-                        crate::transport::auth::with_event_submitter(
-                            &base,
-                            api_token,
-                            move |submitter| async move {
-                                crate::transport::account::update_profile(
-                                    &submitter,
-                                    authority_evidence.as_ref(),
-                                    &first_profile_display_name,
-                                    Some(&display_name),
-                                    Some(&biography),
-                                    None,
-                                )
-                                .await
-                            },
+        context.spawn_session_write(async move {
+            if !settings_session.is_current(&started_session) {
+                return;
+            }
+            let authority_evidence = state_store.read(|store| store.recovery_material_evidence());
+            let result = async {
+                crate::transport::auth::with_event_submitter(
+                    &base,
+                    api_token,
+                    move |submitter| async move {
+                        crate::transport::account::update_profile(
+                            &submitter,
+                            authority_evidence.as_ref(),
+                            &first_profile_display_name,
+                            Some(&display_name),
+                            Some(&biography),
+                            None,
                         )
                         .await
-                        .map_err(|error| anyhow::anyhow!(error.display()))
-                    }
-                    .await;
-                    profile_text_saving.revise(|value| {
-                        *value = false;
-                    });
-                    match result {
-                        Ok(_) => {
-                            profile_text_status.revise(|value| {
-                                *value = crate::i18n::tr("settings.profile.saved");
-                            });
-                        }
-                        Err(error) => {
-                            profile_text_status.revise(|value| {
-                                *value = format!(
-                                    "{}: {error}",
-                                    crate::i18n::tr("settings.profile.save_failed")
-                                )
-                            });
-                        }
-                    }
-                });
+                    },
+                )
+                .await
+                .map_err(|error| anyhow::anyhow!(error.display()))
             }
-        };
+            .await;
+            if page_owner.upgrade().is_none() || !settings_session.is_current(&started_session) {
+                return;
+            }
+            profile_text_saving.revise(|value| {
+                *value = false;
+            });
+            match result {
+                Ok(_) => {
+                    profile_text_status.revise(|value| {
+                        *value = crate::i18n::tr("settings.profile.saved");
+                    });
+                }
+                Err(error) => {
+                    profile_text_status.revise(|value| {
+                        *value = format!(
+                            "{}: {error}",
+                            crate::i18n::tr("settings.profile.save_failed")
+                        )
+                    });
+                }
+            }
+        });
     }
 
     /// Invalidate in-flight reads before clearing the staged editor.
@@ -288,6 +293,7 @@ impl SettingsController {
         selection: PendingAvatarCrop,
         crop: crate::avatar_crop::AvatarCrop,
     ) {
+        let context = self.context.clone();
         let page_owner = self.owner.clone();
 
         let SettingsController {
@@ -303,157 +309,155 @@ impl SettingsController {
             ..
         } = self;
         let started_session = settings_session.capture();
-        {
-            let current_owner = page_owner.clone();
-            if let Some(scope) = current_owner.upgrade() {
-                super::super::widgets::spawn(&scope, async move {
-                    if !settings_session.is_current(&started_session) {
-                        return;
-                    }
-                    let bytes = match crate::avatar_crop::crop_avatar_jpeg(&selection.bytes, crop) {
-                        Ok(bytes) => bytes,
-                        Err(err) => {
-                            avatar_uploading.revise(|value| {
-                                *value = false;
-                            });
-                            avatar_upload_status.revise(|value| {
-                                *value =
-                                    format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
-                            });
-                            return;
-                        }
-                    };
-                    let api = match crate::transport::auth::authed_api(&base, api_token.clone()) {
-                        Ok(api) => api,
-                        Err(err) => {
-                            avatar_uploading.revise(|value| {
-                                *value = false;
-                            });
-                            avatar_upload_status.revise(|value| {
-                                *value =
-                                    format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
-                            });
-                            return;
-                        }
-                    };
-                    let clients = match api.sdk_http_client() {
-                        Ok(http) => crate::transport::EndpointClients::from_http(http),
-                        Err(err) => {
-                            avatar_uploading.revise(|value| {
-                                *value = false;
-                            });
-                            avatar_upload_status.revise(|value| {
-                                *value =
-                                    format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
-                            });
-                            return;
-                        }
-                    };
-                    let upload_result = clients.blob().upload_bytes(bytes, "image/jpeg").await;
-                    if !settings_session.is_current(&started_session) {
-                        return;
-                    }
-                    match upload_result {
-                        Ok(resp) => {
-                            let blob_ref = resp.blob_ref.to_string();
-                            let authority_evidence =
-                                state_store.read(|store| store.recovery_material_evidence());
-                            // Publish publicly first; only then refresh the
-                            // local mirror so a failed profile update does not
-                            // display an avatar that never became active.
-                            let profile_result = async {
-                                let profile_blob_ref = blob_ref.clone();
-                                crate::transport::auth::with_event_submitter(
-                                    &base,
-                                    api_token.clone(),
-                                    move |submitter| async move {
-                                        crate::transport::account::update_profile(
-                                            &submitter,
-                                            authority_evidence.as_ref(),
-                                            &first_profile_display_name,
-                                            None,
-                                            None,
-                                            Some(&profile_blob_ref),
-                                        )
-                                        .await
-                                    },
+        if started_session.base_url() != base || started_session.session_credential() != api_token {
+            return;
+        }
+        context.spawn_session_write(async move {
+            if !settings_session.is_current(&started_session) {
+                return;
+            }
+            let bytes = match crate::avatar_crop::crop_avatar_jpeg(&selection.bytes, crop) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    revise_if_mounted(avatar_uploading, |value| {
+                        *value = false;
+                    });
+                    revise_if_mounted(avatar_upload_status, |value| {
+                        *value = format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
+                    });
+                    return;
+                }
+            };
+            let api = match crate::transport::auth::authed_api(&base, api_token.clone()) {
+                Ok(api) => api,
+                Err(err) => {
+                    revise_if_mounted(avatar_uploading, |value| {
+                        *value = false;
+                    });
+                    revise_if_mounted(avatar_upload_status, |value| {
+                        *value = format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
+                    });
+                    return;
+                }
+            };
+            let clients = match api.sdk_http_client() {
+                Ok(http) => crate::transport::EndpointClients::from_http(http),
+                Err(err) => {
+                    revise_if_mounted(avatar_uploading, |value| {
+                        *value = false;
+                    });
+                    revise_if_mounted(avatar_upload_status, |value| {
+                        *value = format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
+                    });
+                    return;
+                }
+            };
+            let upload_result = clients.blob().upload_bytes(bytes, "image/jpeg").await;
+            if !settings_session.is_current(&started_session) {
+                return;
+            }
+            match upload_result {
+                Ok(resp) => {
+                    let blob_ref = resp.blob_ref.to_string();
+                    let authority_evidence =
+                        state_store.read(|store| store.recovery_material_evidence());
+                    // Publish publicly first; only then refresh the
+                    // local mirror so a failed profile update does not
+                    // display an avatar that never became active.
+                    let profile_result = async {
+                        let profile_blob_ref = blob_ref.clone();
+                        crate::transport::auth::with_event_submitter(
+                            &base,
+                            api_token.clone(),
+                            move |submitter| async move {
+                                crate::transport::account::update_profile(
+                                    &submitter,
+                                    authority_evidence.as_ref(),
+                                    &first_profile_display_name,
+                                    None,
+                                    None,
+                                    Some(&profile_blob_ref),
                                 )
                                 .await
-                                .map_err(|error| anyhow::anyhow!(error.display()))
+                            },
+                        )
+                        .await
+                        .map_err(|error| anyhow::anyhow!(error.display()))
+                    }
+                    .await;
+                    if !settings_session.is_current(&started_session) {
+                        return;
+                    }
+                    match profile_result {
+                        Ok(_) => {
+                            // Public acceptance is canonical before the private mirror is
+                            // attempted.
+                            if !account_avatar.accepted(&started_session, Some(blob_ref.clone())) {
+                                return;
                             }
+                            state_store.write(|store| {
+                                store.save_plain_local_data("avatar_blob_ref", blob_ref.clone())
+                            });
+                            revise_if_mounted(profile_avatar_blob_ref, |value| {
+                                *value = blob_ref.clone()
+                            });
+                            revise_if_mounted(avatar_refresh_nonce, |value| *value += 1);
+                            let local_theme = theme.get();
+                            let mirror_result = push_client_ui_account_data_with_avatar(
+                                base.clone(),
+                                api_token.clone(),
+                                local_theme,
+                                Some(blob_ref),
+                                settings_session,
+                                started_session.clone(),
+                            )
                             .await;
                             if !settings_session.is_current(&started_session) {
                                 return;
                             }
-                            match profile_result {
-                                Ok(_) => {
-                                    // Public acceptance is canonical before the private mirror is
-                                    // attempted.
-                                    if !account_avatar
-                                        .accepted(&started_session, Some(blob_ref.clone()))
-                                    {
-                                        return;
-                                    }
-                                    state_store.write(|store| {
-                                        store.save_plain_local_data(
-                                            "avatar_blob_ref",
-                                            blob_ref.clone(),
-                                        )
-                                    });
-                                    profile_avatar_blob_ref
-                                        .revise(|value| *value = blob_ref.clone());
-                                    avatar_refresh_nonce.revise(|value| *value += 1);
-                                    let local_theme = theme.get();
-                                    let mirror_result = push_client_ui_account_data_with_avatar(
-                                        base.clone(),
-                                        api_token.clone(),
-                                        local_theme,
-                                        Some(blob_ref),
-                                        settings_session,
-                                        started_session.clone(),
-                                    )
-                                    .await;
-                                    if !settings_session.is_current(&started_session) {
-                                        return;
-                                    }
-                                    avatar_uploading.revise(|value| *value = false);
-                                    pending_avatar_crop.revise(|value| *value = None);
-                                    match mirror_result {
-                                        Ok(()) => {
-                                            avatar_upload_status.revise(|value| value.clear());
-                                            crate::components::feedback::toast_success("feedback.avatar_updated", vec![]);
-                                        }
-                                        Err(error) => avatar_upload_status.revise(|value| {
-                                            *value = format!("Avatar updated; preference synchronization failed: {error}");
-                                        }),
+                            revise_if_mounted(avatar_uploading, |value| *value = false);
+                            revise_if_mounted(pending_avatar_crop, |value| *value = None);
+                            match mirror_result {
+                                Ok(()) => {
+                                    revise_if_mounted(avatar_upload_status, |value| value.clear());
+                                    if page_owner.upgrade().is_some() {
+                                        crate::components::feedback::toast_success(
+                                            "feedback.avatar_updated",
+                                            vec![],
+                                        );
                                     }
                                 }
-                                Err(err) => {
-                                    avatar_uploading.revise(|value| {
-                                        *value = false;
-                                    });
-                                    avatar_upload_status.revise(|value| {
-                                        *value = format!(
-                                            "{}: {}",
-                                            crate::i18n::tr("settings.avatar.error"),
-                                            err,
-                                        )
-                                    });
-                                }
+                                Err(error) => revise_if_mounted(avatar_upload_status, |value| {
+                                    *value = format!(
+                                        "{}: {error}",
+                                        crate::i18n::tr("settings.avatar.mirror_update_failed")
+                                    );
+                                }),
                             }
                         }
                         Err(err) => {
-                            avatar_uploading.revise(|value| {
+                            revise_if_mounted(avatar_uploading, |value| {
                                 *value = false;
                             });
-                            avatar_upload_status.revise(|value| {
-                                *value =
-                                    format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
+                            revise_if_mounted(avatar_upload_status, |value| {
+                                *value = format!(
+                                    "{}: {}",
+                                    crate::i18n::tr("settings.avatar.error"),
+                                    err,
+                                )
                             });
                         }
                     }
-                });
+                }
+                Err(err) => {
+                    revise_if_mounted(avatar_uploading, |value| {
+                        *value = false;
+                    });
+                    revise_if_mounted(avatar_upload_status, |value| {
+                        *value = format!("{}: {err}", crate::i18n::tr("settings.avatar.error"),)
+                    });
+                }
             }
-        };
+        });
     }
 }

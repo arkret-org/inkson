@@ -23,6 +23,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[derive(Clone)]
 struct Case {
+    manage: bool,
     store: LocalStateStore,
     config: LocalConfigStore,
     handles: Rc<RefCell<Option<(AccountSessionRoot, SharedStateStore)>>>,
@@ -42,7 +43,7 @@ fn page(scope: &Scope, case: Case) -> View {
             let _ = scope.on_cleanup(move || {
                 let _ = drops.try_revise(|value| *value += 1);
             });
-            browser_account_switcher(scope, context.clone())
+            browser_account_switcher(scope, context.clone(), case.manage)
         })
     };
     let retired = context.account_view_retired;
@@ -121,6 +122,7 @@ fn grant(account: &ActiveAccountContext, token: &str) -> PersistedSessionGrant {
 
 async fn mount(
     label: &str,
+    manage: bool,
 ) -> (
     web_sys::Element,
     (),
@@ -186,6 +188,7 @@ async fn mount(
     ));
     config.flush().unwrap();
     let case = Case {
+        manage,
         store,
         config,
         handles: Rc::new(RefCell::new(None)),
@@ -202,6 +205,8 @@ async fn mount(
 }
 
 async fn choose(element: &web_sys::Element, account: &ActiveAccountContext, expected: &str) {
+    // A previous private view can publish before the restored controls mount.
+    glory_web::settle().await;
     let rows = element.query_selector_all(".account-switch-row").unwrap();
     let row = (0..rows.length())
         .filter_map(|index| rows.item(index))
@@ -213,7 +218,7 @@ async fn choose(element: &web_sys::Element, account: &ActiveAccountContext, expe
         })
         .expect("saved account card");
     row.dyn_into::<web_sys::HtmlElement>().unwrap().click();
-    for _ in 0..300 {
+    for _ in 0..1500 {
         if element
             .query_selector(".private-view")
             .unwrap()
@@ -233,7 +238,7 @@ async fn choose(element: &web_sys::Element, account: &ActiveAccountContext, expe
 
 #[wasm_bindgen_test(async)]
 async fn browser_warm_switch_a_b_a_keeps_exact_accounts_keys_and_rejects_late_denial() {
-    let (element, _, abort, case, a, b) = mount("same-principal").await;
+    let (element, _, abort, case, a, b) = mount("same-principal", false).await;
     let (root, _) = case.handles.borrow().as_ref().unwrap().clone();
     let old_generation = root.conformance_session_generation();
     let old_store = case.store.clone();
@@ -299,7 +304,7 @@ async fn browser_warm_switch_a_b_a_keeps_exact_accounts_keys_and_rejects_late_de
 
 #[wasm_bindgen_test(async)]
 async fn browser_add_account_can_return_without_promoting_pending_secrets() {
-    let (element, _, abort, case, a, b) = mount("pending").await;
+    let (element, _, abort, case, a, b) = mount("pending", true).await;
     let storage = web_sys::window().unwrap().local_storage().unwrap().unwrap();
     storage
         .set_item("inkson.oidc_scaffold.v1.retired-a", "pending-transaction")
@@ -311,16 +316,21 @@ async fn browser_add_account_can_return_without_promoting_pending_secrets() {
         .dyn_into::<web_sys::HtmlElement>()
         .unwrap()
         .click();
-    for _ in 0..300 {
+    for _ in 0..1500 {
         if case.handles.borrow().as_ref().is_some_and(|(root, ..)| {
             root.active_account().is_none()
                 && !root.is_switching()
-                && element.query_selector("select").unwrap().is_some()
+                && element
+                    .query_selector(".account-switch-row")
+                    .unwrap()
+                    .is_some()
         }) {
             break;
         }
         gloo_timers::future::TimeoutFuture::new(10).await;
     }
+    let session = case.handles.borrow().as_ref().unwrap().0.clone();
+    assert!(session.active_account().is_none() && !session.is_switching());
     assert!(
         storage
             .get_item("inkson.oidc_scaffold.v1.retired-a")

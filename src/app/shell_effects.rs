@@ -363,27 +363,13 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
             .write(|store| store.set_primary_handle_for_principal_id(&account, &handle));
     });
 
-    let previous_unread_notification_count = scope.cage(Option::<usize>::None);
+    let history = std::cell::RefCell::new(crate::notification_sound::AlertHistory::default());
     scope.effect(move || {
         let _ = revision.get();
-        let store = sound_store.read(|store| {
-            (
-                crate::notification_sound::unread_alert_count(store),
-                crate::notification_sound::notification_sound_enabled(store),
-            )
-        });
-        let unread = store.0;
-        let sound_enabled = store.1;
-        let previous = previous_unread_notification_count.get_untracked();
-        if crate::notification_sound::should_play_notification_sound(
-            previous,
-            unread,
-            sound_enabled,
-        ) {
-            crate::notification_sound::play_notification_sound();
-        }
-        if previous != Some(unread) {
-            previous_unread_notification_count.revise(|value| *value = Some(unread));
+        let generation = session_generation.get();
+        let sound = sound_store.read(|store| history.borrow_mut().update(store, generation));
+        if sound != chime::NotificationSound::None {
+            crate::notification_sound::play_notification_sound(sound);
         }
     });
 
@@ -419,7 +405,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, ui: Rc<ShellSta
                     .state_store
                     .read(crate::notification_sound::notification_sound_enabled)
                 {
-                    crate::notification_sound::play_notification_sound();
+                    crate::notification_sound::play_notification_sound(
+                        chime::NotificationSound::Default,
+                    );
                 }
                 context.navigate(Route::Call {
                     call_id: info.call_id,

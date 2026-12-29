@@ -714,13 +714,13 @@ async fn ensure_owned_sidecar(
         sidecar_id = %sidecar_id,
         access_readiness = ?view.access_readiness,
     );
-    let view = if (state_store.read(|store| {
+    let view = if state_store.read(|store| {
         store
             .mls_checkpoint_for_scope(&arkret_sdk::ScopeRef::Realm {
                 realm_id: sidecar_id.clone(),
             })
             .is_some_and(|state| state.group_state_event_id.is_none())
-    })) {
+    }) {
         let api = crate::transport::auth::authed_api_ready(base_url, access_token).await?;
         crate::mls::sidecar_bootstrap::activate_private_group(
             &api,

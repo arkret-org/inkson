@@ -1,19 +1,16 @@
 //! The real receipt hub and timeline component mounted in a browser DOM.
-#![cfg(all(target_arch = "wasm32", feature = "web", feature = "spec-conformance"))]
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use glory::{Cage, Scope};
-#[path = "support/glory_web.rs"]
-mod glory_web;
 use inkson::views::read_receipts::{
     AdmittedSignal, ClientLocalState, ReadReceiptHub, ReadReceiptIndicatorProps,
     read_receipt_indicator,
 };
 use wasm_bindgen_test::*;
 
-wasm_bindgen_test_configure!(run_in_browser);
+use super::glory_web;
 
 const REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
 const STRAND: &str = "ak:strand:ASyFf0qTUQ55a2qZp5fuTXRnIgf3ovKChQZ_XSkxdIPK";
@@ -304,9 +301,6 @@ async fn browser_receipt_disappears_when_current_account_changes_station() {
 async fn browser_realm_receipt_retracts_without_resurrection_after_policy_tightens() {
     let case = Case {
         viewer: reader(),
-        scope: arkret_sdk::ScopeRef::Realm {
-            realm_id: arkret_sdk::RealmId::from_event_id(&EVENT.parse().unwrap()),
-        },
         policy: arkret_sdk::ReadReceiptPolicy::default(),
         ..Default::default()
     };

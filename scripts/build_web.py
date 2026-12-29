@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+from build_guard import build_locks, exclusive_build, inputs, verify_inputs
 from ui_dependencies import cargo_metadata, sapid_stylesheet, ui_provenance
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,23 +46,38 @@ def find_bindgen(env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--keep-symbols", action="store_true", help="Keep function names for browser stack traces")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--profile")
     parser.add_argument("--features", default="web")
+    parser.add_argument("--deny-unused", action="store_true",
+                        help="Fail on unused imports, variables and mutability in Inkson")
     args = parser.parse_args()
     if args.release and args.profile:
         parser.error("choose either --release or --profile")
     # Exercise the normal crypto and queue paths at the development optimization level.
     if not args.release and args.profile is None:
         args.profile = "wasm-dev"
-    require_registry_alignment()
     if "web" not in {feature.strip() for feature in args.features.split(",")} :
         parser.error("The browser bundle requires the web feature")
     env = build_environment()
-    metadata = cargo_metadata(ROOT, env)
-    provenance = ui_provenance(metadata)
-    target = Path(metadata["target_directory"]).resolve()
+    info = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=ROOT, env=env))
+    target = Path(info["target_directory"]).resolve()
     output = (args.out_dir or target / "web").resolve()
+    profile = "release" if args.release else (args.profile if args.profile and args.profile != "dev" else "debug")
+    artifact_lock, output_lock = build_locks(target, profile, output)
+    with exclusive_build(artifact_lock), exclusive_build(output_lock):
+        build(args, env, target, output, profile)
+
+
+def build(args, env, target, output, profile):
+    require_registry_alignment()
+    metadata = cargo_metadata(ROOT, env)
+    if Path(metadata["target_directory"]).resolve() != target:
+        raise RuntimeError("Cargo target directory changed while waiting for the build lock")
+    before = inputs(metadata)
+    provenance = ui_provenance(metadata)
     if output == ROOT or output in ROOT.parents or output == ROOT / "src" or ROOT / "src" in output.parents or output == ROOT / "assets" or ROOT / "assets" in output.parents or output == ROOT / "web" or ROOT / "web" in output.parents:
         raise SystemExit(f"Refusing to overwrite source directory: {output}")
     print(f"Cargo target directory: {target}", flush=True)
@@ -71,8 +87,9 @@ def main():
         command.extend(["--profile", args.profile])
     if args.release:
         command.append("--release")
+    if args.deny_unused:
+        command.extend(["--", "-Dunused-imports", "-Dunused-variables", "-Dunused-mut"])
     subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=3600)
-    profile = "release" if args.release else (args.profile if args.profile and args.profile != "dev" else "debug")
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="inkson-web-", dir=target) as temporary:
         stage = Path(temporary)
@@ -94,7 +111,7 @@ def main():
             bindgen, str(target / "wasm32-unknown-unknown" / profile / "inkson.wasm"),
             "--target", "web", "--out-name", "inkson", "--out-dir", str(assets / "pkg"),
         ]
-        if profile == "release":
+        if not args.keep_symbols and profile in {"release", "wasm-dev", "joint-e2e"}:
             bindgen_command.append("--remove-name-section")
         subprocess.run(bindgen_command, cwd=ROOT, env=env, check=True, timeout=3600)
         sapid = sapid_stylesheet(metadata)
@@ -104,6 +121,7 @@ def main():
 
             precompress_assets(stage)
         (stage / ".inkson-generated-web").write_text("Glory/Sapid frontend\n", encoding="utf-8")
+        verify_inputs(before, inputs(metadata))
         if output.exists() and any(output.iterdir()):
             owned = output in {target / "web", ROOT / "dist"} or (output / ".inkson-generated-web").is_file()
             if not owned:

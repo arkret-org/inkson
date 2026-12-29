@@ -449,7 +449,6 @@ async fn device_authoring_requeries_only_across_a_same_session_device_refresh() 
                     .unwrap(),
                 authorization
             );
-            let realm = realm_id(REALM);
             let create =
                 arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [17; 32]);
             let sidecar = arkret_sdk::RealmId::from_event_id(&create);

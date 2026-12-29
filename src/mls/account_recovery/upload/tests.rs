@@ -67,9 +67,6 @@ pub(super) fn sealed_chain() -> (Vec<arkret_sdk::KeyBackup>, arkret_sdk::KeysBac
 
 #[test]
 fn backup_signature_uses_original_authorization_without_current_device_freshness() {
-    use base64::Engine as _;
-    use ed25519_dalek::Signer as _;
-
     let (bodies, list) = sealed_chain();
     let account = &list.active_series.account_id;
     let reference = bodies[0]

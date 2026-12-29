@@ -385,7 +385,6 @@ pub(super) fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgent
             enabled,
             move || {
                 spawn_set_agent_interaction(
-                    command.controller.owner.clone(),
                     command.context.clone(),
                     command.context.base_url.get(),
                     command.context.token.get(),
@@ -443,7 +442,6 @@ pub(super) fn owned_agent(scope: &Scope, state: &MembersPage, agent: MemberAgent
                     _ => selection.acting_on_behalf_allowed = checked,
                 }
                 spawn_set_agent_realm_behavior(
-                    command.controller.owner.clone(),
                     command.context.clone(),
                     command.context.base_url.get(),
                     command.context.token.get(),

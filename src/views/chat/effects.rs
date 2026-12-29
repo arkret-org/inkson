@@ -76,32 +76,35 @@ fn local_ordinary_timeline(
     });
 }
 
-pub(super) fn chat_effects(
-    scope: &Scope,
-    context: Rc<crate::presentation::InksonContext>,
+pub(super) struct ChatEffects<'a> {
+    pub(super) context: Rc<crate::presentation::InksonContext>,
+    pub(super) controller: ChatController,
+    pub(super) account: &'a crate::config::ActiveAccountContext,
+    pub(super) props: &'a ChatPanelProps,
+    pub(super) ordinary_timeline: Bond<Vec<ChatMessage>>,
+    pub(super) timeline_basis: Bond<super::timeline_projection::TimelineProjectionBasis>,
+    pub(super) live_snapshot: Bond<super::snapshot::ChatSnapshot>,
+}
 
-    controller: ChatController,
-    authority: arkret_sdk::AccountId,
-    principal_id: String,
-    device_id: arkret_sdk::DeviceId,
-    selected_realm_id: String,
-    initial_strand_id: String,
-    _plaintext_service_id: String,
-    ordinary_timeline: Bond<Vec<ChatMessage>>,
-    timeline_basis: Bond<super::timeline_projection::TimelineProjectionBasis>,
-    sync_cursor: Cage<String>,
-    realm_live_epoch: Cage<u64>,
-    frontier_state: Cage<String>,
-    _agent_participation_sync_key: String,
-
-    _readable_participation_agent_ids: Vec<String>,
-    _participant_ids_for_presence: Vec<String>,
-    _account_display_label: String,
-    _has_remote_presence: bool,
-    _presence_sync_key: String,
-    token: Cage<String>,
-    live_snapshot: Bond<super::snapshot::ChatSnapshot>,
-) {
+pub(super) fn chat_effects(scope: &Scope, input: ChatEffects<'_>) {
+    let ChatEffects {
+        context,
+        controller,
+        account,
+        props,
+        ordinary_timeline,
+        timeline_basis,
+        live_snapshot,
+    } = input;
+    let authority = account.authority.clone();
+    let principal_id = account.principal_id().to_string();
+    let device_id = account.device_id.clone();
+    let selected_realm_id = props.selected_realm_id.clone();
+    let initial_strand_id = props.initial_strand_id.clone();
+    let sync_cursor = context.sync_cursor;
+    let realm_live_epoch = context.realm_live_epoch;
+    let frontier_state = context.frontier_state;
+    let token = context.token;
     let base_url = context.base_url.get_untracked();
     let session_context = context.clone();
     let state_store = session_context.state_store.clone();
@@ -703,7 +706,7 @@ async move {
         let realm = selected_realm_id.clone();
         let base = base_url.clone();
         scope.effect(move || {
-            let key = live_snapshot.get().agent_participation_sync_key;
+            let key = live_snapshot.with(|live| live.agent_participation_sync_key.clone());
             if agent_participation_sync_key_seen.get_untracked() != key {
                 agent_participation_sync_key_seen.revise(|value| *value = key);
             }
@@ -713,7 +716,7 @@ async move {
             let version = agent_participation_sync_key_seen.try_version().ok();
             let session = crate::identity::device_directory::session_cache_epoch();
             let ids =
-                glory::core::untracked(|| live_snapshot.get().readable_participation_agent_ids);
+                live_snapshot.with_untracked(|live| live.readable_participation_agent_ids.clone());
             let strand = selected_channel.get_untracked();
             let realm = realm.clone();
             let base = base.clone();
@@ -795,12 +798,20 @@ async move {
 
                     let _ = context.state_revision.get();
 
-                    let live = live_snapshot.get();
                     let strand = selected_channel.get();
-                    let participants_for_sync = live.participant_ids_for_presence;
-                    let self_label_for_sync = live.account_display_label;
-                    let has_remote_presence = live.has_remote_presence;
-                    let presence_sync_key = live.presence_sync_key;
+                    let (
+                        participants_for_sync,
+                        self_label_for_sync,
+                        has_remote_presence,
+                        presence_sync_key,
+                    ) = live_snapshot.with(|live| {
+                        (
+                            live.participant_ids_for_presence.clone(),
+                            live.account_display_label.clone(),
+                            live.has_remote_presence,
+                            live.presence_sync_key.clone(),
+                        )
+                    });
                     if token.get().trim().is_empty()
                         || realm.trim().is_empty()
                         || strand.trim().is_empty()

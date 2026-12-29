@@ -1,0 +1,74 @@
+.sidebar-realm-contents {
+  display: grid;
+  gap: 2px;
+  padding-block: 4px 8px;
+  padding-inline: 24px 8px;
+}
+.sidebar-content-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius);
+}
+.sidebar-realm-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  text-decoration: none;
+  font-size: 13px;
+}
+.sidebar-realm-content .ui-icon { flex: none; }
+.sidebar-realm-content-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-content-row:is(:hover, :focus-within) { background: var(--hover); }
+.sidebar-realm-content:hover { color: var(--text); }
+.sidebar-content-row:has(.is-active) { background: var(--accent-soft); }
+.sidebar-realm-content.is-active { background: var(--accent-soft); color: var(--accent-ink); }
+.sidebar-realm-retry {
+  margin-inline-start: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sidebar-content-row .sapid-menu-trigger {
+  display: grid;
+  place-items: center;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  margin-inline-end: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.sidebar-content-row .sapid-menu-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--hover-strong);
+  color: var(--text);
+}
+@media (min-width: 861px) and (hover: hover) and (pointer: fine) {
+  .sidebar-content-row:not(:hover, :focus-within) .sapid-menu-trigger:not([aria-expanded="true"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (max-width: 860px), (hover: none), (pointer: coarse) {
+  .sidebar-content-row .sapid-menu-trigger,
+  .sidebar-content-menu .board-menu-item,
+  .sidebar-content-row .sidebar-realm-content { min-height: var(--control-lg); }
+  .sidebar-content-row .sapid-menu-trigger { width: var(--control-lg); }
+}

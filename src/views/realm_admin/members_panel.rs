@@ -225,7 +225,7 @@ struct MembersPage {
 impl MembersPage {
     fn new(scope: &Scope, context: Rc<InksonContext>, realm: String) -> Self {
         let controller = RealmMembersController {
-            token: context.token,
+            context: context.clone(),
             status_msg: scope.cage(String::new()),
             permission_status: scope.cage(String::new()),
             sync_cursor: context.sync_cursor,
@@ -242,7 +242,6 @@ impl MembersPage {
             invite_contacts_loaded: scope.cage(false),
             invite_contacts_status: scope.cage(String::new()),
             state_store: context.state_store.clone(),
-            owner: scope.downgrade(),
         };
         Self {
             context,

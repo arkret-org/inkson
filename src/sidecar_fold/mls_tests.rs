@@ -57,7 +57,6 @@ impl MlsFixture {
             fixture::core_id(AGENT_DID),
             controller.station_id.clone(),
         ));
-        let realm = arkret_sdk::RealmId::from_event_id(&id(8));
         let scope = ScopeRef::Realm {
             realm_id: arkret_sdk::RealmId::from_event_id(&id(9)),
         };

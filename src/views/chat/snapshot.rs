@@ -32,7 +32,6 @@ pub(super) struct ChatSnapshot {
     pub(super) direct_mls_epoch: Option<String>,
     pub(super) shared_sync_finished: bool,
     pub(super) account_display_label: String,
-    pub(super) mode_key: agent_modes::AgentModeReadKey,
 }
 pub(super) fn active_sidecar(
     app: &crate::presentation::InksonContext,
@@ -49,6 +48,37 @@ pub(super) fn active_sidecar(
                 && session.controller_account_id == *authority
         })
 }
+// The verified mode read and the final view share a single account projection.
+#[derive(Clone, PartialEq)]
+pub(super) struct ChatProjection {
+    direct_mode: bool,
+    direct_peer_id: String,
+    projected_member_ids: std::collections::BTreeSet<String>,
+    principal_id: String,
+    sidecar_session: Option<crate::sidecar::HostedSidecarState>,
+    channels_empty: bool,
+    selected_channel_info: Option<ChannelEntity>,
+    selected_channel_name: String,
+    selected_channel_security_encrypted: bool,
+    send_scope: Option<arkret_sdk::ScopeRef>,
+    selected_realm_pending_mls_binding_reason: Option<String>,
+    selected_realm_pending_mls_binding: bool,
+    send_readiness_checking: bool,
+    sidecar_security_label: Option<String>,
+    sidecar_send_block_reason: Option<String>,
+    participants_for_messages: Vec<SpaceParticipant>,
+    sidecar_owned_agents: Vec<SpaceParticipant>,
+    readable_participation_agent_ids: Vec<String>,
+    agent_participation_sync_key: String,
+    self_presence_actor: Option<String>,
+    discussion_feed_loading: bool,
+    sidecar_delivery_diagnostics: Option<SidecarDeliveryDiagnostics>,
+    direct_mls_epoch: Option<String>,
+    shared_sync_finished: bool,
+    account_display_label: String,
+    pub(super) mode_key: agent_modes::AgentModeReadKey,
+}
+
 pub(super) fn snapshot(
     app: &crate::presentation::InksonContext,
     props: &ChatPanelProps,
@@ -58,8 +88,7 @@ pub(super) fn snapshot(
     merged_timeline: Bond<Vec<ChatMessage>>,
     visible_timeline: Bond<Vec<ChatMessage>>,
     probe: crate::views::secure_send::ScopeSendProbe,
-    modes: agent_modes::Modes,
-) -> ChatSnapshot {
+) -> ChatProjection {
     let _ = app.state_revision.get();
     app.locale.get();
     let ChatPanelProps {
@@ -302,7 +331,7 @@ pub(super) fn snapshot(
         upsert_agent_participants(&mut participants, &agent_metadata, &principal_id);
         annotate_agent_participants_with_metadata(&mut participants, &agent_metadata);
     }
-    let participants_for_messages = participants.clone();
+    let participants_for_messages = participants;
 
     let mut known_agent_ids = participants_for_messages
         .iter()
@@ -374,84 +403,10 @@ pub(super) fn snapshot(
             accounts: mode_accounts,
         }
     };
-    let interaction_modes_snapshot=modes;
-    let mut public_agent_accounts = participants_for_messages
-        .iter()
-        .filter(|p| {
-            participant_mention_account(p).is_some_and(|account| {
-                interaction_modes_snapshot.get(&account)
-                    == Some(&arkret_sdk::AgentInteractionMode::Public)
-            })
-        })
-        .filter_map(participant_mention_account)
-        .collect::<std::collections::BTreeSet<_>>();
-    if direct_mode {
-        public_agent_accounts.extend(
-            participants_for_messages
-                .iter()
-                .filter(|participant| {
-                    participant.is_agent
-                        && direct_agent_is_conversation_peer(
-                            &participant.roster_key(),
-                            &direct_peer_id,
-                            &projected_member_ids,
-                        )
-                })
-                .filter_map(participant_mention_account),
-        );
-    }
-    let public_agent_ids = public_agent_accounts
-        .iter()
-        .map(|a| arkret_sdk::ActorId::account(a.clone()).to_string())
-        .collect::<std::collections::BTreeSet<_>>();
-    participants.retain(|participant| {
-        !participant.is_agent
-            || (if direct_mode {
-                direct_agent_is_conversation_peer(
-                    &participant.roster_key(),
-                    &direct_peer_id,
-                    &projected_member_ids,
-                )
-            } else {
-                participant_mention_account(participant)
-                    .is_some_and(|a| public_agent_accounts.contains(&a))
-            })
-    });
     let sidecar_owned_agents =
         sidecar_owned_agent_participants(&participants_for_messages, &principal_id);
-    // The source composer keeps both ordinary members and selectable owned
-    // Agents. Current structured mentions choose the write audience; private
-    // history neither narrows the picker nor grants public Agent participation.
-    let composer_participants: Vec<_> = participants_for_messages
-        .iter()
-        .filter(|p| {
-            !p.is_agent
-                || participant_mention_account(p)
-                    .is_some_and(|a| public_agent_accounts.contains(&a))
-                || p.agent_metadata
-                    .as_ref()
-                    .is_some_and(|m| same_principal_core(&m.controller_principal_id, &principal_id))
-        })
-        .cloned()
-        .collect();
-
-    let presence_participants = if sidecar_mode {
-        sidecar_presence_participants(&participants, &principal_id)
-    } else {
-        participants.clone()
-    };
-
-    let participant_ids_for_presence = presence_participant_ids(&presence_participants);
     let self_presence_actor = app.active_account.get()
         .map(|account| arkret_sdk::ActorId::account(account.authority).to_string());
-    let has_remote_presence = participant_ids_for_presence
-        .iter()
-        .any(|id| Some(id) != self_presence_actor.as_ref());
-    let presence_sync_key = format!(
-        "{}|{}",
-        selected_realm_id,
-        participant_ids_for_presence.join(",")
-    );
     let discussion_feed_loading = !channels_empty
         && visible_message_count == 0
         && !token.get().trim().is_empty()
@@ -501,6 +456,175 @@ pub(super) fn snapshot(
         })
         .flatten();
 
-ChatSnapshot {sidecar_session,channels_empty,selected_channel_info,selected_channel_name,selected_channel_security_encrypted,send_scope,selected_realm_pending_mls_binding_reason,selected_realm_pending_mls_binding,send_readiness_checking,sidecar_security_label:sidecar_security_label.map(str::to_owned),sidecar_send_block_reason,participants,participants_for_messages,composer_participants,presence_participants,sidecar_owned_agents,public_agent_ids,public_agent_accounts,interaction_modes_snapshot,readable_participation_agent_ids,agent_participation_sync_key,participant_ids_for_presence,has_remote_presence,presence_sync_key,self_presence_actor,discussion_feed_loading,sidecar_delivery_diagnostics,direct_mls_epoch,shared_sync_finished,account_display_label,mode_key}
+    ChatProjection {
+        direct_mode,
+        direct_peer_id,
+        projected_member_ids,
+        principal_id,
+        sidecar_session,
+        channels_empty,
+        selected_channel_info,
+        selected_channel_name,
+        selected_channel_security_encrypted,
+        send_scope,
+        selected_realm_pending_mls_binding_reason,
+        selected_realm_pending_mls_binding,
+        send_readiness_checking,
+        sidecar_security_label: sidecar_security_label.map(str::to_owned),
+        sidecar_send_block_reason,
+        participants_for_messages,
+        sidecar_owned_agents,
+        readable_participation_agent_ids,
+        agent_participation_sync_key,
+        self_presence_actor,
+        discussion_feed_loading,
+        sidecar_delivery_diagnostics,
+        direct_mls_epoch,
+        shared_sync_finished,
+        account_display_label,
+        mode_key,
+    }
 })
+}
+
+impl ChatProjection {
+    pub(super) fn with_modes(self, modes: agent_modes::Modes) -> ChatSnapshot {
+        let Self {
+            direct_mode,
+            direct_peer_id,
+            projected_member_ids,
+            principal_id,
+            sidecar_session,
+            channels_empty,
+            selected_channel_info,
+            selected_channel_name,
+            selected_channel_security_encrypted,
+            send_scope,
+            selected_realm_pending_mls_binding_reason,
+            selected_realm_pending_mls_binding,
+            send_readiness_checking,
+            sidecar_security_label,
+            sidecar_send_block_reason,
+            participants_for_messages,
+            sidecar_owned_agents,
+            readable_participation_agent_ids,
+            agent_participation_sync_key,
+            self_presence_actor,
+            discussion_feed_loading,
+            sidecar_delivery_diagnostics,
+            direct_mls_epoch,
+            shared_sync_finished,
+            account_display_label,
+            mode_key,
+        } = self;
+        let mut participants = participants_for_messages.clone();
+        let sidecar_mode = sidecar_session.is_some();
+        let selected_realm_id = &mode_key.realm;
+        let interaction_modes_snapshot = modes;
+        let mut public_agent_accounts = participants_for_messages
+            .iter()
+            .filter(|p| {
+                participant_mention_account(p).is_some_and(|account| {
+                    interaction_modes_snapshot.get(&account)
+                        == Some(&arkret_sdk::AgentInteractionMode::Public)
+                })
+            })
+            .filter_map(participant_mention_account)
+            .collect::<std::collections::BTreeSet<_>>();
+        if direct_mode {
+            public_agent_accounts.extend(
+                participants_for_messages
+                    .iter()
+                    .filter(|participant| {
+                        participant.is_agent
+                            && direct_agent_is_conversation_peer(
+                                &participant.roster_key(),
+                                &direct_peer_id,
+                                &projected_member_ids,
+                            )
+                    })
+                    .filter_map(participant_mention_account),
+            );
+        }
+        let public_agent_ids = public_agent_accounts
+            .iter()
+            .map(|a| arkret_sdk::ActorId::account(a.clone()).to_string())
+            .collect::<std::collections::BTreeSet<_>>();
+        participants.retain(|participant| {
+            !participant.is_agent
+                || (if direct_mode {
+                    direct_agent_is_conversation_peer(
+                        &participant.roster_key(),
+                        &direct_peer_id,
+                        &projected_member_ids,
+                    )
+                } else {
+                    participant_mention_account(participant)
+                        .is_some_and(|a| public_agent_accounts.contains(&a))
+                })
+        });
+        // The source composer keeps both ordinary members and selectable owned
+        // Agents. Current structured mentions choose the write audience; private
+        // history neither narrows the picker nor grants public Agent participation.
+        let composer_participants: Vec<_> = participants_for_messages
+            .iter()
+            .filter(|p| {
+                !p.is_agent
+                    || participant_mention_account(p)
+                        .is_some_and(|a| public_agent_accounts.contains(&a))
+                    || p.agent_metadata.as_ref().is_some_and(|m| {
+                        same_principal_core(&m.controller_principal_id, &principal_id)
+                    })
+            })
+            .cloned()
+            .collect();
+
+        let presence_participants = if sidecar_mode {
+            sidecar_presence_participants(&participants, &principal_id)
+        } else {
+            participants.clone()
+        };
+
+        let participant_ids_for_presence = presence_participant_ids(&presence_participants);
+        let has_remote_presence = participant_ids_for_presence
+            .iter()
+            .any(|id| Some(id) != self_presence_actor.as_ref());
+        let presence_sync_key = format!(
+            "{}|{}",
+            selected_realm_id,
+            participant_ids_for_presence.join(",")
+        );
+        ChatSnapshot {
+            sidecar_session,
+            channels_empty,
+            selected_channel_info,
+            selected_channel_name,
+            selected_channel_security_encrypted,
+            send_scope,
+            selected_realm_pending_mls_binding_reason,
+            selected_realm_pending_mls_binding,
+            send_readiness_checking,
+            sidecar_security_label,
+            sidecar_send_block_reason,
+            participants,
+            participants_for_messages,
+            composer_participants,
+            presence_participants,
+            sidecar_owned_agents,
+            public_agent_ids,
+            public_agent_accounts,
+            interaction_modes_snapshot,
+            readable_participation_agent_ids,
+            agent_participation_sync_key,
+            participant_ids_for_presence,
+            has_remote_presence,
+            presence_sync_key,
+            self_presence_actor,
+            discussion_feed_loading,
+            sidecar_delivery_diagnostics,
+            direct_mls_epoch,
+            shared_sync_finished,
+            account_display_label,
+        }
+    }
 }

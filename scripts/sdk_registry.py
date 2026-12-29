@@ -135,7 +135,8 @@ def build_directories(metadata: dict) -> set[Path]:
 
 
 def watched_files(
-    roots: list[Path], build_dirs: set[Path], stop: threading.Event | None = None
+    roots: list[Path], build_dirs: set[Path], stop: threading.Event | None = None,
+    *, timeout: float = GIT_LIST_TIMEOUT_SECONDS,
 ) -> dict[Path, tuple[int, int]]:
     snapshot: dict[Path, tuple[int, int]] = {}
     for root in roots:
@@ -148,7 +149,7 @@ def watched_files(
             ['git', '-C', str(root), 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
             check=True,
             stdout=subprocess.PIPE,
-            timeout=GIT_LIST_TIMEOUT_SECONDS,
+            timeout=timeout,
         ).stdout.decode('utf-8', errors='surrogateescape')
         for name in listed.split('\0'):
             if stop is not None and stop.is_set():

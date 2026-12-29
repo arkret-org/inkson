@@ -41,13 +41,13 @@ impl Drop for IdbRequestGuard {
 }
 
 /// wasm32 IndexedDB-backed secret store that upgrades the wrapping-key
-/// tier from the `localStorage` byte seed to a SubtleCrypto-derived
+/// tier from the `localStorage` byte seed to a SubtleCrypto-generated
 /// **non-extractable** AES-GCM key.
 ///
 /// Persisted wrapping keys and encrypted entries:
 ///
-///   1. The wrapping key is derived once via `SubtleCrypto.deriveKey` with `extractable: false`.
-///      The derived `CryptoKey` lives in the browser's SubtleCrypto subsystem; even
+///   1. The wrapping key is generated once via `SubtleCrypto.generateKey` with `extractable:
+///      false`. The generated `CryptoKey` lives in the browser's SubtleCrypto subsystem; even
 ///      `crypto.subtle.exportKey(...)` against it rejects.
 ///   2. The persisted form of the wrapping key — needed to recover across page reloads — is the
 ///      `CryptoKey` *object* itself, stashed in IndexedDB via structured clone. IndexedDB preserves
@@ -66,7 +66,7 @@ impl Drop for IdbRequestGuard {
 /// two-phase model:
 ///
 ///   * [`IndexedDbSecureKeyStore::new_async`] (async, called once at app startup) opens the
-///     database, derives or loads the wrapping key, and decrypts every existing entry into an
+///     database, generates or loads the wrapping key, and decrypts every existing entry into an
 ///     in-process `HashMap`. This is the only async path.
 ///   * Sync trait methods read from / write to the cache directly. Writes additionally spawn a
 ///     `wasm_bindgen_futures::spawn_local` task that re-encrypts and persists the change to
@@ -104,7 +104,7 @@ pub struct IndexedDbSecureKeyStore {
 struct IndexedDbSendBoundary<T>(send_wrapper::SendWrapper<std::sync::Arc<T>>);
 
 mod idb_write_committed;
-mod load_or_derive_wrapping_key;
+mod wrapping_key;
 mod write_lock;
 
 impl std::fmt::Debug for IndexedDbSecureKeyStore {
@@ -334,9 +334,9 @@ impl SecureKeyStore for IndexedDbSecureKeyStore {
             // Preserved verbatim: `require_wasm_indexeddb_ed25519_seed_store`
             // matches on this exact name to gate seed-grade material to this tier.
             name: "indexed_db_subtle_aes_gcm",
-            // The AES-GCM wrapping key is derived non-extractable in SubtleCrypto,
+            // The AES-GCM wrapping key is generated non-extractable in SubtleCrypto,
             // so ciphertext at rest is not user-exportable, but the key is not
-            // hardware-backed (PBKDF2 over an origin-scoped seed).
+            // hardware-backed.
             hardware_backed: false,
             exportable: false,
         }
@@ -350,14 +350,7 @@ impl SecureKeyStore for IndexedDbSecureKeyStore {
 pub async fn initialize_wasm_secure_key_store_async(
     service_name: &str,
 ) -> Result<Option<Arc<dyn SecureKeyStore + Send + Sync>>, SecureKeyStoreError> {
-    // Idempotent: if the upgraded IndexedDB store is already installed, return
-    // it instead of building a SECOND one. A second `new_async` re-runs
-    // `load_or_derive_wrapping_key`, and a mistimed derive would overwrite the
-    // persisted `primary` wrapping key with a fresh random-salt one — orphaning
-    // every entry the first store encrypted (decrypt fails with `OperationError`
-    // on the next load, silently dropping secrets like the MLS KeyPackage init
-    // key). `ensure_wasm_secure_key_store_ready` guards its own call site, but
-    // `upgrade_*` is also invoked directly (app boot), so it must guard too.
+    // Initialization and the key/cache pair are shared by all clients.
     if let Some(store) = WASM_INDEXEDDB_SECURE_KEY_STORE.get() {
         IndexedDbSecureKeyStore::trace_bootstrap_stage("reuse initialized backend");
         return Ok(Some(store.clone()));

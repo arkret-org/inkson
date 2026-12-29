@@ -36,7 +36,7 @@ impl CurrentIndex {
         location: CurrentIndexLocation,
         committed_generation: impl FnOnce() -> anyhow::Result<u64>,
     ) -> anyhow::Result<Self> {
-        let backend = platform::Backend::existing_for_evidence()?;
+        let backend = platform::Backend::initialized()?;
         Self::open_committed_using(authority, location, committed_generation, move |_| {
             std::future::ready(Ok(backend))
         })

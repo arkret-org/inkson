@@ -13,14 +13,24 @@ async fn shared_checkpoint_port_survives_reopening_the_browser_host_store() {
         .await
         .unwrap();
     let encoded = include_str!("../../garth/tests/fixtures/checkpoint-v1.json");
-    let expected: MlsLocalCheckpointEnvelope = serde_json::from_str(encoded).unwrap();
+    let mut expected: MlsLocalCheckpointEnvelope = serde_json::from_str(encoded).unwrap();
     let scope = serde_json::to_string(&arkret_sdk::ScopeRef::Realm {
         realm_id: arkret_sdk::RealmId::new(&expected.scope_key).unwrap(),
     })
     .unwrap();
     let accepted = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [9; 32]);
+    // The accepted event is authenticated data. Exercise the same binding
+    // required of the producer before the host receives the sealed record.
+    expected
+        .rebind(
+            "portable-checkpoint-fixture",
+            expected.admission_epoch,
+            Some(accepted.clone()),
+        )
+        .unwrap();
+    let encoded = serde_json::to_string(&expected).unwrap();
     let host = CheckpointHarness::default();
-    host.install(&scope, encoded, accepted.as_str())
+    host.install(&scope, &encoded, accepted.as_str())
         .await
         .unwrap();
     let installed = host.checkpoint(&scope).unwrap().unwrap();
@@ -34,7 +44,9 @@ async fn shared_checkpoint_port_survives_reopening_the_browser_host_store() {
     assert_eq!(checkpoint.group_state_event_id.as_ref(), Some(&accepted));
     assert_eq!(checkpoint.epoch, expected.epoch);
     assert_eq!(
-        decrypt_with_epoch_check(&checkpoint, "portable-checkpoint-fixture", 7).unwrap(),
+        decrypt_with_epoch_check(&checkpoint, "portable-checkpoint-fixture", 7)
+            .unwrap()
+            .as_slice(),
         b"opaque RFC 9420 provider checkpoint"
     );
 }

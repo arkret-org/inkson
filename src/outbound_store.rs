@@ -80,7 +80,7 @@ pub(crate) fn classify_outbound_operation_error(
 
 /// Storage-key prefix for one durable outbound queue:
 /// `<prefix><authority digest>.<lane>`.
-#[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
+#[cfg(target_arch = "wasm32")]
 pub(crate) const OUTBOUND_QUEUE_KEY_PREFIX: &str = "inkson.outbound.v1::";
 
 /// The hardened entries store, or a refusal.
@@ -107,21 +107,6 @@ fn outbound_write_gate(lane: OutboundLane) -> &'static tokio::sync::Mutex<()> {
         OutboundLane::Standard => &STANDARD,
         OutboundLane::MlsCommit => &MLS,
     }
-}
-
-fn committed_changes() -> &'static tokio::sync::watch::Sender<u64> {
-    static CHANGES: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
-        std::sync::OnceLock::new();
-    CHANGES.get_or_init(|| tokio::sync::watch::channel(0).0)
-}
-
-#[cfg(test)]
-pub(crate) fn subscribe_committed_changes() -> tokio::sync::watch::Receiver<u64> {
-    committed_changes().subscribe()
-}
-
-fn notify_committed_change() {
-    committed_changes().send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
 fn creator_committed_changes() -> &'static tokio::sync::watch::Sender<u64> {
@@ -717,7 +702,6 @@ async fn mutate_authenticated_state_in_store<R>(
         &replacement.root,
         std::sync::Arc::new(state),
     );
-    notify_committed_change();
     result
 }
 
@@ -906,7 +890,6 @@ fn persist_file_state(
     if creators_changed {
         notify_creator_committed_change();
     }
-    notify_committed_change();
     Ok(())
 }
 

@@ -33,14 +33,13 @@ impl AdminPage {
             cap_temporal_expires_at: scope.cage((String::new)()),
             cap_allowed_write_fields: scope.cage((String::new)()),
             move_detail_open: scope.cage(Option::<String>::None),
-            owner: scope.downgrade(),
             context,
             realm,
         }
     }
     pub(super) fn command(&self) -> RealmAdminController {
         RealmAdminController {
-            owner: self.owner.clone(),
+            context: self.context.clone(),
             status_msg: self.status_msg,
             sync_cursor: self.context.sync_cursor,
             state_store: self.context.state_store.clone(),

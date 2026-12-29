@@ -151,7 +151,9 @@ fn form(
         "secondary",
         scope.bond(move || !busy.get()),
         move || {
-            let Some(scope) = owner.upgrade() else { return };
+            let Some(_scope) = owner.upgrade() else {
+                return;
+            };
             let Some(account) = ctx.active_account.get_untracked() else {
                 return;
             };
@@ -173,7 +175,7 @@ fn form(
                 authority: account.authority,
                 device_id: account.device_id,
             };
-            spawn(&scope, async move {
+            ctx.clone().spawn_session_write(async move {
                 let result = crate::transport::auth::with_authed_sdk_client(
                     &base,
                     token,

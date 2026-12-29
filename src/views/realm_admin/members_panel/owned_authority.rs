@@ -675,7 +675,7 @@ impl AuthorityEditor {
         let pending = self.pending;
         let message = self.message;
         let refresh = self.refresh;
-        let Some(owner) = self.owner.upgrade() else {
+        let Some(_owner) = self.owner.upgrade() else {
             return;
         };
         pending.revise(|value| {
@@ -685,7 +685,7 @@ impl AuthorityEditor {
             *value = crate::i18n::tr("owned.verifying").into();
         });
         let fence = crate::transport::auth::AuthoringSessionFence::capture();
-        spawn(&owner, async move {
+        context.spawn_session_write(async move {
             let result =
                 crate::transport::auth::with_authed_sdk_client(&base, token, |http| async move {
                     let fence = fence?;
@@ -751,6 +751,9 @@ impl AuthorityEditor {
                     Ok(id)
                 })
                 .await;
+            if !pending.is_alive() {
+                return;
+            }
             match result {
                 Ok(id) => {
                     message.revise(|value| {

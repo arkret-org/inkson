@@ -71,9 +71,19 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   const origin = () => list.getBoundingClientRect().top - feed.getBoundingClientRect().top + feed.scrollTop;
   const schedule = () => { if (!disposed && !frame) frame = requestAnimationFrame(update); };
   const resize = new ResizeObserver(schedule);
-  const mutations = new MutationObserver(schedule);
+  let previews;
+  const observePreviews = () => {
+    const next = feed.querySelector('.message-stream-previews');
+    if (next === previews) return;
+    if (previews) resize.unobserve(previews);
+    previews = next;
+    if (previews) resize.observe(previews);
+  };
+  const mutations = new MutationObserver(() => { observePreviews(); schedule(); });
   resize.observe(feed);
-  mutations.observe(feed, { childList: true, subtree: true, characterData: true });
+  // Streaming text changes are already covered by row/preview resize events.
+  mutations.observe(feed, { childList: true, subtree: true });
+  observePreviews();
   document.addEventListener('visibilitychange', schedule);
   const onScroll = () => {
     if (!layout.keys.length || !feed.isConnected) return;
@@ -89,7 +99,9 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   function update() {
     frame = 0;
     if (disposed || !feed.isConnected) return;
-    const offset = origin();
+    const bounds = feed.getBoundingClientRect();
+    const offset = list.getBoundingClientRect().top - bounds.top + feed.scrollTop;
+    const rowRects = new Map();
     const originShift = previousOrigin !== null && !followed && pendingOffset === null
       ? offset - previousOrigin : 0;
     const before = Math.max(0, feed.scrollTop + originShift - offset);
@@ -105,7 +117,9 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
       const key = node.id.slice('chat-message-'.length);
       const index = indices.get(key);
       if (index === undefined || layout.keys[index] !== key) continue;
-      changed = layout.measure(index, node.getBoundingClientRect().height) || changed;
+      const rect = node.getBoundingClientRect();
+      rowRects.set(index, rect);
+      changed = layout.measure(index, rect.height) || changed;
     }
     if (changed && pendingOffset === null) {
       pendingOffset = nearEnd ? 'latest' : offset + layout.prefix(anchor) + anchorOffset;
@@ -116,22 +130,26 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
     if (pendingOffset === null && originShift) pendingOffset = feed.scrollTop + originShift;
     previousOrigin = offset;
     previousTotal = layout.total();
-    list.style.height = `${layout.total()}px`;
-    if (pendingOffset !== null) {
-      feed.scrollTop = pendingOffset === 'latest' ? feed.scrollHeight : pendingOffset;
-      pendingOffset = null;
+    const height = layout.total() + 'px';
+    if (list.style.height !== height || pendingOffset !== null) {
+      if (list.style.height !== height) list.style.height = height;
+      if (pendingOffset !== null) {
+        feed.scrollTop = pendingOffset === 'latest' ? Number.MAX_SAFE_INTEGER : pendingOffset;
+        pendingOffset = null;
+      }
+      // Browser clamping, wrapping and row offsets settle on the next frame.
+      // Read receipts must use actual rendered rows, never estimated heights.
+      schedule();
+      return;
     }
     if (layout.keys.length) {
       readerTop = feed.scrollTop;
       followed = feed.scrollHeight - feed.clientHeight - readerTop <= 32;
     }
-    const window = layout.window(Math.max(0, feed.scrollTop - origin()), feed.clientHeight);
-    const bounds = feed.getBoundingClientRect();
+    const window = layout.window(Math.max(0, feed.scrollTop - offset), feed.clientHeight);
     let visibleStart = null, visibleEnd = null;
     if (!document.hidden && bounds.height > 0 && bounds.width > 0) {
-      for (const node of nodes) {
-        const rect = node.getBoundingClientRect();
-        const index = indices.get(node.id.slice('chat-message-'.length));
+      for (const [index, rect] of rowRects) {
         if (index !== undefined && index >= window.start && index < window.end && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom) {
           visibleStart ??= index;
           visibleEnd = index + 1;

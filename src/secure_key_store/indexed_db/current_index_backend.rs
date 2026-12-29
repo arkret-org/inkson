@@ -1,6 +1,4 @@
 //! On-demand encrypted KV access, excluded from the synchronous secret cache.
-use std::sync::Arc;
-
 use js_sys::{Object, Reflect, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -18,13 +16,13 @@ pub(crate) struct Backend {
 }
 
 impl Backend {
-    /// Test observers use the initialized connection and key. Missing or
+    /// Share the initialized connection and key with observers. Missing or
     /// closed storage must not be repaired by opening or deriving anything.
-    #[cfg(feature = "wasm-localstorage-secrets-test")]
-    pub(crate) fn existing_for_evidence() -> anyhow::Result<Self> {
+    pub(crate) fn initialized() -> anyhow::Result<Self> {
         let store = super::WASM_INDEXEDDB_SECURE_KEY_STORE
             .get()
             .ok_or_else(|| anyhow::anyhow!("product IndexedDB is not initialized"))?;
+        anyhow::ensure!(store.service_name == "inkson", "wrong current index store");
         Ok(Self {
             db: store.db.clone(),
             key: store.crypto_key.clone(),
@@ -34,22 +32,15 @@ impl Backend {
     pub(crate) async fn open(
         _location: crate::state::CurrentIndexLocation,
     ) -> anyhow::Result<Self> {
-        let db = Store::open_db("inkson.secret.inkson").await?;
-        let key = Store::load_or_derive_wrapping_key(&db, "inkson").await?;
-        Ok(Self {
-            db: IndexedDbSendBoundary(send_wrapper::SendWrapper::new(Arc::new(db))),
-            key: IndexedDbSendBoundary(send_wrapper::SendWrapper::new(Arc::new(key))),
-        })
+        crate::secure_key_store::ensure_wasm_secure_key_store_ready("inkson").await?;
+        Self::initialized()
     }
     async fn unpack(&self, key: &str, value: JsValue) -> anyhow::Result<Vec<u8>> {
         let iv = Uint8Array::new(&Reflect::get(&value, &JsValue::from_str("iv")).map_err(js)?);
         let ct = Uint8Array::new(&Reflect::get(&value, &JsValue::from_str("ct")).map_err(js)?);
         let mut packed = iv.to_vec();
         packed.extend(ct.to_vec());
-        let plain = Store::subtle_decrypt(&self.key.0, &packed).await?;
-        let (bound_key, payload): (String, String) = serde_json::from_slice(&plain)?;
-        anyhow::ensure!(bound_key == key, "current entry key binding differs");
-        Ok(payload.into_bytes())
+        Ok(Store::subtle_decrypt_bound(&self.key.0, &packed, key.as_bytes()).await?)
     }
     pub(crate) async fn get(&self, key: &str) -> anyhow::Result<Option<Vec<u8>>> {
         match Store::idb_get_value(&self.db.0, Store::OBJECT_STORE_ENTRIES, key).await? {
@@ -225,8 +216,7 @@ impl Backend {
         // non-IDB promise inside it would allow the browser to auto-commit.
         let mut encrypted = Vec::with_capacity(writes.len());
         for (key, value) in writes {
-            let plain = serde_json::to_vec(&(&key, String::from_utf8(value)?))?;
-            let (iv, ct) = Store::subtle_encrypt(&self.key.0, &plain).await?;
+            let (iv, ct) = Store::subtle_encrypt_bound(&self.key.0, &value, key.as_bytes()).await?;
             let entry = Object::new();
             Reflect::set(
                 &entry,
@@ -356,6 +346,13 @@ static ACCOUNT_ABORT_FOR_TEST: std::sync::Mutex<Option<String>> = std::sync::Mut
 impl Backend {
     pub(crate) fn abort_account_transaction_for_test(key: String) {
         *ACCOUNT_ABORT_FOR_TEST.lock().unwrap() = Some(key);
+    }
+    pub(crate) async fn independent_for_test() -> anyhow::Result<Self> {
+        let store = Store::new_async("inkson").await?;
+        Ok(Self {
+            db: store.db.clone(),
+            key: store.crypto_key.clone(),
+        })
     }
     pub(crate) fn close_for_test(&self) {
         self.db.0.close();

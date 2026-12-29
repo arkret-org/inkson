@@ -65,10 +65,7 @@ fn replace_committed_value(
             Some((root_key("account"), checkpoint.root.replace(raw.clone()))),
             vec![],
             vec![
-                (
-                    chunk_key(&scope, &record.blob, 0),
-                    hex::encode(bytes).into_bytes(),
-                ),
+                (chunk_key(&scope, &record.blob, 0), bytes.to_vec()),
                 (
                     record_key(&scope, path).unwrap(),
                     serde_json::to_vec(&record).unwrap(),
@@ -513,4 +510,81 @@ async fn record_set_root_rejects_missing_and_replayed_records_even_with_valid_ol
     backend.apply_checked_sync(None, vec![key], vec![]).unwrap();
     assert!(load(&backend, "account").is_err());
     assert!(committed_map::<String>(&backend, "account", "plain_local_data", None, &new).is_err());
+}
+
+#[tokio::test]
+async fn binary_values_round_trip_and_cannot_be_moved_to_another_key() {
+    let backend = Backend::open_test(path("binary-binding")).await.unwrap();
+    let bytes = vec![0xff, 0, 1, 0x80];
+    backend
+        .apply_checked_sync(None, vec![], vec![("a".into(), bytes.clone())])
+        .unwrap();
+    assert_eq!(backend.get_sync("a").unwrap(), Some(bytes.clone()));
+    assert_eq!(
+        backend.get_raw_sync("a").unwrap().unwrap().len(),
+        bytes.len() + 12 + 16
+    );
+    backend
+        .execute_for_test("UPDATE current_entries SET key='b' WHERE key='a'")
+        .unwrap();
+    assert!(backend.get_sync("b").is_err());
+}
+
+#[test]
+fn committed_read_survives_directory_refresh_but_not_session_reset() {
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let mut store = super::super::LocalStateStore::with_path(path("session"));
+    store.switch_test_account("did:web:alice.example");
+    store.flush().unwrap();
+    let read = store.capture_committed_account_read().unwrap();
+    crate::identity::device_directory::fence_device_refresh();
+    assert!(read.same_session(&store));
+    crate::identity::device_directory::reset_session_cache();
+    assert!(!read.same_session(&store));
+}
+
+#[tokio::test]
+async fn disk_full_and_wrong_key_preserve_the_last_cut_and_reject_stale_retry() {
+    let path = path("quota");
+    let writer = Backend::open_test(path.clone()).await.unwrap();
+    let stable = put(&writer, "account", state("stable"));
+    let losing = plan("account", &stable, state("stale")).unwrap();
+    let root = root_key("account");
+    let before = writer.get_raw_sync(&root).unwrap().unwrap();
+    // Cap SQLite at its current size. A large encrypted value must allocate pages.
+    writer.execute_for_test("PRAGMA max_page_count=1").unwrap();
+    let mut writes = losing.writes.clone();
+    writes.push(("quota-probe".into(), vec![0x5a; 512 * 1024]));
+    let err = writer
+        .apply_checked_sync(Some(losing.check.clone()), losing.deletes.clone(), writes)
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<rusqlite::Error>()
+            .and_then(|e| e.sqlite_error_code()),
+        Some(rusqlite::ErrorCode::DiskFull),
+        "{err:#}"
+    );
+    drop(writer);
+    let reopened = Backend::open_test(path).await.unwrap();
+    assert!(reopened.get_sync("quota-probe").unwrap().is_none());
+    let unavailable = reopened.with_wrong_key_for_test();
+    assert!(load(&unavailable, "account").is_err());
+    assert!(
+        unavailable
+            .apply_checked_sync(
+                Some(losing.check.clone()),
+                losing.deletes.clone(),
+                losing.writes.clone()
+            )
+            .is_err()
+    );
+    assert_eq!(reopened.get_raw_sync(&root).unwrap().unwrap(), before);
+    assert_eq!(load(&reopened, "account").unwrap().state, stable.state);
+    let winner = put(&reopened, "account", state("winner"));
+    assert!(
+        reopened
+            .apply_checked_sync(Some(losing.check), losing.deletes, losing.writes)
+            .is_err()
+    );
+    assert_eq!(load(&reopened, "account").unwrap().state, winner.state);
 }

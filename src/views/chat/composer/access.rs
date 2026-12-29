@@ -72,12 +72,11 @@ fn review(
     let Ok(fence) = crate::transport::auth::AuthoringSessionFence::capture() else {
         return;
     };
-    let device = current.device_id;
     super::super::task::dispatch(async move {
         let result = async {
             let api = crate::transport::auth::authed_api_ready(&base, token).await?;
             let http = api.sdk_http_client()?;
-            let mut view =
+            let view =
                 garth::sidecar_query::get(&http, &owner, &session.sidecar_id, Some(&project))
                     .await?;
             fence.check()?;

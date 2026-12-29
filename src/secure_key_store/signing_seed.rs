@@ -564,9 +564,8 @@ pub fn delete_grant_binding_seed(store: &dyn SecureKeyStore) -> Result<(), Secur
 /// appears in events, KeyPackages and DIDs — so on wasm it lives in PLAIN
 /// `localStorage` (`DEVICE_ID_LOCALSTORAGE_KEY`), deliberately OUTSIDE the
 /// encrypted IndexedDB secure store. That decoupling is load-bearing: the secure
-/// store's AES-GCM wrapping key can transiently mismatch (a second store
-/// deriving a fresh random-salt key), making encrypted entries fail to decrypt
-/// and silently vanish. If `device_id` lived there, such a miss would mint a NEW
+/// store can be unavailable when its wrapping key cannot be loaded. If
+/// `device_id` lived there, such a miss would mint a NEW
 /// device on the next reload — stranding the MLS KeyPackage (and its retained
 /// init key) published under the prior device, so the Welcome can never be
 /// decrypted ("no local KeyPackage identity state"). Plain `localStorage` is

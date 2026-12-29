@@ -11,11 +11,8 @@
 //! source scan rather than a runtime check for exactly that reason — the
 //! defect is text that never enters the i18n system at all.
 //!
-//! Deliberately scoped: [`MIGRATED_ROOTS`] lists what is enforced today.
-//! The remaining UI modules are reported (see `report_unmigrated_ui_modules`)
-//! but do not fail the build, so the backlog is visible without blocking work
-//! that is unrelated to it. Move a path into `MIGRATED_ROOTS` as it is
-//! converted; never remove one.
+//! Fully migrated modules must stay clean. Other UI files have individual
+//! limits so cleanup in one file never finances new literals in another.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -387,47 +384,52 @@ fn realm_creation_has_no_private_sovereign_deployment_controls() {
     }
 }
 
-/// Not a gate — a visible backlog. Prints every UI file that still renders
-/// through Glory/Sapid but never translates display text, so the remaining work is measurable
-/// instead of being discovered by a user seeing a half-translated page.
-#[test]
-fn report_unmigrated_ui_modules() {
+fn ui_text_counts() -> String {
     let src = crate_src_dir();
-    let mut pending: Vec<String> = Vec::new();
-
+    let mut counts = Vec::new();
     for file in rust_files_under(&src) {
         let relative = file
             .strip_prefix(&src)
-            .unwrap_or(&file)
-            .display()
-            .to_string()
+            .unwrap()
+            .to_string_lossy()
             .replace('\\', "/");
-        if relative.contains("tests") || relative.starts_with("i18n/") {
-            continue;
-        }
-        if MIGRATED_ROOTS
-            .iter()
-            .any(|root| relative.starts_with(&root.replace('\\', "/")))
+        if relative.starts_with("i18n/")
+            || relative
+                .split('/')
+                .any(|part| part == "tests" || part == "tests.rs" || part.ends_with("_tests.rs"))
         {
             continue;
         }
-        let Ok(source) = fs::read_to_string(&file) else {
+        let source = fs::read_to_string(&file).unwrap();
+        if !is_native_ui_source(&source)
+            && !["views/", "components/", "app/", "presentation/"]
+                .iter()
+                .any(|prefix| relative.starts_with(prefix))
+        {
             continue;
-        };
-        if is_native_ui_source(&source) && !has_translation_path(&source) {
-            pending.push(relative);
+        }
+        let count = bare_prose_in_file(&file).len();
+        if count != 0 {
+            counts.push(format!("{relative} {count}"));
         }
     }
+    counts.sort();
+    counts.join("\n")
+}
 
-    pending.sort();
-    eprintln!(
-        "i18n backlog: {} UI file(s) render with Glory/Sapid but never translate display text:\n{}",
-        pending.len(),
-        pending
-            .iter()
-            .map(|path| format!("  src/{path}"))
-            .collect::<Vec<_>>()
-            .join("\n")
+#[test]
+fn ui_text_backlog_cannot_grow() {
+    let baseline = include_str!("support/ui_text_counts.txt")
+        .trim()
+        .replace("\r\n", "\n");
+    let actual = ui_text_counts();
+    let changed: Vec<_> = actual
+        .lines()
+        .filter(|line| !baseline.lines().any(|old| old == *line))
+        .collect();
+    assert!(
+        actual == baseline,
+        "Review changed UI text counts {changed:?}. Translate new literals and lower counts after cleanup."
     );
 }
 

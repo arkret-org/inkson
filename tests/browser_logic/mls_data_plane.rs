@@ -1,5 +1,3 @@
-#![cfg(target_arch = "wasm32")]
-
 //! Browser-side MLS data-plane behaviour: the SDK's MLS group primitives must
 //! keep their epoch/membership semantics when compiled to `wasm32`, and the
 //! four "cannot decrypt" outcomes must stay distinguishable.
@@ -26,8 +24,6 @@ use arkret_sdk::{
     ScopeRef,
 };
 use wasm_bindgen_test::*;
-
-wasm_bindgen_test_configure!(run_in_browser);
 
 const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000000001";
 const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000000002";

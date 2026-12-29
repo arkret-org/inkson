@@ -77,9 +77,16 @@ test("limited height scrolls the menu without covering the trigger", async ({ pa
   expect(bounds.bottom).toBeLessThanOrEqual(feed.bottom - 8);
   expect(bounds.top).toBe((await rect(trigger)).bottom + 6);
   expect(await menu.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
-  await menu.press("End");
+  await expect(page.getByRole("menuitem", { name: "回复", exact: true })).toBeFocused();
+  await page.keyboard.press("End");
   await expect(page.getByRole("menuitem", { name: "撤回", exact: true })).toBeFocused();
   await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  const last = page.getByRole("menuitem", { name: "撤回", exact: true });
+  await expect.poll(async () => (await rect(last)).bottom).toBeLessThanOrEqual(bounds.bottom);
+  await page.keyboard.press("Home");
+  const first = page.getByRole("menuitem", { name: "回复", exact: true });
+  await expect(first).toBeFocused();
+  await expect.poll(async () => (await rect(first)).top).toBeGreaterThanOrEqual(bounds.top);
 });
 
 test("keyboard navigation skips disabled items and Escape restores the trigger", async ({ page }) => {
@@ -95,6 +102,8 @@ test("keyboard navigation skips disabled items and Escape restores the trigger",
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await trigger.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(page.getByRole("menu").locator('[role="menuitem"]:focus')).toHaveCount(1);
   await page.mouse.click(8, 8);
   await expect(page.getByRole("menu")).toHaveCount(0);
 });

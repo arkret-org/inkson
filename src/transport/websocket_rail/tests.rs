@@ -611,3 +611,22 @@ fn reauth_pause_does_not_hide_a_close_behind_a_pending_open() {
         matches!(connection.next_command(), Some(WebSocketClientFrame::Open {channel_key,..}) if channel_key==event.id)
     );
 }
+
+#[tokio::test]
+async fn idle_pump_and_channel_wake_on_commands_and_close() {
+    let connection = SharedConnection::new();
+    connection.set_ready(true);
+    connection.command_available().await;
+    let mut wait = Box::pin(connection.command_available());
+    assert!(futures_util::poll!(&mut wait).is_pending());
+    let mut channel = connection.open(events()).unwrap().unwrap();
+    assert!(futures_util::poll!(&mut wait).is_ready());
+    assert!(connection.next_command().is_some());
+    let mut frame = Box::pin(channel.next_frame());
+    assert!(futures_util::poll!(&mut frame).is_pending());
+    connection.close();
+    assert!(matches!(
+        futures_util::poll!(&mut frame),
+        std::task::Poll::Ready(Err(_))
+    ));
+}

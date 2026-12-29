@@ -13,4 +13,8 @@ export async function mountMessageMenuFixture(page, options={}) {
   },options);
   await page.locator(".layout-message-fixture .msg-content").filter({hasText:"你好"}).waitFor({state:"visible"});
   await page.getByRole("button",{name:"消息操作",exact:true}).waitFor({state:"visible"});
+  // Desktop actions are inert until the pointer enters the message.
+  if (await page.evaluate(() => matchMedia("(hover: hover) and (pointer: fine)").matches)) {
+    await page.locator(".layout-message-fixture .msg-head").hover();
+  }
 }

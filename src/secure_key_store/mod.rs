@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
-use chacha20poly1305::aead::Aead;
+use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 
 /// The browser `localStorage` handle, mapped into the secure-store error
@@ -97,7 +97,10 @@ pub(crate) fn wasm_secure_store_ready() -> bool {
 #[cfg(target_arch = "wasm32")]
 pub(crate) const WASM_INDEXEDDB_SECURE_KEY_STORE_BACKEND: &str = "indexed_db_subtle_aes_gcm";
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test")
+))]
 const WASM_LOCAL_IDENTITY_SEED_KEY: &str = "identity.local.primary.v1";
 
 /// Secure-store key for the durable hard-logout journal
@@ -137,7 +140,10 @@ pub(crate) const fn wasm_localstorage_secret_downgrade_enabled() -> bool {
 /// synchronous first-paint seam. E2EE caches, MLS account material, history
 /// secrets, recovery keys, and session credentials remain IndexedDB-only even
 /// when the test feature is enabled.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test")
+))]
 pub(crate) fn is_wasm_test_downgrade_fixture_key(key: &str) -> bool {
     is_wasm_ed25519_seed_key(key)
 }
@@ -161,7 +167,10 @@ pub async fn ensure_wasm_secure_key_store_ready(
     }
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test")
+))]
 pub(crate) fn is_wasm_ed25519_seed_key(key: &str) -> bool {
     // Typed browser stores prepend their identity namespace to the logical
     // key. Classification therefore accepts both the bare logical key used by
@@ -223,18 +232,26 @@ pub(crate) fn require_wasm_indexeddb_ed25519_seed_store(
 /// Browser test fixtures and the
 /// store) is testable on native too.
 pub fn wrap_secret(secret: &str, wrapping_key: &[u8; 32]) -> Result<String, SecureKeyStoreError> {
+    Ok(STANDARD_NO_PAD.encode(wrap_bytes(secret.as_bytes(), b"", wrapping_key)?))
+}
+
+pub(crate) fn wrap_bytes(
+    secret: &[u8],
+    aad: &[u8],
+    wrapping_key: &[u8; 32],
+) -> Result<Vec<u8>, SecureKeyStoreError> {
     let cipher = ChaCha20Poly1305::new(wrapping_key.into());
     let mut nonce_bytes = [0_u8; 12];
     getrandom::fill(&mut nonce_bytes)
         .map_err(|err| SecureKeyStoreError::Backend(format!("wrap_secret RNG: {err}")))?;
     let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
-        .encrypt(&nonce, secret.as_bytes())
+        .encrypt(&nonce, Payload { msg: secret, aad })
         .map_err(|err| SecureKeyStoreError::Backend(format!("wrap_secret encrypt: {err}")))?;
     let mut packed = Vec::with_capacity(nonce.len() + ciphertext.len());
     packed.extend_from_slice(nonce.as_slice());
     packed.extend_from_slice(&ciphertext);
-    Ok(STANDARD_NO_PAD.encode(&packed))
+    Ok(packed)
 }
 
 /// Inverse of [`wrap_secret`]. Returns
@@ -249,6 +266,14 @@ pub fn unwrap_secret(
         Ok(bytes) => bytes,
         Err(_) => return Ok(None),
     };
+    Ok(unwrap_bytes(&packed, b"", wrapping_key)?.and_then(|plain| String::from_utf8(plain).ok()))
+}
+
+pub(crate) fn unwrap_bytes(
+    packed: &[u8],
+    aad: &[u8],
+    wrapping_key: &[u8; 32],
+) -> Result<Option<Vec<u8>>, SecureKeyStoreError> {
     if packed.len() < 12 {
         return Ok(None);
     }
@@ -260,11 +285,15 @@ pub fn unwrap_secret(
     let Ok(nonce) = Nonce::try_from(nonce_bytes) else {
         return Ok(None);
     };
-    let plain = match cipher.decrypt(&nonce, ciphertext) {
-        Ok(p) => p,
-        Err(_) => return Ok(None),
-    };
-    Ok(String::from_utf8(plain).ok())
+    Ok(cipher
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
+        .ok())
 }
 
 #[cfg(test)]

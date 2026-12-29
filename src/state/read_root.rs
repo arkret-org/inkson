@@ -270,7 +270,7 @@ impl LocalStateStore {
             location: self.current_index_location(),
             account: self.active_authority(),
             generation: self.current_generation(),
-            epoch: crate::identity::device_directory::cache_epoch(),
+            session_epoch: crate::identity::device_directory::session_cache_epoch(),
             device: crate::secure_key_store::active_device_seed_scope()
                 .map(|scope| (scope.authority, scope.device_id)),
             grant: self.session_grant().map(|grant| grant.grant_ref),

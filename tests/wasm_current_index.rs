@@ -13,7 +13,9 @@ use wasm_bindgen_test::*;
 wasm_bindgen_test_configure!(run_in_browser);
 
 const REALM: &str = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
-const COMMIT: &str = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+#[path = "support/current_page.rs"]
+mod current_page;
+use current_page::{commit_at, realm_delta_entry, row};
 
 #[path = "support/search_realm.rs"]
 mod search_realm;
@@ -570,31 +572,29 @@ fn realm_frame(
     actor: Option<&str>,
     baseline: Option<(&str, bool)>,
 ) -> String {
-    let (selector, value) = match actor {
-        Some(actor) => (
-            serde_json::from_str::<serde_json::Value>(&member_selector(actor)).unwrap(),
-            json!({"membership":"join"}),
-        ),
-        None => (
-            serde_json::from_str::<serde_json::Value>(&selector()).unwrap(),
-            json!({"status":"value","value":null}),
-        ),
+    let entry = match actor {
+        Some(actor) => serde_json::from_value(json!({
+            "selector": serde_json::from_str::<serde_json::Value>(&member_selector(actor)).unwrap(),
+            "revision":{"commit_id":commit_at(revision),"stream_position":revision},
+            "value":{"membership":"join"},
+        }))
+        .unwrap(),
+        None => row(revision, false),
     };
     let heads = json!([{
         "stream_ref":{"kind":"realm","realm_id":realm},
         "stream_position":5,
-        "commit_id":COMMIT
+        "commit_id":commit_at(5)
     }]);
-    let mut entry = json!({"current":{
-        "realm_id":realm,
-        "governance_generation":"1",
-        "stream_heads": if baseline.is_some() { heads.clone() } else { json!([]) },
-        "entries":[{
-            "selector":selector,
-            "revision":{"commit_id":COMMIT,"stream_position":revision},
-            "value":value,
-        }]
-    }});
+    let mut entry = realm_delta_entry(
+        realm,
+        vec![entry],
+        if baseline.is_some() {
+            heads.clone()
+        } else {
+            json!([])
+        },
+    );
     if let Some((snapshot, complete)) = baseline {
         entry["baseline"] = json!({
             "snapshot_cursor":snapshot,
@@ -607,20 +607,12 @@ fn realm_frame(
             "complete":complete
         });
     }
-    json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:entry}}).to_string()
+    json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{realm:entry}}).to_string()
 }
 
-fn frame(revision: u64, removed: bool) -> String {
-    let entry = json!({
-        "selector": serde_json::from_str::<serde_json::Value>(&selector()).unwrap(),
-        "revision": {"commit_id":COMMIT,"stream_position":revision},
-        "value": if removed { json!({"status":"removed"}) } else { json!({"status":"value","value":null}) },
-    });
-    json!({"kind":"delta","cursor":"ak:cursor:YQ",
-    "realms":{REALM:{"current":{
-        "realm_id":REALM,"governance_generation":"1","stream_heads":[],"entries":[entry]
-    }}}})
-    .to_string()
+fn frame(revision: u64, changed: bool) -> String {
+    let entry = realm_delta_entry(REALM, vec![row(revision, changed)], json!([]));
+    json!({"kind":"delta","cursor":"ak:cursor:YQ","realms_page":{REALM:entry}}).to_string()
 }
 
 #[wasm_bindgen_test(async)]
@@ -639,7 +631,7 @@ async fn a_failed_stage_stays_invisible_and_retries_at_the_same_generation() {
         .unwrap()
         .unwrap();
     assert!(installed.contains("\"stream_position\":2"), "{installed}");
-    assert!(installed.contains("removed"), "{installed}");
+    assert!(installed.contains("\"Changed\""), "{installed}");
     drop(restored);
 
     let committed = CurrentIndexHarness::open(&id, 1).await.unwrap();
@@ -710,7 +702,7 @@ async fn the_same_revision_with_other_content_is_rejected() {
     // The rejected frame left the installed value exactly as it was.
     let installed = store.read_ready(REALM, &selector()).await.unwrap().unwrap();
     assert!(installed.contains("\"stream_position\":5"), "{installed}");
-    assert!(!installed.contains("removed"), "{installed}");
+    assert!(installed.contains("\"Initial\""), "{installed}");
     assert_eq!(store.commit(1, &frame(6, true)).await.unwrap(), 2);
 
     // Maintenance batches deletes and cursor advances into one IndexedDB
@@ -968,8 +960,14 @@ fn member_frame(
         json!([{
             "stream_ref":{"kind":"realm","realm_id":realm},
             "stream_position":cut,
-            "commit_id":COMMIT
+            "commit_id":commit_at(cut)
         }])
+    };
+    // Pages in one frozen snapshot have distinct delivery cursors.
+    let cursor = if actors.start == 0 {
+        CURSORS[0]
+    } else {
+        CURSORS[1]
     };
     let entries = actors
         .map(|n| {
@@ -978,17 +976,19 @@ fn member_frame(
                     "ak:did_core:webvh:z6mkactor{n:04}"
                 )))
                 .unwrap(),
-                "revision":{"commit_id":COMMIT,"stream_position":revision},
+                "revision":{"commit_id":commit_at(revision),"stream_position":revision},
                 "value":{"membership":membership},
             })
         })
         .collect::<Vec<_>>();
-    let mut entry = json!({"current":{
-        "realm_id":realm,
-        "governance_generation":"1",
-        "stream_heads": baseline.map_or_else(|| json!([]), |(_, cut, _)| heads(cut)),
-        "entries":entries
-    }});
+    let mut entry = realm_delta_entry(
+        realm,
+        entries
+            .into_iter()
+            .map(|e| serde_json::from_value(e).unwrap())
+            .collect(),
+        baseline.map_or_else(|| json!([]), |(_, cut, _)| heads(cut)),
+    );
     if let Some((snapshot, cut, complete)) = baseline {
         entry["baseline"] = json!({
             "snapshot_cursor":snapshot,
@@ -1001,7 +1001,7 @@ fn member_frame(
             "complete":complete
         });
     }
-    json!({"kind":"delta","cursor":"ak:cursor:YQ","realms":{realm:entry}}).to_string()
+    json!({"kind":"delta","cursor":cursor,"realms_page":{realm:entry}}).to_string()
 }
 
 #[wasm_bindgen_test(async)]

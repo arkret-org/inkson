@@ -47,19 +47,23 @@ impl LocalStateStore {
     }
 
     pub fn push_registration(&self) -> Option<PushRegistrationState> {
-        self.load().push_registration
+        self.with_unoverlaid_account_fields(|state| state.push_registration.clone())
     }
 
-    pub fn save_push_registration(&mut self, state: PushRegistrationState) {
+    pub(crate) fn replace_push_registration(
+        &mut self,
+        expected: &Option<PushRegistrationState>,
+        replacement: Option<PushRegistrationState>,
+    ) -> anyhow::Result<LocalStatePersistBarrier> {
         self.ensure_cached_loaded();
-        self.cached.push_registration = Some(state);
-        let _ = self.flush();
-    }
-
-    pub fn clear_push_registration(&mut self) {
-        self.ensure_cached_loaded();
-        self.cached.push_registration = None;
-        let _ = self.flush();
+        anyhow::ensure!(
+            &self.cached.push_registration == expected,
+            "push registration was replaced"
+        );
+        self.cached.push_registration = replacement;
+        self.begin_durable_flush().inspect_err(|_| {
+            self.cached.push_registration.clone_from(expected);
+        })
     }
 
     /// Save one **plaintext, non-secret** device-local record into the active

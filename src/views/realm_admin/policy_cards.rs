@@ -306,7 +306,7 @@ pub(super) fn preview_policy_card(
             let account = ctx.active_account.get_untracked();
             busy.revise(|b| *b = true);
             let weak = owner.downgrade();
-            let _ = owner.spawn(async move {
+            ctx.clone().spawn_session_write(async move {
                 let actor = crate::app::principal_id_owned(ctx.principal_id.get_untracked());
                 let fields = match chosen_mode.as_str() {
                     "none" => vec!["title".into()],
@@ -424,7 +424,7 @@ pub(super) fn asset_privacy_policy_card(
             let account = ctx.active_account.get_untracked();
             busy.revise(|b| *b = true);
             let weak = owner.downgrade();
-            let _ = owner.spawn(async move {
+            ctx.clone().spawn_session_write(async move {
                 let actor = crate::app::principal_id_owned(ctx.principal_id.get_untracked());
                 let res = with_event_submitter(
                     &ctx.base_url.get_untracked(),
@@ -527,7 +527,7 @@ pub(super) fn search_policy_card(
             let account = ctx.active_account.get_untracked();
             busy.revise(|b| *b = true);
             let weak = owner.downgrade();
-            let _ = owner.spawn(async move {
+            ctx.clone().spawn_session_write(async move {
                 let actor = crate::app::principal_id_owned(ctx.principal_id.get_untracked());
                 let res = with_event_submitter(
                     &ctx.base_url.get_untracked(),
@@ -629,7 +629,7 @@ pub(super) fn media_service_card(
             let account = ctx.active_account.get_untracked();
             busy.revise(|b| *b = true);
             let weak = owner.downgrade();
-            let _ = owner.spawn(async move {
+            ctx.clone().spawn_session_write(async move {
                 let actor = crate::app::principal_id_owned(ctx.principal_id.get_untracked());
                 let res = with_event_submitter(
                     &ctx.base_url.get_untracked(),
@@ -821,7 +821,7 @@ pub(super) fn read_receipt_policy_card(
             let account = ctx.active_account.get_untracked();
             busy.revise(|b| *b = true);
             let weak = owner.downgrade();
-            let _ = owner.spawn(async move {
+            ctx.clone().spawn_session_write(async move {
                 let actor = crate::app::principal_id_owned(ctx.principal_id.get_untracked());
                 let res = with_event_submitter(
                     &ctx.base_url.get_untracked(),

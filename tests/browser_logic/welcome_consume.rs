@@ -1,14 +1,11 @@
 //! Browser regression for the owed `keypackages/consume` of a joined Welcome
 //! (device-lifecycle.md §9): a lost response keeps the command
 //! owed and the next pass resends the exact same signed bytes.
-#![cfg(target_arch = "wasm32")]
 
 use std::cell::RefCell;
 
 use inkson::mls::welcome_consume::{ConsumeAttempt, drain_owed_consumes};
 use wasm_bindgen_test::*;
-
-wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test]
 async fn a_lost_consume_response_resends_the_same_command() {

@@ -645,7 +645,7 @@ impl<'a> AdmissionDevices<'a> {
     }
 }
 
-#[cfg(feature = "spec-conformance")]
+#[cfg(all(not(target_arch = "wasm32"), feature = "spec-conformance"))]
 pub(crate) async fn reconcile_account_mls_admissions(
     api: &crate::transport::TransportClient,
     state_store: &crate::runtime::input::StateStoreHandle,

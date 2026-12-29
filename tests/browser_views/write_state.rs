@@ -1,14 +1,12 @@
 //! Real browser rendering of the lifecycle badge used by Kanban cards.
-#![cfg(all(target_arch = "wasm32", feature = "web"))]
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use glory::Cage;
 use inkson::components::{WriteState, WriteStateBadgeProps, write_state_badge};
 use wasm_bindgen_test::*;
-#[path = "support/glory_web.rs"]
-mod glory_web;
-wasm_bindgen_test_configure!(run_in_browser);
+
+use super::glory_web;
 #[wasm_bindgen_test(async)]
 async fn browser_badge_keeps_pending_unconfirmed_and_renders_acceptance_separately() {
     let root = glory_web::root();

@@ -527,10 +527,17 @@ fn finish_switch(context: Rc<InksonContext>, result: anyhow::Result<()>, route: 
 #[cfg(test)]
 mod tests;
 
-/// Mount the production switch picker in the browser conformance harness.
+/// Mount the production account controls in the browser conformance harness.
 #[cfg(all(target_arch = "wasm32", feature = "spec-conformance"))]
-pub fn browser_account_switcher(scope: &Scope, context: Rc<InksonContext>) -> View {
-    account_switcher(scope, context, AccountListMode::Switch)
+pub fn browser_account_switcher(scope: &Scope, context: Rc<InksonContext>, manage: bool) -> View {
+    let mode = if context.active_account.get_untracked().is_none() {
+        AccountListMode::Login
+    } else if manage {
+        AccountListMode::Manage
+    } else {
+        AccountListMode::Switch
+    };
+    account_switcher(scope, context, mode)
 }
 
 /// Existing browser conformance hosts use the real encrypted account writer.

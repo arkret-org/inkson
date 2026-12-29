@@ -340,3 +340,47 @@ fn contact_row_invite_gate_uses_directional_contact_scopes() {
     };
     assert!(super::contact_grants_me_invite(&row));
 }
+
+#[test]
+fn current_submit_outcome_binds_a_verified_event_and_commit() {
+    let accepted = crate::test_support::committed_event::verified_realm_item(
+        arkret_sdk::RealmId::new("ak:realm:AZQnaSleDidYaYIvfwYy3au5gnd_DSinxyUHEl7ewtxk").unwrap(),
+        arkret_sdk::EventKind::MessageCreate.as_str(),
+        serde_json::json!({
+            "strand_id": "ak:strand:AeWYNl1hiGDuy4WCQ03g5lgs2NZzf_SFYgjsfhG-t9cg",
+            "track_name": "discussion",
+            "content": {"kind": "ak.content.text", "body": "accepted message"}
+        }),
+    );
+    let request = arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+        arkret_wire::EventAdmissionSubmission::new(accepted.event.clone()),
+    );
+    let response =
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
+            arkret_wire::AuthoritySubmitResponseBody::Accepted {
+                status: arkret_wire::AuthorityCommitStatus::Committed,
+                commit: accepted.commit.clone(),
+            },
+        );
+    response
+        .validate_for_request(&request)
+        .expect("formal accepted outcome binds submitted Event");
+    let decoded: arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody =
+        serde_json::from_value(serde_json::to_value(response).unwrap()).unwrap();
+    let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
+        arkret_wire::AuthoritySubmitResponseBody::Accepted { status, commit },
+    ) = decoded
+    else {
+        panic!("ordinary Event must have a single accepted commit")
+    };
+    assert_eq!(status, arkret_wire::AuthorityCommitStatus::Committed);
+    assert_eq!(commit.event_ref, accepted.event.event_id);
+    assert_eq!(commit.stream_position, 1);
+    let submit = super::EventSubmissionProgress::committed(
+        accepted.event.event_id.to_string(),
+        commit.clone(),
+    );
+    assert_eq!(submit.status, garth::SendQueueStatus::Committed);
+    assert_eq!(submit.event_id, accepted.event.event_id.to_string());
+    assert_eq!(submit.commit.as_ref(), Some(&commit));
+}

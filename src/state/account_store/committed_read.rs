@@ -16,7 +16,7 @@ pub(crate) struct CommittedAccountRead {
     pub(in crate::state) location: CurrentIndexLocation,
     pub(in crate::state) account: Option<arkret_sdk::AccountId>,
     pub(in crate::state) generation: u64,
-    pub(in crate::state) epoch: u64,
+    pub(in crate::state) session_epoch: u64,
     pub(in crate::state) device: Option<(arkret_sdk::AccountId, arkret_sdk::DeviceId)>,
     pub(in crate::state) grant: Option<arkret_sdk::SessionGrantRef>,
     pub(in crate::state) pending: Option<(arkret_sdk::DeviceId, Option<String>)>,
@@ -30,7 +30,7 @@ impl CommittedAccountRead {
     pub(crate) fn same_session(&self, store: &super::super::LocalStateStore) -> bool {
         self.scope == store.effective_account_key()
             && self.account == store.active_authority()
-            && self.epoch == crate::identity::device_directory::cache_epoch()
+            && self.session_epoch == crate::identity::device_directory::session_cache_epoch()
             && self.device
                 == crate::secure_key_store::active_device_seed_scope()
                     .map(|scope| (scope.authority, scope.device_id))
@@ -152,8 +152,8 @@ pub(super) async fn committed_map_async<T: serde::de::DeserializeOwned + Clone>(
                 .get(&chunk_key(&data_scope, &record.blob, index))
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("committed account chunk missing"))?;
-            anyhow::ensure!(chunk.len() <= CHUNK_BYTES * 2, "oversized account chunk");
-            bytes.extend(hex::decode(chunk)?);
+            anyhow::ensure!(chunk.len() <= CHUNK_BYTES, "oversized account chunk");
+            bytes.extend(chunk);
         }
         anyhow::ensure!(
             bytes.len() == record.bytes

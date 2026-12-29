@@ -667,10 +667,10 @@ mod tests;
 mod consent;
 #[cfg(test)]
 use consent::account_data_conflict_snapshot;
+pub use consent::request_consent;
 pub(crate) use consent::{
     account_data_set_submission, account_data_snapshot, read_consent_edit, replace_consent,
 };
-pub use consent::request_consent;
 
 mod conversations;
 #[cfg(test)]

@@ -36,47 +36,40 @@ pub(super) fn gate(scope: &Scope) -> View {
         crate::presentation::widgets::reactive_distinct(state, |scope, state| match state {
             LeaderState::Leader => super::glory_root::bootstrap(scope),
             LeaderState::Pending => crate::presentation::widgets::startup_screen(
-                "Opening Inkson securely",
-                "Checking whether another Inkson tab is already active…",
+                crate::i18n::tr("startup.check"),
+                crate::i18n::tr("startup.check_detail"),
             ),
             LeaderState::Follower => gate_page(
-                "Inkson is already open",
-                "Another tab owns this browser profile. To protect encrypted state, this tab will not start synchronization.",
-                true,
+                crate::i18n::tr("startup.follower"),
+                crate::i18n::tr("startup.follower_detail"),
             ),
             LeaderState::Unavailable => gate_page(
-                "Inkson could not start safely",
-                "This browser cannot guarantee a single encrypted-state writer. Close other Inkson tabs, then retry.",
-                true,
+                crate::i18n::tr("startup.unavailable"),
+                crate::i18n::tr("startup.unavailable_detail"),
             ),
         })
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn gate_page(title: &str, message: &str, retry: bool) -> View {
+fn gate_page(title: String, message: String) -> View {
     use glory::ui::view;
 
     use crate::presentation::widgets::{heading, paragraph};
-    let mut children = vec![
-        heading(1, "", title.to_owned()),
-        paragraph("muted", message.to_owned()),
-    ];
-    if retry {
-        children.push(Box::new(
-            sapid::button()
-                .unstyled()
-                .class("btn btn-primary")
-                .label("Try again")
-                .on_press(|| {
-                    if let Some(window) = web_sys::window()
-                        && let Err(error) = window.location().reload()
-                    {
-                        tracing::warn!(?error, "leader retry reload failed");
-                    }
-                }),
-        ));
-    }
+    let mut children = vec![heading(1, "", title), paragraph("muted", message)];
+    children.push(Box::new(
+        sapid::button()
+            .unstyled()
+            .class("btn btn-primary")
+            .label(crate::i18n::tr("startup.try_again"))
+            .on_press(|| {
+                if let Some(window) = web_sys::window()
+                    && let Err(error) = window.location().reload()
+                {
+                    tracing::warn!(?error, "leader retry reload failed");
+                }
+            }),
+    ));
     Box::new(
         view().class("auth-shell").fill(Box::new(
             glory::ui::view()
@@ -89,15 +82,7 @@ fn gate_page(title: &str, message: &str, retry: bool) -> View {
 
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use js_sys::{Function, Object, Promise, Reflect};
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::prelude::JsValue;
-
-    const LOCK_NAME: &str = "inkson:web-writer:v1";
+    use crate::web_lock::WebLock;
 
     #[derive(Debug)]
     pub(super) enum Leadership {
@@ -106,76 +91,12 @@ mod browser {
     }
 
     pub(super) async fn acquire_leadership() -> Result<Leadership, String> {
-        let Some(acquired) = acquire_web_lock().await? else {
-            return Err(
-                "navigator.locks is required to guarantee a single encrypted-state writer"
-                    .to_owned(),
-            );
-        };
-        Ok(if acquired {
-            Leadership::WebLock
-        } else {
-            Leadership::Follower
-        })
-    }
-
-    /// Returns `Ok(None)` when Web Locks is not exposed by the browser.
-    async fn acquire_web_lock() -> Result<Option<bool>, String> {
-        let window = web_sys::window().ok_or("window unavailable")?;
-        let navigator = JsValue::from(window.navigator());
-        let locks = Reflect::get(&navigator, &JsValue::from_str("locks")).map_err(js_error)?;
-        if locks.is_null() || locks.is_undefined() {
-            return Ok(None);
-        }
-        let request = Reflect::get(&locks, &JsValue::from_str("request"))
-            .map_err(js_error)?
-            .dyn_into::<Function>()
-            .map_err(|_| "navigator.locks.request is not callable".to_owned())?;
-
-        let options = Object::new();
-        Reflect::set(
-            &options,
-            &JsValue::from_str("mode"),
-            &JsValue::from_str("exclusive"),
-        )
-        .map_err(js_error)?;
-        Reflect::set(&options, &JsValue::from_str("ifAvailable"), &JsValue::TRUE)
-            .map_err(js_error)?;
-
-        let outcome = Rc::new(RefCell::new(None::<bool>));
-        let outcome_for_callback = Rc::clone(&outcome);
-        let callback = Closure::<dyn FnMut(JsValue) -> Promise>::new(move |lock: JsValue| {
-            let acquired = !(lock.is_null() || lock.is_undefined());
-            *outcome_for_callback.borrow_mut() = Some(acquired);
-            if acquired {
-                // Keep the callback promise pending for the lifetime of this
-                // document. The browser releases the Web Lock on unload/crash.
-                Promise::new(&mut |_resolve, _reject| {})
-            } else {
-                Promise::resolve(&JsValue::UNDEFINED)
+        match WebLock::try_acquire("inkson:web-writer:v1").await? {
+            Some(lock) => {
+                lock.hold_until_unload();
+                Ok(Leadership::WebLock)
             }
-        });
-
-        request
-            .call3(
-                &locks,
-                &JsValue::from_str(LOCK_NAME),
-                &options,
-                callback.as_ref().unchecked_ref(),
-            )
-            .map_err(js_error)?;
-        callback.forget();
-
-        for _ in 0..100 {
-            if let Some(acquired) = *outcome.borrow() {
-                return Ok(Some(acquired));
-            }
-            crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(10)).await;
+            None => Ok(Leadership::Follower),
         }
-        Err("navigator.locks did not resolve within one second".to_owned())
-    }
-
-    fn js_error(value: JsValue) -> String {
-        value.as_string().unwrap_or_else(|| format!("{value:?}"))
     }
 }

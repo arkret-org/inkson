@@ -38,6 +38,7 @@ enum ChannelFailure {
 
 #[derive(Debug)]
 struct ChannelQueue {
+    available: Arc<tokio::sync::Notify>,
     operation: WebSocketOperationId,
     selector: Vec<u8>,
     frames: VecDeque<(WebSocketServerFrame, usize)>,
@@ -90,6 +91,7 @@ impl RailQueues {
 }
 #[derive(Clone, Debug, Default)]
 pub struct SharedConnection {
+    commands: Arc<tokio::sync::Notify>,
     queues: Arc<Mutex<RailQueues>>,
 }
 
@@ -102,6 +104,17 @@ impl SharedConnection {
     }
     pub fn set_ready(&self, ready: bool) {
         self.with(|q| q.ready = ready);
+        if ready {
+            self.commands.notify_one();
+        }
+    }
+
+    pub(crate) async fn command_available(&self) {
+        self.commands.notified().await;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.with(|q| q.closed)
     }
     pub(crate) fn set_channel_limit(&self, advertised: u32, welcomed: u32) {
         self.with(|q| {
@@ -150,9 +163,11 @@ impl SharedConnection {
                 parameters,
             };
             open.validate()?;
+            let available = Arc::new(tokio::sync::Notify::new());
             q.channels.insert(
                 id.clone(),
                 ChannelQueue {
+                    available: available.clone(),
                     operation,
                     selector: key,
                     frames: VecDeque::new(),
@@ -166,7 +181,9 @@ impl SharedConnection {
             );
             q.used += 1;
             q.commands.push_back(open);
+            self.commands.notify_one();
             Ok(Some(SocketChannel {
+                available,
                 id,
                 connection: self.clone(),
             }))
@@ -204,6 +221,7 @@ impl SharedConnection {
                 q.commands.retain(|f| !matches!(f, WebSocketClientFrame::Open { channel_key, .. } if channel_key == id));
                 q.channels.remove(id);
             } else if !c.closed {
+                self.commands.notify_one();
                 q.commands.push_back(WebSocketClientFrame::Close { channel_key: id.to_owned(), reason: WebSocketCloseReason::ClientRequest });
             }
         });
@@ -214,6 +232,7 @@ impl SharedConnection {
             if let Some(c) = q.channels.get_mut(id) {
                 q.refused.insert(c.selector.clone());
                 c.failure = Some(ChannelFailure::Local(reason.to_owned()));
+                c.available.notify_one();
             }
         });
         self.abandon(id);
@@ -221,9 +240,11 @@ impl SharedConnection {
     pub fn close(&self) {
         self.with(|q| {
             q.closed = true;
+            self.commands.notify_one();
             q.ready = false;
             for c in q.channels.values_mut() {
                 c.closed = true;
+                c.available.notify_one();
             }
         });
     }
@@ -237,6 +258,9 @@ impl SharedConnection {
         let bytes = arkret_sdk::canonical::canonical_json_bytes(&frame)?.len();
         let full = self.with(|q| -> garth::Result<bool> {
             let c = q.channels.get_mut(&id).ok_or_else(|| garth::Error::Protocol("unsolicited socket channel".to_owned()))?;
+            // One consumer per channel. A stored permit covers a frame arriving
+            // between the empty queue check and the first wait.
+            c.available.notify_one();
             match &frame {
                 WebSocketServerFrame::Opened { .. } => {
                     if c.opened { return Err(garth::Error::Protocol("unexpected opened operation".to_owned())); }
@@ -320,6 +344,7 @@ impl SharedConnection {
 /// Only the consumer owns this handle; dropping it cancels this channel.
 #[derive(Debug)]
 pub struct SocketChannel {
+    available: Arc<tokio::sync::Notify>,
     id: String,
     connection: SharedConnection,
 }
@@ -334,7 +359,7 @@ impl SocketChannel {
             if let Some(frame) = self.connection.pop(&self.id)? {
                 return Ok(frame);
             }
-            InksonPacer.pace().await?;
+            self.available.notified().await;
         }
     }
     pub async fn next_event_frame(&mut self) -> garth::Result<Option<arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrame>>{

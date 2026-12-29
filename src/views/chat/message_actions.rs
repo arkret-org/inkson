@@ -271,6 +271,12 @@ impl ActionMenu {
             task.cancel();
         }
         if scope.capabilities()?.scroll {
+            // Once bounded, reveal in the same render batch as focus. An older
+            // FocusChanged event can otherwise invalidate the deferred reveal.
+            if self.open.get_untracked() && self.max_height.get_untracked().is_some() {
+                scope.action(glory::render::Action::ScrollIntoView(item.node))?;
+                return Ok(());
+            }
             let weak = scope.downgrade();
             let menu = self.clone();
             let member = item.member;

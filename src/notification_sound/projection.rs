@@ -5,25 +5,65 @@ use crate::state::{ClientLocalState, StoredNotification};
 
 #[cfg(test)]
 fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
-    alert_count(snapshot, None)
-}
-
-pub(crate) fn unread_alert_count(store: &crate::state::LocalStateStore) -> usize {
-    alert_count(&store.load(), Some(store))
-}
-
-fn alert_count(
-    snapshot: &ClientLocalState,
-    store: Option<&crate::state::LocalStateStore>,
-) -> usize {
-    let now = arkret_canonical::Timestamp::now();
     snapshot
         .notification_projection
         .iter()
-        .filter(|value| {
-            notification_unread(value, snapshot) && permits_alert(value, snapshot, store, now)
+        .filter(|item| {
+            notification_unread(item, snapshot)
+                && alert_sound(item, snapshot, None, arkret_canonical::Timestamp::now())
+                    != chime::NotificationSound::None
         })
         .count()
+}
+
+#[derive(Default)]
+pub(crate) struct AlertHistory {
+    generation: Option<u64>,
+    seen: std::collections::HashSet<String>,
+}
+
+impl AlertHistory {
+    pub(crate) fn update(
+        &mut self,
+        store: &crate::state::LocalStateStore,
+        generation: u64,
+    ) -> chime::NotificationSound {
+        let enabled = super::notification_sound_enabled(store);
+        store.with_unoverlaid_account_fields(|state| {
+            self.observe(state, Some(store), generation, enabled)
+        })
+    }
+
+    fn observe(
+        &mut self,
+        state: &ClientLocalState,
+        store: Option<&crate::state::LocalStateStore>,
+        generation: u64,
+        enabled: bool,
+    ) -> chime::NotificationSound {
+        use chime::NotificationSound;
+        let notify = self.generation.replace(generation) == Some(generation) && enabled;
+        let mut sound = NotificationSound::None;
+        let now = arkret_canonical::Timestamp::now();
+        let mut seen =
+            std::collections::HashSet::with_capacity(state.notification_projection.len());
+        for item in &state.notification_projection {
+            let id = item.notification_id();
+            if notify
+                && !self.seen.contains(&id)
+                && sound != NotificationSound::Critical
+                && notification_unread(item, state)
+            {
+                let next = alert_sound(item, state, store, now);
+                if next != NotificationSound::None {
+                    sound = next;
+                }
+            }
+            seen.insert(id);
+        }
+        self.seen = seen;
+        sound
+    }
 }
 
 fn alert_body(store: Option<&crate::state::LocalStateStore>, block: &Value) -> Option<String> {
@@ -74,27 +114,26 @@ fn decrypted_alert_body(
     alert_body(Some(store), &block)
 }
 
-fn permits_alert(
+fn alert_sound(
     value: &StoredNotification,
     state: &ClientLocalState,
     store: Option<&crate::state::LocalStateStore>,
     now: arkret_canonical::Timestamp,
-) -> bool {
+) -> chime::NotificationSound {
+    use chime::NotificationSound;
     let realm_watch_level = value
         .realm_id()
         .and_then(|id| state.realm_watch_levels.get(id).copied());
     if realm_watch_level == Some(crate::notification_rules::WatchLevel::Muted) {
-        return false;
+        return NotificationSound::None;
     }
-    if state.notification_push_rules.is_none()
+    if realm_watch_level.is_none()
+        && state.notification_push_rules.is_none()
         && state.notification_dnd_settings.is_none()
         && state.client_blocklist.is_empty()
     {
-        return true;
+        return NotificationSound::Default;
     }
-    let StoredNotification::Event { notification, .. } = value else {
-        return true;
-    };
     let source = value.source_event_id().and_then(|id| {
         state.verified_poll_inputs.iter().find(|row| {
             row.event.event_id.as_str() == id
@@ -111,12 +150,10 @@ fn permits_alert(
         now: Some(now),
         realm_watch_level,
         notification_kind: crate::state::projection::notifications::notification_kind_wire(
-            &notification.notification_kind,
+            &value.notification_kind(),
         )
         .to_owned(),
-        mentions_actor: Some(
-            notification.notification_kind == arkret_sdk::NotificationKind::Mention,
-        ),
+        mentions_actor: Some(value.notification_kind() == arkret_sdk::NotificationKind::Mention),
         is_direct_message: value
             .realm_id()
             .map(|id| state.direct_conversation_peers.contains_key(id)),
@@ -181,15 +218,21 @@ fn permits_alert(
             surfaces.push(AccountBlocklistSurface::Dm);
         }
         if crate::account_data::suppresses_keyword(&state.client_blocklist, body, &surfaces) {
-            return false;
+            return NotificationSound::None;
         }
     }
-    chime::evaluate_notification(
+    let decision = chime::evaluate_notification(
         state.notification_push_rules.as_ref(),
         state.notification_dnd_settings.as_ref(),
         &context,
-    )
-    .should_notify
+    );
+    if !decision.should_notify {
+        NotificationSound::None
+    } else if state.notification_push_rules.is_none() {
+        NotificationSound::Default
+    } else {
+        decision.sound
+    }
 }
 
 pub(crate) fn notification_unread(value: &StoredNotification, snapshot: &ClientLocalState) -> bool {
@@ -348,6 +391,66 @@ pub(crate) fn notification_filter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_ids_sound_even_when_counts_match_but_session_changes_and_muting_do_not() {
+        use chime::NotificationSound::{Default as Audible, None as Silent};
+        let mut history = AlertHistory::default();
+        let state = |ordinal| ClientLocalState {
+            notification_projection: vec![
+                crate::state::projection::notifications::test_event_notification(
+                    ordinal,
+                    arkret_sdk::NotificationKind::Message,
+                    "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
+                    None,
+                    serde_json::json!({}),
+                ),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        assert_eq!(history.observe(&state(1), None, 1, true), Silent);
+        assert_eq!(history.observe(&state(2), None, 1, true), Audible);
+        assert_eq!(history.observe(&state(2), None, 1, true), Silent);
+        assert_eq!(history.observe(&state(3), None, 1, false), Silent);
+        assert_eq!(history.observe(&state(3), None, 1, true), Silent);
+        assert_eq!(history.observe(&state(4), None, 2, true), Silent);
+    }
+
+    #[test]
+    fn alert_watch_and_explicit_critical_action_are_respected() {
+        let realm = "ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-";
+        let mut state = ClientLocalState::default();
+        state.realm_watch_levels.insert(
+            realm.to_owned(),
+            crate::notification_rules::WatchLevel::MentionsOnly,
+        );
+        let mut history = AlertHistory::default();
+        history.observe(&state, None, 1, true);
+        let item = |id, kind| {
+            crate::state::projection::notifications::test_event_notification(
+                id,
+                kind,
+                realm,
+                None,
+                serde_json::json!({}),
+            )
+        };
+        state.notification_projection = vec![item(1, arkret_sdk::NotificationKind::Message)].into();
+        assert_eq!(
+            history.observe(&state, None, 1, true),
+            chime::NotificationSound::None
+        );
+        state.notification_push_rules = Some(chime::parse_push_rules(&serde_json::json!({"rules":[{
+            "rule_key":"override.urgent","kind":"override","enabled":true,"evaluation_locus":"client",
+            "conditions":[{"kind":"mentions_actor"}],"actions":["notify","sound_critical"]
+        }]})).unwrap());
+        state.notification_projection = vec![item(2, arkret_sdk::NotificationKind::Mention)].into();
+        assert_eq!(
+            history.observe(&state, None, 1, true),
+            chime::NotificationSound::Critical
+        );
+    }
+
     #[test]
     fn alert_rules_never_match_unverified_preview_or_change_read_state() {
         let value = crate::state::projection::notifications::test_event_notification(

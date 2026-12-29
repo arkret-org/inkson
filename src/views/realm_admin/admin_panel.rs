@@ -27,7 +27,6 @@ use model::*;
 #[derive(Clone)]
 struct AdminPage {
     context: Rc<InksonContext>,
-    owner: glory::ui::WeakScope,
     realm: String,
     metadata_title: Cage<String>,
     metadata_summary: Cage<String>,
@@ -574,7 +573,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
             let account = context.active_account.get_untracked();
             governance_busy.revise(|b| *b = true);
             let weak = owner.downgrade();
-            let _ = owner.spawn(async move {
+            context.clone().spawn_session_write(async move {
                 let actor = crate::app::principal_id_owned(context.principal_id.get_untracked());
                 let res = with_event_submitter(
                     &context.base_url.get_untracked(),
@@ -711,7 +710,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                 let active = ctx.active_account.get_untracked();
                                 governance_busy.revise(|b| *b = true);
                                 let weak = owner.downgrade();
-                                let _ = owner.spawn(async move {
+                                ctx.clone().spawn_session_write(async move {
                                     let actor = crate::app::principal_id_owned(
                                         ctx.principal_id.get_untracked(),
                                     );
@@ -812,7 +811,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                 let active = ctx.active_account.get_untracked();
                                 governance_busy.revise(|b| *b = true);
                                 let weak = owner.downgrade();
-                                let _ = owner.spawn(async move {
+                                ctx.clone().spawn_session_write(async move {
                                     let actor = crate::app::principal_id_owned(
                                         ctx.principal_id.get_untracked(),
                                     );
@@ -958,7 +957,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                 let active = ctx.active_account.get_untracked();
                                 governance_busy.revise(|b| *b = true);
                                 let weak = owner.downgrade();
-                                let _ = owner.spawn(async move {
+                                ctx.clone().spawn_session_write(async move {
                                     let actor =
                                         crate::app::principal_id_owned(ctx.principal_id.get_untracked());
                                     let res = with_event_submitter(
@@ -1076,7 +1075,7 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                                 let active = ctx.active_account.get_untracked();
                                 governance_busy.revise(|b| *b = true);
                                 let weak = owner.downgrade();
-                                let _ = owner.spawn(async move {
+                                ctx.clone().spawn_session_write(async move {
                                     let actor = crate::app::principal_id_owned(
                                         ctx.principal_id.get_untracked(),
                                     );
