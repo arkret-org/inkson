@@ -68,6 +68,11 @@ impl AdminPage {
         let metadata_subject = context
             .state_store
             .read(|store| metadata_subject_for(store, &self.realm));
+        if metadata_subject.kind == RealmTreeNodeKind::Realm
+            && !super::super::realm_write_ready(&context, &metadata_subject.home_realm_id)
+        {
+            return;
+        }
         let metadata_event_kind = if metadata_subject.kind == RealmTreeNodeKind::Realm {
             event_kind_str::REALM_PROFILE
         } else {

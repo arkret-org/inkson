@@ -11,6 +11,11 @@ pub(super) fn profile_view(scope: &Scope, state: &AdminPage) -> View {
         .state_store
         .read(|store| metadata_subject_for(store, &state.realm));
     let save = state.clone();
+    let save_context = context.clone();
+    let target = subject.home_realm_id.clone();
+    let is_realm = subject.kind == RealmTreeNodeKind::Realm;
+    let save_ready =
+        scope.bond(move || !is_realm || super::super::realm_write_ready(&save_context, &target));
     let remove = state.clone();
     let avatar_context = context.clone();
     let home_realm = subject.home_realm_id.clone();
@@ -94,7 +99,7 @@ pub(super) fn profile_view(scope: &Scope, state: &AdminPage) -> View {
                                 "update-metadata-button",
                                 "realm_admin.save_profile",
                                 "primary",
-                                true,
+                                save_ready,
                                 move || save.save_profile(),
                             ),
                             action(
@@ -617,4 +622,66 @@ pub(super) fn advanced_view(scope: &Scope, state: &AdminPage) -> View {
             super::super::policy_cards::media_service_card(scope, context, state.realm.clone()),
         ],
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn profile_save_waits_for_this_account_and_realm_without_dropping_edits() {
+    use crate::current_projection::RealmCurrentView;
+    use crate::test_support::{AccountFixture, complete_realm_baseline};
+    use crate::views::settings::restored_surface_tests::{class, enabled, harness};
+
+    let _secure = crate::secure_key_store::DefaultSecureKeyStoreTestGuard::replace(
+        std::sync::Arc::new(crate::secure_key_store::MemorySecureKeyStore::default()),
+    );
+    let (app, context, _directory) = harness();
+    let account = AccountFixture::new("did:web:alice.example").build();
+    context
+        .state_store
+        .write(|store| store.switch_active_account(&account))
+        .unwrap();
+    context
+        .active_account
+        .revise(|value| *value = Some(account));
+    let id = |byte| {
+        arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [byte; 32],
+        ))
+        .to_string()
+    };
+    let realm = id(18);
+    let other = id(19);
+    let state = AdminPage::new(app.scope(), context.clone(), realm.clone());
+    app.mount(profile_view(app.scope(), &state)).unwrap();
+    app.flush().unwrap();
+    let save = class(&app, "update-metadata-button");
+    assert!(!enabled(&app, save));
+    state
+        .metadata_title
+        .revise(|value| *value = "Edited".to_owned());
+    let mut rows = Vec::new();
+    complete_realm_baseline(&mut rows, arkret_sdk::RealmPurpose::Collaboration);
+    for (target, complete) in [
+        (&other, true),
+        (&realm, false),
+        (&realm, true),
+        (&realm, false),
+        (&realm, true),
+    ] {
+        let view = RealmCurrentView::new(target.as_str(), rows.clone(), complete).unwrap();
+        context
+            .state_store
+            .write(|store| store.install_current_product_view(view))
+            .unwrap();
+        context.state_revision.revise(|value| *value += 1);
+        app.flush().unwrap();
+        assert_eq!(enabled(&app, save), target == &realm && complete);
+        assert_eq!(state.metadata_title.get_untracked(), "Edited");
+    }
+    context.active_account.revise(|value| {
+        *value = Some(AccountFixture::new("did:web:bob.example").build());
+    });
+    app.flush().unwrap();
+    assert!(!enabled(&app, save));
 }

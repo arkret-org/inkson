@@ -168,22 +168,9 @@ pub(crate) fn page(
                 .class("btn btn-primary realm-invite-link-prepare")
                 .label("Prepare invitation")
                 .enabled(scope.bond(move || {
-                    // Access can mount before the first complete Realm cut.
-                    // Keep the action unavailable until this account has the
-                    // target projection. The submitter still verifies signing.
-                    let _ = prepare_enabled_context.state_revision.get();
-                    let _ = prepare_enabled_context.realm_live_epoch.get();
-                    let Some(account) = prepare_enabled_context.active_account.get() else {
-                        return false;
-                    };
                     !busy.get()
                         && pending.get().is_none()
-                        && prepare_enabled_context.state_store.read(|store| {
-                            store.active_authority().as_ref() == Some(&account.authority)
-                                && !store.current_reset_required()
-                                && store.current_product_view_ready(&prepare_target)
-                                && !store.realm_projection_is_invalid(&prepare_target)
-                        })
+                        && super::realm_write_ready(&prepare_enabled_context, &prepare_target)
                 }))
                 .on_press(move || {
                     let Some(account) = prepare_context.active_account.get() else {
