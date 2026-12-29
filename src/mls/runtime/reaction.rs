@@ -153,7 +153,8 @@ pub fn encrypt_reaction_with_device_snapshot(
         &serialized_state,
         &secret,
         &salt,
-    );
+    )
+    .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?;
 
     // No epoch change: persist the advanced application ratchet now so the
     // next reaction cannot reuse a generation. Carry the epoch-start clock

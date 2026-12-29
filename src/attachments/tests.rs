@@ -112,7 +112,8 @@ fn real_checkpoint_restore_and_registered_kdf_bind_scope_epoch_account_and_devic
             &serde_json::to_vec(&record).unwrap(),
             "checkpoint-secret",
             &[11; 16],
-        );
+        )
+        .unwrap();
         let context = AttachmentContentKeyContext {
             effective_scope: scope.clone(),
             genesis_event_ref: event(20),

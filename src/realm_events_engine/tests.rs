@@ -2117,7 +2117,8 @@ async fn verified_native_sidecar_prefix_survives_restart_and_requires_the_signed
         b"provider state",
         "test-secret",
         &[7; 16],
-    );
+    )
+    .unwrap();
     reopened
         .install_accepted_mls_transition(&scope, checkpoint, &native[0].event.event_id)
         .unwrap();

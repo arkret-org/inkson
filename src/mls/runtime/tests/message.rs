@@ -912,7 +912,8 @@ pub(super) fn two_member_group_with_bob_snapshot(
         &serialized,
         &secret,
         &salt,
-    );
+    )
+    .unwrap();
     state
         .save_mls_checkpoint(realm.to_owned(), envelope)
         .unwrap();
@@ -983,6 +984,7 @@ async fn replaced_device_incarnation_still_needs_its_welcome_at_the_installed_ep
             &secret,
             &[0x62; 16],
         )
+        .unwrap()
     };
     state
         .install_accepted_mls_transition(&scope, seal(&old), &accepted.event.event_id)
@@ -1294,7 +1296,8 @@ fn historical_author_view_survives_epoch_rotation() {
         &serialized,
         &secret,
         &salt,
-    );
+    )
+    .unwrap();
     let epoch_two_ref =
         arkret_sdk::EventId::new("ak:event:AWhyWU9v6_Jf6dcpqJcl22lGSxmg31pmhZOT0-xJVYVj").unwrap();
     state
@@ -1378,6 +1381,7 @@ fn sidecar_author_leaf_view_preserves_exact_scope_and_historical_epoch() {
             &secret,
             &[0x62; 16],
         )
+        .unwrap()
     };
     let genesis = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [0x63; 32]);
     state
@@ -1813,7 +1817,8 @@ fn encrypted_write_with_snapshot_requires_existing_device_secret() {
         b"not-a-real-group-state",
         "other-device-secret",
         b"deterministic-salt",
-    );
+    )
+    .unwrap();
     state
         .save_mls_checkpoint(
             "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19",
@@ -1880,7 +1885,8 @@ fn encrypted_write_uses_device_key_snapshot_when_ready() {
         &bytes,
         &secret,
         b"deterministic-salt",
-    );
+    )
+    .unwrap();
     let mut state = temp_state_store("ready-encrypt");
     state.save_mls_checkpoint(realm, envelope).unwrap();
     super::seed_current_group_state_ref(&mut state, realm);
@@ -2834,7 +2840,8 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
         &serde_json::to_vec(&received_state).unwrap(),
         &secret,
         &[0x62; 16],
-    );
+    )
+    .unwrap();
     received.group_state_event_id = Some(reference.clone());
     assert_ne!(received.ciphertext_hex, requested.ciphertext_hex);
     assert!(require_unchanged_recovery_base(&received, &requested, &reference, 1).is_err());
@@ -2851,7 +2858,8 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
         &serde_json::to_vec(&changed_state).unwrap(),
         &secret,
         &[0x63; 16],
-    );
+    )
+    .unwrap();
     changed.group_state_event_id = Some(reference.clone());
     // A receive after freezing still fences installation: the durable candidate
     // remains byte-for-byte untouched by this rejected installation attempt.

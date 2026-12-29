@@ -34,6 +34,7 @@ fn checkpoint(scope: &arkret_sdk::ScopeRef, epoch: u64) -> Checkpoint {
         "device-secret",
         b"read-race-salt",
     )
+    .unwrap()
 }
 
 fn handle(

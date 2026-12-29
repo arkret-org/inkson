@@ -153,7 +153,8 @@ impl MlsFixture {
             &serde_json::to_vec(&record).unwrap(),
             &secret,
             &[62; 16],
-        );
+        )
+        .unwrap();
         store
             .install_accepted_mls_transition(&scope, checkpoint, &accepted.event.event_id)
             .unwrap();

@@ -29,7 +29,8 @@ fn state(cursor: &str) -> ClientLocalState {
         cursor.as_bytes(),
         "device-secret",
         b"test-salt",
-    );
+    )
+    .unwrap();
     state
         .mls_local_checkpoints
         .insert("scope".into(), checkpoint);

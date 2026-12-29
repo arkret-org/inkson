@@ -68,7 +68,8 @@ mod tests {
             &bytes,
             "mls-snapshot-passphrase",
             b"deterministic-salt-for-test",
-        );
+        )
+        .unwrap();
 
         let restored =
             restore_envelope(&envelope, "mls-snapshot-passphrase", original_epoch).unwrap();

@@ -395,7 +395,7 @@ impl EventSubmitter {
                     &private,
                     &account_secret,
                     &salt,
-                );
+                )?;
                 store
                     .save_mls_checkpoint_for_scope(scope, cache)
                     .map_err(anyhow::Error::msg)?;

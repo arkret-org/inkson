@@ -761,6 +761,7 @@ fn persist_send_ratchet(
         secret,
         &salt,
     )
+    .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?
     .carry_epoch_started_at(previous)
     .with_app_messages_observed(previous.app_messages_observed.saturating_add(sent));
     state_store

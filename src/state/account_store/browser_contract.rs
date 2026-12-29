@@ -23,7 +23,8 @@ fn state(cursor: &str) -> ClientLocalState {
             cursor.as_bytes(),
             "device-secret",
             b"contract-salt",
-        ),
+        )
+        .unwrap(),
     );
     state
         .mls_pending_keypackage_consumes
@@ -116,7 +117,7 @@ async fn transaction_abort_and_independent_cas() -> anyhow::Result<()> {
         &next.mls_local_checkpoints["scope"],
         "device-secret",
     )?;
-    anyhow::ensure!(decrypted == b"new", "MLS recovery bytes changed");
+    anyhow::ensure!(&decrypted[..] == b"new", "MLS recovery bytes changed");
 
     let base = load_async(&reopened, &scope).await?;
     let mut a_state = state("writer-a");

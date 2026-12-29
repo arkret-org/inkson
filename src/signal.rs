@@ -830,7 +830,7 @@ fn encrypt_signal_payload_with_reserved_nonce_in_store(
         &state_bytes,
         &snapshot_secret,
         &salt,
-    )
+    )?
     .carry_epoch_started_at(&snapshot)
     .with_app_messages_observed(snapshot.app_messages_observed);
     let barrier = state_store

@@ -54,7 +54,7 @@ impl EventSubmitter {
             &serde_json::to_vec(&record)?,
             &secret,
             &salt,
-        );
+        )?;
         checkpoint.group_state_event_id = local.group_state_event_id.clone();
         checkpoint.admission_epoch = local.admission_epoch;
         checkpoint.epoch_started_at = local.epoch_started_at;

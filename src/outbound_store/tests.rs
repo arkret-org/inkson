@@ -218,7 +218,8 @@ async fn mls_retry_unit_and_pending_provider_survive_the_same_atomic_vault_cut()
         &private,
         "test secret",
         &[1; 16],
-    );
+    )
+    .unwrap();
     checkpoint.group_state_event_id = Some(base);
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("mls.json");

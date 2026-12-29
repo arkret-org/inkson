@@ -35,7 +35,8 @@ fn stale_secure_creator_cache_cannot_replace_the_accepted_private_checkpoint() {
             b"closed attempt",
             "secret",
             b"old-salt",
-        );
+        )
+        .unwrap();
         store.save_mls_checkpoint_for_scope(&scope, old).unwrap();
         store
             .persist_e2ee_plaintext_cache_with_secure_store(&secure)
@@ -47,7 +48,8 @@ fn stale_secure_creator_cache_cannot_replace_the_accepted_private_checkpoint() {
             b"winning attempt",
             "secret",
             b"winning-salt",
-        );
+        )
+        .unwrap();
         store
             .save_mls_checkpoint_for_scope(&scope, winning.clone())
             .unwrap();
@@ -88,7 +90,8 @@ fn mls_snapshot_persists_and_round_trips_through_store() {
         b"placeholder-state-bytes",
         "mls-local-state-passphrase",
         b"deterministic-salt",
-    );
+    )
+    .unwrap();
     {
         let mut writer = LocalStateStore::with_path(path.clone());
         assert!(writer.mls_checkpoint_for(realm).is_none());
@@ -110,13 +113,15 @@ fn receive_ratchet_preserves_exact_accepted_group_state_event() {
     let realm = "ak:realm:AR9U75vD82XqGon9r2GYv6cwT3_W8U4BtjeOCoODErj_";
     let event =
         arkret_sdk::EventId::new("ak:event:AapALysveT_m0ubp6kTGkXSK9371_ilR-kAJwNFmxyjr").unwrap();
-    let mut initial = encrypt_state(realm, "abcd", 1, b"initial", "secret", b"initial-salt");
+    let mut initial =
+        encrypt_state(realm, "abcd", 1, b"initial", "secret", b"initial-salt").unwrap();
     initial.group_state_event_id = Some(event.clone());
     let mut store = LocalStateStore::with_path(path.clone());
     store.switch_test_account("did:web:alice.example");
     store.save_mls_checkpoint(realm, initial).unwrap();
 
-    let advanced = encrypt_state(realm, "abcd", 1, b"advanced", "secret", b"advanced-salt");
+    let advanced =
+        encrypt_state(realm, "abcd", 1, b"advanced", "secret", b"advanced-salt").unwrap();
     assert!(advanced.group_state_event_id.is_none());
     store.advance_mls_receive_chain(
         realm,
@@ -189,13 +194,13 @@ fn logout_session_clear_shreds_memory_and_preserves_encrypted_e2ee_state() {
         store
             .save_mls_checkpoint(
                 realm,
-                encrypt_state(realm, "abcd", 1, b"state", "secret", b"salt"),
+                encrypt_state(realm, "abcd", 1, b"state", "secret", b"salt").unwrap(),
             )
             .unwrap();
         store.save_private_plaintext(realm, strand, "body", "author secret");
         store.advance_mls_receive_chain(
             realm,
-            encrypt_state(realm, "abcd", 2, b"advanced", "secret", b"salt"),
+            encrypt_state(realm, "abcd", 2, b"advanced", "secret", b"salt").unwrap(),
             digest,
             b"remote secret",
         );
@@ -266,7 +271,8 @@ async fn rejected_mls_checkpoint_and_cleanup_marker_share_one_durable_main_cut()
         b"pending candidate with advanced ratchet",
         "secret",
         b"pending-salt",
-    );
+    )
+    .unwrap();
     store
         .save_mls_checkpoint_for_scope(&scope, pending.clone())
         .unwrap();
@@ -277,7 +283,8 @@ async fn rejected_mls_checkpoint_and_cleanup_marker_share_one_durable_main_cut()
         b"candidate removed with same advanced ratchet",
         "secret",
         b"cleared-salt",
-    );
+    )
+    .unwrap();
     store
         .save_rejected_mls_checkpoint(&scope, cleared.clone(), &event)
         .unwrap();

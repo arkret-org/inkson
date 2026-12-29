@@ -1,5 +1,7 @@
 //! Creator initial-group setup and the `ak.mls.genesis` event payload.
 
+use zeroize::Zeroizing;
+
 use super::{MlsRuntimeError, load_device_checkpoint_secret, load_or_create_account_mls_secret};
 use crate::secure_key_store::SecureKeyStore;
 
@@ -270,7 +272,8 @@ pub(crate) fn generate_creator_epoch_zero(
         &serialized_state,
         checkpoint_secret,
         &salt,
-    );
+    )
+    .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?;
     let summary = InitialMlsCheckpointSummary {
         realm_id: effective_scope
             .effective_scope_key()
@@ -344,7 +347,7 @@ pub(crate) fn restore_creator_epoch_zero(
     unit: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapEpochZero,
     intent: &arkret_models_collaboration::mls_creator_bootstrap::MlsCreatorBootstrapIntent,
     checkpoint_secret: &str,
-) -> Result<(Vec<u8>, InitialMlsCheckpointSummary), MlsRuntimeError> {
+) -> Result<(Zeroizing<Vec<u8>>, InitialMlsCheckpointSummary), MlsRuntimeError> {
     let snapshot: garth::mls::checkpoint::MlsLocalCheckpointEnvelope =
         serde_json::from_slice(unit.encrypted_private_state()).map_err(|error| {
             MlsRuntimeError::Genesis(format!("decode creator private envelope: {error}"))

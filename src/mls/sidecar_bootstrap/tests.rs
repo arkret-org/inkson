@@ -70,6 +70,7 @@ fn checkpoint(
         secret,
         &[0x77; 16],
     )
+    .unwrap()
 }
 fn fixture() -> RepairFixture {
     fixture_with_revoked_device(false)

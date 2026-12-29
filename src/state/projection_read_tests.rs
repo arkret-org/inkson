@@ -118,8 +118,8 @@ fn cache_projection_preserves_exact_receive_bytes_without_copying_account_histor
             persistent_map([("body".to_owned(), "author".to_owned())]),
         )]),
     );
-    let original = encrypt_state(REALM, "AQID", 1, b"before", "secret", b"salt");
-    let advanced = encrypt_state(REALM, "AQID", 2, b"after", "secret", b"salt");
+    let original = encrypt_state(REALM, "AQID", 1, b"before", "secret", b"salt").unwrap();
+    let advanced = encrypt_state(REALM, "AQID", 2, b"after", "secret", b"salt").unwrap();
     store
         .cached
         .mls_local_checkpoints

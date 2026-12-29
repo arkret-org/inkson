@@ -530,7 +530,7 @@ fn e2ee_plaintext_cache_round_trips_through_account_scoped_secure_store() {
         writer.save_private_plaintext(realm, strand, "body", "\"author secret\"");
         writer.advance_mls_receive_chain(
             realm,
-            encrypt_state(realm, "abcd", 1, b"state", "profile", b"salt"),
+            encrypt_state(realm, "abcd", 1, b"state", "profile", b"salt").unwrap(),
             digest,
             b"remote secret",
         );
@@ -650,7 +650,7 @@ fn receive_snapshot_and_plaintext_share_one_secure_entry() {
     let realm = "ak:realm:AWrezLPcwmM1NuqVqDBC_2CQqLQr-0noHrkMZrKwy_qk";
     let digest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let secure = MemorySecureKeyStore::new();
-    let envelope = encrypt_state(realm, "abcd", 4, b"advanced", "profile", b"salt");
+    let envelope = encrypt_state(realm, "abcd", 4, b"advanced", "profile", b"salt").unwrap();
 
     let mut writer = LocalStateStore::with_path(temp_state_path("e2ee-combined-writer"));
     writer.switch_test_account(actor);
@@ -692,8 +692,8 @@ fn secure_snapshot_replaces_stale_same_epoch_account_snapshot() {
     let actor = "did:web:alice.example";
     let realm = "ak:realm:AUFQ7tDTjjyR4uqCLnpZoeiJVD5Ibv8gxBvWrXaTzl30";
     let secure = MemorySecureKeyStore::new();
-    let stale = encrypt_state(realm, "abcd", 5, b"stale", "profile", b"salt");
-    let current = encrypt_state(realm, "abcd", 5, b"current", "profile", b"salt");
+    let stale = encrypt_state(realm, "abcd", 5, b"stale", "profile", b"salt").unwrap();
+    let current = encrypt_state(realm, "abcd", 5, b"current", "profile", b"salt").unwrap();
 
     let mut secure_writer = LocalStateStore::with_path(temp_state_path("e2ee-current-writer"));
     secure_writer.switch_test_account(actor);
@@ -727,8 +727,8 @@ fn missing_secure_checkpoint_rolls_back_to_pre_decrypt_snapshot() {
     let actor = "did:web:alice.example";
     let realm = "ak:realm:AWAHNzyrBLZcOudyQuSsgg3chDdtouZyFRYAhAnVcPwZ";
     let digest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
-    let base = encrypt_state(realm, "abcd", 6, b"base", "profile", b"salt");
-    let advanced = encrypt_state(realm, "abcd", 6, b"advanced", "profile", b"salt");
+    let base = encrypt_state(realm, "abcd", 6, b"base", "profile", b"salt").unwrap();
+    let advanced = encrypt_state(realm, "abcd", 6, b"advanced", "profile", b"salt").unwrap();
 
     {
         let mut writer = LocalStateStore::with_path(path.clone());
@@ -781,9 +781,9 @@ fn stale_background_cache_write_cannot_clear_newer_receive_recovery_checkpoint()
     let realm = "ak:realm:Af7hHJ0VGmDQ0p9hCnWFJg33V-mOz91iOFhCQ0ZOiB0L";
     let first_digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
     let second_digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
-    let base = encrypt_state(realm, "abcd", 8, b"base", "profile", b"salt");
-    let first = encrypt_state(realm, "abcd", 8, b"first", "profile", b"salt");
-    let second = encrypt_state(realm, "abcd", 8, b"second", "profile", b"salt");
+    let base = encrypt_state(realm, "abcd", 8, b"base", "profile", b"salt").unwrap();
+    let first = encrypt_state(realm, "abcd", 8, b"first", "profile", b"salt").unwrap();
+    let second = encrypt_state(realm, "abcd", 8, b"second", "profile", b"salt").unwrap();
 
     let mut state = LocalStateStore::with_path(path);
     state.switch_test_account(actor);
@@ -835,12 +835,12 @@ fn dropping_mls_snapshot_also_drops_receive_recovery_checkpoint() {
         writer
             .save_mls_checkpoint(
                 realm,
-                encrypt_state(realm, "abcd", 7, b"base", "profile", b"salt"),
+                encrypt_state(realm, "abcd", 7, b"base", "profile", b"salt").unwrap(),
             )
             .unwrap();
         writer.advance_mls_receive_chain(
             realm,
-            encrypt_state(realm, "abcd", 7, b"advanced", "profile", b"salt"),
+            encrypt_state(realm, "abcd", 7, b"advanced", "profile", b"salt").unwrap(),
             digest,
             b"cached plaintext",
         );
@@ -882,13 +882,13 @@ fn secure_cache_hydration_fills_gaps_without_overwriting_live_values() {
     persisted.save_private_plaintext(realm, strand, "synthesis", "\"stored gap\"");
     persisted.advance_mls_receive_chain(
         realm,
-        encrypt_state(realm, "abcd", 1, b"stored-a", "profile", b"salt"),
+        encrypt_state(realm, "abcd", 1, b"stored-a", "profile", b"salt").unwrap(),
         digest_conflict,
         b"stored remote older",
     );
     persisted.advance_mls_receive_chain(
         realm,
-        encrypt_state(realm, "abcd", 2, b"stored-b", "profile", b"salt"),
+        encrypt_state(realm, "abcd", 2, b"stored-b", "profile", b"salt").unwrap(),
         digest_gap,
         b"stored remote gap",
     );
@@ -901,7 +901,7 @@ fn secure_cache_hydration_fills_gaps_without_overwriting_live_values() {
     live.save_private_plaintext(realm, strand, "body", "\"live newer\"");
     live.advance_mls_receive_chain(
         realm,
-        encrypt_state(realm, "abcd", 3, b"live", "profile", b"salt"),
+        encrypt_state(realm, "abcd", 3, b"live", "profile", b"salt").unwrap(),
         digest_conflict,
         b"live remote newer",
     );
@@ -1020,7 +1020,7 @@ fn e2ee_plaintext_cache_usage_is_grouped_by_realm() {
     store.save_private_plaintext(realm_b, strand, "body", "beta");
     store.advance_mls_receive_chain(
         realm_a,
-        encrypt_state(realm_a, "abcd", 1, b"state", "profile", b"salt"),
+        encrypt_state(realm_a, "abcd", 1, b"state", "profile", b"salt").unwrap(),
         digest,
         b"remote",
     );
@@ -1055,7 +1055,7 @@ async fn explicit_e2ee_plaintext_cleanup_persists_scope_and_keeps_mls_state() {
     store.save_private_plaintext(realm_b, strand, "body", "realm-b-author");
     store.advance_mls_receive_chain(
         realm_a,
-        encrypt_state(realm_a, "abcd", 3, b"state", "profile", b"salt"),
+        encrypt_state(realm_a, "abcd", 3, b"state", "profile", b"salt").unwrap(),
         digest,
         b"realm-a-remote",
     );

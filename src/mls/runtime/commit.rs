@@ -50,14 +50,15 @@ fn staged_checkpoint(
     let mut salt = [0_u8; 16];
     getrandom::fill(&mut salt)
         .map_err(|err| MlsRuntimeError::Commit(format!("MLS checkpoint salt: {err}")))?;
-    Ok(garth::mls::checkpoint::encrypt_state(
+    garth::mls::checkpoint::encrypt_state(
         realm_id,
         &post_state.group_id,
         post_state.epoch,
         &serialized_state,
         secret,
         &salt,
-    ))
+    )
+    .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))
 }
 
 fn restore_for_commit(

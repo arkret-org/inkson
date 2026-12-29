@@ -412,7 +412,8 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         &encoded,
         &secret,
         &[78; 16],
-    );
+    )
+    .unwrap();
     state
         .save_mls_checkpoint_for_scope(&scope, checkpoint)
         .unwrap();
@@ -498,7 +499,8 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         &encoded,
         &secret,
         &[81; 16],
-    );
+    )
+    .unwrap();
     state
         .save_mls_checkpoint_for_scope(&scope, checkpoint)
         .unwrap();

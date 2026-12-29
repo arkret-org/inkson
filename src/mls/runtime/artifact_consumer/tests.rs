@@ -124,6 +124,7 @@ fn consume_command() -> arkret_sdk::RecipientMlsDurableReceipt {
 
 fn checkpoint() -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
     garth::mls::checkpoint::encrypt_state(REALM, "AQID", 1, b"one", "test-secret", &[7; 16])
+        .unwrap()
 }
 
 fn accepted_event() -> arkret_sdk::EventId {
@@ -245,7 +246,8 @@ async fn full_roster_checkpoint_and_conflict_survive_restart() {
         b"sealed test state",
         "test-secret",
         &[9; 16],
-    );
+    )
+    .unwrap();
     let mut consume = consume_command();
     consume.effective_scope = scope.clone();
     consume.mls_epoch = 0;

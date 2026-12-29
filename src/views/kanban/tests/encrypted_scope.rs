@@ -941,7 +941,8 @@ async fn encrypted_private_patch_with_ready_checkpoint_replaces_plaintext() {
         &serde_json::to_vec(&record).unwrap(),
         &secret,
         b"deterministic-salt",
-    );
+    )
+    .unwrap();
     // Current MLS state comes from the authority-signed Realm projection. The
     // exact accepted Event below is the durable group-state basis; no local
     // Seal/frontier surrogate participates in authoring readiness.
@@ -1273,7 +1274,8 @@ async fn sidecar_track_patch_encrypts_with_only_the_native_sidecar_snapshot() {
         &serialized,
         &secret,
         &salt,
-    );
+    )
+    .unwrap();
     let realm_identity = arkret_sdk::ArkretMlsIdentity::new_test_human_device(
         crate::test_support::account_actor(actor),
         arkret_sdk::DeviceId::new(device.to_owned()).unwrap(),
@@ -1294,7 +1296,8 @@ async fn sidecar_track_patch_encrypts_with_only_the_native_sidecar_snapshot() {
         &realm_serialized,
         &secret,
         &realm_salt,
-    );
+    )
+    .unwrap();
     state
         .save_mls_checkpoint(realm.to_owned(), realm_snapshot.clone())
         .unwrap();

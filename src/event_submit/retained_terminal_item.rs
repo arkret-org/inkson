@@ -353,7 +353,7 @@ impl EventSubmitter {
             &serde_json::to_vec(&record)?,
             &secret,
             &salt,
-        );
+        )?;
         checkpoint.group_state_event_id = local.group_state_event_id.clone();
         checkpoint.admission_epoch = local.admission_epoch;
         checkpoint.epoch_started_at = local.epoch_started_at;
@@ -412,6 +412,21 @@ impl EventSubmitter {
             });
             let outbound = self.outbound(lane)?;
             let mut snapshot = outbound.snapshot().await?;
+            // This lane's exclusive writer has just been acquired. No prior
+            // local submitter can still own a forwarding claim.
+            if snapshot
+                .items
+                .iter()
+                .any(|item| item.status == SendQueueStatus::Forwarding)
+            {
+                snapshot = outbound
+                    .store()
+                    .mutate_outbound(|queue| {
+                        queue.recover_in_flight_after_restart();
+                        Ok(queue.snapshot())
+                    })
+                    .await?;
+            }
             if lane == OutboundLane::MlsCommit
                 && snapshot.items.iter().any(|item| {
                     matches!(

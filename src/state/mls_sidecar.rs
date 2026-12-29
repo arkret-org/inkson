@@ -1717,6 +1717,7 @@ mod tests {
 
     fn checkpoint(epoch: u64, body: &[u8]) -> garth::mls::checkpoint::MlsLocalCheckpointEnvelope {
         garth::mls::checkpoint::encrypt_state(REALM, "AQID", epoch, body, "test-secret", &[7; 16])
+            .unwrap()
     }
 
     #[tokio::test]
@@ -2008,7 +2009,8 @@ mod tests {
             b"installed provider state",
             "test-secret",
             &[7; 16],
-        );
+        )
+        .unwrap();
         store
             .install_accepted_mls_transition(&scope, snapshot.clone(), &event_id("bbbb"))
             .unwrap()

@@ -340,14 +340,17 @@ fn a_rotation_skips_an_undecryptable_realm_and_rewraps_the_rest() {
         "ak:did_core:web:server.example",
     );
     store_account_mls_secret(&store, &authority, "old-secret").unwrap();
-    let good = persistence::encrypt_state(
+    let mut good = persistence::encrypt_state(
         "ak:realm:A_UALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE",
         "group-a",
         4,
         b"state",
         "old-secret",
         b"salt",
-    );
+    )
+    .unwrap();
+    good.admission_epoch = 2;
+    good.app_messages_observed = 3;
     let foreign = persistence::encrypt_state(
         "ak:realm:Afa-XWDzmMaAI5o0i4JEB845_F-vdio4zG-xF_FzJHK1",
         "group-b",
@@ -355,7 +358,8 @@ fn a_rotation_skips_an_undecryptable_realm_and_rewraps_the_rest() {
         b"state",
         "another-secret",
         b"salt",
-    );
+    )
+    .unwrap();
     let checkpoints = BTreeMap::from([
         ("realm-a".to_owned(), good.clone()),
         ("realm-b".to_owned(), foreign),
@@ -375,9 +379,13 @@ fn a_rotation_skips_an_undecryptable_realm_and_rewraps_the_rest() {
     );
     let rotated = &rotation.rewrapped_checkpoints["realm-a"];
     assert_eq!(rotated.epoch, good.epoch);
+    assert_eq!(rotated.admission_epoch, good.admission_epoch);
+    assert_eq!(rotated.app_messages_observed, good.app_messages_observed);
     assert_eq!(rotated.epoch_started_at, good.epoch_started_at);
     assert_eq!(
-        persistence::decrypt_envelope(rotated, &rotation.new_secret).unwrap(),
+        persistence::decrypt_envelope(rotated, &rotation.new_secret)
+            .unwrap()
+            .as_slice(),
         b"state".to_vec()
     );
 }

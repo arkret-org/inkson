@@ -402,6 +402,7 @@ fn seed_call_snapshot(
         &secret,
         b"deterministic-salt",
     )
+    .unwrap()
 }
 
 #[test]
@@ -541,7 +542,8 @@ fn exporter_from_group(
         &bytes,
         &secret,
         b"deterministic-salt",
-    );
+    )
+    .unwrap();
     CallMlsExporter::for_call(
         Some(envelope),
         store,

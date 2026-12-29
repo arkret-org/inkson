@@ -328,7 +328,8 @@ mod tests {
             b"old-private-state",
             "test-secret",
             b"coverage-salt",
-        );
+        )
+        .unwrap();
         local
             .save_mls_checkpoint_for_scope(&scope, checkpoint.clone())
             .unwrap();

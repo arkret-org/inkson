@@ -69,7 +69,8 @@ fn removal_round_requires_every_exact_covered_stamp_before_clearing_real_gate() 
                 b"snapshot-bytes",
                 "secret",
                 &[1; 16],
-            ),
+            )
+            .unwrap(),
         )
         .unwrap();
     store
@@ -158,7 +159,8 @@ fn empty_removal_stamp_requires_exact_covered_station_current() {
         b"snapshot-bytes",
         "secret",
         &[1; 16],
-    );
+    )
+    .unwrap();
     store
         .save_mls_checkpoint_for_scope(&scope, checkpoint)
         .unwrap();

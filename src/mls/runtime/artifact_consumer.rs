@@ -338,14 +338,15 @@ fn sealed_checkpoint(
     let mut salt = [0_u8; 16];
     getrandom::fill(&mut salt).map_err(describe)?;
     let encoded = serde_json::to_vec(&post_state).map_err(describe)?;
-    Ok(garth::mls::checkpoint::encrypt_state(
+    garth::mls::checkpoint::encrypt_state(
         scope_key,
         post_state.group_id.as_str(),
         post_state.epoch,
         &encoded,
         snapshot_secret,
         &salt,
-    ))
+    )
+    .map_err(describe)
 }
 
 fn validate_installed_coordinate(

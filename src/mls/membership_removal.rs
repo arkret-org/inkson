@@ -160,7 +160,8 @@ mod removal_snapshot_tests {
             b"snapshot-bytes",
             "secret",
             &[1; 16],
-        );
+        )
+        .unwrap();
         store
             .save_mls_checkpoint_for_scope(&scope, checkpoint)
             .unwrap();

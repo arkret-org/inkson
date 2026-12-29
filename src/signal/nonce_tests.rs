@@ -180,7 +180,8 @@ async fn signal_seal_commits_checkpoint_and_restart_and_stale_snapshot_do_not_re
         &serde_json::to_vec(&record).unwrap(),
         &secret,
         &[81; 16],
-    );
+    )
+    .unwrap();
     checkpoint.group_state_event_id = Some(event(83));
     store
         .save_signal_mls_checkpoint(&scope, checkpoint.clone())

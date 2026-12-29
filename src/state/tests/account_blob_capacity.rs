@@ -36,7 +36,8 @@ fn account_cursor_transaction_is_bounded_at_realm_and_member_scale() {
                 b"storage checkpoint",
                 "secret",
                 &index.to_le_bytes(),
-            );
+            )
+            .unwrap();
             state.mls_local_checkpoints.insert(key.clone(), envelope);
             state.realm_authority_basis.insert(
                 key,

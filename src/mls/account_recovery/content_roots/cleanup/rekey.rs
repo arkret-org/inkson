@@ -591,7 +591,7 @@ fn encrypt_checkpoint(
         &serialized,
         secret,
         &salt,
-    );
+    )?;
     checkpoint.group_state_event_id = Some(reference.clone());
     checkpoint.admission_epoch = record.epoch;
     Ok(checkpoint)

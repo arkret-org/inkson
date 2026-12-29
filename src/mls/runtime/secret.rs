@@ -436,10 +436,10 @@ pub fn account_mls_secret_verified(
 }
 
 fn generate_account_mls_secret() -> Result<String, SecureKeyStoreError> {
-    let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes)
+    let mut bytes = zeroize::Zeroizing::new([0_u8; 32]);
+    getrandom::fill(&mut *bytes)
         .map_err(|err| SecureKeyStoreError::Backend(format!("getrandom: {err}")))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    Ok(URL_SAFE_NO_PAD.encode(bytes.as_slice()))
 }
 
 /// Load (or create) the account-scoped MLS checkpoint secret: the highest
@@ -826,7 +826,7 @@ pub fn prepare_account_mls_secret_rotation(
         })?;
         // Re-wrapping does not advance the epoch: carry the epoch-start clock
         // so key rotation preserves the epoch age.
-        let rotated = persistence::encrypt_state(
+        let mut rotated = persistence::encrypt_state(
             &checkpoint.scope_key,
             &checkpoint.group_id,
             checkpoint.epoch,
@@ -834,7 +834,11 @@ pub fn prepare_account_mls_secret_rotation(
             &new_secret,
             &salt,
         )
-        .carry_epoch_started_at(checkpoint);
+        .map_err(|error| MlsRuntimeError::Encrypt(error.to_string()))?
+        .carry_epoch_started_at(checkpoint)
+        .with_app_messages_observed(checkpoint.app_messages_observed);
+        rotated.admission_epoch = checkpoint.admission_epoch;
+        rotated.group_state_event_id = checkpoint.group_state_event_id.clone();
         rewrapped_checkpoints.insert(realm_id.clone(), rotated);
     }
     Ok(AccountMlsSecretRotation {
