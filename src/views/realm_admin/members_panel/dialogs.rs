@@ -30,6 +30,13 @@ pub(super) fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
         });
         let feedback = state.controller.invite_contacts_status;
         let permissions = state.controller.permissions;
+        let invite_context = context.clone();
+        let realm = state.realm.clone();
+        // The capability response may arrive before the current Realm cut
+        // required by the independent Event signer.
+        let invite_ready = scope.bond(move || {
+            permissions.get().can_invite && super::super::realm_write_ready(&invite_context, &realm)
+        });
         let contacts = state.controller.invite_contacts;
         let contacts_context = context.clone();
         let contact_command = state.clone();
@@ -82,9 +89,7 @@ pub(super) fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                         "realm-invite-send",
                         "realm_admin.invite_selected",
                         "primary",
-                        scope.bond(move || {
-                            permissions.get().can_invite && !selected.get().is_empty()
-                        }),
+                        scope.bond(move || invite_ready.get() && !selected.get().is_empty()),
                         move || {
                             let selected = selected.get();
                             let targets = contact_command
@@ -150,9 +155,7 @@ pub(super) fn invite_modal(_scope: &Scope, state: &MembersPage) -> View {
                     "send-invite-button",
                     "realm_admin.roster.send_invite",
                     "primary",
-                    scope.bond(move || {
-                        permissions.get().can_invite && !target.get().trim().is_empty()
-                    }),
+                    scope.bond(move || invite_ready.get() && !target.get().trim().is_empty()),
                     move || {
                         let target = target.get().trim().to_owned();
                         if target.is_empty() {
