@@ -1,3 +1,5 @@
+mod holder_refresh;
+
 use std::rc::Rc;
 
 use glory::{Cage, Scope};
@@ -543,6 +545,7 @@ struct LocalSearchState {
     results: Cage<ResultRows>,
     loading: Cage<bool>,
     search_epoch: Cage<u64>,
+    expiry_tick: Cage<u64>,
     last_search: Cage<Option<SearchRequest>>,
     error_key: Cage<Option<&'static str>>,
     has_searched: Cage<bool>,
@@ -568,13 +571,16 @@ fn local_search(
     context: Rc<InksonContext>,
     initial_query: String,
 ) -> LocalSearchState {
-    local_search_with_clock(
+    let state = local_search_with_clock(
         scope,
-        context,
+        context.clone(),
         initial_query,
         SearchClock::System,
         Vec::new(),
-    )
+    );
+    // Attach only to the stable panel, never to per-keystroke suggestions.
+    holder_refresh::install(scope, context, state.expiry_tick);
+    state
 }
 fn local_search_with_clock(
     scope: &Scope,
@@ -600,6 +606,7 @@ fn local_search_with_clock(
         results: scope.cage(Vec::new()),
         loading: scope.cage(false),
         search_epoch: scope.cage(0),
+        expiry_tick: scope.cage(0),
         last_search: scope.cage(initial_request),
         error_key: scope.cage(missing_account.then_some("search.account_unavailable")),
         has_searched: scope.cage(false),
@@ -609,7 +616,7 @@ fn local_search_with_clock(
         time: scope.cage(time),
         realms: scope.cage(realms),
     };
-    let clock = scope.cage(0_u64);
+    let clock = state.expiry_tick;
     let fence = {
         let ctx = context.clone();
         scope.bond(move || {
