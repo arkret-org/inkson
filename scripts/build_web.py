@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,12 +48,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--keep-symbols", action="store_true", help="Keep function names for browser stack traces")
+    parser.add_argument("--base-path", default="/", help="Same-origin application directory, e.g. /chat/")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--profile")
     parser.add_argument("--features", default="web")
     parser.add_argument("--deny-unused", action="store_true",
                         help="Fail on unused imports, variables and mutability in Inkson")
     args = parser.parse_args()
+    if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*", args.base_path):
+        parser.error("base path must be a same-origin directory ending in /")
     if args.release and args.profile:
         parser.error("choose either --release or --profile")
     # Exercise the normal crypto and queue paths at the development optimization level.
@@ -96,6 +100,12 @@ def build(args, env, target, output, profile):
         assets = stage / "assets"
         (stage / "ui-build-info.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
         shutil.copytree(FRONTEND / "web", stage, dirs_exist_ok=True)
+        if not (stage / "service-worker.js").is_file():
+            raise SystemExit("Missing web push service worker")
+        index = stage / "index.html"
+        if args.base_path != "/":
+            html = index.read_text(encoding="utf-8")
+            index.write_text(re.sub(r'((?:src|href)=")/', lambda m: m[1] + args.base_path, html), encoding="utf-8")
         shutil.copytree(FRONTEND / "assets", assets, dirs_exist_ok=True)
         styles = []
         for entry in (ROOT / "web/styles.list").read_text(encoding="utf-8").splitlines():

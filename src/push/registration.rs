@@ -396,6 +396,10 @@ impl PendingWrite {
         );
         let local = UserLocalStore::new(evidence.account_id.clone(), evidence.device_id.clone())?;
         let key = local.secret_key("push.register.inkson");
+        Self::read_route(key, evidence.principal_control_realm_id.clone()).await
+    }
+
+    async fn read_route(key: String, realm: arkret_sdk::RealmId) -> anyhow::Result<Self> {
         let previous = default_secure_key_store("inkson")
             .read_secret_bytes_durable(&key)
             .await?;
@@ -406,7 +410,7 @@ impl PendingWrite {
         Ok(Self {
             key,
             previous: previous.map(|bytes| bytes.to_vec()),
-            realm: evidence.principal_control_realm_id.clone(),
+            realm,
             route,
         })
     }
@@ -522,6 +526,22 @@ impl PendingWrite {
         error: &chime::PushRegistrationError,
         push_registration_handle: Option<&str>,
     ) -> bool {
+        let Some(mut candidate) = self.rebase_candidate(error, push_registration_handle) else {
+            return false;
+        };
+        if candidate.save().await.is_err() {
+            tracing::warn!(target: "inkson::push", outcome = "rebase_persist_failed");
+            return false;
+        }
+        *self = candidate;
+        true
+    }
+
+    fn rebase_candidate(
+        &self,
+        error: &chime::PushRegistrationError,
+        push_registration_handle: Option<&str>,
+    ) -> Option<Self> {
         use arkret_wire::ServiceOperationId as Op;
         use arkret_wire::recovery::{Recovery, select};
         let chime::PushRegistrationError::HttpStatus {
@@ -530,11 +550,9 @@ impl PendingWrite {
             ..
         } = error
         else {
-            return false;
+            return None;
         };
-        let Some(event) = self.route.event.as_ref() else {
-            return false;
-        };
+        let event = self.route.event.as_ref()?;
         let mut evidence = std::collections::BTreeMap::new();
         let op = match (push_registration_handle, self.route.request_id.as_deref()) {
             (Some(id), None) if !id.is_empty() => {
@@ -545,7 +563,7 @@ impl PendingWrite {
                 evidence.insert("request_id".into(), serde_json::json!(id));
                 Op::EdgePushDeviceRegistrationCommandRegisterV1
             }
-            _ => return false,
+            _ => return None,
         };
         evidence.insert("event".into(), serde_json::json!(event));
         if select(
@@ -557,30 +575,25 @@ impl PendingWrite {
             u32::from(self.route.retry_from_revision.is_some()),
         ) != Some(Recovery::Once("resync_state_and_rebase"))
         {
-            return false;
+            return None;
         }
-        let Some(revision) = problem
+        let revision = problem
             .extensions
             .get("current_revision")
             .and_then(|v| {
                 arkret_canonical::serde_helpers::replace_expected_int64_decimal::deserialize(v).ok()
             })
-            .filter(|n| *n > self.route.revision)
-        else {
-            return false;
-        };
-        let Some(digest) = event
+            .filter(|n| *n > self.route.revision)?;
+        let digest = event
             .payload
             .get("registration_intent_digest")
-            .and_then(|value| serde_json::from_value::<arkret_wire::Hash>(value.clone()).ok())
-        else {
-            return false;
-        };
-        self.route.retry_intent_digest = Some(digest);
-        self.route.retry_from_revision = Some(self.route.revision);
-        self.route.revision = revision;
-        self.route.event = None;
-        self.save().await.is_ok()
+            .and_then(|value| serde_json::from_value::<arkret_wire::Hash>(value.clone()).ok())?;
+        let mut candidate = self.clone();
+        candidate.route.retry_intent_digest = Some(digest);
+        candidate.route.retry_from_revision = Some(self.route.revision);
+        candidate.route.revision = revision;
+        candidate.route.event = None;
+        Some(candidate)
     }
 
     async fn commit(&mut self) -> anyhow::Result<()> {
@@ -739,6 +752,9 @@ pub fn build_register_request(
     })
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod recovery_tests;
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -782,7 +798,7 @@ mod tests {
         }
     }
 
-    fn ctx(device: &str) -> RegisterContext {
+    pub(super) fn ctx(device: &str) -> RegisterContext {
         RegisterContext {
             station_url: "https://principal.example".to_owned(),
             floria_gateway_url: "https://push.example/_arkret/edge/push/notify".to_owned(),
@@ -821,44 +837,6 @@ mod tests {
             ),
             stored_at: arkret_canonical::Timestamp::now(),
             pending_refresh: None,
-        }
-    }
-
-    #[test]
-    fn crashed_rebase_preserves_intent_and_retry_budget() {
-        let digest = |bytes: &[u8]| {
-            arkret_wire::Hash::new(arkret_sdk::canonical::sha256_digest(bytes)).unwrap()
-        };
-        for id in [Some("request".to_owned()), None] {
-            let route = RouteState {
-                revision: 7,
-                retry_from_revision: Some(3),
-                retry_intent_digest: Some(digest(b"original")),
-                request_id: id.clone(),
-                ..Default::default()
-            };
-            let mut restored: RouteState =
-                serde_json::from_slice(&serde_json::to_vec(&route).unwrap()).unwrap();
-            assert!(
-                restored
-                    .pending(id.as_deref(), &digest(b"original"))
-                    .unwrap()
-                    .is_none()
-            );
-            assert!(
-                restored
-                    .pending(id.as_deref(), &digest(b"rotated"))
-                    .is_err()
-            );
-            assert!(
-                restored
-                    .pending(Some("changed"), &digest(b"original"))
-                    .is_err()
-            );
-            assert_eq!(restored.retry_from_revision, Some(3));
-            restored.commit().unwrap();
-            assert!(restored.retry_intent_digest.is_none());
-            assert!(restored.retry_from_revision.is_none());
         }
     }
 

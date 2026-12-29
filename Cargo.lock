@@ -1687,6 +1687,7 @@ name = "chime"
 version = "0.3.0"
 dependencies = [
  "arkret-canonical",
+ "arkret-egress-reqwest",
  "arkret-push",
  "arkret-wire",
  "futures-util",
@@ -1700,6 +1701,7 @@ dependencies = [
  "url",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "zeroize",
 ]
 
@@ -4371,6 +4373,7 @@ dependencies = [
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-identity",
+ "arkret-keystore",
  "arkret-locale",
  "arkret-models-applet",
  "arkret-models-collaboration",

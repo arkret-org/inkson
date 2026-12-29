@@ -10,6 +10,8 @@ test.beforeAll(async () => {
     ["/lock.js", readFileSync("src/web_lock.js")],
     ["/timeline.js", readFileSync("src/views/chat/timeline_window.js")],
     ["/service-worker.js", readFileSync("web/service-worker.js")],
+    ["/chat/service-worker.js", readFileSync("web/service-worker.js")],
+    ["/web_push.js", readFileSync("src/push/web_push.js")],
   ]);
   server = createServer((req, res) => {
     const body = modules.get(req.url ?? "");
@@ -75,6 +77,69 @@ test("a clean origin activates the shipped worker before opening PushManager", a
     return active.scope === registration.scope && !!active.active && !!active.pushManager;
   });
   expect(ready).toBe(true);
+});
+
+test("invalid keys and denied notifications leave no subscription", async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Browser.setPermission", {
+    permission: { name: "notifications" }, setting: "denied", origin
+  });
+  const result = await page.evaluate(async () => {
+    const path = "/web_push.js";
+    const { subscribeWebPush } = await import(path);
+    const key = new Uint8Array(65);
+    const invalid = await subscribeWebPush("service-worker.js", key).then(() => false, () => true);
+    key[0] = 4;
+    const denied = await subscribeWebPush("service-worker.js", key);
+    return [invalid, denied, (await navigator.serviceWorker.getRegistrations()).length];
+  });
+  expect(result).toEqual([true, null, 0]);
+});
+
+test("missing worker scripts fail activation before subscription", async ({ page }) => {
+  await page.goto(origin + "/missing/thread");
+  const result = await page.evaluate(async () => {
+    const path = "/web_push.js";
+    const { activatePushWorker } = await import(path);
+    document.body.innerHTML = '<script id="inkson-bootstrap" src="/missing/bootstrap.js"></script>';
+    const rejected = await activatePushWorker("service-worker.js").then(() => false, () => true);
+    return [rejected, (await navigator.serviceWorker.getRegistrations()).length];
+  });
+  expect(result).toEqual([true, 0]);
+});
+
+test("a subpath worker wakes only its own windows and never forwards provider content", async ({ page }) => {
+  const outside = await page.context().newPage();
+  await outside.goto(origin + "/other/");
+  await page.goto(origin + "/chat/room/5");
+  for (const tab of [page, outside]) {
+    await tab.evaluate(() => {
+      navigator.serviceWorker.addEventListener("message", event => {
+        document.body.append(JSON.stringify(event.data));
+      });
+    });
+  }
+  const cdp = await page.context().newCDPSession(page);
+  let registrationId = "";
+  cdp.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => {
+    for (const item of registrations) {
+      if (item.scopeURL === origin + "/chat/") registrationId = item.registrationId;
+    }
+  });
+  await cdp.send("ServiceWorker.enable");
+  await page.evaluate(async () => {
+    const path = "/web_push.js";
+    const { activatePushWorker } = await import(path);
+    document.body.innerHTML = '<script id="inkson-bootstrap" src="/chat/bootstrap.js"></script>';
+    await activatePushWorker("service-worker.js");
+  });
+  await expect.poll(() => registrationId).not.toBe("");
+  await cdp.send("ServiceWorker.deliverPushMessage", {
+    origin, registrationId, data: JSON.stringify({ private: "must-not-forward" })
+  });
+  await expect(page.locator("body")).toHaveText('"inkson-wakeup"');
+  await expect(outside.locator("body")).toBeEmpty();
+  await outside.close();
 });
 
 test("timeline publishes only real visible rows after scrolling and resizing", async ({page}) => {

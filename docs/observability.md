@@ -88,6 +88,16 @@ The P5 work threads the same value end-to-end on the client:
 
 For bug reports always capture the `request_id` first.
 
+### Push metrics
+
+For `chime::push`, count successes and failures by operation and bounded
+error kind. Histogram `elapsed_ms` per operation. These events deliberately
+omit request IDs. For `inkson::push`, count `throttled` deadlines and
+`sync` dispatches, sum `merged` for suppressed duplicate signals, and
+histogram `delay_ms` for scheduled waits. A dispatch requests a checkpoint
+restart and does not attest successful server delivery. Keep account IDs,
+installation fingerprints, message data and endpoints out of metric labels.
+
 ## 4. What we do **not** capture
 
 - Message bodies.

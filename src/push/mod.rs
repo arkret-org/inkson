@@ -18,6 +18,7 @@ pub use binding::*;
 pub use gateway::*;
 pub use request::*;
 pub use token_provider::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use wakeup::receive_blind_wakeup;
 
 #[cfg(test)]

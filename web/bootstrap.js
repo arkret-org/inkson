@@ -4,7 +4,7 @@ retry?.addEventListener('click', () => window.location.reload());
 
 try {
   // Dynamic import also catches module download failures before WASM initialization.
-  const { default: init } = await import('/assets/pkg/inkson.js');
+  const { default: init } = await import('./assets/pkg/inkson.js');
   await init();
   startup?.remove();
 } catch (error) {

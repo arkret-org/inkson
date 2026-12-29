@@ -5,6 +5,8 @@ use crate::state::{ClientLocalState, StoredNotification};
 
 #[cfg(test)]
 fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
+    let index = std::cell::OnceCell::new();
+    let mut evaluator = Default::default();
     snapshot
         .notification_projection
         .iter()
@@ -15,7 +17,8 @@ fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
                     snapshot,
                     None,
                     arkret_canonical::Timestamp::now(),
-                    &mut Default::default(),
+                    &mut evaluator,
+                    &index,
                 ) != chime::NotificationSound::None
         })
         .count()
@@ -56,6 +59,7 @@ impl AlertHistory {
         let now = arkret_canonical::Timestamp::now();
         let mut seen =
             std::collections::HashSet::with_capacity(state.notification_projection.len());
+        let index = std::cell::OnceCell::new();
         for item in &state.notification_projection {
             let id = item.notification_id();
             if notify
@@ -63,7 +67,7 @@ impl AlertHistory {
                 && sound != NotificationSound::Critical
                 && notification_unread(item, state)
             {
-                let next = alert_sound(item, state, store, now, &mut self.evaluator);
+                let next = alert_sound(item, state, store, now, &mut self.evaluator, &index);
                 if next != NotificationSound::None {
                     sound = next;
                 }
@@ -123,12 +127,51 @@ fn decrypted_alert_body(
     alert_body(Some(store), &block)
 }
 
-fn alert_sound(
+// Borrow one immutable snapshot for this batch. Never carry an index across
+// decryption, redaction or account changes. No allocation on the fast path.
+#[derive(Default)]
+struct AlertIndex<'a> {
+    events: std::collections::HashMap<&'a str, &'a arkret_sdk::Event>,
+    redactions: std::collections::HashMap<&'a str, Vec<&'a arkret_sdk::ScopeRef>>,
+}
+
+impl<'a> AlertIndex<'a> {
+    fn build(events: impl Iterator<Item = &'a arkret_sdk::Event>) -> Self {
+        let mut index = Self::default();
+        for event in events {
+            index.events.entry(event.event_id.as_str()).or_insert(event);
+            if event.kind == arkret_sdk::EventKind::MessageRedact
+                && let Some(id) = event.payload.get("message_id").and_then(Value::as_str)
+            {
+                index
+                    .redactions
+                    .entry(id)
+                    .or_default()
+                    .push(&event.scope_ref);
+            }
+        }
+        index
+    }
+
+    fn source(&self, id: &str, realm: Option<&str>) -> Option<&'a arkret_sdk::Event> {
+        let &event = self.events.get(id)?;
+        (event.realm_id().as_ref().map(|id| id.as_str()) == realm).then_some(event)
+    }
+
+    fn redacted(&self, target: &str, scope: &arkret_sdk::ScopeRef) -> bool {
+        self.redactions
+            .get(target)
+            .is_some_and(|scopes| scopes.contains(&scope))
+    }
+}
+
+fn alert_sound<'a>(
     value: &StoredNotification,
-    state: &ClientLocalState,
+    state: &'a ClientLocalState,
     store: Option<&crate::state::LocalStateStore>,
     now: arkret_canonical::Timestamp,
     evaluator: &mut chime::NotificationEvaluator,
+    index: &std::cell::OnceCell<AlertIndex<'a>>,
 ) -> chime::NotificationSound {
     use chime::NotificationSound;
     let is_sidecar = value.realm_id().is_some_and(|id| {
@@ -149,16 +192,12 @@ fn alert_sound(
         return NotificationSound::Default;
     }
     let source = value.source_event_id().and_then(|id| {
-        state.verified_poll_inputs.iter().find(|row| {
-            row.event.event_id.as_str() == id
-                && row
-                    .event
-                    .require_realm_id()
-                    .ok()
-                    .as_ref()
-                    .map(|r| r.as_str())
-                    == value.realm_id()
-        })
+        let index = index.get_or_init(|| {
+            AlertIndex::build(state.verified_poll_inputs.iter().map(|row| &row.event))
+        });
+        index
+            .source(id, value.realm_id())
+            .map(|event| (event, index))
     });
     let mut context = chime::NotificationEvalContext {
         now: Some(now),
@@ -176,8 +215,7 @@ fn alert_sound(
             .map(|id| state.direct_conversation_peers.contains_key(id)),
         ..Default::default()
     };
-    if let Some(row) = source {
-        let event = &row.event;
+    if let Some((event, index)) = source {
         context.event_kind = event.kind.as_str().to_owned();
         context.sender_actor_id = Some(event.actor_id.clone());
         context.scope_ref = Some(event.scope_ref.clone());
@@ -205,16 +243,7 @@ fn alert_sound(
                 .get("message_id")
                 .and_then(Value::as_str)
                 .unwrap_or(message.as_str());
-            let redacted = state.verified_poll_inputs.iter().any(|other| {
-                other.event.kind == arkret_sdk::EventKind::MessageRedact
-                    && other.event.scope_ref == event.scope_ref
-                    && other
-                        .event
-                        .payload
-                        .get("message_id")
-                        .and_then(Value::as_str)
-                        == Some(target)
-            });
+            let redacted = index.redacted(target, &event.scope_ref);
             if !redacted {
                 context.is_e2ee = event.payload.get("encrypted_content").is_some();
                 if context.is_e2ee {
@@ -412,6 +441,39 @@ pub(crate) fn notification_filter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn index_keeps_event_ownership_and_redactions_snapshot_local() {
+        use arkret_wire::{AccountId, ActorId, DidCoreId, RealmId, ScopeRef};
+        let realm = RealmId::new("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-").unwrap();
+        let other = RealmId::new("ak:realm:ASIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIi").unwrap();
+        let scope = ScopeRef::realm(realm.clone());
+        let actor = ActorId::account(AccountId::new(
+            DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+            DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+        ));
+        let event = arkret_wire::test_support::raw_event_for_actor_at(
+            "ak.message.redact",
+            scope.clone(),
+            actor,
+            serde_json::json!({"message_id":"target"}),
+            "2026-04-26T00:00:00.000Z".parse().unwrap(),
+        )
+        .unwrap();
+        let index = AlertIndex::build(std::iter::once(&event));
+        assert_eq!(
+            index.source(event.event_id.as_str(), Some(realm.as_str())),
+            Some(&event)
+        );
+        assert!(
+            index
+                .source(event.event_id.as_str(), Some(other.as_str()))
+                .is_none()
+        );
+        assert!(index.redacted("target", &scope));
+        assert!(!index.redacted("target", &ScopeRef::realm(other)));
+        assert!(!AlertIndex::default().redacted("target", &scope));
+    }
+
     #[test]
     fn new_ids_sound_even_when_counts_match_but_session_changes_and_muting_do_not() {
         use chime::NotificationSound::{Default as Audible, None as Silent};

@@ -268,9 +268,7 @@ rfd = { version = "0.17.2", default-features = false, features = ["file-handle-i
 # `LocalStorageSecureKeyStore` / `IndexedDbSecureKeyStore` instead of the
 # OS keychain, with the documented "browser has no symmetric-secret tier"
 # warning.
-# web-sys feature flags expanded so the WebPushTokenProvider
-# can drive `navigator.serviceWorker.register` + `pushManager.subscribe(...)`
-# end-to-end. The Crypto/SubtleCrypto/CryptoKey features back the
+# The Crypto/SubtleCrypto/CryptoKey features back the
 # IndexedDB + non-extractable SubtleCrypto secure key store
 # (`src/secure_key_store/indexed_db.rs`) while signing material stays in
 # Rust (the SDK's MoveSigner / ed25519-dalek path is process-local and
@@ -308,12 +306,6 @@ web-sys = { workspace = true, features = [
     "Navigator",
     "Clipboard",
     "StorageManager",
-    "ServiceWorker",
-    "ServiceWorkerContainer",
-    "ServiceWorkerRegistration",
-    "PushManager",
-    "PushSubscription",
-    "PushSubscriptionOptionsInit",
     "AbortController",
     "AbortSignal",
     "Crypto",
@@ -382,6 +374,7 @@ arkret-sdk = { workspace = true, features = ["mls-test-utils"] }
 arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", default-features = false, features = ["test-support"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+arkret-keystore = { version = "0.3.0", path = "../arkret-rust-sdk/crates/keystore", features = ["keystore-encrypted-file"] }
 # Deterministic signed service-route fixtures for the media route-evaluator
 # tests (`src/media/service_route.rs`, `src/media/rtc.rs`). Test builds only.
 garth = { version = "0.3.0", path = "../garth", default-features = false, features = ["native", "route-material-test-support", "public-mls-history", "outbound-contract-tests"] }

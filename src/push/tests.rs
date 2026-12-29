@@ -210,7 +210,7 @@ fn push_status_label_treats_state_without_registration_handle_as_registered() {
 fn web_push_provider_advertises_web_platform_and_default_sw_path() {
     let provider = WebPushTokenProvider::new();
     assert_eq!(provider.platform(), "web");
-    assert_eq!(provider.service_worker_path(), "/service-worker.js");
+    assert_eq!(provider.service_worker_path(), "service-worker.js");
     let custom = WebPushTokenProvider::new().with_service_worker_path("/sw-v1.js");
     assert_eq!(custom.service_worker_path(), "/sw-v1.js");
 }

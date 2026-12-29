@@ -123,7 +123,7 @@ pub async fn run_sync_engine(
                 let senders = async {
                     tokio::select! {
                         () = notification_senders::resolve_pending(&projector) => {},
-                        () = wakeups.next_sync() => {
+                        () = wakeups.next_sync(&ctx.account.authority,device_id.as_str(),||ctx.state_store.read(|store|store.push_registration())) => {
                             // Let the owner stop at a safe checkpoint. Only the
                             // fenced subscription can resume the durable cursor.
                             projector.control.cancel();

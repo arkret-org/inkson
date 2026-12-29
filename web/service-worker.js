@@ -3,6 +3,8 @@
 self.addEventListener("push", event => {
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true })
     .then(windows => {
-      for (const client of windows) client.postMessage("inkson-wakeup");
+      for (const client of windows) {
+        if (client.url.startsWith(self.registration.scope)) client.postMessage("inkson-wakeup");
+      }
     }));
 });

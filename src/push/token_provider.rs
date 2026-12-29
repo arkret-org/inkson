@@ -95,7 +95,6 @@ fn set_token(slot: &Mutex<Option<String>>, token: impl Into<String>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
 }
 
-#[cfg(test)]
 fn clear_token(slot: &Mutex<Option<String>>) {
     *slot
         .lock()
@@ -121,7 +120,6 @@ pub fn set_fcm_push_token(token: impl Into<String>) {
     set_token(fcm_token_slot(), token);
 }
 
-#[cfg(test)]
 /// Clear the bridged FCM token, for example after the OS reports token
 /// revocation or the user disables notifications.
 pub fn clear_fcm_push_token() {
@@ -134,7 +132,6 @@ pub fn set_apns_push_token(token: impl Into<String>) {
     set_token(apns_token_slot(), token);
 }
 
-#[cfg(test)]
 /// Clear the bridged APNs token after revocation or notification opt-out.
 pub fn clear_apns_push_token() {
     clear_token(apns_token_slot());
@@ -176,24 +173,51 @@ fn bridged_or_env_token(
         .or_else(|| env_provider_token(prefix, env_names))
 }
 
+/// Identify the OS callback without consulting a development environment token.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub enum NativePushProvider {
+    Fcm,
+    Apns,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl NativePushProvider {
+    pub(super) fn installation(self) -> Option<(chime::PushPlatform, String)> {
+        let (prefix, platform, slot) = match self {
+            Self::Fcm => ("fcm", chime::PushPlatform::Android, fcm_token_slot()),
+            Self::Apns => ("apns", chime::PushPlatform::Ios, apns_token_slot()),
+        };
+        let token = read_token(slot)?;
+        let normalized = normalize_provider_token(prefix, &token)?;
+        Some((platform, chime::hash_push_key(&normalized)))
+    }
+}
+
 /// Real Web Push provider for wasm32 targets. Drives
-/// `navigator.serviceWorker.register('/service-worker.js')` and
+/// registration of the worker alongside the application bootstrap and
 /// `registration.pushManager.subscribe({ userVisibleOnly: true,
 /// applicationServerKey })`. The VAPID public key is supplied by the
-/// caller (typically fetched from coland's push-bridge describe).
+/// deployment via INKSON_VAPID_PUBLIC_KEY.
 ///
 /// On non-wasm targets this struct exists but `subscribe` errors with
 /// `Unsupported`; the FCM / APNs providers cover those paths.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct WebPushTokenProvider {
     service_worker_path: String,
 }
 
+impl Default for WebPushTokenProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WebPushTokenProvider {
-    /// Default service-worker path (`/service-worker.js`).
+    /// Resolve relative to the shipped bootstrap, independently of the current SPA route.
     pub fn new() -> Self {
         Self {
-            service_worker_path: "/service-worker.js".to_owned(),
+            service_worker_path: "service-worker.js".to_owned(),
         }
     }
 
@@ -289,83 +313,22 @@ async fn web_push_subscribe(
     service_worker_path: &str,
     vapid_application_server_key: Option<&str>,
 ) -> anyhow::Result<Option<String>> {
-    use wasm_bindgen::{JsCast, JsValue};
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::{
-        PushManager, PushSubscriptionOptionsInit, ServiceWorkerContainer, ServiceWorkerRegistration,
-    };
-
-    let window = web_sys::window().ok_or_else(|| anyhow::anyhow!("no browser window"))?;
-    let nav = window.navigator();
-    let sw_container: ServiceWorkerContainer = nav.service_worker();
-
-    // Step 1 — register the service worker. The browser may return an
-    // existing registration if one is already active; either way the
-    // resolved value is a `ServiceWorkerRegistration`.
-    let registration_value = JsFuture::from(sw_container.register(service_worker_path))
-        .await
-        .map_err(|err| anyhow::anyhow!("serviceWorker.register failed: {err:?}"))?;
-    let registration: ServiceWorkerRegistration = registration_value
-        .dyn_into()
-        .map_err(|_| anyhow::anyhow!("serviceWorker.register did not return a registration"))?;
-
-    let ready = sw_container
-        .ready()
-        .map_err(|err| anyhow::anyhow!("serviceWorker.ready unavailable: {err:?}"))?;
-    let active = tokio::select! {
-        result = JsFuture::from(ready) => result
-            .map_err(|err| anyhow::anyhow!("serviceWorker.ready failed: {err:?}"))?,
-        () = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(15)) =>
-            anyhow::bail!("service worker activation timed out"),
-    };
-    let active: ServiceWorkerRegistration = active
-        .dyn_into()
-        .map_err(|_| anyhow::anyhow!("invalid active service worker registration"))?;
-    anyhow::ensure!(
-        active.scope() == registration.scope(),
-        "unexpected service worker scope"
-    );
-
-    // Step 2 — subscribe via PushManager with userVisibleOnly + the
-    // optional VAPID `applicationServerKey`. The W3C Push API requires
-    // `applicationServerKey` to be either a base64url string or a
-    // BufferSource — Chromium / Firefox both accept a `Uint8Array`, so
-    // we always feed the raw bytes through `js_sys::Uint8Array::from`
-    // which produces a `BufferSource` view the API accepts.
-    let push_manager: PushManager = active
-        .push_manager()
-        .map_err(|err| anyhow::anyhow!("registration.pushManager unavailable: {err:?}"))?;
-    let opts = PushSubscriptionOptionsInit::new();
-    opts.set_user_visible_only(true);
-    if let Some(key) = vapid_application_server_key {
-        let bytes = decode_vapid_application_server_key(key)?;
-        let array = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
-        array.copy_from(&bytes);
-        opts.set_application_server_key(&array.into());
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(module = "/src/push/web_push.js")]
+    extern "C" {
+        #[wasm_bindgen(catch, js_name = subscribeWebPush)]
+        async fn subscribe(path: &str, key: js_sys::Uint8Array) -> Result<JsValue, JsValue>;
     }
-    let subscribe_promise = push_manager
-        .subscribe_with_options(&opts)
-        .map_err(|err| anyhow::anyhow!("pushManager.subscribe failed to start: {err:?}"))?;
-    let subscription = JsFuture::from(subscribe_promise)
-        .await
-        .map_err(|err| anyhow::anyhow!("pushManager.subscribe rejected: {err:?}"))?;
-
-    // Step 3 — `PushSubscription.toJSON()` returns
-    // `{ endpoint, expirationTime, keys: { p256dh, auth } }` which is
-    // exactly the JSON envelope the chime gateway expects. We hand that
-    // back as a JSON string so the FCM/APNs sibling impls can return the
-    // same `Option<String>` shape.
-    let to_json = js_sys::Reflect::get(&subscription, &JsValue::from_str("toJSON"))
-        .map_err(|err| anyhow::anyhow!("PushSubscription.toJSON missing: {err:?}"))?;
-    let func: js_sys::Function = to_json
-        .dyn_into()
-        .map_err(|_| anyhow::anyhow!("PushSubscription.toJSON is not callable"))?;
-    let json_value = func
-        .call0(&subscription)
-        .map_err(|err| anyhow::anyhow!("PushSubscription.toJSON threw: {err:?}"))?;
-    let stringified = js_sys::JSON::stringify(&json_value)
-        .map_err(|err| anyhow::anyhow!("JSON.stringify(subscription) failed: {err:?}"))?;
-    Ok(stringified.as_string())
+    let key = vapid_application_server_key
+        .ok_or_else(|| anyhow::anyhow!("missing INKSON_VAPID_PUBLIC_KEY"))?;
+    let bytes = decode_vapid_application_server_key(key)?;
+    let value = subscribe(
+        service_worker_path,
+        js_sys::Uint8Array::from(bytes.as_slice()),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("Web Push worker or subscription unavailable"))?;
+    Ok(value.as_string())
 }
 
 /// FCM provider. Android host code feeds this provider via

@@ -24,22 +24,34 @@ Web deployments must satisfy all of the following:
 
 ## Push gateway wiring
 
-The client reads push-gateway capability data from service discovery and then
-registers device metadata with chime using a coauth session grant. Web builds
-use the browser Push API. Native builds expect host code to pass real FCM/APNs
-tokens into `set_fcm_push_token` or `set_apns_push_token`; local desktop tests
-may inject the same values through `INKSON_FCM_PUSH_TOKEN`,
-`INKSON_APNS_PUSH_TOKEN`, `FCM_PUSH_TOKEN`, `APNS_DEVICE_TOKEN`, or
-`CHASK_PUSH_KEY`.
+Inkson calls the authenticated Station through Chime. The Station forwards
+the registration to the approved gateway. Configure `INKSON_FLORIA_URL` and
+`INKSON_FLORIA_ID` for that gateway. The device, account and Station must
+match the persisted grant. Keep provider credentials on the gateway.
 
-Required deployment inputs:
+### Web Push
 
-- coland push registration endpoint enabled.
-- chime gateway reachable from the client network.
-- coauth session grant persisted in local state before `register_device`.
-- Platform push credentials configured on the gateway, not embedded in inkson.
-- The client Station URL and device ID match the persisted grant; the
-  registration path fails closed on mismatch.
+Set `INKSON_VAPID_PUBLIC_KEY` to the public uncompressed P-256 key (base64url)
+when building the Wasm client. For example, run
+`python scripts/build_web.py --base-path /chat/` to publish the entry point
+and worker under `/chat/`. The default prefix is `/`. Serve the worker script
+with a JavaScript MIME type, outside any SPA fallback and behind HTTPS.
+The worker only signals live windows in its scope. A closed application must
+catch up at sign-in. Missing configuration, denied permission or a failed
+subscription must not produce a Station registration.
+
+### Native callbacks
+
+The OS adapter must authenticate the provider callback and strip its
+envelope. Refresh the current token via `set_fcm_push_token` or
+`set_apns_push_token`, and clear it on revocation with `clear_fcm_push_token`
+or `clear_apns_push_token`. Pass only the blind payload to
+`receive_blind_wakeup(NativePushProvider::Fcm, &payload)` or its
+`NativePushProvider::Apns` counterpart. The sync session compares the
+provider token fingerprint, platform, application, account and device with
+the saved registration. Development environment tokens are never proof of
+a callback. The Android WebView package does not include a Firebase service.
+An iOS application delegate must be supplied by the host.
 
 Privacy requirements:
 
