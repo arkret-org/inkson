@@ -480,6 +480,96 @@ fn current_only_lifecycle_wins_over_history_and_preserves_pending_restore() {
     assert_eq!(columns[0].cards[0].lifecycle, StrandLifecycleState::Active);
 }
 
+#[test]
+fn pending_archive_cannot_restore_from_the_active_revision_after_navigation() {
+    use StrandLifecycleState::{Active, Archived};
+
+    let strand_id = "ak:strand:AdVU7b0NwVjyucaE-ZRGksbrifDFqHbytR9znwTjsAwy";
+    let mut events = vec![
+        space_create_event(BOARD, "board", "Board", None),
+        space_create_event(LIST_A, "list", "List", Some(BOARD)),
+    ];
+    events.extend(strand_create_and_place_events(
+        strand_id,
+        "ak:did_core:web:alice.example",
+        "Card",
+        BOARD,
+        LIST_A,
+        "U",
+        "2026-06-28T00:01:00.000Z",
+    ));
+    let mut ops = kanban_operations_from_events(&events);
+    let view = |state, position: u8| {
+        let id = arkret_sdk::StrandId::new(strand_id).unwrap();
+        let mut strand = arkret_sdk::Strand::new(
+            id.clone(),
+            sdk_realm_id(),
+            "Card",
+            crate::test_support::account_actor("ak:did_core:web:alice.example"),
+        );
+        strand.state = Some(state);
+        let mut entries = vec![arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::Strand { strand_id: id },
+            revision: arkret_wire::CurrentRevision {
+                commit_id: arkret_wire::StreamCommitId::from_digest([position; 32]),
+                stream_position: u64::from(position),
+            },
+            value: serde_json::to_value(strand).unwrap(),
+        }];
+        crate::test_support::complete_realm_baseline(
+            &mut entries,
+            arkret_sdk::RealmPurpose::Collaboration,
+        );
+        crate::current_projection::RealmCurrentView::new(REALM, entries, true).unwrap()
+    };
+    let active = view(arkret_sdk::ObjectState::Active, 6);
+    let archived = view(arkret_sdk::ObjectState::Archived, 8);
+    let display = |view: &crate::current_projection::RealmCurrentView,
+                   ops: &[RawOperationRecord]| {
+        let (mut columns, ..) = project_board_with_projection_for_actor(
+            ops,
+            &[],
+            &[],
+            BOARD,
+            REALM,
+            None,
+            "",
+            &view.entries,
+        );
+        install_current_card_sources(&mut columns, &view.entries, &[], ops, None, "");
+        columns[0].cards[0].clone()
+    };
+    let before = display(&active, &ops);
+    let original = arkret_wire::StreamCommitId::from_digest([6; 32]);
+    assert_eq!(
+        strand_lifecycle_commit(&active, &before, Archived),
+        Some(original.clone())
+    );
+    ops.push(local_op(
+        "pending-archive",
+        "2026-06-28T03:00:00.000Z",
+        json!({"kind":"ak.strand.archive","write_state":"queued",
+            "body":{"strand_id":strand_id,"expected_commit_id":original}}),
+    ));
+    let optimistic = display(&active, &ops);
+    assert_eq!(optimistic.lifecycle, Archived);
+    assert!(strand_lifecycle_commit(&active, &optimistic, Active).is_none());
+    assert!(strand_lifecycle_commit(&archived, &optimistic, Active).is_none());
+    let confirmed = display(&archived, &ops);
+    assert_eq!(
+        strand_lifecycle_commit(&archived, &confirmed, Active),
+        Some(arkret_wire::StreamCommitId::from_digest([8; 32]))
+    );
+    let changed = view(arkret_sdk::ObjectState::Archived, 9);
+    assert!(strand_lifecycle_commit(&changed, &confirmed, Active).is_none());
+    let mut partial = archived.clone();
+    partial.complete_cut = false;
+    assert!(strand_lifecycle_commit(&partial, &confirmed, Active).is_none());
+    let mut ambiguous = archived.clone();
+    ambiguous.entries.extend(archived.entries.clone());
+    assert!(strand_lifecycle_commit(&ambiguous, &confirmed, Active).is_none());
+}
+
 /// Build a locally-appended optimistic op record directly (the shape
 /// `submit_kanban_*` / `submit_kanban_operation_event` write into
 /// `raw_operations`), so the tests prove `project_board` folds the

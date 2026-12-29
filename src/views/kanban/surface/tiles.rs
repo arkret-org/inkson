@@ -134,7 +134,7 @@ pub(super) fn card_contents(scope: &Scope, board: &Board, card: KanbanCard) -> V
             .unstyled()
             .class("card-archive-button")
             .name(board.app.translated(scope, "kanban.ui.archive_card"))
-            .enabled(card.state.is_settled())
+            .enabled(card.state.is_settled() && card.authoring_basis.is_some())
             .fill(crate::components::ui_icon("archive"))
             .on_press(move || archive.lifecycle_card(&archived, StrandLifecycleState::Archived)),
     ));

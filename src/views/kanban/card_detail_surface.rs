@@ -398,7 +398,7 @@ impl Detail {
             self.app.token,
             self.context.selected_realm_id.clone(),
             self.context.principal_id.to_string(),
-            card.id,
+            &card,
             target,
             self.app.state_store.clone(),
             self.c.board_status,

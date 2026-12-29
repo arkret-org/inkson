@@ -238,12 +238,36 @@ pub(super) fn maintenance(scope: &Scope, board: Board, archived: bool) -> View {
                 ),
                 archived_cards_open,
                 Rc::new(move |scope| {
+                    // Share one selected current view across all drawer rows.
+                    let board = st.clone();
+                    let current = scope.bond(move || {
+                        let _ = board.app.state_revision.get();
+                        let _ = board.app.realm_live_epoch.get();
+                        if !board.ready.get() {
+                            return None;
+                        }
+                        board
+                            .app
+                            .state_store
+                            .read(|store| lifecycle_current_view(store, &board.realm).map(Rc::new))
+                    });
                     stack(
                         "",
                         cards
                             .iter()
                             .map(|(column, card)| {
                                 let restored = card.clone();
+                                let source = card.clone();
+                                let restore_ready = scope.bond(move || {
+                                    current.get().is_some_and(|view| {
+                                        strand_lifecycle_commit(
+                                            &view,
+                                            &source,
+                                            StrandLifecycleState::Active,
+                                        )
+                                        .is_some()
+                                    })
+                                });
                                 let st = st.clone();
                                 stack(
                                     "event kanban-archived-card-row",
@@ -261,7 +285,7 @@ pub(super) fn maintenance(scope: &Scope, board: Board, archived: bool) -> View {
                                             "card-restore-button",
                                             "kanban.restore_action",
                                             "secondary",
-                                            st.ready,
+                                            restore_ready,
                                             move || {
                                                 st.lifecycle_card(
                                                     &restored,

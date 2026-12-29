@@ -1135,6 +1135,49 @@ pub(crate) fn strand_current_basis(
     StrandCurrentBasis::Revision(revision.clone())
 }
 
+/// A local archive can already be visible while its Strand cell still says
+/// active. Only the complete installed view may supply a lifecycle preimage.
+pub(crate) fn lifecycle_current_view(
+    store: &LocalStateStore,
+    realm: &str,
+) -> Option<crate::current_projection::RealmCurrentView> {
+    if store.current_reset_required() || store.persist_error().is_some() {
+        return None;
+    }
+    store.current_product_view_stamp(realm)?;
+    let view = store.current_product_view()?;
+    (view.realm_id == realm && view.ready()).then_some(view)
+}
+
+/// Pin the source state and CAS to the same displayed Strand. A newer
+/// receipt may wake the view but cannot substitute for this object row.
+pub(crate) fn strand_lifecycle_commit(
+    view: &crate::current_projection::RealmCurrentView,
+    card: &KanbanCard,
+    target: StrandLifecycleState,
+) -> Option<arkret_sdk::StreamCommitId> {
+    let source = match target {
+        StrandLifecycleState::Active => StrandLifecycleState::Archived,
+        StrandLifecycleState::Archived => StrandLifecycleState::Active,
+        _ => return None,
+    };
+    if !view.complete_cut || card.lifecycle != source {
+        return None;
+    }
+    let id = arkret_sdk::StrandId::new(card.id.clone()).ok()?;
+    let StrandCurrentBasis::Revision(revision) = strand_current_basis(&view.entries, &id) else {
+        return None;
+    };
+    if card.authoring_basis.as_ref() != Some(&revision) {
+        return None;
+    }
+    let strand = current_strand_value(&view.entries, &id)?;
+    (strand.id.as_ref() == Some(&id)
+        && strand.realm_id.as_str() == view.realm_id
+        && strand_lifecycle_from_projection(strand.state.as_ref()?) == source)
+        .then_some(revision.commit_id)
+}
+
 fn clear_unavailable_card_content(card: &mut KanbanCard) {
     card.authoring_basis = None;
     card.title = "Card content unavailable".to_owned();

@@ -1741,7 +1741,7 @@ impl Board {
             self.app.token,
             self.realm.clone(),
             self.principal.to_string(),
-            card.id.clone(),
+            card,
             target,
             self.app.state_store.clone(),
             self.controller.board_status,

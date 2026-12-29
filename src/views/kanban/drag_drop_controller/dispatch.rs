@@ -475,46 +475,32 @@ pub(in super::super) fn dispatch_strand_lifecycle(
     token: Cage<String>,
     realm_id: String,
     actor_id: String,
-    strand_id: String,
+    card: &KanbanCard,
     target: StrandLifecycleState,
     state_store: SharedStateStore,
     board_status: BoardStatus,
 ) {
-    let expected_commit_id = match target {
-        StrandLifecycleState::Archived | StrandLifecycleState::Active => {
-            match state_store
-                .read(|store| current_strand_commit_id_in_store(store, &realm_id, &strand_id))
-            {
-                Some(commit_id) => commit_id,
-                None => {
-                    board_status.revise(|value| {
-                        *value = "lifecycle update failed: Strand current revision is unavailable"
-                            .to_owned();
-                    });
-                    return;
-                }
-            }
-        }
-        StrandLifecycleState::Redacted | StrandLifecycleState::Unavailable => {
-            board_status.revise(|value| {
-                let next = "lifecycle update failed: target state is not dispatchable".to_owned();
-                *value = next;
-            });
-            return;
-        }
+    let Some(expected_commit_id) = state_store.read(|store| {
+        let view = lifecycle_current_view(store, &realm_id)?;
+        strand_lifecycle_commit(&view, card, target)
+    }) else {
+        board_status.revise(|value| {
+            *value = "lifecycle update failed: Strand current revision is unavailable".to_owned();
+        });
+        return;
     };
     // Only Active <-> Archived are dispatchable; Redaction is server-only.
     let builder = match target {
         StrandLifecycleState::Archived => crate::operation::ak_ops::strand_archive(
             &realm_id,
             &actor_id,
-            &strand_id,
+            &card.id,
             expected_commit_id,
         ),
         StrandLifecycleState::Active => crate::operation::ak_ops::strand_restore(
             &realm_id,
             &actor_id,
-            &strand_id,
+            &card.id,
             expected_commit_id,
         ),
         StrandLifecycleState::Redacted | StrandLifecycleState::Unavailable => unreachable!(),
