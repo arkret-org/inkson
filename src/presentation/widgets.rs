@@ -213,7 +213,11 @@ pub fn internal_link() -> glory::ui::Link {
 
 pub(crate) fn arkret_logo(class: &str) -> View {
     #[cfg(target_arch = "wasm32")]
-    let source = "/arkret-logo.svg";
+    let source = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("inkson-logo"))
+        .and_then(|link| link.get_attribute("href"))
+        .unwrap_or_else(|| "/arkret-logo.svg".to_owned());
     #[cfg(not(target_arch = "wasm32"))]
     let source = "asset://inkson/arkret-logo-512.png";
     Box::new(image().class(class.to_owned()).source(source).alt("Arkret"))

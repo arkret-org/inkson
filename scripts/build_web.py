@@ -44,6 +44,22 @@ def find_bindgen(env):
     raise SystemExit(f"Install wasm-bindgen-cli {version} or set WASM_BINDGEN to a matching CLI")
 
 
+def set_public_base(stage, prefix):
+    if prefix == "/":
+        return
+    index = stage / "index.html"
+    html = index.read_text(encoding="utf-8")
+    index.write_text(re.sub(r'((?:src|href)=")/', lambda m: m[1] + prefix, html), encoding="utf-8")
+    # wasm-bindgen copies local JS imports to a hashed snippet directory.
+    # Scope both entry points without modifying the pinned vendor bundle.
+    assets = stage / "assets"
+    for shim in [assets / "livekit_shim.js", *assets.glob("pkg/snippets/*/assets/livekit_shim.js")]:
+        source = shim.read_text(encoding="utf-8")
+        for resource in ("livekit_vendor.js", "vendor/livekit-client.e2ee.worker.js"):
+            source = source.replace(f'"/assets/{resource}"', f'"{prefix}assets/{resource}"')
+        shim.write_text(source, encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--release", action="store_true")
@@ -102,10 +118,6 @@ def build(args, env, target, output, profile):
         shutil.copytree(FRONTEND / "web", stage, dirs_exist_ok=True)
         if not (stage / "service-worker.js").is_file():
             raise SystemExit("Missing web push service worker")
-        index = stage / "index.html"
-        if args.base_path != "/":
-            html = index.read_text(encoding="utf-8")
-            index.write_text(re.sub(r'((?:src|href)=")/', lambda m: m[1] + args.base_path, html), encoding="utf-8")
         shutil.copytree(FRONTEND / "assets", assets, dirs_exist_ok=True)
         styles = []
         for entry in (ROOT / "web/styles.list").read_text(encoding="utf-8").splitlines():
@@ -124,6 +136,7 @@ def build(args, env, target, output, profile):
         if not args.keep_symbols and profile in {"release", "wasm-dev", "joint-e2e"}:
             bindgen_command.append("--remove-name-section")
         subprocess.run(bindgen_command, cwd=ROOT, env=env, check=True, timeout=3600)
+        set_public_base(stage, args.base_path)
         sapid = sapid_stylesheet(metadata)
         shutil.copy2(sapid, assets / "sapid.css")
         if profile == "release":

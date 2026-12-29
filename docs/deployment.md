@@ -40,6 +40,10 @@ The worker only signals live windows in its scope. A closed application must
 catch up at sign-in. Missing configuration, denied permission or a failed
 subscription must not produce a Station registration.
 
+Run `node scripts/test_web_push_bundle.cjs <output-directory> /chat/` to
+verify the emitted Wasm application, imports, logo and active worker scope
+in Chromium. This local check does not contact an external push service.
+
 ### Native callbacks
 
 The OS adapter must authenticate the provider callback and strip its
