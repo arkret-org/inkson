@@ -393,6 +393,169 @@ fn background_probe_preserves_activation_while_real_submission_stays_exclusive()
     assert_eq!(*presses.borrow(), 1, "a refused probe cannot activate send");
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn plaintext_send_during_commit_refresh_resumes_once_for_the_unchanged_draft_only() {
+    use crate::mls::send_gate::MlsSendGate;
+    use crate::views::secure_send::ScopeSendProbe;
+
+    let (app, ui, _directory) = crate::views::settings::restored_surface_tests::harness();
+    let scope = app.scope();
+    let account = crate::test_support::AccountFixture::new("ak:did_core:web:alice.example").build();
+    ui.active_account
+        .revise(|value| *value = Some(account.clone()));
+    let id = |byte| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [byte; 32]);
+    let realm = arkret_sdk::RealmId::from_event_id(&id(1));
+    let strand = arkret_sdk::StrandId::from_event_id(&id(2));
+    let controller = super::super::controller::chat_controller(
+        scope,
+        ui.clone(),
+        realm.as_str(),
+        strand.as_str(),
+        &account.authority,
+        &account.device_id,
+    )
+    .unwrap();
+    controller.draft.revise(|value| *value = "draft".to_owned());
+    let target = arkret_sdk::ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let state = scope.cage(ScopeSendProbe {
+        plaintext_upload_scope: Some(target.clone()),
+        gate: None,
+        checking: true,
+        blocked_reason: None,
+    });
+    let probe = scope.bond(move || state.get());
+    let token = ui.token;
+    let frontier_state = ui.frontier_state;
+    let context = scope.bond(move || {
+        let pending = state.get().gate.is_none();
+        ChatComposerContext {
+            sidecar_route_pending: controller.sidecar_route_pending,
+            selected_channel_info: controller.channels.get().first().cloned(),
+            authority: account.authority.clone(),
+            did: account.did().clone(),
+            principal_id: account.principal_id().clone(),
+            account_display_label: String::new(),
+            participants: Vec::new(),
+            selected_realm_id: realm.to_string(),
+            device_id: account.device_id.clone(),
+            selected_channel_security_encrypted: pending,
+            selected_realm_pending_mls_binding: pending,
+            selected_realm_pending_mls_binding_reason: None,
+            send_readiness_checking: false,
+            active_sidecar_session: None,
+            sidecar_send_block_reason: None,
+            public_agent_ids: Default::default(),
+            interaction_modes: Default::default(),
+            mention_insert_request: None,
+            mentions_enabled: true,
+            token,
+            frontier_state,
+        }
+    });
+    let preview_app = ui.clone();
+    let presentation = scope.bond(move || {
+        preview(
+            &preview_app,
+            controller,
+            &context.get(),
+            &probe.get(),
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+            &std::cell::Cell::new(None),
+        )
+    });
+    let calls = scope.cage(Vec::new());
+    let available = scope.cage(true);
+    let activation = deferred_plaintext::bind(
+        scope,
+        ui.clone(),
+        controller,
+        context,
+        presentation,
+        probe,
+        available,
+        Rc::new(move |secure| calls.revise(|values| values.push(secure))),
+    );
+    let press = activation.activate.clone();
+    app.mount(primary_send_action(
+        scope,
+        "Send",
+        activation.can_wait,
+        activation.waiting,
+        activation.can_wait,
+        move || press(),
+    ))
+    .unwrap();
+    let (button, enabled) = primary(&app);
+    assert!(enabled);
+    assert!(!presentation.get().secure_enabled);
+    let ready = || {
+        state.revise(|probe| {
+            probe.gate = Some(MlsSendGate::Plaintext);
+            probe.checking = false;
+            probe.blocked_reason = None;
+        })
+    };
+    for change in [
+        "draft",
+        "strand",
+        "session",
+        "cancelled",
+        "suspended",
+        "lost scope",
+        "refused",
+        "unchanged",
+    ] {
+        state.revise(|probe| {
+            probe.plaintext_upload_scope = Some(target.clone());
+            probe.gate = None;
+            probe.checking = true;
+            probe.blocked_reason = None;
+        });
+        app.flush().unwrap();
+        assert_eq!(primary(&app), (button, true));
+        app.dispatch(button, glory::render::Event::Activate)
+            .unwrap();
+        app.flush().unwrap();
+        assert!(activation.waiting.get());
+        (activation.activate)();
+        assert!(calls.get().is_empty());
+        match change {
+            "draft" => {
+                controller.draft.revise(|value| value.clear());
+                controller.draft.revise(|value| *value = "draft".to_owned());
+            }
+            "strand" => {
+                controller.selected_channel.revise(|value| value.clear());
+                controller
+                    .selected_channel
+                    .revise(|value| *value = strand.to_string());
+            }
+            "session" => ui.session_generation.revise(|value| *value += 1),
+            "cancelled" => (activation.cancel)(),
+            "suspended" => {
+                available.revise(|value| *value = false);
+                available.revise(|value| *value = true);
+            }
+            "lost scope" => state.revise(|probe| probe.plaintext_upload_scope = None),
+            "refused" => state.revise(|probe| {
+                probe.blocked_reason = Some("blocked".into());
+                probe.checking = false;
+            }),
+            _ => {}
+        }
+        app.flush().unwrap();
+        ready();
+        app.flush().unwrap();
+        assert!(!activation.waiting.get());
+        assert_eq!(calls.get().len(), usize::from(change == "unchanged"));
+    }
+    ready();
+    app.flush().unwrap();
+    assert_eq!(calls.get(), vec![false]);
+}
+
 type FailureState = Rc<RefCell<Option<(Cage<Vec<ChatMessage>>, Cage<String>, Cage<String>)>>>;
 
 #[test]

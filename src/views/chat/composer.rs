@@ -4,6 +4,7 @@ use super::*;
 
 mod access;
 mod commands;
+mod deferred_plaintext;
 mod files;
 mod interaction;
 #[cfg(not(target_arch = "wasm32"))]
@@ -516,7 +517,18 @@ pub(super) fn chat_composer(
             ],
         )
     });
-    let keyboard_send = send.clone();
+    let ordinary = deferred_plaintext::bind(
+        scope,
+        app.clone(),
+        controller,
+        context,
+        preview,
+        probe,
+        available,
+        send.clone(),
+    );
+    let keyboard_send = ordinary.activate.clone();
+    let cancel_wait = ordinary.cancel;
     let change_app = app.clone();
     let input = bound_composer_input(
         scope,
@@ -541,6 +553,7 @@ pub(super) fn chat_composer(
         },
         move |command| {
             if command == glory::render::KeyboardCommand::Dismiss {
+                cancel_wait();
                 controller
                     .mention_picker_state
                     .revise(|picker| picker.close());
@@ -559,7 +572,7 @@ pub(super) fn chat_composer(
                     editor.select(controller, candidate);
                 }
             } else {
-                keyboard_send(!preview.get_untracked().plaintext);
+                keyboard_send();
             }
         },
     );
@@ -975,7 +988,6 @@ pub(super) fn chat_composer(
             },
         )
     });
-    let primary_send = send.clone();
     // Approval can finish before the durable MLS read. Keep one intent
     // bound to the exact draft and approved audience until that read settles.
     #[derive(Clone)]
@@ -1060,15 +1072,17 @@ pub(super) fn chat_composer(
         scope.bond(move || {
             let preview = preview.get();
             (!controller.draft.get().trim().is_empty() || !controller.attachments.get().is_empty())
-                && if preview.plaintext {
-                    preview.plain_enabled
-                } else {
-                    preview.secure_enabled
-                }
+                && (ordinary.can_wait.get()
+                    || if preview.plaintext {
+                        preview.plain_enabled
+                    } else {
+                        preview.secure_enabled
+                    })
         }),
         scope.bond(move || {
             let preview = preview.get();
-            preview.pending
+            ordinary.waiting.get()
+                || preview.pending
                 || (matches!(preview.route, arkret_sdk::AgentMentionRoute::Sidecar)
                     && private_probe.get().checking)
         }),
@@ -1078,10 +1092,10 @@ pub(super) fn chat_composer(
             if matches!(preview.route, arkret_sdk::AgentMentionRoute::Sidecar) {
                 private_probe.get().checking
             } else {
-                current.send_readiness_checking
+                ordinary.can_wait.get() || current.send_readiness_checking
             }
         }),
-        move || primary_send(!preview.get_untracked().plaintext),
+        move || (ordinary.activate)(),
     );
     let secure = reactive_distinct(
         scope.bond(move || preview.get().plaintext),
