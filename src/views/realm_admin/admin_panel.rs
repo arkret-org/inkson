@@ -84,6 +84,7 @@ pub(super) fn page(
     let sync_context = context.clone();
     scope.effect(move || {
         let _ = sync_context.state_revision.get();
+        let _ = sync_context.realm_live_epoch.get();
         let _ = sync_context.sync_cursor.get();
         let subject = sync_context
             .state_store

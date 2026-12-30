@@ -79,38 +79,87 @@ impl EventSubmitter {
         )
     }
 
+    fn realm_profile_row(
+        entries: &[arkret_wire::CurrentState],
+    ) -> anyhow::Result<Option<(arkret_wire::CurrentRevision, arkret_sdk::RealmProfile)>> {
+        let mut rows = entries.iter().filter_map(|entry| match entry {
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::RealmProfile,
+                revision,
+                value,
+            } => Some((revision, value)),
+            _ => None,
+        });
+        let Some((revision, value)) = rows.next() else {
+            return Ok(None);
+        };
+        anyhow::ensure!(rows.next().is_none(), "duplicate Realm profile");
+        let profile = serde_json::from_value::<arkret_sdk::RealmProfile>(value.clone())?;
+        anyhow::ensure!(profile.to_value()? == *value, "invalid Realm profile");
+        Ok(Some((revision.clone(), profile)))
+    }
+
     pub(crate) async fn current_profile_commit_id(
         &self,
         realm_id: &str,
+        basis: Option<&(arkret_wire::CurrentRevision, arkret_sdk::RealmProfile)>,
     ) -> anyhow::Result<Option<arkret_wire::StreamCommitId>> {
-        if let Ok(row) = self
-            .configuration_row(realm_id, arkret_wire::CurrentSelector::RealmProfile)
-            .await
-        {
-            return Ok(row.map(|(id, _)| id));
-        }
-        let stream_ref = arkret_sdk::StreamRef::Realm {
-            realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
+        self.ensure_realm_detail_current(realm_id).await?;
+        let account = self.authority()?;
+        let state = self
+            .state_store
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("missing verified account state"))?;
+        let check_index = || {
+            state.read(|store| {
+                anyhow::ensure!(
+                    store.active_authority().as_ref() == Some(account)
+                        && !store.current_reset_required()
+                        && !store.realm_projection_is_invalid(realm_id)
+                        && store.current_product_view_ready(realm_id),
+                    "Realm profile cut unavailable"
+                );
+                let entries = store
+                    .realm_current_view_entries(realm_id)
+                    .ok_or_else(|| anyhow::anyhow!("missing Realm current"))?;
+                let current = Self::realm_profile_row(&entries)?;
+                if current.is_some() && current.as_ref() == basis {
+                    return Ok(true);
+                }
+                match (current, basis) {
+                    (None, None) => anyhow::ensure!(
+                        store.current_product_cut_generation(realm_id).is_some(),
+                        "Incomplete Realm profile cut"
+                    ),
+                    (None, Some(_)) => (),
+                    (Some((local, _)), Some((saved, _)))
+                        if local.stream_position < saved.stream_position =>
+                    {
+                        ()
+                    }
+                    _ => anyhow::bail!("Realm profile changed. Reopen Profile before saving."),
+                }
+                Ok(false)
+            })
         };
-        let head = match self.http.realm_state_snapshot_head(&stream_ref).await {
-            Ok(head) => head,
-            Err(_) => return Ok(None),
-        };
-        let snapshot = self
-            .http
-            .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
+        if !check_index()? {
+            // A persisted receipt can lead the restored Account index. Confirm
+            // the exact profile and revision against a session-bound snapshot.
+            // Absence also requires confirmation, never a failed read.
+            let stream = arkret_sdk::StreamRef::Realm {
+                realm_id: arkret_sdk::RealmId::new(realm_id.to_owned())?,
+            };
+            let cut = crate::transport::own_station_results::read_verified_snapshot_cut(
+                &self.http, &stream,
+            )
             .await?;
-        Ok(snapshot
-            .current_state_entries
-            .iter()
-            .find_map(|row| match row {
-                arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::RealmProfile,
-                    revision,
-                    ..
-                } => Some(revision.commit_id.clone()),
-                _ => None,
-            }))
+            anyhow::ensure!(
+                Self::realm_profile_row(&cut.snapshot().current_state_entries)?.as_ref() == basis,
+                "Realm profile changed. Reopen Profile before saving."
+            );
+            check_index()?;
+        }
+        Ok(basis.map(|(revision, _)| revision.commit_id.clone()))
     }
 
     pub(crate) async fn current_space_commit_id(
@@ -739,4 +788,27 @@ impl EventSubmitter {
         }
         anyhow::bail!("device authoring refresh did not settle in the current session")
     }
+}
+
+#[cfg(test)]
+#[test]
+fn realm_profile_basis_distinguishes_absence_from_invalid_or_duplicate_rows() {
+    let revision = arkret_wire::CurrentRevision {
+        commit_id: arkret_wire::StreamCommitId::from_digest([7; 32]),
+        stream_position: 7,
+    };
+    let profile = arkret_sdk::RealmProfile::new("Current").unwrap();
+    let row = |value| arkret_wire::CurrentState::Value {
+        selector: arkret_wire::CurrentSelector::RealmProfile,
+        revision: revision.clone(),
+        value,
+    };
+    let current = row(profile.to_value().unwrap());
+    assert_eq!(EventSubmitter::realm_profile_row(&[]).unwrap(), None);
+    assert!(EventSubmitter::realm_profile_row(&[row(serde_json::json!({}))]).is_err());
+    assert!(EventSubmitter::realm_profile_row(&[current.clone(), current.clone()]).is_err());
+    assert_eq!(
+        EventSubmitter::realm_profile_row(&[current]).unwrap(),
+        Some((revision, profile))
+    );
 }

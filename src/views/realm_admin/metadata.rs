@@ -7,6 +7,7 @@ use crate::state::LocalStateStore;
 pub(crate) struct MetadataSubject {
     pub(crate) kind: RealmTreeNodeKind,
     pub(crate) home_realm_id: String,
+    pub(crate) profile_basis: Option<(arkret_wire::CurrentRevision, arkret_sdk::RealmProfile)>,
     pub(crate) title: String,
     pub(crate) summary: String,
     pub(crate) avatar_blob_ref: String,
@@ -52,9 +53,14 @@ fn local_realm_profile(body: Option<&Value>) -> Option<arkret_sdk::RealmProfile>
     serde_json::from_value(body?.get("_inkson_realm_profile_payload")?.clone()).ok()
 }
 
+fn accepted_profile_revision(body: &Value) -> Option<arkret_wire::CurrentRevision> {
+    serde_json::from_value(body.get("_inkson_realm_profile_revision")?.clone()).ok()
+}
+
 pub(crate) fn store_accepted_realm_profile(
     store: &mut LocalStateStore,
     realm_id: &str,
+    revision: arkret_wire::CurrentRevision,
     title: &str,
     summary: Option<&str>,
     avatar_blob_ref: Option<&str>,
@@ -62,6 +68,11 @@ pub(crate) fn store_accepted_realm_profile(
     let Some(mut projection) = store.load().realm_tree_projections.get(realm_id).cloned() else {
         return;
     };
+    if accepted_profile_revision(&projection)
+        .is_some_and(|previous| previous.stream_position >= revision.stream_position)
+    {
+        return;
+    }
     let Ok(mut profile) = arkret_sdk::RealmProfile::new(title) else {
         return;
     };
@@ -77,6 +88,12 @@ pub(crate) fn store_accepted_realm_profile(
     let Some(root) = projection.as_object_mut() else {
         return;
     };
+    // Retain the revision alongside the display value. A cold Account view
+    // may still name the prior profile. This hint alone cannot authorize a save.
+    let Ok(revision) = serde_json::to_value(revision) else {
+        return;
+    };
+    root.insert("_inkson_realm_profile_revision".to_owned(), revision);
     root.insert("_inkson_realm_profile_payload".to_owned(), payload);
     let Some(state) = root
         .entry("state_at_window_start")
@@ -126,20 +143,39 @@ pub(crate) fn metadata_subject_for(store: &LocalStateStore, subject_id: &str) ->
     let state = store.load();
     let body = state.realm_tree_projections.get(subject_id);
     let kind = projection_kind_for_admin(subject_id);
+    let mut profile_basis = None;
     let (title, summary, avatar_blob_ref) = match kind {
         RealmTreeNodeKind::Realm => {
-            let local_profile = store
+            let indexed = store
                 .realm_current_view_entries(subject_id)
                 .and_then(|entries| {
                     entries.into_iter().find_map(|entry| match entry {
                         arkret_wire::CurrentState::Value {
                             selector: arkret_wire::CurrentSelector::RealmProfile,
                             value,
-                            ..
-                        } => serde_json::from_value::<arkret_sdk::RealmProfile>(value).ok(),
+                            revision,
+                        } => Some((
+                            revision,
+                            serde_json::from_value::<arkret_sdk::RealmProfile>(value).ok()?,
+                        )),
                         _ => None,
                     })
-                })
+                });
+            let accepted = body
+                .and_then(accepted_profile_revision)
+                .zip(local_realm_profile(body));
+            profile_basis = match (indexed, accepted) {
+                (Some(current), Some(receipt))
+                    if receipt.0.stream_position > current.0.stream_position =>
+                {
+                    Some(receipt)
+                }
+                (Some(current), _) => Some(current),
+                (None, receipt) => receipt,
+            };
+            let local_profile = profile_basis
+                .as_ref()
+                .map(|(_, value)| value.clone())
                 .or_else(|| local_realm_profile(body));
             let profile = canonical_realm_profile(body);
             (
@@ -170,6 +206,7 @@ pub(crate) fn metadata_subject_for(store: &LocalStateStore, subject_id: &str) ->
     MetadataSubject {
         kind,
         home_realm_id: projection_home_realm_for_admin(subject_id, kind, body),
+        profile_basis,
         title,
         summary,
         avatar_blob_ref,
@@ -283,6 +320,41 @@ mod tests {
         assert!(subject.title.is_empty());
         assert!(subject.summary.is_empty());
         assert!(subject.avatar_blob_ref.is_empty());
+    }
+
+    #[test]
+    fn realm_profile_receipt_covers_a_lagging_index_but_never_a_later_edit() {
+        let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+        let mut store = crate::state::isolated_store_for_tests("realm-profile-cold-reopen");
+        let revision = |position: u8| arkret_wire::CurrentRevision {
+            commit_id: arkret_wire::StreamCommitId::from_digest([position; 32]),
+            stream_position: position.into(),
+        };
+        let row = |position, title: &str| arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::RealmProfile,
+            revision: revision(position),
+            value: arkret_sdk::RealmProfile::new(title)
+                .unwrap()
+                .to_value()
+                .unwrap(),
+        };
+        store.save_realm_tree_projection(realm, serde_json::json!({}));
+        store_accepted_realm_profile(&mut store, realm, revision(5), "Saved", Some("About"), None);
+        crate::test_support::install_current_entries(&mut store, realm, vec![row(1, "Original")]);
+        let saved = metadata_subject_for(&store, realm);
+        assert_eq!(saved.title, "Saved");
+        assert_eq!(saved.summary, "About");
+        assert_eq!(saved.profile_basis.unwrap().0, revision(5));
+        store_accepted_realm_profile(&mut store, realm, revision(6), "Saved", None, None);
+        store_accepted_realm_profile(&mut store, realm, revision(5), "Saved", Some("About"), None);
+        let cleared = metadata_subject_for(&store, realm);
+        assert!(cleared.summary.is_empty());
+        assert_eq!(cleared.profile_basis.unwrap().0, revision(6));
+        store.clear_current_product_view();
+        crate::test_support::install_current_entries(&mut store, realm, vec![row(7, "Concurrent")]);
+        let newer = metadata_subject_for(&store, realm);
+        assert_eq!(newer.title, "Concurrent");
+        assert_eq!(newer.profile_basis.unwrap().0, revision(7));
     }
 
     #[test]

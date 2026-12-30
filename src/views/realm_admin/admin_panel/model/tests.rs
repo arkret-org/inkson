@@ -180,11 +180,55 @@ fn a_quiet_realm_reports_no_action_and_no_alerts() {
 fn subject(title: &str, summary: &str, avatar: &str) -> MetadataSubject {
     MetadataSubject {
         kind: crate::models::RealmTreeNodeKind::Realm,
+        profile_basis: None,
         home_realm_id: "ak:realm:AVFSR4O2uTcP6zGsyewp0OdaGeDZBXQAUZ9VIEKLSXYo".to_owned(),
         title: title.to_owned(),
         summary: summary.to_owned(),
         avatar_blob_ref: avatar.to_owned(),
     }
+}
+
+#[test]
+fn realm_profile_draft_cannot_inherit_a_concurrent_revision() {
+    let versioned = |position: u8, title: &str| {
+        let mut profile = subject(title, "", "");
+        profile.profile_basis = Some((
+            arkret_wire::CurrentRevision {
+                commit_id: arkret_wire::StreamCommitId::from_digest([position; 32]),
+                stream_position: position.into(),
+            },
+            arkret_sdk::RealmProfile::new(title).unwrap(),
+        ));
+        profile
+    };
+    let original = versioned(3, "Original");
+    let refresh = |title: &str, incoming: &MetadataSubject| {
+        reconcile_metadata_editors(
+            REALM,
+            incoming,
+            MetadataEditorState {
+                loaded_for: REALM,
+                loaded_subject: Some(&original),
+                title,
+                summary: "",
+                avatar_blob_ref: "",
+            },
+        )
+    };
+    for concurrent in [versioned(4, "Concurrent"), versioned(4, "Original")] {
+        assert_eq!(
+            refresh("Draft", &concurrent),
+            MetadataEditorPatch::default()
+        );
+        assert_eq!(
+            refresh("Original", &concurrent).loaded_subject,
+            Some(concurrent)
+        );
+    }
+    let accepted = versioned(4, "Draft");
+    let echo = refresh("Draft", &accepted);
+    assert_eq!(echo.loaded_subject, Some(accepted));
+    assert_eq!(echo.title, None);
 }
 
 #[test]

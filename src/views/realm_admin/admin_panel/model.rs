@@ -302,6 +302,26 @@ pub(super) fn reconcile_metadata_editors(
     let Some(previous) = state.loaded_subject else {
         return patch;
     };
+    // Keep an outstanding draft bound to the revision it was edited against.
+    // An untouched form or an exact echo of our save can follow the new row.
+    let matches_editor = |value: &MetadataSubject| {
+        state.title == value.title
+            && state.summary == value.summary
+            && state.avatar_blob_ref == value.avatar_blob_ref
+    };
+    let previous_had_values = !previous.title.is_empty()
+        || !previous.summary.is_empty()
+        || !previous.avatar_blob_ref.is_empty();
+    let values_changed = previous.title != subject.title
+        || previous.summary != subject.summary
+        || previous.avatar_blob_ref != subject.avatar_blob_ref;
+    if (previous.profile_basis.is_some() || (previous_had_values && values_changed))
+        && previous.profile_basis != subject.profile_basis
+        && !matches_editor(previous)
+        && !matches_editor(subject)
+    {
+        return MetadataEditorPatch::default();
+    }
     let reconciled_title = reconcile_editor_value(state.title, &previous.title, &subject.title);
     if reconciled_title != state.title {
         patch.title = Some(reconciled_title);

@@ -277,6 +277,7 @@ pub async fn update_realm_metadata(
     realm_id: &str,
     actor_id: &str,
     digest_suite: arkret_sdk::DigestSuite,
+    basis: Option<&(arkret_wire::CurrentRevision, arkret_sdk::RealmProfile)>,
     patch: Value,
 ) -> anyhow::Result<EventSubmissionProgress> {
     let fields = patch
@@ -300,7 +301,7 @@ pub async fn update_realm_metadata(
         optional_profile_string(fields.get("avatar_blob_ref"), "avatar_blob_ref")?
             .map(arkret_sdk::BlobRef::new)
             .transpose()?;
-    let expected_commit_id = submitter.current_profile_commit_id(realm_id).await?;
+    let expected_commit_id = submitter.current_profile_commit_id(realm_id, basis).await?;
     let event = build_realm_profile_update_event(
         realm_id,
         actor_id,

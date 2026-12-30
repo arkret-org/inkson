@@ -73,6 +73,16 @@ impl AdminPage {
         {
             return;
         }
+        if metadata_subject.kind == RealmTreeNodeKind::Realm
+            && self.metadata_loaded_subject.get_untracked().as_ref() != Some(&metadata_subject)
+        {
+            self.status_msg.revise(|message| {
+                *message =
+                    "Profile changed. Reopen Profile and review the current values before saving."
+                        .into();
+            });
+            return;
+        }
         let metadata_event_kind = if metadata_subject.kind == RealmTreeNodeKind::Realm {
             event_kind_str::REALM_PROFILE
         } else {
@@ -173,6 +183,7 @@ impl AdminPage {
                         home_realm_id,
                         subject_id,
                         kind: subject_kind,
+                        profile_basis: metadata_subject.profile_basis,
                         event_kind: metadata_event_kind,
                         updates_alias,
                     },

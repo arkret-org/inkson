@@ -44,26 +44,33 @@ impl RealmAdminController {
                 home_realm_id,
                 subject_id,
                 kind,
+                profile_basis,
                 event_kind,
                 updates_alias,
             } = subject;
-            let submit_home_realm_id = home_realm_id.clone();
+            let state = self.state_store.handle();
             let result = crate::transport::auth::with_event_submitter(
                 &base_url,
                 api_token,
                 |sub| async move {
                     // The immutable Realm id fixes the digest suite; current
                     // governance and admission remain Station decisions.
-                    let digest_suite = arkret_sdk::RealmId::new(submit_home_realm_id.clone())?
+                    let digest_suite = arkret_sdk::RealmId::new(home_realm_id.clone())?
                         .digest_suite_code()
                         .digest_suite();
+                    let sub = if kind == RealmTreeNodeKind::Realm {
+                        sub.with_state_store(state.clone())
+                    } else {
+                        sub
+                    };
                     let profile_result = match kind {
                         RealmTreeNodeKind::Realm => {
                             crate::transport::realm_write::update_realm_metadata(
                                 &sub,
-                                &submit_home_realm_id,
+                                &home_realm_id,
                                 &actor_id,
                                 digest_suite,
+                                profile_basis.as_ref(),
                                 patch,
                             )
                             .await
@@ -71,7 +78,7 @@ impl RealmAdminController {
                         RealmTreeNodeKind::Space => {
                             crate::transport::realm_write::update_space_metadata(
                                 &sub,
-                                &submit_home_realm_id,
+                                &home_realm_id,
                                 &subject_id,
                                 &actor_id,
                                 patch,
@@ -79,10 +86,39 @@ impl RealmAdminController {
                             .await
                         }
                     }?;
+                    if kind == RealmTreeNodeKind::Realm {
+                        let commit = profile_result.commit.as_ref()
+                            .ok_or_else(|| anyhow::anyhow!("Missing accepted Realm profile Commit"))?;
+                        anyhow::ensure!(
+                            profile_result.is_committed()
+                                && commit.event_ref.as_str() == profile_result.event_id
+                                && matches!(&commit.stream_ref, arkret_wire::StreamRef::Realm { realm_id } if realm_id.as_str() == home_realm_id),
+                            "Realm profile has no matching accepted Commit"
+                        );
+                        // Profile and alias are independent Events. Retain the
+                        // profile receipt even if the alias subsequently fails.
+                        let authority = sub.authority()?;
+                        state.write(|store| {
+                            anyhow::ensure!(store.active_authority().as_ref() == Some(authority),
+                                "Realm profile receipt crossed its Account fence");
+                            crate::views::realm_admin::metadata::store_accepted_realm_profile(
+                                store,
+                                &home_realm_id,
+                                arkret_wire::CurrentRevision {
+                                    commit_id: commit.commit_id.clone(),
+                                    stream_position: commit.stream_position,
+                                },
+                                &accepted.title,
+                                accepted.summary.as_deref(),
+                                accepted.avatar_blob_ref.as_deref(),
+                            );
+                            Ok::<_, anyhow::Error>(())
+                        })?;
+                    }
                     if kind == RealmTreeNodeKind::Realm && !alias.is_empty() {
                         crate::transport::realm_write::set_realm_alias(
                             &sub,
-                            &submit_home_realm_id,
+                            &home_realm_id,
                             &actor_id,
                             Some(&alias),
                         )
@@ -94,17 +130,6 @@ impl RealmAdminController {
             .await;
             match result {
                 Ok(_) => {
-                    if kind == RealmTreeNodeKind::Realm {
-                        self.state_store.write(|store| {
-                            crate::views::realm_admin::metadata::store_accepted_realm_profile(
-                                store,
-                                &home_realm_id,
-                                &accepted.title,
-                                accepted.summary.as_deref(),
-                                accepted.avatar_blob_ref.as_deref(),
-                            )
-                        });
-                    }
                     revise_if_mounted(self.status_msg, |value| {
                         *value = if updates_alias {
                             format!("{event_kind} profile and Realm alias updated")
@@ -550,6 +575,7 @@ pub(super) struct MetadataWriteSubject {
     pub(super) home_realm_id: String,
     pub(super) subject_id: String,
     pub(super) kind: RealmTreeNodeKind,
+    pub(super) profile_basis: Option<(arkret_wire::CurrentRevision, arkret_sdk::RealmProfile)>,
     pub(super) event_kind: &'static str,
     pub(super) updates_alias: bool,
 }
