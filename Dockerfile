@@ -25,6 +25,9 @@ COPY arkret ./arkret
 COPY garth ./garth
 COPY chime ./chime
 COPY inkson ./inkson
+# The clean context has no repository metadata. Give the build guard a local
+# index of all copied inputs (including ignored files) before mounting caches.
+RUN git init -q && git add --force --intent-to-add .
 WORKDIR /workspace/inkson
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/usr/local/cargo/git --mount=type=cache,target=/workspace/inkson/target \
     WASM_BINDGEN="$(python3 .ci/install-wasm-bindgen.py)" && export WASM_BINDGEN && \
