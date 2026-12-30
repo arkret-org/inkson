@@ -76,7 +76,8 @@ pub(super) fn panel(
         }
         completed.revise(|v| *v = None);
         status.revise(|v| *v = ctx.tr("sidecar.devices.checking"));
-        if let Err(error) = owner.spawn(async move {
+        let writer = ctx.clone();
+        let task = async move {
             let current = || {
                 busy.is_alive()
                     && ctx.session_matches(generation, &active)
@@ -90,6 +91,7 @@ pub(super) fn panel(
             let live =
                 || current() && ctx.hosted_sidecar.get_untracked().as_ref() == Some(&session);
             let result = async {
+                anyhow::ensure!(current(), "Sidecar session changed");
                 let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
                 let api = crate::transport::auth::authed_api_ready(
                     &ctx.base_url.get_untracked(),
@@ -158,8 +160,14 @@ pub(super) fn panel(
                     status.revise(|v| *v = ctx.tr("sidecar.devices.stopped"));
                 }
             }
-        }) {
-            confirming.revise(|slot| *slot = None);
+        };
+        if confirmed {
+            // Installing the Add can advance the live epoch and retire this
+            // panel before the replay receipt arrives. Keep the frozen write
+            // in the originating session. The review still gates authoring,
+            // and a retired panel must never receive the result.
+            writer.spawn_session_write(task);
+        } else if let Err(error) = owner.spawn(task) {
             busy.revise(|v| *v = false);
             owner.report_error(error);
         }

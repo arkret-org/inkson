@@ -301,8 +301,8 @@ pub(super) fn users_panel(
     let access_context = context.clone();
     let access_scope = scope.downgrade();
     let access = reactive_distinct(access, move |scope, (session, _generation)| {
-        // Replacing this subtree cancels its tasks, including any previous
-        // confirmation. Do not carry a pin across an account or audience change.
+        // Retire the review on an account or audience change. A frozen Add
+        // can still settle in its originating session without touching this UI.
         if confirming.get_untracked().is_some() {
             confirming.revise(|slot| *slot = None);
         }

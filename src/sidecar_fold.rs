@@ -1,6 +1,7 @@
 //! Local historical sender evidence for the shared Sidecar exchange fold.
 use std::collections::BTreeMap;
 
+use anyhow::Context as _;
 use arkret_sdk::{AccountId, EncryptedEnvelope, Event, SidecarExchangeProjection};
 use garth::sidecar_exchange::{ExchangeEvidence, RebuiltExchanges};
 
@@ -204,13 +205,34 @@ pub(crate) fn rebuild_with_closes(
         keys: keys.as_ref(),
         validation: FoldValidationCache::new(store),
     };
-    Ok(garth::sidecar_exchange::rebuild(
-        controller,
-        realm,
-        &snapshot,
-        &histories,
-        &mut evidence,
-    )?)
+    let (projections, mut closes) =
+        garth::sidecar_exchange::rebuild(controller, realm, &snapshot, &histories, &mut evidence)?;
+    // All readers fold the same verified history. Only the device that
+    // authored the request schedules an automatic close. A sibling reading
+    // the same reply must not independently seal a second terminal control.
+    if !closes.is_empty() {
+        let local = evidence.validation.device.as_ref();
+        let history = histories
+            .get(id.as_str())
+            .context("Missing verified Sidecar history")?;
+        let origins = history
+            .iter()
+            .map(|row| (&row.event.event_id, &row.event))
+            .collect::<BTreeMap<_, _>>();
+        closes.retain(|(_, control)| {
+            local.is_some_and(|device| {
+                origins
+                    .get(&control.request_event_id)
+                    .is_some_and(|request| local_producer(request, controller, &device.device_id))
+            })
+        });
+    }
+    Ok((projections, closes))
+}
+
+fn local_producer(event: &Event, controller: &AccountId, device: &arkret_sdk::DeviceId) -> bool {
+    matches!(event.account_device_producer(), Ok(Some(origin))
+        if &origin.account_id == controller && &origin.device_id == device)
 }
 
 struct LocalEvidence<'a> {

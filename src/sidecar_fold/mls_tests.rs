@@ -535,3 +535,34 @@ fn warm_mls_cache_does_not_borrow_another_epoch_state_reference_or_scope() {
     );
     assert!(fresh_fold.authors.is_empty());
 }
+
+#[test]
+fn automatic_close_uses_the_verified_request_producer_not_a_sibling() {
+    let (_, rows) = crate::realm_events_engine::private_cut(2);
+    let arkret_sdk::CommittedEventView::Full(row) = &rows[2] else {
+        panic!("expected full private history");
+    };
+    let mut event = row.event.clone();
+    let producer = event.account_device_producer().unwrap().unwrap();
+    let other = fixture::device_id("ak:device:01964137-0000-7000-8000-000000000009");
+    assert!(local_producer(
+        &event,
+        &producer.account_id,
+        &producer.device_id
+    ));
+    assert!(!local_producer(&event, &producer.account_id, &other));
+    let different_account = fixture::AccountFixture::new("did:web:other.example")
+        .build()
+        .authority;
+    assert!(!local_producer(
+        &event,
+        &different_account,
+        &producer.device_id
+    ));
+    event.producer_proof = None;
+    assert!(!local_producer(
+        &event,
+        &producer.account_id,
+        &producer.device_id
+    ));
+}
