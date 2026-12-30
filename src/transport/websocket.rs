@@ -193,12 +193,58 @@ mod native {
     }
 }
 
+// Browser callbacks populate the inbox without a cross-callback waker.
+// Use the same polling cadence as the Garth channel adapters.
+#[cfg(any(target_arch = "wasm32", test))]
+const BROWSER_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+struct BrowserInbox {
+    messages: std::collections::VecDeque<WebSocketInbound>,
+    opened: bool,
+    failed: bool,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+async fn await_browser_upgrade(
+    inbox: &std::cell::RefCell<BrowserInbox>,
+    timeout: std::time::Duration,
+) -> garth::Result<()> {
+    let deadline = crate::runtime_helpers::sleep_for(timeout);
+    tokio::pin!(deadline);
+    loop {
+        {
+            let state = inbox.borrow();
+            // Open and close may both arrive before the next poll. In that
+            // case recv must still deliver the close code to the §8.1 policy.
+            if state.opened {
+                return Ok(());
+            }
+            // A close before open need not be accompanied by an error event.
+            if state.failed
+                || state
+                    .messages
+                    .iter()
+                    .any(|m| matches!(m, WebSocketInbound::Closed(_)))
+            {
+                return Err(garth::Error::Protocol(
+                    "the WebSocket upgrade failed".to_owned(),
+                ));
+            }
+        }
+        tokio::select! {
+            biased;
+            _ = &mut deadline => return Err(garth::Error::Protocol("the WebSocket upgrade timed out".to_owned())),
+            _ = crate::runtime_helpers::sleep_for(BROWSER_POLL) => {}
+        }
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use std::cell::RefCell;
-    use std::collections::VecDeque;
     use std::rc::Rc;
-    use std::time::Duration;
 
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
@@ -206,24 +252,10 @@ mod browser {
 
     use super::*;
 
-    /// How often a pending `recv` re-checks the event queue.
-    ///
-    /// The browser delivers messages through event callbacks, and this build
-    /// has no cross-callback waker. Polling on the same cadence garth uses for
-    /// its channel adapters keeps the two consistent and adds no dependency.
-    const POLL: Duration = Duration::from_millis(5);
-
-    #[derive(Default)]
-    struct Inbox {
-        messages: VecDeque<WebSocketInbound>,
-        opened: bool,
-        failed: bool,
-    }
-
     /// Browser socket over the platform `WebSocket`.
     pub struct PlatformWebSocket {
         socket: web_sys::WebSocket,
-        inbox: Rc<RefCell<Inbox>>,
+        inbox: Rc<RefCell<BrowserInbox>>,
         // Keep callback environments alive until Drop explicitly detaches the
         // JavaScript handlers. Dropping a Closure alone does not detach it.
         _on_message: Closure<dyn FnMut(MessageEvent)>,
@@ -240,7 +272,7 @@ mod browser {
             )
             .map_err(|_| garth::Error::Protocol("the browser refused the WebSocket".to_owned()))?;
 
-            let inbox = Rc::new(RefCell::new(Inbox::default()));
+            let inbox = Rc::new(RefCell::new(BrowserInbox::default()));
             let message_inbox = inbox.clone();
             let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
                 let entry = match event.data().as_string() {
@@ -288,20 +320,11 @@ mod browser {
             // Wait for the handshake to settle. `protocol` is only meaningful
             // once the socket is open, and §2 makes a missing `arkret.v1` a
             // hard stop rather than a degraded connection.
-            loop {
-                {
-                    let state = connection.inbox.borrow();
-                    if state.failed {
-                        return Err(garth::Error::Protocol(
-                            "the WebSocket upgrade failed".to_owned(),
-                        ));
-                    }
-                    if state.opened {
-                        break;
-                    }
-                }
-                crate::runtime_helpers::sleep_for(POLL).await;
-            }
+            await_browser_upgrade(
+                &connection.inbox,
+                arkret_sdk::http_client::DEFAULT_CONNECT_TIMEOUT,
+            )
+            .await?;
             if connection.socket.protocol() != arkret_wire::websocket_binding::WEBSOCKET_SUBPROTOCOL
             {
                 return Err(garth::Error::Protocol(
@@ -338,7 +361,7 @@ mod browser {
                             return Ok(None);
                         }
                     }
-                    crate::runtime_helpers::sleep_for(POLL).await;
+                    crate::runtime_helpers::sleep_for(BROWSER_POLL).await;
                 }
             })
         }
@@ -385,6 +408,57 @@ pub(crate) mod tests_support {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn websocket_browser_upgrade_distinguishes_close_only_from_open_then_close() {
+        use std::cell::RefCell;
+        use std::time::Duration;
+
+        let timeout = Duration::from_secs(10);
+        let inbox = RefCell::new(BrowserInbox::default());
+        inbox
+            .borrow_mut()
+            .messages
+            .push_back(WebSocketInbound::Closed(Some(1012)));
+        assert!(matches!(
+            futures_util::poll!(Box::pin(await_browser_upgrade(&inbox, timeout))),
+            std::task::Poll::Ready(Err(_))
+        ));
+        let opened = RefCell::new(BrowserInbox {
+            opened: true,
+            ..Default::default()
+        });
+        opened
+            .borrow_mut()
+            .messages
+            .push_back(WebSocketInbound::Closed(Some(1012)));
+        await_browser_upgrade(&opened, timeout).await.unwrap();
+        assert!(matches!(
+            opened.borrow_mut().messages.pop_front(),
+            Some(WebSocketInbound::Closed(Some(1012)))
+        ));
+        let failed = RefCell::new(BrowserInbox {
+            failed: true,
+            ..Default::default()
+        });
+        assert!(matches!(
+            futures_util::poll!(Box::pin(await_browser_upgrade(&failed, timeout))),
+            std::task::Poll::Ready(Err(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn websocket_browser_upgrade_with_no_callbacks_times_out() {
+        use std::time::Duration;
+        let inbox = std::cell::RefCell::new(BrowserInbox::default());
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            await_browser_upgrade(&inbox, Duration::ZERO),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+    }
 
     pub(crate) fn websocket_transport(max_frame_bytes: u32) -> arkret_sdk::TransportBinding {
         arkret_sdk::TransportBinding::Websocket {

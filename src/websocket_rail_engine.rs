@@ -27,6 +27,7 @@ use garth::websocket::{
     classify_inbound_close, should_accept_generation,
 };
 
+use crate::components::platform_io::navigator_online;
 use crate::config::MultiProfileConfig;
 use crate::transport::websocket::InksonWebSocketConnector;
 use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
@@ -72,13 +73,21 @@ pub async fn run_websocket_rail_engine(
         let Some(max_frame_bytes) = ctx.rail.max_frame_bytes() else {
             break;
         };
-        let Some(connector) = connector_for(&ctx).await else {
-            break;
-        };
-
+        // Only the initial attempt or a retry granted by §8.1 reaches here.
+        // Don't spend that attempt (or acquire a stale grant) while offline.
+        if !wait_for_network(&is_active, navigator_online).await {
+            return;
+        }
+        let connector = connector_for(&ctx).await;
         if !is_active() {
             return;
         }
+        if !navigator_online() {
+            continue;
+        }
+        let Some(connector) = connector else {
+            break;
+        };
         let upgrade = tokio::select! {
             biased;
             _ = ctx.effect.cancelled() => return,
@@ -123,9 +132,13 @@ pub async fn run_websocket_rail_engine(
         }
         match ctx.rail.on_close(code, drain_reconnect_after_ms) {
             WebSocketTransportAction::RetryWebSocket { after_ms } => {
-                if code == WebSocketCloseCode::PolicyViolation
-                    && crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(&ctx.base_url.get()).await.is_err() {
-                    break;
+                if code == WebSocketCloseCode::PolicyViolation {
+                    if !wait_for_network(&is_active, navigator_online).await {
+                        return;
+                    }
+                    if crate::identity::session_refresh::refresh_authenticated_session_after_unauthorized(&ctx.base_url.get()).await.is_err() {
+                        break;
+                    }
                 }
                 let delay = reconnect_delay(&mut backoff, after_ms);
                 if !crate::runtime_helpers::wait_for_reconnect(delay, &is_active).await {
@@ -495,9 +508,42 @@ fn reconnect_delay(backoff: &mut garth::RetrySchedule, after_ms: u32) -> Duratio
     backoff.next_delay_with_hint(Some(Duration::from_millis(u64::from(after_ms))))
 }
 
+async fn wait_for_network(active: impl Fn() -> bool, online: impl Fn() -> bool) -> bool {
+    while active() {
+        if online() {
+            return true;
+        }
+        crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn websocket_offline_wait_preserves_the_attempt_and_stops_on_session_retirement() {
+        use std::cell::Cell;
+
+        for retire in [false, true] {
+            let active = Cell::new(true);
+            let online = Cell::new(false);
+            let waiting = wait_for_network(|| active.get(), || online.get());
+            tokio::pin!(waiting);
+            assert!(futures_util::poll!(&mut waiting).is_pending());
+            active.set(!retire);
+            online.set(true);
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), waiting)
+                    .await
+                    .unwrap(),
+                !retire
+            );
+        }
+        assert!(wait_for_network(|| true, || true).await);
+        assert!(!wait_for_network(|| false, || false).await);
+    }
 
     #[test]
     fn a_drain_delay_is_never_shortened_by_the_floor() {

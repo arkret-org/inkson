@@ -6,7 +6,7 @@ use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
 use arkret_wire::websocket_binding::WebSocketCloseCode;
-use garth::websocket::socket::WebSocketSocket;
+use garth::websocket::socket::{WebSocketInbound, WebSocketSocket};
 use inkson::websocket::open_for_lifetime_test;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::*;
@@ -29,7 +29,9 @@ export function install_socket_fixture(mode) {
                 state.registered = ['onopen', 'onerror', 'onclose', 'onmessage']
                     .filter(name => typeof this[name] === 'function').length;
                 if (mode === 'handshake_error') this.onerror?.(new Event('error'));
-                else this.onopen?.(new Event('open'));
+                else if (mode !== 'close_only') this.onopen?.(new Event('open'));
+                if (mode === 'close_only' || mode === 'open_then_close')
+                    this.onclose?.(new CloseEvent('close', { code: 1012 }));
             });
         }
         close() {
@@ -91,6 +93,8 @@ async fn retired_socket_callbacks_never_run_after_normal_error_or_cancelled_hand
     for mode in [
         "close_then_drop",
         "drop_open",
+        "close_only",
+        "open_then_close",
         "handshake_error",
         "protocol_mismatch",
         "cancel_pending",
@@ -107,10 +111,16 @@ async fn retired_socket_callbacks_never_run_after_normal_error_or_cancelled_hand
             drop(opening);
         } else {
             let result = opening.await;
-            if mode == "handshake_error" || mode == "protocol_mismatch" {
+            if matches!(mode, "handshake_error" | "protocol_mismatch" | "close_only") {
                 assert!(result.is_err());
             } else {
                 let mut socket = result.unwrap();
+                if mode == "open_then_close" {
+                    assert!(matches!(
+                        socket.recv().await.unwrap(),
+                        Some(WebSocketInbound::Closed(Some(1012)))
+                    ));
+                }
                 if mode == "close_then_drop" {
                     socket
                         .close(WebSocketCloseCode::Normal, "fixture done")
