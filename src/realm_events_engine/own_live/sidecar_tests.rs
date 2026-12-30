@@ -419,6 +419,75 @@ async fn complete_local_private_cut_discovers_tail_without_project_or_account_fr
 }
 
 #[tokio::test]
+async fn unchanged_private_poll_repairs_only_a_live_prefix_at_the_durable_head() {
+    let _scope = DeviceSeedScopeTestGuard::replace(None);
+    let (_, _, key) = content_burst_fixture();
+    let f = fixture(30, &key);
+    let owner = f.rows[0].event.actor_id.as_account_id().unwrap().clone();
+    let mut bodies = f.reads(None, 3, false);
+    // All subsequent requests must be bound head reads, never tail scans.
+    let snapshot = f.snapshot(3);
+    bodies
+        .extend((0..5).map(|_| crate::test_support::committed_event::snapshot_response(&snapshot)));
+    let mut truncated = snapshot;
+    truncated.retention_and_history_floor.stream_floors[0].oldest_position = 1;
+    seal_current_snapshot(&mut truncated);
+    bodies.push(crate::test_support::committed_event::snapshot_response(
+        &truncated,
+    ));
+    let (client, _, server) = http_for_account_observed(bodies, owner.clone(), None, None);
+    let directory = tempfile::tempdir().unwrap();
+    let store = local_store(&directory.path().join("private-late-subscription.json"));
+    f.read(&client, &store).await.unwrap();
+    let durable = || {
+        store
+            .lock()
+            .unwrap()
+            .conformance_account_checkpoint_token()
+            .unwrap()
+    };
+    let checkpoint = durable();
+    let id = f.sidecar.as_str();
+    let position = || store.lock().unwrap().live_sidecar_position(id);
+    let prefix = &f.rows[2].commit;
+    let publish = |commit, subscription: &Arc<()>| {
+        store.lock().unwrap().publish_private_stream(
+            id,
+            commit,
+            prefix.stream_position + 1,
+            &owner,
+            subscription,
+        );
+    };
+
+    assert!(!f.read(&client, &store).await.unwrap());
+    assert_eq!(position(), None);
+    publish(prefix.commit_id.clone(), &Arc::new(()));
+    assert!(!f.read(&client, &store).await.unwrap());
+    assert_eq!(position(), None);
+    let subscription = Arc::new(());
+    publish(
+        arkret_sdk::StreamCommitId::from_digest([99; 32]),
+        &subscription,
+    );
+    assert!(!f.read(&client, &store).await.unwrap());
+    assert_eq!(position(), None);
+
+    // A delayed Account publication follows the independent private read.
+    publish(prefix.commit_id.clone(), &subscription);
+    assert_eq!(position(), None);
+    assert!(f.read(&client, &store).await.unwrap());
+    assert_eq!(position(), Some(f.rows[3].commit.stream_position + 1));
+    assert!(!f.read(&client, &store).await.unwrap());
+    assert_eq!(durable(), checkpoint);
+
+    publish(prefix.commit_id.clone(), &subscription);
+    assert!(f.read(&client, &store).await.is_err());
+    assert_eq!(position(), None);
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn ten_legal_sidecars_only_the_changed_stream_reads_one_tail_row() {
     let _scope = DeviceSeedScopeTestGuard::replace(None);
     let (_, _, key) = content_burst_fixture();

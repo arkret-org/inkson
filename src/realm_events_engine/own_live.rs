@@ -1325,7 +1325,45 @@ pub(super) async fn read_sidecar<F: Fn() -> bool>(
     }
     if keep && state.read(|store| store.holds_complete_private_cut(current)) {
         client.check_session()?;
-        return Ok(false);
+        // The Account subscription may publish an older prefix after the
+        // private tail was installed. A matching poll can repair that race
+        // without a second scan, but only at the durable, replayed head.
+        let id = sidecar.as_str();
+        if state.read(|store| store.private_audience_extension(id, current).is_none()) {
+            return Ok(false);
+        }
+        if let Some(head) = replica.complete_sidecar_head(client, &stream)?
+            && current.visible_stream_heads.as_slice() == std::slice::from_ref(head)
+        {
+            let read = state
+                .read(|store| store.capture_committed_account_read())
+                .map_err(protocol)?;
+            let durable = read.sidecar_current(id).await.map_err(protocol)?;
+            client.check_session()?;
+            if !is_active() || &durable != current {
+                return Ok(false);
+            }
+            return state
+                .write(|store| -> anyhow::Result<bool> {
+                    client.check_session()?;
+                    if !is_active()
+                        || !read.matches(store)
+                        || store.active_authority().as_ref() != Some(&account)
+                        || store.current_reset_required()
+                        || store.persist_error().is_some()
+                        || store
+                            .verified_commit_stream_cursor(&stream)
+                            .map_err(anyhow::Error::msg)?
+                            .as_ref()
+                            != Some(head)
+                    {
+                        return Ok(false);
+                    }
+                    store.require_sidecar_current_not_superseded(current)?;
+                    Ok(store.extend_private_audience(id, current))
+                })
+                .map_err(protocol);
+        }
     }
     let (replica, pages) = replica
         .replay_sidecar_history(client, &snapshot, &stream, keep)
@@ -1386,7 +1424,7 @@ pub(super) async fn read_sidecar<F: Fn() -> bool>(
         .await
         .map_err(protocol)?;
     client.check_session()?;
-    state.write(|store| {
+    let extended = state.write(|store| {
         if is_active()
             && store.active_authority().as_ref() == Some(&account)
             && store
@@ -1396,12 +1434,14 @@ pub(super) async fn read_sidecar<F: Fn() -> bool>(
                 .as_ref()
                 == replica.head(&stream)
         {
-            store.extend_private_audience(sidecar.as_str(), current);
+            let extended = store.extend_private_audience(sidecar.as_str(), current);
             store.retain_sidecar_replica(sidecar.as_str(), replica);
+            return extended;
         }
+        false
     });
     let evidence = resolve_stream_agent_keys(&client.http_client()?, state, changed > 0).await?;
-    Ok(changed > 0 || evidence)
+    Ok(changed > 0 || evidence || extended)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

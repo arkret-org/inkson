@@ -72,19 +72,18 @@ impl LocalStateStore {
         }
     }
 
-    /// A durable, independently authenticated readback can extend the
-    /// audience's exact prefix while live hints are delayed. Never establish
-    /// a subscription here, or change the Account transport cursor.
-    pub(crate) fn extend_private_audience(&mut self, id: &str, cut: &RealmStateSnapshot) {
-        let Some(live) = self.sidecar_replicas.audience.as_ref() else {
-            return;
-        };
+    /// Skip durable reads on unchanged polls unless a live subscription
+    /// actually trails the exact authenticated private history.
+    pub(crate) fn private_audience_extension(
+        &self,
+        id: &str,
+        cut: &RealmStateSnapshot,
+    ) -> Option<(u64, arkret_sdk::StreamCommitId)> {
+        let live = self.sidecar_replicas.audience.as_ref()?;
         let [head] = cut.visible_stream_heads.as_slice() else {
-            return;
+            return None;
         };
-        let Some(next) = head.stream_position.checked_add(1) else {
-            return;
-        };
+        let next = head.stream_position.checked_add(1)?;
         if live.id != id
             || next <= live.position
             || live.subscription.upgrade().is_none()
@@ -93,20 +92,27 @@ impl LocalStateStore {
             || !private_stream(cut).is_ok_and(|realm| realm.as_str() == id)
             || !self.holds_complete_private_cut(cut)
         {
-            return;
+            return None;
         }
-        let Some(position) = live.position.checked_sub(1) else {
-            return;
-        };
         let mut anchor = head.clone();
-        anchor.stream_position = position;
+        anchor.stream_position = live.position.checked_sub(1)?;
         anchor.commit_id = live.commit.clone();
-        if self.has_complete_sidecar_prefix(cut, &anchor)
-            && let Some(live) = self.sidecar_replicas.audience.as_mut()
-        {
-            live.position = next;
-            live.commit = head.commit_id.clone();
-        }
+        self.has_complete_sidecar_prefix(cut, &anchor)
+            .then(|| (next, head.commit_id.clone()))
+    }
+
+    /// Recheck after any durable read. Never establish a subscription here
+    /// or change the Account transport cursor.
+    pub(crate) fn extend_private_audience(&mut self, id: &str, cut: &RealmStateSnapshot) -> bool {
+        let Some((next, commit)) = self.private_audience_extension(id, cut) else {
+            return false;
+        };
+        let Some(live) = self.sidecar_replicas.audience.as_mut() else {
+            return false;
+        };
+        live.position = next;
+        live.commit = commit;
+        true
     }
 
     pub(crate) fn live_sidecar_position(&self, id: &str) -> Option<u64> {
