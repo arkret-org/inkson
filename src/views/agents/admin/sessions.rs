@@ -361,17 +361,10 @@ pub(super) fn session_page(
     let detail_state = state.clone();
     let detail = reactive(
         agent_detail_source(scope, agents, selected, create, filter),
-        move |scope, (rows, id, create, current_filter)| {
-            let state = detail_state.clone();
-            if create {
-                return creation(scope, &state);
-            }
-            if id.is_empty() {
-                return empty();
-            }
-            let now = crate::clock::now_timestamp();
-            let view = build_agent_admin_view(&rows, &id, &current_filter, &now);
-            details_view(scope, &state, view, id)
+        move |scope, detail| match detail {
+            AgentDetail::Create => creation(scope, &detail_state),
+            AgentDetail::Empty => empty(),
+            AgentDetail::Selected(id, view) => details_view(scope, &detail_state, *view, id),
         },
     );
     stack(
@@ -505,17 +498,42 @@ pub(super) fn agent_state_key(state: &str) -> &str {
     }
 }
 
+#[derive(Clone)]
+pub(super) enum AgentDetail {
+    Create,
+    Empty,
+    Selected(String, Box<AgentAdminView>),
+}
+
 pub(super) fn agent_detail_source(
     scope: &Scope,
     agents: Cage<Vec<AgentView>>,
     selected: Cage<String>,
     create: Cage<bool>,
     filter: Cage<String>,
-) -> glory::Bond<(Vec<AgentView>, String, bool, String)> {
-    scope.bond(move || {
-        if create.get() {
-            return (Vec::new(), String::new(), true, String::new());
-        }
-        (agents.get(), selected.get(), false, filter.get())
-    })
+) -> glory::Bond<AgentDetail> {
+    scope
+        .bond(move || {
+            if create.get() {
+                return AgentDetail::Create;
+            }
+            let id = selected.get();
+            if id.is_empty() {
+                return AgentDetail::Empty;
+            }
+            let filter = filter.get();
+            let now = crate::clock::now_timestamp();
+            let view = agents.with(|rows| build_agent_admin_view(rows, &id, &filter, &now));
+            AgentDetail::Selected(id, Box::new(view))
+        })
+        // A directory refresh and the following authoritative read can both
+        // publish the same detail. Retain the open form and its generated key id.
+        .with_eq(|left, right| match (left, right) {
+            (AgentDetail::Create, AgentDetail::Create)
+            | (AgentDetail::Empty, AgentDetail::Empty) => true,
+            (AgentDetail::Selected(id, view), AgentDetail::Selected(next_id, next)) => {
+                id == next_id && view.same_detail(next)
+            }
+            _ => false,
+        })
 }

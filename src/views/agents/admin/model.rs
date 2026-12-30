@@ -193,6 +193,7 @@ pub(super) fn agent_empty_state(
 }
 
 /// Everything the panel reads off the Agent directory and the selected row.
+#[derive(Clone)]
 pub(super) struct AgentAdminView {
     pub(super) selected_grants: Vec<arkret_sdk::AgentGrantView>,
     pub(super) selected_title: String,
@@ -208,6 +209,28 @@ pub(super) struct AgentAdminView {
     pub(super) selected_updated_at: String,
     pub(super) selected_content_capabilities: Vec<(AgentGrantPreset, bool)>,
     pub(super) selected_service_capabilities: Vec<(AgentServiceScopePreset, bool)>,
+}
+
+impl AgentAdminView {
+    /// Compare the rendered detail, including the time-dependent permission
+    /// ceiling. Directory presence timestamps do not belong to this form.
+    pub(super) fn same_detail(&self, other: &Self) -> bool {
+        // The SDK wire records lack PartialEq. Compare the complete evidence
+        // rather than relying on a key id or a summary of the current grants.
+        let evidence = |view: &Self| {
+            serde_json::to_value((&view.selected_key_state_owned, &view.selected_grants))
+        };
+        self.selected_title == other.selected_title
+            && self.selected_status == other.selected_status
+            && self.selected_runtime_state == other.selected_runtime_state
+            && self.deactivate_status == other.deactivate_status
+            && self.selected_has_pcr_binding == other.selected_has_pcr_binding
+            && self.selected_created_at == other.selected_created_at
+            && self.selected_updated_at == other.selected_updated_at
+            && self.selected_content_capabilities == other.selected_content_capabilities
+            && self.selected_service_capabilities == other.selected_service_capabilities
+            && matches!((evidence(self), evidence(other)), (Ok(left), Ok(right)) if left == right)
+    }
 }
 
 pub(super) fn build_agent_admin_view(

@@ -334,6 +334,68 @@ fn now_before_expiry() -> String {
 }
 
 #[test]
+fn agent_detail_keeps_checked_scopes_through_directory_and_detail_readback() {
+    let app = glory::App::memory();
+    let scope = app.scope();
+    let mut row = test_agent_view(AgentLifecycleState::Active, AgentRuntimeState::Ready);
+    let selected = scope.cage(agent_id(&row));
+    let agents = scope.cage(vec![row.clone()]);
+    let source = agent_detail_source(
+        scope,
+        agents,
+        selected,
+        scope.cage(false),
+        scope.cage("all".to_owned()),
+    );
+    let forms = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mounted = forms.clone();
+    app.mount(reactive(source, move |scope, _| {
+        let presets = scope.cage(Vec::new());
+        let (content, _) = scope_choices(
+            scope,
+            "agent-key",
+            presets,
+            scope.cage(Vec::new()),
+            scope.bond(|| true),
+        );
+        mounted.borrow_mut().push(presets);
+        stack("agent-admin-preset-list", content)
+    }))
+    .unwrap();
+    let checked = forms.borrow()[0];
+    checked.revise(|values| values.push(AgentGrantPreset::Read));
+    app.flush().unwrap();
+
+    // Presence is stamped on every directory read. Neither that read nor
+    // the subsequent authoritative detail response changes this key.
+    row.agent.presence.refresh_at += jiff::SignedDuration::from_secs(1);
+    row.agent.presence.expires_at += jiff::SignedDuration::from_secs(1);
+    agents.revise(|rows| replace_agent_directory(rows, vec![row.agent.clone()]));
+    app.flush().unwrap();
+    agents.revise(|rows| rows[0] = row);
+    app.flush().unwrap();
+    assert_eq!(forms.borrow().len(), 1);
+    assert_eq!(checked.get_untracked(), vec![AgentGrantPreset::Read]);
+
+    // A different control cut invalidates even an otherwise identical form.
+    agents.revise(|rows| {
+        rows[0].key_state.as_mut().unwrap().control_commit_id =
+            arkret_sdk::StreamCommitId::from_digest([2; 32]);
+    });
+    app.flush().unwrap();
+    assert!(!checked.is_alive());
+    let replacement = forms.borrow()[1];
+    assert!(replacement.get_untracked().is_empty());
+    agents.revise(|rows| rows[0].key_state = None);
+    app.flush().unwrap();
+    assert!(!replacement.is_alive());
+    let pending = forms.borrow()[2];
+    selected.revise(String::clear);
+    app.flush().unwrap();
+    assert!(!pending.is_alive());
+}
+
+#[test]
 fn panel_view_picks_the_empty_state_copy_from_the_same_filter_the_list_uses() {
     let deactivated = test_agent_view(
         AgentLifecycleState::Deactivated,
