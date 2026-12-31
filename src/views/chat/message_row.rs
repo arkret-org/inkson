@@ -387,36 +387,99 @@ fn row_surface(
         class
     });
     let head_app = app.clone();
-    let head_source = scope.bond(move || (head_app.state_revision.get(), row.get(), context.get()));
-    let head_app = app.clone();
-    let head = crate::presentation::widgets::reactive(
-        head_source,
-        move |scope, (_, message, context)| {
-            let own = is_own_message_sender(&message.sender, context.principal_id.as_str());
-            let participant = context
-                .participants
-                .iter()
-                .find(|participant| participant.principal_id.as_str() == message.sender);
-            let agent = participant.is_some_and(|participant| participant.is_agent)
-                || message.actor_id.as_ref().is_some_and(|actor| {
-                    arkret_sdk::EventId::new(message.id.clone()).is_ok_and(|event| {
-                        head_app.state_store.read(|store| {
+    let head_source = scope.bond(move || {
+        head_app.state_revision.get();
+        let message = row.get();
+        let context = context.get();
+        let own = is_own_message_sender(&message.sender, context.principal_id.as_str());
+        let participant = context
+            .participants
+            .iter()
+            .find(|participant| participant.principal_id.as_str() == message.sender);
+        let agent = participant.is_some_and(|participant| participant.is_agent)
+            || message.actor_id.as_ref().is_some_and(|actor| {
+                arkret_sdk::EventId::new(message.id.clone()).is_ok_and(|event| {
+                    head_app.state_store.read(|store| {
                         crate::identity::agent_signer_evidence::verified_historical_agent_author(
                             &event,
-                            message.local_scope.as_ref().and_then(|scope|scope.effective_scope_key().ok()).unwrap_or(&message.realm_id),
+                            message
+                                .local_scope
+                                .as_ref()
+                                .and_then(|scope| scope.effective_scope_key().ok())
+                                .unwrap_or(&message.realm_id),
                             actor,
                             store,
                         )
                     })
-                    })
-                });
+                })
+            });
+        let pending_state = if own && message.pending && !message.failed {
+            head_app.state_store.read(|store| {
+                let state = store.load();
+                if state.raw_operations.iter().any(|record| {
+                    record
+                        .payload
+                        .get("write_state")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("unconfirmed")
+                        && (message.matches_id_or_protocol(&record.operation_id)
+                            || record
+                                .payload
+                                .get("event_id")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|id| message.matches_id_or_protocol(id)))
+                }) {
+                    return crate::components::WriteState::Unconfirmed;
+                }
+                if crate::event_submit::pending_chat_message_identities(
+                    &controller.queued_outbound_local_operation_ids.get(),
+                    &state,
+                )
+                .iter()
+                .any(|id| message.matches_id_or_protocol(id))
+                {
+                    crate::components::WriteState::Queued
+                } else {
+                    crate::components::WriteState::Submitted
+                }
+            })
+        } else {
+            crate::components::WriteState::Submitted
+        };
+        (
+            message,
+            context.principal_id,
+            context.account_display_label,
+            context.participants,
+            context.sidecar_active,
+            agent,
+            pending_state,
+        )
+    });
+    let head_app = app.clone();
+    let head = crate::presentation::widgets::reactive_distinct(
+        head_source,
+        move |scope,
+              (
+            message,
+            principal_id,
+            account_display_label,
+            participants,
+            sidecar_active,
+            agent,
+            pending_state,
+        )| {
+            let own = is_own_message_sender(&message.sender, principal_id.as_str());
+            let participant = participants
+                .iter()
+                .find(|participant| participant.principal_id.as_str() == message.sender);
             let mut parts = vec![paragraph(
                 "name",
                 sender_display_label(
                     &message.sender,
-                    context.principal_id.as_str(),
-                    &context.account_display_label,
-                    &context.participants,
+                    principal_id.as_str(),
+                    &account_display_label,
+                    &participants,
                 ),
             )];
             if own {
@@ -451,7 +514,7 @@ fn row_surface(
                 ));
             }
             if let Some(owner) = participant
-                .and_then(|participant| agent_controller_label(participant, &context.participants))
+                .and_then(|participant| agent_controller_label(participant, &participants))
             {
                 parts.push(paragraph(
                     "agent-owner-label message-agent-owner",
@@ -462,7 +525,7 @@ fn row_surface(
                 message.actor_id.as_ref(),
                 &message.sender,
                 message.executed_by.as_ref(),
-                &context.participants,
+                &participants,
             ) {
                 parts.push(paragraph(
                     "agent-via-label message-act-on-behalf-via",
@@ -471,7 +534,7 @@ fn row_surface(
             }
             if private {
                 parts.push(line("message-privacy-badge message-privacy-badge--sidecar message-private-sidecar-badge",vec![crate::components::ui_icon("lock"),plain(head_app.translated(scope,"chat.message.private_sidecar.label"))]));
-            } else if context.sidecar_active {
+            } else if sidecar_active {
                 parts.push(paragraph("message-provenance-badge message-provenance-badge--shared message-original-strand-badge","Original Strand"));
             }
             parts.push(paragraph("message-time", message.timestamp.clone()));
@@ -481,35 +544,6 @@ fn row_surface(
                     "!",
                 ));
             } else if own && message.pending {
-                let pending_state = head_app.state_store.read(|store| {
-                    let state = store.load();
-                    if state.raw_operations.iter().any(|record| {
-                        record
-                            .payload
-                            .get("write_state")
-                            .and_then(serde_json::Value::as_str)
-                            == Some("unconfirmed")
-                            && (message.matches_id_or_protocol(&record.operation_id)
-                                || record
-                                    .payload
-                                    .get("event_id")
-                                    .and_then(serde_json::Value::as_str)
-                                    .is_some_and(|id| message.matches_id_or_protocol(id)))
-                    }) {
-                        return crate::components::WriteState::Unconfirmed;
-                    }
-                    if crate::event_submit::pending_chat_message_identities(
-                        &controller.queued_outbound_local_operation_ids.get(),
-                        &state,
-                    )
-                    .iter()
-                    .any(|id| message.matches_id_or_protocol(id))
-                    {
-                        crate::components::WriteState::Queued
-                    } else {
-                        crate::components::WriteState::Submitted
-                    }
-                });
                 parts.push(
                     if pending_state == crate::components::WriteState::Unconfirmed {
                         paragraph(

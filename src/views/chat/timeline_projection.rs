@@ -289,9 +289,7 @@ pub(super) fn ordinary_timeline_projection(
             }
             if let Some(view) = &snapshot.current
                 && view.complete_cut
-                && store
-                    .current_product_cut_generation(&view.realm_id)
-                    .is_some()
+                && store.display_cut_generation(&view.realm_id).is_some()
             {
                 apply_current_message_redactions(&mut folded, view);
             }

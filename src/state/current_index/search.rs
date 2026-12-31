@@ -125,6 +125,17 @@ pub(crate) struct MemberReadGrantCut {
 }
 
 impl MemberReadGrantCut {
+    pub(super) fn same_authority(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.grants.len() == other.grants.len()
+            && self.grants.iter().all(|(id, grant)| {
+                other.grants.get(id).is_some_and(|next| {
+                    matches!((serde_json::to_value(grant), serde_json::to_value(next)),
+                        (Ok(left), Ok(right)) if left == right)
+                })
+            })
+    }
+
     pub(crate) fn has_sensitive_rules(&self) -> bool {
         self.grants.values().any(|grant| {
             grant

@@ -1523,6 +1523,46 @@ async fn stage(
 }
 
 #[tokio::test]
+async fn product_continuity_matches_durable_cut_and_rejects_changed_access() {
+    let (_dir, index, snapshot, originals, _) = setup().await;
+    let realm = snapshot.realm_id.as_str();
+    let rows = originals
+        .into_iter()
+        .map(arkret_sdk::CommittedEventView::Full)
+        .collect();
+    let staged = stage(&index, &snapshot, rows, 0).await;
+    let preview = staged.product_continuity(realm).await.unwrap();
+    assert_eq!(index.generation.load(Ordering::Acquire), 0);
+    staged.finish();
+    let cut = index.read_realm_cut(realm).await.unwrap();
+    assert!(cut.complete);
+    assert_eq!(preview.view.entries, cut.entries);
+    assert_eq!(
+        preview.view.realm_stream_position,
+        cut.realm_stream_position
+    );
+    assert_eq!(preview.view.since_join_floor, cut.since_join_floor);
+    let grants = index
+        .search_grant_cut(&snapshot.realm_id, cut.generation)
+        .await
+        .unwrap();
+    assert!(preview.grants.same_authority(&grants));
+    let mut old = preview.view.clone();
+    old.entries
+        .retain(|entry| !matches!(selector_of(entry), CurrentSelector::MessageRevision { .. }));
+    assert!(old.entries.len() < preview.view.entries.len());
+    assert!(preview.preserves_display(&old));
+    old.complete_cut = false;
+    assert!(!preview.preserves_display(&old));
+    old.complete_cut = true;
+    old.since_join_floor = Some(u64::MAX);
+    assert!(!preview.preserves_display(&old));
+    old.since_join_floor = preview.view.since_join_floor;
+    old.entries.pop();
+    assert!(!preview.preserves_display(&old));
+}
+
+#[tokio::test]
 async fn search_current_index_requires_publication_and_survives_reopen() {
     let (directory, index, snapshot, originals, actor) = setup().await;
     let rows = originals

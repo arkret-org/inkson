@@ -372,16 +372,31 @@ impl CurrentIndex {
     }
     pub(crate) async fn read_realm_cut(&self, realm: &str) -> anyhow::Result<CurrentRealmRead> {
         let lease = self.acquire_lease().await?;
+        self.read_cut_under_lease(realm, self.generation.load(Ordering::Acquire), Some(lease))
+            .await
+    }
+
+    pub(super) async fn read_cut_under_lease(
+        &self,
+        realm: &str,
+        generation: u64,
+        lease: Option<CurrentLease>,
+    ) -> anyhow::Result<CurrentRealmRead> {
         anyhow::ensure!(
             !self.is_poisoned(),
             "current pointer durability is unresolved"
         );
-        let generation = self.generation.load(Ordering::Acquire);
         let progress = self.progress_at(realm, generation).await?;
         let complete = progress_is_complete_cut(&progress, &arkret_sdk::RealmId::new(realm)?);
         let prefix = format!("{}target/{}/", self.prefix, hash(&realm)?);
         let mut after = None;
         let mut entries = Vec::new();
+        let mut pending = self
+            .preview
+            .iter()
+            .flat_map(|p| p.writes.iter())
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .peekable();
         loop {
             let page = self
                 .backend
@@ -389,7 +404,19 @@ impl CurrentIndex {
                 .await?;
             let count = page.len();
             after = page.last().map(|(key, _)| key.clone());
-            for (_, bytes) in page {
+            let mut page = page.into_iter().peekable();
+            // Merge in target order, preferring a staged key over its old value.
+            while let Some((key, _)) = page.peek() {
+                let bytes = if let Some((next, bytes)) = pending.next_if(|(next, _)| next <= key) {
+                    if next == key {
+                        page.next();
+                    }
+                    bytes.clone()
+                } else if let Some((_, bytes)) = page.next() {
+                    bytes
+                } else {
+                    break;
+                };
                 let selector: CurrentSelector = serde_json::from_slice(&bytes)?;
                 if let Some(entry) = self.ready_selector(realm, &selector, generation).await? {
                     entries.push(entry);
@@ -397,6 +424,12 @@ impl CurrentIndex {
             }
             if count < PAGE_LIMIT {
                 break;
+            }
+        }
+        for (_, bytes) in pending {
+            let selector: CurrentSelector = serde_json::from_slice(bytes)?;
+            if let Some(entry) = self.ready_selector(realm, &selector, generation).await? {
+                entries.push(entry);
             }
         }
         // Use the recipient's signed floor, not the Device's MLS Add or the

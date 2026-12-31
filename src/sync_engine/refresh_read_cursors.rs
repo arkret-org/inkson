@@ -374,6 +374,9 @@ impl InksonAccountProjector {
             )
             .await
             .map_err(|error| account_current_error("stage_frame", error))?;
+        let continuity = current_stage
+            .product_continuity(&self.ctx.selected_realm_id.get())
+            .await;
         let previous_generation = current_stage.previous_generation();
         let response = AccountFrameStep::new(
             current_stage
@@ -443,7 +446,7 @@ impl InksonAccountProjector {
                 store
                     .finish_account_demand_frame(&staged)
                     .map_err(|error| error.to_string())?;
-                store.set_current_generation(current_stage.generation());
+                current_stage.advance_product_generation(store, continuity);
                 store
                     .save_sync_demand_filter(self.request_filter.clone())
                     .map_err(|error| error.to_string())?;

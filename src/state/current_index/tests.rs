@@ -452,6 +452,7 @@ pub(super) async fn index(path: &std::path::Path, generation: u64) -> CurrentInd
         publication: Default::default(),
     });
     CurrentIndex {
+        preview: None,
         backend: platform::Backend::open_test(path.to_owned()).await.unwrap(),
         location: CurrentIndexLocation {
             path: path.to_owned(),

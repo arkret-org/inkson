@@ -1920,6 +1920,7 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         store.cached_account_key = Some("another-account".to_owned());
         *store.current_view.lock().unwrap() = Some(super::super::CurrentProductView {
+            display_generation: None,
             read_grants: None,
             account_key: store.cached_account_key.clone(),
             generation: store.current_generation(),

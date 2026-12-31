@@ -154,7 +154,7 @@ impl RealmNavigation {
             // The paginated bootstrap below also serves expanded, unselected Realms.
             let selected = app.selected_realm_id.get() == realm;
             let published = allowed && selected && app.state_store.read(|store| {
-                if store.current_product_cut_generation(&realm).is_none() {
+                if store.display_cut_generation(&realm).is_none() {
                     return false;
                 }
                 let Some(view) = store.current_product_view() else { return false };

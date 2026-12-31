@@ -639,6 +639,8 @@ async fn complete_independently<T: 'static>(
 
 #[derive(Clone)]
 pub(crate) struct CurrentIndex {
+    // Only a private clone under the stage lease may see the pending writes.
+    preview: Option<AccountPublication>,
     backend: platform::Backend,
     location: CurrentIndexLocation,
     account_scope: Option<String>,
@@ -681,7 +683,101 @@ pub(crate) struct CurrentStage {
     publication: Option<AccountPublication>,
 }
 
+/// A complete view checked against all the writes of the pending transaction.
+/// Only display rows with unchanged access may survive the durable flush.
+pub(crate) struct ProductContinuity {
+    view: crate::current_projection::RealmCurrentView,
+    grants: search::MemberReadGrantCut,
+}
+
+impl ProductContinuity {
+    fn preserves_display(&self, old: &crate::current_projection::RealmCurrentView) -> bool {
+        if !old.complete_cut
+            || old.realm_id != self.view.realm_id
+            || old.since_join_floor != self.view.since_join_floor
+        {
+            return false;
+        }
+        // Target keys are ordered identically in both reads. Permit only newly
+        // inserted message revisions. Edits, removals, redactions, governance
+        // changes and any missing old selector require the new durable cut.
+        let mut previous = old.entries.iter().peekable();
+        for entry in &self.view.entries {
+            if previous.next_if(|prior| *prior == entry).is_none()
+                && !matches!(selector_of(entry), CurrentSelector::MessageRevision { .. })
+            {
+                return false;
+            }
+        }
+        previous.next().is_none()
+    }
+}
+
 impl CurrentStage {
+    pub(crate) async fn product_continuity(&self, realm: &str) -> Option<ProductContinuity> {
+        let publication = self.publication.as_ref()?;
+        // An orphan stage needs full durable recovery before any reader can
+        // infer absence. Never preview it against the abandoned versions.
+        if !publication.deletes.is_empty()
+            || !publication
+                .writes
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        {
+            return None;
+        }
+        let mut index = self.index.clone();
+        index.preview = Some(publication.clone());
+        let cut = index
+            .read_cut_under_lease(realm, self.generation, None)
+            .await
+            .ok()?;
+        if !cut.complete {
+            return None;
+        }
+        let grants = index
+            .search_grant_cut(
+                &arkret_sdk::RealmId::new(realm.to_owned()).ok()?,
+                self.generation,
+            )
+            .await
+            .ok()?;
+        let mut view =
+            crate::current_projection::RealmCurrentView::new(realm, cut.entries, true).ok()?;
+        view.realm_stream_position = cut.realm_stream_position;
+        view.since_join_floor = cut.since_join_floor;
+        Some(ProductContinuity { view, grants })
+    }
+
+    pub(crate) fn advance_product_generation(
+        &self,
+        store: &mut super::LocalStateStore,
+        continuity: Option<ProductContinuity>,
+    ) {
+        let previous = store.current_generation();
+        store.set_current_generation(self.generation);
+        let Some(next) = continuity else { return };
+        if previous != self.previous_generation
+            || store.current_reset_required()
+            || store.account_scope_read_denied(&next.view.realm_id)
+            || store.cached_account_key.as_deref() != Some(store.effective_account_key().as_str())
+        {
+            return;
+        }
+        let mut installed = store.current_view.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(current) = installed.as_mut()
+            && current.generation == previous
+            && current.account_key == store.cached_account_key
+            && next.preserves_display(&current.view)
+            && current
+                .read_grants
+                .as_deref()
+                .is_some_and(|old| old.same_authority(&next.grants))
+        {
+            current.display_generation = Some(self.generation);
+        }
+    }
+
     #[cfg(any(test, target_arch = "wasm32"))]
     async fn persist_for_harness(&self) -> anyhow::Result<()> {
         if let Some(publication) = &self.publication {
@@ -877,7 +973,7 @@ pub(crate) struct CurrentRealmRead {
     pub(crate) generation: u64,
     pub(crate) complete: bool,
     pub(crate) entries: Vec<CurrentState>,
-    _lease: CurrentLease,
+    _lease: Option<CurrentLease>,
 }
 
 #[derive(Clone)]

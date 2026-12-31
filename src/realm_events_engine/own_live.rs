@@ -986,6 +986,7 @@ async fn install_live_cut<F: Fn() -> bool>(
         .await
         .map_err(crate::state::current_index::current_stage_error)?;
     let generation = stage.previous_generation();
+    let continuity = stage.product_continuity(realm.as_str()).await;
     let published_generation = stage.generation();
     guard().map_err(crate::state::current_index::current_stage_error)?;
     let current_changed = stage.changed();
@@ -1038,7 +1039,7 @@ async fn install_live_cut<F: Fn() -> bool>(
                 return Err("live current account or route changed before commit".into());
             }
             stage.arm_account_commit();
-            store.set_current_generation(stage.generation());
+            stage.advance_product_generation(store, continuity);
             Ok(changed)
         })
     });

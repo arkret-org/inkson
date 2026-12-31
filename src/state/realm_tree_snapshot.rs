@@ -107,6 +107,7 @@ impl LocalStateStore {
         }
         *self.current_view.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(super::CurrentProductView {
+                display_generation: None,
                 read_grants,
                 account_key,
                 generation: self.current_generation(),
@@ -220,6 +221,14 @@ impl LocalStateStore {
 
     /// Publication fence for a complete cut, independent of MLS/send readiness.
     pub(crate) fn current_product_cut_generation(&self, realm_id: &str) -> Option<u64> {
+        self.product_generation(realm_id, false)
+    }
+
+    pub(crate) fn display_cut_generation(&self, realm_id: &str) -> Option<u64> {
+        self.product_generation(realm_id, true)
+    }
+
+    fn product_generation(&self, realm_id: &str, display: bool) -> Option<u64> {
         if self.current_reset_required()
             || self.account_scope_read_denied(realm_id)
             || self.cached_account_key.as_deref() != Some(self.effective_account_key().as_str())
@@ -232,7 +241,8 @@ impl LocalStateStore {
             .as_ref()
             .filter(|view| {
                 view.account_key == self.cached_account_key
-                    && view.generation == self.current_generation()
+                    && (view.generation == self.current_generation()
+                        || (display && view.display_generation == Some(self.current_generation())))
                     && view.view.realm_id == realm_id.trim()
                     && view.view.complete_cut
             })
@@ -244,7 +254,7 @@ impl LocalStateStore {
         account: &arkret_wire::AccountId,
         realm: &str,
     ) -> Option<Arc<current_index::search::MemberReadGrantCut>> {
-        let generation = self.current_product_cut_generation(realm)?;
+        let generation = self.display_cut_generation(realm)?;
         if self.active_authority().as_ref() != Some(account) {
             return None;
         }
@@ -355,6 +365,7 @@ impl LocalStateStore {
         });
 
         *guard = Some(super::CurrentProductView {
+            display_generation: None,
             read_grants: None,
             account_key: self.cached_account_key.clone(),
             generation: self.current_generation(),

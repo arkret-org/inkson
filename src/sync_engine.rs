@@ -1206,8 +1206,6 @@ impl InksonAccountProjector {
             let http = self.transport.http().http();
             // Verification performs independent reads. A live Realm publisher can
             // advance the shared pointer while those reads await their responses.
-            // Restart from the durable Account cursor instead of installing an old
-            // cut or classifying this local race as a Station protocol violation.
             let mut generation = self
                 .ctx
                 .state_store
@@ -1220,7 +1218,6 @@ impl InksonAccountProjector {
                 .filter(|(saved_generation, _)| *saved_generation == generation)
                 .map(|(_, history)| history)
                 .unwrap_or_default();
-            let mut verified = Vec::with_capacity(batch.frames.len());
             let private = self.selected_private_stream();
             let batch_plan = garth::plan_verified_batch(
                 batch,
@@ -1231,29 +1228,51 @@ impl InksonAccountProjector {
             if batch_plan.invalidate_sidecar {
                 self.invalidate_sidecar_access().await?;
             }
-            for frame in &batch.frames {
-                let proof = crate::runtime::boxed_future_from(|| {
-                    crate::realm_events_engine::verify_account_frame_recovering(
-                        http,
-                        frame,
-                        &mut recovery,
-                    )
-                })
-                .await?;
-                verified.push(proof);
-            }
-            if self
-                .ctx
-                .state_store
-                .read(LocalStateStore::current_generation)
-                != generation
-            {
-                tracing::warn!(
-                    stage = "verify_generation",
-                    "Account verification superseded before checkpoint"
+            // No frame or cursor has been installed yet. A live publisher can win
+            // while the independent reads are in flight. Reverify this same batch
+            // without its generation-bound history, keeping the subscription open.
+            let mut retries = 0;
+            let mut verified = loop {
+                if !self.fence() {
+                    return Ok(());
+                }
+                let mut proofs = Vec::with_capacity(batch.frames.len());
+                for frame in &batch.frames {
+                    let proof = crate::runtime::boxed_future_from(|| {
+                        crate::realm_events_engine::verify_account_frame_recovering(
+                            http,
+                            frame,
+                            &mut recovery,
+                        )
+                    })
+                    .await?;
+                    proofs.push(proof);
+                }
+                let current = self
+                    .ctx
+                    .state_store
+                    .read(LocalStateStore::current_generation);
+                if current == generation {
+                    break proofs;
+                }
+                retries = (retries + 1).min(6u32);
+                if retries > 1 {
+                    // Contention is local. Pace repeated verification without
+                    // resetting the remote subscription or its retry schedule.
+                    crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(
+                        25 << retries,
+                    ))
+                    .await;
+                }
+                tracing::debug!(
+                    generation,
+                    current,
+                    retries,
+                    "revalidating Account batch after local publication"
                 );
-                return Err(garth::Error::AuthorityCutBehind);
-            }
+                generation = current;
+                recovery = Default::default();
+            };
             self.validate_station_cas_batch(batch).await?;
             let mut blocked = self
                 .ctx

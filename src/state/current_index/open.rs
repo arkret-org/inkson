@@ -165,6 +165,7 @@ impl CurrentIndex {
         #[cfg(not(test))]
         let account_scope = Some(scope);
         Ok(Self {
+            preview: None,
             backend,
             location,
             account_scope,
@@ -249,11 +250,27 @@ impl CurrentIndex {
         self._shared.poisoned.store(false, Ordering::Release);
         Ok(())
     }
+    fn preview_value(&self, prefix: &str, generation: u64) -> Option<&[u8]> {
+        let publication = self
+            .preview
+            .as_ref()
+            .filter(|p| p.generation == generation)?;
+        let key = format!("{prefix}{}", version(generation));
+        let index = publication
+            .writes
+            .binary_search_by(|(k, _)| k.cmp(&key))
+            .ok()?;
+        Some(&publication.writes[index].1)
+    }
+
     pub(super) async fn latest<T: serde::de::DeserializeOwned>(
         &self,
         prefix: &str,
         generation: u64,
     ) -> anyhow::Result<Option<T>> {
+        if let Some(bytes) = self.preview_value(prefix, generation) {
+            return Ok(Some(serde_json::from_slice(bytes)?));
+        }
         let rows = self
             .backend
             .scan(
@@ -273,6 +290,9 @@ impl CurrentIndex {
         prefix: &str,
         generation: u64,
     ) -> anyhow::Result<u64> {
+        if self.preview_value(prefix, generation).is_some() {
+            return Ok(generation);
+        }
         let rows = self
             .backend
             .keys(

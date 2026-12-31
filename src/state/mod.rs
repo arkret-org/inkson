@@ -292,6 +292,9 @@ pub struct LocalStateStore {
 /// from the durable index for the account namespace that installed them.
 #[derive(Clone, Debug)]
 pub(crate) struct CurrentProductView {
+    /// Matching read grants and display rows while a newer cut is being flushed.
+    /// Never used to authorize writes or to assert a new durable stream head.
+    display_generation: Option<u64>,
     read_grants: Option<Arc<current_index::search::MemberReadGrantCut>>,
     /// The account namespace of the store that installed the view; a clone
     /// hydrated for another account never reads it.
