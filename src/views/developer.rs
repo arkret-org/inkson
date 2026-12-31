@@ -271,9 +271,8 @@ fn event_row(
     let timestamp = entry
         .received_at
         .to_zoned_datetime(jiff::tz::TimeZone::system())
-        .expect("display timestamp is in range")
-        .strftime("%m-%d %H:%M:%S")
-        .to_string();
+        .map(|local| local.strftime("%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|_| entry.received_at.to_string());
     let target = entry
         .target
         .as_deref()

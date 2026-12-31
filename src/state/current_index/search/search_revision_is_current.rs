@@ -135,7 +135,7 @@ impl CurrentIndex {
             {
                 let redaction: arkret_models_collaboration::events_payloads::redaction::ObjectRedactionCurrentValue = serde_json::from_value(value)?;
                 redaction.validate_at_revision(&subject, &revision)?;
-                redaction.validate_realm(&realm)?;
+                redaction.validate_realm(realm)?;
                 reject_search_candidate!(4);
             }
         }

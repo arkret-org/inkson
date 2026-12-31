@@ -483,7 +483,7 @@ async fn load(
     )
     .await;
     let (basis, join_status) = match basis {
-        Ok(b) => (Some(b), crate::i18n::tr("owned.verified").into()),
+        Ok(b) => (Some(b), crate::i18n::tr("owned.verified")),
         Err(e) => (None, e.to_string()),
     };
     let mut grants = Vec::new();
@@ -682,7 +682,7 @@ impl AuthorityEditor {
             *value = true;
         });
         message.revise(|value| {
-            *value = crate::i18n::tr("owned.verifying").into();
+            *value = crate::i18n::tr("owned.verifying");
         });
         let fence = crate::transport::auth::AuthoringSessionFence::capture();
         context.spawn_session_write(async move {
@@ -1103,7 +1103,7 @@ fn withdraw_button(
                 match result {
                     Ok(()) => {
                         let _ = message.try_revise(|value| {
-                            *value = crate::i18n::tr("owned.withdrawn").into();
+                            *value = crate::i18n::tr("owned.withdrawn");
                         });
                         let _ = refresh.try_revise(|value| *value += 1);
                     }

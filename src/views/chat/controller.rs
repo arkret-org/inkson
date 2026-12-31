@@ -175,9 +175,11 @@ fn watch_read_retry_delay(
     {
         return None;
     }
-    Some(backoff.next_delay_with_hint(
-        Some(crate::api_error::retry_floor_ms(error)?).map(std::time::Duration::from_millis),
-    ))
+    Some(
+        backoff.next_delay_with_hint(Some(std::time::Duration::from_millis(
+            crate::api_error::retry_floor_ms(error)?,
+        ))),
+    )
 }
 
 #[derive(Clone)]

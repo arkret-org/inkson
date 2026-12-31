@@ -612,12 +612,16 @@ pub async fn publish_recovery_policy_successor(
                 recovery_service_audience: None,
                 signatures: vec![],
             },
-            republication_device_approval: republication.then(|| RepublicationDeviceApproval {
-                approver_device_id: device_id.clone(),
-                capability_path: entry.bundle.capability_certificates.clone(),
-                signature: arkret_wire::Base64UrlString::new(B64.encode([0u8; 64]))
-                    .expect("fixed base64url"),
-            }),
+            republication_device_approval: if republication {
+                Some(RepublicationDeviceApproval {
+                    approver_device_id: device_id.clone(),
+                    capability_path: entry.bundle.capability_certificates.clone(),
+                    signature: arkret_wire::Base64UrlString::new(B64.encode([0u8; 64]))
+                        .map_err(anyhow::Error::msg)?,
+                })
+            } else {
+                None
+            },
         };
         if republication {
             let bytes = republication_device_approval_input(&cert)?;
@@ -626,7 +630,7 @@ pub async fn publish_recovery_policy_successor(
                 .map_err(|error| anyhow::anyhow!("device approval: {error:?}"))?;
             cert.republication_device_approval
                 .as_mut()
-                .expect("republication approval")
+                .ok_or_else(|| anyhow::anyhow!("missing republication approval"))?
                 .signature = arkret_wire::Base64UrlString::new(B64.encode(signature))
                 .map_err(anyhow::Error::msg)?;
         }

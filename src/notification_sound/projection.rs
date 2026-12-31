@@ -245,7 +245,7 @@ fn alert_sound<'a>(
                 .unwrap_or(message.as_str());
             let redacted = index.redacted(target, &event.scope_ref);
             if !redacted {
-                context.is_e2ee = event.payload.get("encrypted_content").is_some();
+                context.is_e2ee = event.payload.contains_key("encrypted_content");
                 if context.is_e2ee {
                     context.body = store.and_then(|store| decrypted_alert_body(store, event));
                     context.local_decrypted = context.body.is_some();

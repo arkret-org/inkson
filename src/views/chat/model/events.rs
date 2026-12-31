@@ -146,7 +146,6 @@ fn message_redaction_marker_from_event(event: &Value) -> Option<MessageRedaction
         .map(ToOwned::to_owned);
     let redacted_at = first_string_in_candidates(&candidates, &["created_at"])
         .and_then(|created_at| created_at.parse::<arkret_canonical::Timestamp>().ok())
-        .map(|timestamp| timestamp)
         .unwrap_or_else(arkret_canonical::Timestamp::now);
     Some(MessageRedactionMarker {
         target_ref,

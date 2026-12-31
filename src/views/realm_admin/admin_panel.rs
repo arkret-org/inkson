@@ -1137,22 +1137,20 @@ fn repair_view(scope: &Scope, state: &AdminPage) -> View {
                     && view.realm_id == realm
                 {
                     for entry in view.entries {
-                        match entry {
-                            arkret_sdk::CurrentState::Value {
-                                selector: arkret_sdk::CurrentSelector::RealmLifecycle,
-                                value,
-                                ..
-                            } => {
-                                archived = value
-                                    .get("archived")
-                                    .and_then(serde_json::Value::as_bool)
-                                    .unwrap_or(!value.is_null());
-                                frozen = value
-                                    .get("frozen")
-                                    .and_then(serde_json::Value::as_bool)
-                                    .unwrap_or(false);
-                            }
-                            _ => {}
+                        if let arkret_sdk::CurrentState::Value {
+                            selector: arkret_sdk::CurrentSelector::RealmLifecycle,
+                            value,
+                            ..
+                        } = entry
+                        {
+                            archived = value
+                                .get("archived")
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(!value.is_null());
+                            frozen = value
+                                .get("frozen")
+                                .and_then(serde_json::Value::as_bool)
+                                .unwrap_or(false);
                         }
                     }
                 }

@@ -265,8 +265,7 @@ async fn resolve_actor_profile_commit_id(
     if let Ok(scan) = http
         .scan_commit_stream_to_head(stream_ref.clone(), None, 100)
         .await
-    {
-        if let Some(commit_id) = scan.committed_events.iter().rev().find_map(|row| {
+        && let Some(commit_id) = scan.committed_events.iter().rev().find_map(|row| {
             let event = row.reducer_input()?;
             let matches_profile = match event.kind {
                 arkret_sdk::EventKind::ActorProfileCreate => {
@@ -282,9 +281,9 @@ async fn resolve_actor_profile_commit_id(
                 _ => false,
             };
             matches_profile.then(|| row.commit().commit_id.clone())
-        }) {
-            return Ok(commit_id);
-        }
+        })
+    {
+        return Ok(commit_id);
     }
     let head = http.realm_state_snapshot_head(&stream_ref).await?;
     let snapshot = http

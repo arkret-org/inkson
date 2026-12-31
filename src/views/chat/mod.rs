@@ -589,8 +589,7 @@ async fn ensure_owned_sidecar(
             let submitter = crate::event_submit::EventSubmitter::new(http.clone())
                 .with_authority(owner.clone()).with_state_store(store.handle());
             let view=if let (None,Some(id))=(&pending,known){
-                let current=garth::sidecar_query::get(&http,&owner,&id,Some(source_realm.as_str())).await?;
-                current
+                garth::sidecar_query::get(&http,&owner,&id,Some(source_realm.as_str())).await?
             }else{
                 let request = if let Some(pending) = pending {
                     pending.request

@@ -172,9 +172,8 @@ fn invite_card(
             invite
                 .created_at
                 .to_zoned_datetime(jiff::tz::TimeZone::system())
-                .expect("display timestamp is in range")
-                .strftime("%Y-%m-%d %H:%M")
-                .to_string(),
+                .map(|local| local.strftime("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_else(|_| invite.created_at.to_string()),
         ),
     ];
     if let Some(inviter) = &invite.inviter_account_id {

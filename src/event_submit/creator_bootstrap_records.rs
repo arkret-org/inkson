@@ -373,7 +373,7 @@ impl EventSubmitter {
             .prepare_creator_request(
                 &scope,
                 &endpoint.device_id,
-                Some(FoundingPrefix::Direct(key, prefix)),
+                Some(FoundingPrefix::Direct(key, Box::new(prefix))),
                 None,
             )
             .await?;

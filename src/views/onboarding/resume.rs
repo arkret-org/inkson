@@ -653,7 +653,9 @@ pub(super) async fn issue_recovery_completion_grant(
                 arkret_wire::ProtocolTimeToleranceScenario::AcceptedDevicePossession
                     .rule()
                     .max_lifetime_ms
-                    .expect("registered possession proof lifetime"),
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("missing registered possession proof lifetime")
+                    })?,
             ))
         .min(handoff.expires_at),
         verification_method: receipt.signature_proof.verification_method.clone(),

@@ -446,7 +446,7 @@ pub(crate) fn resolve_member_display_with_policies(
         Some(realm_id),
         cached_handle.as_ref(),
         display_name.as_deref(),
-        &short_protocol_id(&crate::models::actor_presentation_id(&row.actor_id)),
+        &short_protocol_id(crate::models::actor_presentation_id(&row.actor_id)),
     );
     let collision_public_display = display_name
         .as_ref()

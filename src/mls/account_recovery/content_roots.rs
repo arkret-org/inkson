@@ -461,7 +461,9 @@ async fn restore_history(
                 let index = pcr.recovery_policy_index().await?;
                 historical = Some((pcr, index));
             }
-            let (pcr, index) = historical.as_ref().unwrap();
+            let (pcr, index) = historical
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("historical root policy unavailable"))?;
             let id = index
                 .get(original_ref)
                 .ok_or_else(|| anyhow::anyhow!("root policy original unavailable"))?;

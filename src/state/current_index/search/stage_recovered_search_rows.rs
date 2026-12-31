@@ -363,7 +363,7 @@ impl CurrentIndex {
             })
             .unwrap_or_default();
         let realm_stream = snapshot
-            .and_then(|snapshot| Some(&snapshot.realm_id))
+            .map(|snapshot| &snapshot.realm_id)
             .or_else(|| incoming.current.as_ref().map(|current| &current.realm_id))
             .map(|realm_id| arkret_wire::StreamRef::Realm {
                 realm_id: realm_id.clone(),

@@ -541,7 +541,7 @@ pub(crate) fn snapshot_covers_account_cut(
     snapshot: &arkret_wire::RealmStateSnapshot,
     current: &arkret_models_collaboration::sync_frames::current_states::AccountStateView,
 ) -> bool {
-    &snapshot.realm_id == &current.realm_id
+    snapshot.realm_id == current.realm_id
         && snapshot.governance_generation >= current.governance_generation
         && current.stream_heads.iter().all(|old| {
             snapshot.visible_stream_heads.iter().any(|new| {

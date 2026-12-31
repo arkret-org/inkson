@@ -350,12 +350,11 @@ impl LocalStateStore {
         self.ensure_cached_loaded();
         for (stream, target) in blocked {
             let key = serde_json::to_string(stream).map_err(|e| e.to_string())?;
-            if let Some(old) = self.cached.degraded_streams.get(&key) {
-                if old.reason == "equivocation"
-                    || old.pending_target_head.stream_position >= target.stream_position
-                {
-                    continue;
-                }
+            if let Some(old) = self.cached.degraded_streams.get(&key)
+                && (old.reason == "equivocation"
+                    || old.pending_target_head.stream_position >= target.stream_position)
+            {
+                continue;
             }
             let last_valid_head = self
                 .cached

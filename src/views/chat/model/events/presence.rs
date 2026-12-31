@@ -30,7 +30,6 @@ pub(crate) fn typing_actor_snapshot_from_signals(
         }
         let Some(expires_at) = value_string_at(body, &["expires_at"])
             .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-            .map(|value| value)
         else {
             continue;
         };
@@ -95,7 +94,6 @@ pub(super) fn sync_presence_timestamp(
         .get(field)
         .and_then(Value::as_str)
         .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-        .map(|value| value)
 }
 
 pub(super) fn sync_presence_event_is_live(event: &Value, now: arkret_canonical::Timestamp) -> bool {

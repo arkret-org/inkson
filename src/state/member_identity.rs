@@ -80,17 +80,17 @@ impl LocalStateStore {
             }));
         }
         for (key, old) in &previous {
-            if cache.get(key) != Some(old) {
-                if let Some(subject) = old.first().and_then(|row| {
+            if cache.get(key) != Some(old)
+                && let Some(subject) = old.first().and_then(|row| {
                     serde_json::from_value::<arkret_sdk::AccountId>(
                         row["subject_account_id"].clone(),
                     )
                     .ok()
-                }) {
-                    self.cached
-                        .member_handle_cache
-                        .remove(&member_handle_cache_key(&subject, Some(realm)));
-                }
+                })
+            {
+                self.cached
+                    .member_handle_cache
+                    .remove(&member_handle_cache_key(&subject, Some(realm)));
             }
         }
         self.cached

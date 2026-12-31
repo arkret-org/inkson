@@ -1058,7 +1058,7 @@ pub fn voluntary_join_context(
                 arkret_wire::ProtocolTimeToleranceScenario::CallVoluntary
                     .rule()
                     .max_lifetime_ms
-                    .expect("voluntary call lifetime"),
+                    .ok_or(RtcClientError::ParticipantBindingInvalid)?,
             ),
         nonce,
         proof: (authority.station_id.as_str() != media_service_id)

@@ -72,7 +72,7 @@ pub struct DurableAccountErasureSlot {
 pub enum AccountErasurePollOutcome {
     Status {
         slot: DurableAccountErasureSlot,
-        status: VerifiedErasureStatus,
+        status: Box<VerifiedErasureStatus>,
     },
     OutcomeUnconfirmed(DurableAccountErasureSlot),
 }
@@ -437,7 +437,10 @@ pub async fn poll_or_recover_account_erasure(
                 .await?;
     }
     match result {
-        Ok(status) => Ok(AccountErasurePollOutcome::Status { slot, status }),
+        Ok(status) => Ok(AccountErasurePollOutcome::Status {
+            slot,
+            status: Box::new(status),
+        }),
         Err(err) => {
             let unconfirmed = is_erasure_not_found(
                 ServiceOperationId::GateAccountErasureRequestResourceGetV1,

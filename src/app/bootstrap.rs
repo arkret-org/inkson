@@ -686,12 +686,8 @@ async fn publish_fresh_local_mls_key_package_batch(
         .transpose()
         .map_err(|e| e.to_string())?
         .flatten();
-    let (pending, original) = if let Some(pending) = pending {
-        let bytes = old
-            .as_ref()
-            .expect("decoded pending batch")
-            .as_slice()
-            .to_vec();
+    let (pending, original) = if let Some((pending, original)) = pending.zip(old.as_ref()) {
+        let bytes = original.as_slice().to_vec();
         (pending, bytes)
     } else {
         if count == 0 {

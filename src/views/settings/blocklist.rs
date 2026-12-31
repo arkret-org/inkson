@@ -122,7 +122,7 @@ fn identity_text(identity: &str, location: &str) -> String {
 /// (and any unknown value) maps to `None` — a permanent block.
 fn expiry_choice_to_rfc3339(choice: &str) -> Option<arkret_canonical::Timestamp> {
     let duration = match choice {
-        "1d" => jiff::SignedDuration::from_hours((1) * 24),
+        "1d" => jiff::SignedDuration::from_hours(24),
         "7d" => jiff::SignedDuration::from_hours((7) * 24),
         "30d" => jiff::SignedDuration::from_hours((30) * 24),
         _ => return None,

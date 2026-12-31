@@ -137,7 +137,6 @@ pub(super) fn message_created_at_from_candidates(
 ) -> Option<arkret_canonical::Timestamp> {
     first_string_in_candidates(candidates, &["created_at"])
         .and_then(|created_at| created_at.parse::<arkret_canonical::Timestamp>().ok())
-        .map(|timestamp| timestamp)
 }
 
 pub(super) fn message_protocol_message_id_from_candidates(candidates: &[&Value]) -> Option<String> {

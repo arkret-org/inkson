@@ -64,7 +64,6 @@ pub fn is_valid_strand_stage(stage: &str) -> bool {
 }
 
 /// Bind stage writes to the accepted Strand revision, including initialization.
-
 pub fn strand_stage_set(
     realm_id: &str,
     actor: &str,

@@ -19,10 +19,24 @@ use inkson::push::{
 };
 
 fn request_with_push_key(push_key: &str) -> chime::ChimePushRegisterDeviceRequest {
-    let mut request = chime::ChimePushRegisterDeviceRequest::default();
-    request.device_id = "dev_inkson".to_owned();
-    request.push_key = push_key.to_owned();
-    request
+    let config = chime::PushDeviceConfig {
+        account_id: None,
+        device_id: "ak:device:01904100-0000-7000-8000-000000000007",
+        credential: chime::PlatformPushCredential {
+            token: push_key,
+            platform: None,
+        },
+        app_id: None,
+        domestic_app_id: None,
+        visible_notification_opt_in: false,
+        request_id: None,
+    };
+    let binding = chime::GatewayBinding::new(
+        chime::PushGatewayType::Standard,
+        "https://push.example.com/_arkret/edge/push/notify",
+    );
+    chime::build_register_device_request(&config, &binding, &chime::PushPreferences::default())
+        .expect("valid push registration fixture")
 }
 
 #[test]
@@ -39,7 +53,7 @@ fn ensure_production_register_request_blocks_placeholder() {
 
     let message = err.to_string();
     assert!(
-        message.contains("dev_inkson"),
+        message.contains(request.device_id.as_str()),
         "guard error must mention the device id, got: {message}"
     );
     assert!(

@@ -794,7 +794,7 @@ impl AppletPage {
                                                                    authority, applet_id: aid.parse()?, service_id,
                                                                    effective_scope: body.effective_scope.clone(),
                                                                    attempt: crate::outbound_store::applet_audit::AuditAttempt::Revoke {
-                                                                       idempotency_key, plan: preview.revoke_plan, request: Box::new(body), outcome: None,
+                                                                       idempotency_key, plan: Box::new(preview.revoke_plan), request: Box::new(body), outcome: None,
                                                                    },
                                                                }).await
                                                            })

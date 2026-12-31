@@ -64,7 +64,7 @@ pub(super) enum FoundingPrefix {
     Ordinary(arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission),
     Direct(
         arkret_wire::UuidV7,
-        [arkret_wire::EventAdmissionSubmission; 4],
+        Box<[arkret_wire::EventAdmissionSubmission; 4]>,
     ),
 }
 
@@ -165,7 +165,7 @@ impl EventSubmitter {
                 use arkret_models_kernel::authority_commit::{
                     DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
                 };
-                let [create, founder, peer, main] = prefix;
+                let [create, founder, peer, main] = *prefix;
                 let genesis = arkret_wire::EventAdmissionSubmission::with_genesis_material(
                     signed.event().clone(),
                     material,
@@ -444,7 +444,10 @@ impl EventSubmitter {
             }
             QueuedSubmission {
                 event_id: record.queue_id().clone(),
-                request: record.request().unwrap().clone(),
+                request: record
+                    .request()
+                    .ok_or_else(|| anyhow::anyhow!("creator bootstrap request unavailable"))?
+                    .clone(),
                 state: garth::SubmissionState::Queued,
             }
         } else {

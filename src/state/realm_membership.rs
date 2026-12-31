@@ -248,7 +248,6 @@ pub(crate) fn accepted_membership_facts_for_realm(
 pub(crate) fn raw_operation_event_time(record: &RawOperationRecord) -> arkret_canonical::Timestamp {
     raw_operation_path_string(&record.payload, &["created_at"])
         .and_then(|timestamp| timestamp.parse::<arkret_canonical::Timestamp>().ok())
-        .map(|timestamp| timestamp)
         .unwrap_or(record.received_at)
 }
 

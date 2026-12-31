@@ -367,9 +367,13 @@ async fn admit_account_delta(
         else {
             return Ok(false);
         };
-        let old = recovery.prefixes[&w.stream_ref]
-            .head(&w.stream_ref)
-            .unwrap();
+        let Some(old) = recovery
+            .prefixes
+            .get(&w.stream_ref)
+            .and_then(|prefix| prefix.head(&w.stream_ref))
+        else {
+            return Ok(false);
+        };
         let rows = claimed
             .get(&w.stream_ref)
             .map(Vec::as_slice)

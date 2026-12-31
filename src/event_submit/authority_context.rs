@@ -133,10 +133,7 @@ impl EventSubmitter {
                     ),
                     (None, Some(_)) => (),
                     (Some((local, _)), Some((saved, _)))
-                        if local.stream_position < saved.stream_position =>
-                    {
-                        ()
-                    }
+                        if local.stream_position < saved.stream_position => {}
                     _ => anyhow::bail!("Realm profile changed. Reopen Profile before saving."),
                 }
                 Ok(false)

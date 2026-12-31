@@ -31,7 +31,7 @@ pub(crate) enum AuditAttempt {
     },
     Revoke {
         idempotency_key: String,
-        plan: AppletRevokePlan,
+        plan: Box<AppletRevokePlan>,
         request: Box<AppletRevokeRequestBody>,
         outcome: Option<AppletRevokeResponseBody>,
     },
@@ -365,7 +365,7 @@ mod tests {
                     capability_revoke_events: Vec::new(),
                     membership_state_events: Vec::new(),
                 }),
-                plan,
+                plan: Box::new(plan),
                 outcome: None,
             },
         }

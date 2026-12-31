@@ -407,14 +407,14 @@ impl LocalStateStore {
                 current.clone(),
             );
         }
-        if let Some(current) = self.cached.mls_group_state_refs.get(&scope_key) {
-            if current.epoch < record.epoch {
-                let history_key =
-                    historical_mls_state_key(&scope_key, &current.group_id, current.epoch);
-                self.cached
-                    .mls_historical_group_state_refs
-                    .insert(history_key, current.clone());
-            }
+        if let Some(current) = self.cached.mls_group_state_refs.get(&scope_key)
+            && current.epoch < record.epoch
+        {
+            let history_key =
+                historical_mls_state_key(&scope_key, &current.group_id, current.epoch);
+            self.cached
+                .mls_historical_group_state_refs
+                .insert(history_key, current.clone());
         }
         self.cached
             .mls_local_checkpoints

@@ -64,7 +64,6 @@ pub(crate) fn to_device_message_expiry(message: &Value) -> Option<Timestamp> {
         .get("expires_at")
         .and_then(Value::as_str)
         .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-        .map(|expires_at| expires_at)
 }
 
 pub(crate) fn read_scope_for_cursor(_realm_id: &str, topic_id: Option<&str>) -> ReadCursorScope {

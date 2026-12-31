@@ -160,7 +160,6 @@ fn message_raw_operation_from_event(realm_id: &str, event: &Value) -> Option<Raw
         .to_owned();
     let received_at = first_string_in_candidates(&candidates, &["created_at"])
         .and_then(|created_at| created_at.parse::<arkret_canonical::Timestamp>().ok())
-        .map(|timestamp| timestamp)
         .unwrap_or_else(arkret_canonical::Timestamp::now);
     Some(RawOperationRecord {
         operation_id,

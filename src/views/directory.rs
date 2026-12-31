@@ -49,7 +49,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default();
-            let history = serde_json::to_value(&preview.history_access)
+            let history = serde_json::to_value(preview.history_access)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .unwrap_or_default();

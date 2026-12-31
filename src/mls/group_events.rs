@@ -59,7 +59,6 @@ pub(crate) fn build_founding_sidecar_genesis(
     )
     .target_ref(&summary.group_id)
     .build_sdk_event("inkson")
-    .map_err(Into::into)
 }
 
 pub(crate) fn build_creator_mls_genesis_event_for_scope(

@@ -226,7 +226,7 @@ pub async fn fetch_mls_restore_payload(
             BackupKind::SecretStorage => {
                 let state = current
                     .as_ref()
-                    .expect("deposit listing establishes active_series state");
+                    .context("deposit listing missing active_series state")?;
                 let Some(id) = garth::mls::backup_selection::active_series_id(state) else {
                     continue;
                 };
