@@ -646,6 +646,33 @@ fn boot_session_credential_ignores_expired_session_grant() {
 }
 
 #[test]
+fn boot_grant_separates_expiry_from_missing_metadata_and_wrong_binding() {
+    let config = test_client_config(
+        "https://local.host",
+        "did:web:alice.example",
+        "ak:device:01964137-0000-7000-8000-000000000001",
+        "bridge-token",
+    );
+    let account = config.active_account.as_ref().unwrap();
+    let mut grant = session_grant_for_config(3600, &config);
+    let expiry = grant.grant_expires_at.unwrap().as_second();
+    assert_eq!(
+        validate_boot_grant(&grant, account, expiry),
+        Err(BootGrantRejection::Expired)
+    );
+    grant.grant_expires_at = None;
+    assert_eq!(
+        validate_boot_grant(&grant, account, expiry),
+        Err(BootGrantRejection::MissingExpiry)
+    );
+    grant.station_url = url::Url::parse("https://other.local.host").unwrap();
+    assert_eq!(
+        validate_boot_grant(&grant, account, expiry),
+        Err(BootGrantRejection::Binding)
+    );
+}
+
+#[test]
 fn boot_session_credential_ignores_session_grant_for_other_server() {
     let now = arkret_canonical::Timestamp::now().as_second();
     let config = test_client_config(

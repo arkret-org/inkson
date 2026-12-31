@@ -231,7 +231,7 @@ impl CurrentIndex {
         let progress = self.progress_at(realm.as_str(), generation).await?;
         anyhow::ensure!(
             progress_is_complete_cut(&progress, realm),
-            "MLS admission requires a complete verified Realm current cut"
+            AdmissionCutPending
         );
         let prefix = format!("{}target/{}/", self.prefix, hash(&realm.as_str())?);
         let mut after = None::<String>;

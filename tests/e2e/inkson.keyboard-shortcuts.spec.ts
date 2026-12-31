@@ -3,6 +3,19 @@ import { gotoAndDismissRecovery, openKanban, registerStrandsBeforeEach, selectRe
 
 registerStrandsBeforeEach();
 
+test("global shortcuts ignore non-keyboard keydown events", async ({ page }) => {
+  await gotoAndDismissRecovery(page, "/setup/realms");
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const unhandled = await page.evaluate(() =>
+    document.body.dispatchEvent(new Event("keydown", { bubbles: true, cancelable: true }))
+  );
+  expect(unhandled).toBe(true);
+  await page.keyboard.press("Control+/");
+  await expect(page.locator(".shortcut-help-card")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("shortcut help groups implemented actions and reflows with the window", async ({ page }, info) => {
   for (const [width, columns] of [[1440, 3], [900, 2], [390, 1], [320, 1]]) {
     await page.emulateMedia({ colorScheme: width === 900 ? "dark" : "light" });

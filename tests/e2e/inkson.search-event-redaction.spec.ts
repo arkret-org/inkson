@@ -51,8 +51,8 @@ test("current Event cropping withdraws a visible search body and survives reload
   await croppedCut;
   expect(croppedBody).toBeDefined();
   const frame = croppedBody!.trim().split("\n").map(line => JSON.parse(line))
-    .find(frame => frame.realms?.[DEMO_REALM]);
-  const lastEvent = frame.realms[DEMO_REALM].committed_events.at(-1).commit.event_id;
+    .find(frame => frame.realms_page?.[DEMO_REALM]);
+  const lastEvent = frame.realms_page[DEMO_REALM].committed_events.at(-1).commit.event_id;
   // A received frame is not installed until all historical signer material
   // arrives. The fixture CLI validates each proof independently on Windows.
   await expect.poll(() => hasSignerQuery(lastEvent), { timeout: 60_000 }).toBe(true);

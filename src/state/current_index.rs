@@ -265,6 +265,10 @@ pub(crate) struct CurrentRealmProgress {
     pub observed_governance_generation: Option<u64>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("MLS admission requires a complete verified Realm current cut")]
+pub(crate) struct AdmissionCutPending;
+
 /// Admission inputs from one complete, leased local current cut. These are
 /// existing SDK current values, not a second membership or authorization ledger.
 #[derive(Clone, Debug, Default)]

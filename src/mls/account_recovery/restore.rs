@@ -24,7 +24,7 @@ pub fn mls_restore_prompt_required(
 ) -> bool {
     let Some(candidate) = crate::mls::runtime::select_recovery_backup_candidate(list_payload)
     else {
-        tracing::warn!(
+        tracing::debug!(
             target: "recovery_diag",
             actor_id,
             device_id,
@@ -45,7 +45,7 @@ pub fn mls_restore_prompt_required(
     let account_secret_verified =
         crate::mls::runtime::account_mls_secret_verified(secure_store, authority).unwrap_or(false);
     let required = !account_secret_present || !account_secret_verified;
-    tracing::warn!(
+    tracing::debug!(
         target: "recovery_diag",
         actor_id,
         device_id,

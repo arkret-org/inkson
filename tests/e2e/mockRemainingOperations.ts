@@ -290,7 +290,7 @@ export function remainingOperationMock(context: Context) {
     if (operation === "ak.self.agent.participation.resource.get.v1" && agentMatch) {
       const agentId = decodeURIComponent(agentMatch[1]);
       if (!context.agents.has(agentId)) return fail("not_found", "Agent not found");
-      return respond({ agent_id: agentId, participation_entries: [...(participation.get(agentId)?.values() ?? [])] });
+      return respond({ agent_id: agentId, participation_entries: [...(participation.get(agentId)?.values() ?? [])], has_more: false });
     }
 
     if (operation === "ak.open.realm_authority_bundle.read.resolve.v1") {

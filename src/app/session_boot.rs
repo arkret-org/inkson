@@ -1,10 +1,17 @@
 use super::*;
 
-pub(super) fn session_grant_boot_usable(
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum BootGrantRejection {
+    Binding,
+    MissingExpiry,
+    Expired,
+}
+
+pub(super) fn validate_boot_grant(
     grant: &PersistedSessionGrant,
     active_account: &crate::config::ActiveAccountContext,
     now_unix: i64,
-) -> bool {
+) -> Result<(), BootGrantRejection> {
     if grant.grant_ref.issuer_id != grant.audience_id
         || !crate::identity::session_refresh::grant_matches_station(
             grant,
@@ -17,16 +24,17 @@ pub(super) fn session_grant_boot_usable(
         || grant.device_id != active_account.device_id
         || grant.audience_id != active_account.authority.station_id
     {
-        return false;
+        return Err(BootGrantRejection::Binding);
     }
-    if grant.pending_refresh.is_none()
-        && grant
+    if grant.pending_refresh.is_none() {
+        let expiry = grant
             .grant_expires_at
-            .is_none_or(|expires_at| expires_at.as_second() <= now_unix)
-    {
-        return false;
+            .ok_or(BootGrantRejection::MissingExpiry)?;
+        if expiry.as_second() <= now_unix {
+            return Err(BootGrantRejection::Expired);
+        }
     }
-    true
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,7 +256,7 @@ pub(super) fn initial_session_credential_from_state(
         return if config
             .active_account
             .as_ref()
-            .is_some_and(|account| session_grant_boot_usable(grant, account, now_unix))
+            .is_some_and(|account| validate_boot_grant(grant, account, now_unix).is_ok())
         {
             grant.session_grant.as_str().to_owned()
         } else {

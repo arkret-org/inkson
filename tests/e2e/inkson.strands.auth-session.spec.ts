@@ -73,7 +73,7 @@ async function selectRealmAtDurableCut(page: Page, button: Locator) {
   ]);
   expect(response.status()).toBe(200);
   const frames = (await deliveredMockAccountBody(response)).trim().split("\n").map(line => JSON.parse(line));
-  const frame = frames.find(frame => frame.kind === "delta" && frame.realms?.[realm]);
+  const frame = frames.find(frame => frame.kind === "delta" && frame.realms_page?.[realm]);
   expect(frame).toBeDefined();
   expect(frame.cursor).toMatch(/^ak:cursor:/);
   // A mounted shell precedes history verification. This checkpoint is emitted

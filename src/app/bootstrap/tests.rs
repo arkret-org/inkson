@@ -79,7 +79,7 @@ async fn busy_keypackage_maintenance_cannot_report_publication_success() {
         .unwrap();
     let result = maintain_local_mls_key_packages(&endpoint, "unused", &authority, &device).await;
     holder.release().await.unwrap();
-    assert!(result.is_err_and(|error| error.contains("held by another runtime; retry")));
+    assert!(matches!(result, Err(KeyPackageMaintenanceError::Busy)));
     let replacement = crate::keypackage_maintenance::acquire(&endpoint, &authority, &device)
         .await
         .unwrap()

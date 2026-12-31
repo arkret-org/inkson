@@ -203,38 +203,29 @@ pub(super) fn install(
                     // secret, not part of the synchronously hydrated local
                     // snapshot. Restore it before classifying the remaining
                     // credential as an impossible token-only session.
-                    let restored_grant = active_account.get_untracked().as_ref().and_then(|account| {
+                    let account = active_account.get_untracked();
+                    let cached = state_store_for_secure_upgrade.read(|store| store.session_grant());
+                    let had_cached = cached.is_some();
+                    let candidate = cached.or_else(|| {
                         crate::identity::session_refresh::load_account_session_grant_with_secure_store(
-                            account,
+                            account.as_ref()?,
                             secure_store.as_ref(),
-                        )
-                        .ok()
+                        ).ok()
                     });
-                    if state_store_for_secure_upgrade.read(|store| store.session_grant())
-                        .is_none()
-                        && let Some(grant) = restored_grant
-                    {
-                        state_store_for_secure_upgrade.write(|store| store.set_session_grant(Some(grant)));
-                    }
-                    let restored_active_grant =
-                        state_store_for_secure_upgrade.read(|store| store.session_grant());
-                    let restored_grant_present = restored_active_grant.is_some();
-                    let active_grant = restored_active_grant.filter(|grant| {
-                        active_account.get_untracked().as_ref().is_some_and(|account| {
-                            session_grant_boot_usable(
-                                grant,
-                                account,
-                                arkret_canonical::Timestamp::now().as_second(),
-                            )
-                        })
+                    let restored_grant_present = candidate.is_some();
+                    let active_grant = candidate.filter(|grant| {
+                        let validation = account.as_ref().ok_or(BootGrantRejection::Binding)
+                            .and_then(|account| validate_boot_grant(grant, account, arkret_canonical::Timestamp::now().as_second()));
+                        match validation {
+                            Ok(()) => return true,
+                            Err(BootGrantRejection::Expired) => tracing::info!(target: "secure_store", "session grant expired; sign-in required"),
+                            Err(reason) => tracing::warn!(target: "secure_store", ?reason, "invalid session grant rejected during bootstrap"),
+                        }
+                        false
                     });
                     let grant_present = active_grant.is_some();
-                    if restored_grant_present && active_grant.is_none() {
-                        tracing::warn!(
-                            target: "secure_store",
-                            "discarding expired or account-mismatched session grant after secure-store bootstrap"
-                        );
-                        state_store_for_secure_upgrade.write(|store| store.set_session_grant(None));
+                    if had_cached != grant_present {
+                        state_store_for_secure_upgrade.write(|store| store.set_session_grant(active_grant.clone()));
                     }
                     tracing::debug!(
                         target: "secure_store",
@@ -277,10 +268,12 @@ pub(super) fn install(
                         // every self-path write failed. Do not preserve that
                         // impossible half-session; the user must obtain a fresh,
                         // atomically persisted grant through sign-in.
-                        tracing::warn!(
-                            target: "secure_store",
-                            "discarding token-only session after secure-store bootstrap"
-                        );
+                        if !restored_grant_present {
+                            tracing::warn!(
+                                target: "secure_store",
+                                "discarding token-only session after secure-store bootstrap"
+                            );
+                        }
                         if !held_token.is_empty() {
                             token_for_secure_upgrade.revise(|current| *current = String::new());
                         }
@@ -293,7 +286,6 @@ pub(super) fn install(
                             String::new(),
                         );
                     }
-                    let account = active_account.get_untracked().clone();
                     trace_secure_store_bootstrap_stage("session material classified");
                     let user_store = account.as_ref().and_then(|account| {
                         match crate::secure_key_store::UserLocalStore::new(

@@ -773,11 +773,8 @@ impl CommittedRailSource {
     }
 }
 
-pub enum SignalRailSource {
-    Http {
-        stream: arkret_sdk::http_client::SignalSubscribeFrameStream,
-        rail: WebSocketRail,
-    },
+pub enum SignalRailSource<S = arkret_sdk::http_client::SignalSubscribeFrameStream> {
+    Http { stream: S, rail: WebSocketRail },
     Socket(SocketChannel),
 }
 impl SignalRailSource {
@@ -799,26 +796,36 @@ impl SignalRailSource {
         })
     }
 }
-impl garth::signal::SignalFrameSource for SignalRailSource {
+impl<S: garth::signal::SignalFrameSource + garth::MaybeSend> garth::signal::SignalFrameSource
+    for SignalRailSource<S>
+{
     async fn next_frame(
         &mut self,
     ) -> garth::Result<Option<arkret_models_collaboration::SignalStreamFrame>> {
-        match self {
-            Self::Socket(channel) => garth::signal::SignalFrameSource::next_frame(channel).await,
-            Self::Http { stream, rail } => loop {
-                use futures_util::future::{Either, select};
-                if rail.can_open(&WebSocketOpenParameters::Signal(
-                    WebSocketSignalOpenParameters {},
-                )) {
-                    return Err(garth::Error::Http("Signal transport handoff".to_owned()));
+        use futures_util::future::{Either, select};
+        loop {
+            match self {
+                Self::Socket(channel) => {
+                    return garth::signal::SignalFrameSource::next_frame(channel).await;
                 }
-                match select(Box::pin(stream.next_frame()), Box::pin(InksonPacer.pace())).await {
-                    Either::Left((frame, _)) => return Ok(frame?),
-                    Either::Right((paced, _)) => {
-                        paced?;
+                Self::Http { stream, rail } => {
+                    let parameters =
+                        WebSocketOpenParameters::Signal(WebSocketSignalOpenParameters {});
+                    if rail.can_open(&parameters)
+                        && let Some(channel) = rail.open(parameters)?
+                    {
+                        // Retire HTTP before polling the socket. A preferred transport
+                        // becoming ready is not a failed subscription or a retry.
+                        *self = Self::Socket(channel);
+                        continue;
+                    }
+                    match select(Box::pin(stream.next_frame()), Box::pin(InksonPacer.pace())).await
+                    {
+                        Either::Left((frame, _)) => return frame,
+                        Either::Right((paced, _)) => paced?,
                     }
                 }
-            },
+            }
         }
     }
 }

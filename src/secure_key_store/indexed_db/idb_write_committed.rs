@@ -345,7 +345,9 @@ impl IndexedDbSecureKeyStore {
         // stale WebCrypto result must never create a transaction after a newer
         // write/delete has already committed. Skip stale tasks before crypto.
         let _write_guard = write_lock.lock().await;
-        Self::check_mutation(mutations, key, revision)?;
+        if !Self::mutation_is_current(mutations, key, revision)? {
+            return Ok(());
+        }
         let (iv, ct) = Self::subtle_encrypt(crypto_key, plain).await?;
         let entry = Object::new();
         let iv_array = Uint8Array::new_with_length(iv.len() as u32);
@@ -356,8 +358,11 @@ impl IndexedDbSecureKeyStore {
             .map_err(|err| SecureKeyStoreError::Backend(format!("entry iv: {err:?}")))?;
         Reflect::set(&entry, &JsValue::from_str("ct"), &ct_array)
             .map_err(|err| SecureKeyStoreError::Backend(format!("entry ct: {err:?}")))?;
-        Self::check_mutation(mutations, key, revision)?;
-        Self::idb_put_value(db, Self::OBJECT_STORE_ENTRIES, key, entry.as_ref()).await?;
-        Self::check_mutation(mutations, key, revision)
+        if !Self::mutation_is_current(mutations, key, revision)? {
+            return Ok(());
+        }
+        // Background writes coalesce. Durable callers check the revision
+        // again after this await before publishing anything to the cache.
+        Self::idb_put_value(db, Self::OBJECT_STORE_ENTRIES, key, entry.as_ref()).await
     }
 }

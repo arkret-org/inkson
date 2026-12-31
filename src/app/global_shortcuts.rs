@@ -40,7 +40,7 @@ pub(super) fn install(
 
     struct Listener {
         window: web_sys::Window,
-        callback: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+        callback: Closure<dyn FnMut(web_sys::Event)>,
     }
     impl Drop for Listener {
         fn drop(&mut self) {
@@ -56,7 +56,11 @@ pub(super) fn install(
         return;
     };
     let weak = scope.downgrade();
-    let callback = Closure::new(move |event: web_sys::KeyboardEvent| {
+    let callback = Closure::new(move |event: web_sys::Event| {
+        // Synthetic events named "keydown" may have no KeyboardEvent.key.
+        let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() else {
+            return;
+        };
         if event.default_prevented()
             || event.repeat()
             || event.is_composing()

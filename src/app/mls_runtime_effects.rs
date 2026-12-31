@@ -499,7 +499,10 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                             tracing::debug!("local MLS KeyPackage inventory is published");
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "MLS KeyPackage publish bootstrap failed");
+                            match error {
+                                KeyPackageMaintenanceError::Busy => tracing::debug!("MLS KeyPackage maintenance already running; retry scheduled"),
+                                KeyPackageMaintenanceError::Failed(error) => tracing::warn!(%error, "MLS KeyPackage publish bootstrap failed"),
+                            }
                             let attempt = publish_retry_attempt.get_untracked();
                             let retry_after_secs = (2_u64 << attempt.min(5)).min(60);
                             {
@@ -657,6 +660,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                                     admitted_total += reconcile.admitted;
                                     deferred_total += reconcile.deferred;
                                 }
+                                Err(error) if error.is::<crate::state::current_index::AdmissionCutPending>() => {
+                                    deferred_total += 1;
+                                }
                                 Err(error) => failures
                                     .push(format!("{}: {error:?}", short_protocol_id(&realm_id))),
                             }
@@ -671,7 +677,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                         .unwrap_or(true);
                     match &outcome {
                         Ok((admitted, _, failures)) if *admitted > 0 => {
-                            tracing::warn!(
+                            tracing::debug!(
                                 target: "mls_admission",
                                 admitted = *admitted,
                                 "admitted joined members into MLS group"

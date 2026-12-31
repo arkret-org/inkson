@@ -1404,7 +1404,7 @@ export async function mockArkretApi(
         permission_commit_id: null,
         reply_allowed: false,
         call_initiate_allowed: false,
-        allowed_call_media: { audio: false, video: false, screen: false },
+        allowed_call_media: { audio_enabled: false, video_enabled: false, screen_share_enabled: false },
         recording_allowed: false,
         transcription_allowed: false,
       }],
@@ -2380,7 +2380,7 @@ export async function mockArkretApi(
       );
       const frame = {
         kind: "delta",
-        realms: {
+        realms_page: {
           ...Object.fromEntries(
             createdRealms.map((realm) => [
               realm.id,
@@ -2527,7 +2527,7 @@ export async function mockArkretApi(
             : [],
         },
       };
-      for (const [realmId, entry] of Object.entries(frame.realms)) {
+      for (const [realmId, entry] of Object.entries(frame.realms_page)) {
         const fixture = nativeFixtures.get(realmId);
         if (fixture) {
           Object.assign(entry, structuredClone(fixture.account_entry));
@@ -2539,13 +2539,13 @@ export async function mockArkretApi(
       }
       const realmList = inksonWire("mock-realm-list", {
         fixtures: Array.from(nativeFixtures.values()).filter(nativeReadable)
-          .filter((fixture) => Object.hasOwn(frame.realms, String(fixture.snapshot.manifest.realm_id))),
+          .filter((fixture) => Object.hasOwn(frame.realms_page, String(fixture.snapshot.manifest.realm_id))),
       });
-      for (const realmId of Object.keys(frame.realms)) {
+      for (const realmId of Object.keys(frame.realms_page)) {
         if (
           (requestedRealms && !requestedRealms.includes(realmId)) ||
           (selectedStreams && !selectedStreams.some((stream) => stream.kind === "realm" && stream.realm_id === realmId))
-        ) delete frame.realms[realmId];
+        ) delete frame.realms_page[realmId];
       }
       // Re-deliver the native complete cut, including every held Full, when a
       // known continuation missed accepted writes. Never infer current from a
@@ -3018,7 +3018,7 @@ export async function mockArkretApi(
             next_prepare_input: {
               contact_round_digest:
                 "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-              version: 2,
+              revision: 2,
               predecessor_event_id:
                 "ak:event:ASZZoDGudNfXFZynKh4xcEpb5d8kLZQXRpycxlg1qyW-",
             },

@@ -17,6 +17,36 @@ fn account_wait_targets_have_distinct_channel_identity() {
 fn signal() -> WebSocketOpenParameters {
     WebSocketOpenParameters::Signal(WebSocketSignalOpenParameters::default())
 }
+#[tokio::test]
+async fn signal_handoff_retires_http_without_a_receive_error() {
+    use arkret_models_collaboration::SignalStreamFrame;
+    use garth::signal::SignalFrameSource;
+    struct Http;
+    impl SignalFrameSource for Http {
+        async fn next_frame(&mut self) -> garth::Result<Option<SignalStreamFrame>> {
+            Ok(Some(SignalStreamFrame::Heartbeat))
+        }
+    }
+    let rail = WebSocketRail::default();
+    let mut source = SignalRailSource::Http {
+        stream: Http,
+        rail: rail.clone(),
+    };
+    assert!(matches!(
+        source.next_frame().await.unwrap(),
+        Some(SignalStreamFrame::Heartbeat)
+    ));
+    let connection = SharedConnection::new();
+    connection.set_ready(true);
+    rail.attach(connection.clone());
+    // The first poll must wait for socket data, not return a transport failure.
+    assert!(futures_util::FutureExt::now_or_never(source.next_frame()).is_none());
+    assert!(matches!(&source, SignalRailSource::Socket(_)));
+    assert!(!connection.can_open(&signal()));
+    drop(source);
+    assert!(connection.can_open(&signal()));
+}
+
 fn events() -> WebSocketOpenParameters {
     WebSocketOpenParameters::Events(WebSocketEventsOpenParameters {
         include_authority_signatures: None,

@@ -5,6 +5,39 @@ use serde_json::json;
 use super::*;
 
 #[tokio::test]
+async fn admission_waits_for_a_complete_cut_before_reading_members() {
+    let storage_path = path();
+    let store = index(&storage_path, 0).await;
+    let realm: arkret_sdk::RealmId = REALM.parse().unwrap();
+    assert!(
+        store
+            .read_realm_admission_ready(&realm)
+            .await
+            .unwrap_err()
+            .is::<AdmissionCutPending>()
+    );
+    store
+        .stage_frame(
+            0,
+            &frame(
+                vec![mls_group_row(REALM, 1)],
+                Some(baseline(CURSORS[0], 1, true)),
+            ),
+        )
+        .await
+        .unwrap()
+        .finish();
+    assert!(
+        store
+            .read_realm_admission_ready(&realm)
+            .await
+            .unwrap()
+            .mls_group
+            .is_some()
+    );
+}
+
+#[tokio::test]
 async fn signal_strand_reader_requires_complete_cut_and_exact_typed_subject() {
     let storage_path = path();
     let store = index(&storage_path, 0).await;

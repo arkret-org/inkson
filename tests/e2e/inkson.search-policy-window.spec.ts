@@ -48,8 +48,8 @@ test("current retention Policy withdraws and restores the same search body at it
   await update;
   expect(policyBody).toBeDefined();
   const frame = policyBody!.trim().split("\n").map(line => JSON.parse(line))
-    .find(frame => frame.realms?.[DEMO_REALM]);
-  const entry = frame.realms[DEMO_REALM];
+    .find(frame => frame.realms_page?.[DEMO_REALM]);
+  const entry = frame.realms_page[DEMO_REALM];
   const lastEvent = entry.committed_events.at(-1).commit.event_id;
   await expect.poll(() => hasSignerQuery(lastEvent), { timeout: 60_000 }).toBe(true);
   const policy = entry.current.entries.find((row: any) => row.selector.kind === "policy").value;

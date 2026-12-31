@@ -207,6 +207,49 @@ async fn concurrent_page_batches_leave_only_the_winners_root_and_pages() {
 }
 
 #[wasm_bindgen_test(async)]
+async fn superseded_background_writes_cannot_overwrite_a_durable_value() {
+    let service = format!("coalesced-writes-{}", js_sys::Date::now());
+    let writer = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    writer.store_secret("item", "first").unwrap();
+    writer.store_secret("item", "second").unwrap();
+    writer.store_secret_durable("item", "latest").await.unwrap();
+    drop(writer);
+    let reader = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    assert_eq!(
+        reader.get_secret("item").unwrap().as_deref(),
+        Some("latest")
+    );
+}
+
+#[wasm_bindgen_test(async)]
+async fn superseded_durable_write_must_not_report_success() {
+    let service = format!("durable-race-{}", js_sys::Date::now());
+    let writer = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    let (first, latest) = tokio::join!(
+        biased;
+        writer.store_secret_durable("item", "first"),
+        writer.store_secret_durable("item", "latest"),
+    );
+    assert!(
+        first
+            .unwrap_err()
+            .to_string()
+            .contains("secret mutation superseded")
+    );
+    latest.unwrap();
+    assert_eq!(
+        writer.get_secret("item").unwrap().as_deref(),
+        Some("latest")
+    );
+    drop(writer);
+    let reader = IndexedDbSecureKeyStore::new_async(&service).await.unwrap();
+    assert_eq!(
+        reader.get_secret("item").unwrap().as_deref(),
+        Some("latest")
+    );
+}
+
+#[wasm_bindgen_test(async)]
 async fn binary_secret_and_text_round_trip_across_reopen() {
     let service_name = format!("binary-secret-test-{}", js_sys::Date::now());
     let secret = (0_u8..=255).collect::<Vec<_>>();

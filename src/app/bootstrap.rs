@@ -355,12 +355,20 @@ pub(crate) fn local_mls_key_material_hint(
     arkret_sdk::canonical::canonical_sha256(&available).map_err(|error| error.to_string())
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum KeyPackageMaintenanceError {
+    #[error("MLS KeyPackage maintenance is held by another runtime; retry")]
+    Busy,
+    #[error("{0}")]
+    Failed(String),
+}
+
 pub(crate) async fn ensure_local_mls_key_package_inventory(
     base_url: String,
     session_credential: String,
     authority: arkret_sdk::AccountId,
     device_id: arkret_sdk::DeviceId,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, KeyPackageMaintenanceError> {
     let base_scope = server_key(&base_url);
     if base_scope.is_empty() || session_credential.trim().is_empty() {
         return Ok(None);
@@ -384,7 +392,8 @@ pub(crate) async fn manual_refill_local_mls_key_packages(
     }
     Ok(
         maintain_local_mls_key_packages(&base_url, &session_credential, &authority, &device_id)
-            .await?
+            .await
+            .map_err(|error| error.to_string())?
             .published_count,
     )
 }
@@ -401,12 +410,16 @@ async fn maintain_local_mls_key_packages(
     session_credential: &str,
     authority: &arkret_sdk::AccountId,
     device_id: &arkret_sdk::DeviceId,
-) -> Result<LocalMlsKeyPackageMaintenanceOutcome, String> {
+) -> Result<LocalMlsKeyPackageMaintenanceOutcome, KeyPackageMaintenanceError> {
     let Some(lease) = crate::keypackage_maintenance::acquire(base_url, authority, device_id)
         .await
-        .map_err(|error| format!("acquire MLS KeyPackage maintenance lease: {error}"))?
+        .map_err(|error| {
+            KeyPackageMaintenanceError::Failed(format!(
+                "acquire MLS KeyPackage maintenance lease: {error}"
+            ))
+        })?
     else {
-        return Err("MLS KeyPackage maintenance is held by another runtime; retry".to_owned());
+        return Err(KeyPackageMaintenanceError::Busy);
     };
     let outcome = run_local_mls_key_package_maintenance_cycle(
         base_url,
@@ -421,8 +434,7 @@ async fn maintain_local_mls_key_packages(
         .map_err(|error| format!("release MLS KeyPackage maintenance lease: {error}"));
     match (outcome, release) {
         (Ok(outcome), Ok(())) => Ok(outcome),
-        (Err(error), _) => Err(error),
-        (Ok(_), Err(error)) => Err(error),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(KeyPackageMaintenanceError::Failed(error)),
     }
 }
 
@@ -1011,7 +1023,8 @@ pub(crate) async fn bootstrap_mls_welcome_for_scope(
             authority.clone(),
             device_id.clone(),
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
     }
 
     tracing::debug!(
