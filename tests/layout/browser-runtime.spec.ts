@@ -165,7 +165,6 @@ test("timeline publishes only real visible rows after scrolling and resizing", a
     const snapshots: number[][] = [];
     const bridge = mountVirtualTimeline({feed_id:"feed"}, (value: any) => {
       range = [value.visible_start, value.visible_end];
-      bridge.update({ack:true});
     });
     const settle = async () => {
       for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);

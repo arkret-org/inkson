@@ -67,28 +67,23 @@ pub(super) fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
             .collect::<BTreeSet<_>>()
     });
     let local_keys = scope.bond({
-        let app = board.app.clone();
+        let operations = board.reads.operations;
         let realm = board.local_realm.clone();
         move || {
-            let _ = app.state_revision.get();
-            app.state_store.read(|store| {
-                store.with_unoverlaid_account_fields(|state| {
-                    state
-                        .raw_operations
-                        .iter()
-                        .filter(|row| {
-                            row.realm_id.as_deref() == Some(realm.as_str())
-                                && row.payload.get("effect").is_some()
-                        })
-                        .filter_map(|row| {
-                            Some((
-                                raw_operation_create_target_id(&row.payload)?,
-                                row.operation_id.clone(),
-                            ))
-                        })
-                        .collect::<BTreeMap<_, _>>()
+            operations
+                .get()
+                .iter()
+                .filter(|row| {
+                    row.realm_id.as_deref() == Some(realm.as_str())
+                        && row.payload.get("effect").is_some()
                 })
-            })
+                .filter_map(|row| {
+                    Some((
+                        raw_operation_create_target_id(&row.payload)?,
+                        row.operation_id.clone(),
+                    ))
+                })
+                .collect::<BTreeMap<_, _>>()
         }
     });
     let phase = scope.bond({
@@ -102,16 +97,7 @@ pub(super) fn board_grid(scope: &Scope, board: Board, add_list: View) -> View {
             let pending = if selected {
                 None
             } else {
-                board.app.state_store.read(|store| {
-                    store
-                        .with_unoverlaid_account_fields(|state| {
-                            pending_board_creates_from_ops(
-                                &state.raw_operations,
-                                &board.local_realm,
-                            )
-                        })
-                        .pop()
-                })
+                board.reads.pending.get().pop()
             };
             Some((selected, pending))
         }

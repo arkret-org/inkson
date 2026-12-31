@@ -118,6 +118,8 @@ async fn accepted_card_updates_keep_the_open_card_composer_and_save_button() {
     let write_ready = scope.cage(true);
     let create_ready = scope.cage(false);
     let board = Board {
+        reads: BoardReads::new(scope, &context, &realm),
+        assignees: scope.bond(Default::default),
         app: context.clone(),
         controller,
         realm: realm.clone(),

@@ -61,7 +61,8 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
   if (!feed || !list) return;
   let writtenHeight = null, serializedHeight = null;
   let heights = new Map(), layout = new TimelineLayout(), generation = 0, indices = new Map();
-  let frame = 0, last = '', disposed = false, awaiting = false;
+  let frame = 0, last = '', disposed = false;
+  let mountedStart = -1, mountedEnd = -1;
   let followed = config.follows_latest !== false, pendingOffset = null, lastFocus = null;
   // The same Account/Device/Realm/Strand can briefly lose all disclosed
   // rows during refresh. Retain only its numeric scroll position, never rows.
@@ -178,15 +179,20 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
       }
     }
     const signature = [generation, visibleStart, visibleEnd, window.start, window.end, window.top, window.total].join(':');
-    if (signature !== last && !awaiting) {
+    if (signature !== last) {
       last = signature;
-      awaiting = true;
+      // Publication is synchronous. Only a new slice needs a follow-up
+      // measurement. Real scroll/resize/mutation events schedule independently.
+      if (mountedStart !== window.start || mountedEnd !== window.end) {
+        mountedStart = window.start;
+        mountedEnd = window.end;
+        schedule();
+      }
       publish({ generation, visible_start: visibleStart, visible_end: visibleEnd, ...window });
     }
   }
   function updateRows(next) {
     if (disposed) return;
-    if (next.ack) { awaiting = false; schedule(); return; }
       const offset = origin();
       const index = layout.at(Math.max(0, feed.scrollTop - offset));
       const anchorKey = layout.keys[index];
@@ -198,7 +204,6 @@ export function mountVirtualTimeline(config, publish, savePosition = () => {}) {
       layout = new TimelineLayout(next.keys, heights);
       indices = new Map(next.keys.map((key,index)=>[key,index]));
       generation = next.generation;
-      awaiting = false;
       last = '';
       const focusIndex = next.focus && next.focus !== lastFocus ? layout.keys.indexOf(next.focus) : -1;
       if (!next.focus || focusIndex >= 0) lastFocus = next.focus;

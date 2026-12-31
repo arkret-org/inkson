@@ -16,6 +16,14 @@ fn card_member_roster_reads_complete_current_without_display_projection() {
     let mut store = isolated_store_for_tests("card-current-roster");
     fixture::install_complete_joined_members(&mut store, TEST_REALM_ID, actors.to_vec());
     let rows = card_member_roster(&store, TEST_REALM_ID);
+    let labels = board_assignee_labels(&store, TEST_REALM_ID, actors.iter().cloned().collect());
+    assert_eq!(labels.len(), 2);
+    for actor in &actors {
+        assert_eq!(
+            labels[actor],
+            assignee_label_for_actor(&store, TEST_REALM_ID, &rows, actor)
+        );
+    }
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows.iter()

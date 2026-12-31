@@ -201,7 +201,17 @@ pub(super) fn chat_effects(scope: &Scope, input: ChatEffects<'_>) {
                             })
                         })
                         .flatten();
-                    controller.refresh_strand_watch(watch_base_url.clone(), credential, request);
+                    let cell = request.as_ref().and_then(|target| {
+                        session_context
+                            .state_store
+                            .read(|store| store.strand_watch_dependency(target))
+                    });
+                    controller.refresh_strand_watch(
+                        watch_base_url.clone(),
+                        credential,
+                        request,
+                        cell,
+                    );
                 }
             })
         };
@@ -384,33 +394,42 @@ async move {
 
     let authority_for_connectivity = authority.clone();
     let realm_for_connectivity = selected_realm_id.clone();
-    // Chat survives route prop changes. Cancel the old scope's queue poll and
-    // restart it for the active Account/Realm instead of retaining mount props.
+    // Subscribe before the first read. A Realm or Strand change and an
+    // outbound commit can race a read; neither may publish the old selection.
     {
         let state_store = state_store.clone();
+        let network = context.network_available;
+        let mut changes = crate::outbound_store::subscribe_outbound_changes();
+        let (selection, mut selected) =
+            tokio::sync::watch::channel(selected_channel.get_untracked());
+        scope.effect(move || {
+            let online = network.get();
+            if is_online.get_untracked() != online {
+                event_sink.emit(ChatProjectionEvent::Connectivity(online));
+            }
+            selection.send_replace(selected_channel.get());
+        });
         let _ = scope.spawn(async move {
             let queue_state = state_store.handle();
             loop {
-                let online = navigator_online();
-                if is_online.get_untracked() != online {
-                    event_sink.emit(ChatProjectionEvent::Connectivity(online));
-                }
-                let strand_for_connectivity = selected_channel.get();
-                if let Ok(next) = crate::event_submit::pending_chat_outbound_local_operation_ids(
-                    &authority_for_connectivity,
-                    &realm_for_connectivity,
-                    &strand_for_connectivity,
-                    &queue_state,
-                )
-                .await
+                let strand = selected.borrow_and_update().clone();
+                changes.borrow_and_update();
+                let pending = crate::event_submit::pending_chat_outbound_local_operation_ids(
+                    &authority_for_connectivity, &realm_for_connectivity, &strand, &queue_state,
+                ).await;
+                let retry = pending.is_err();
+                if let Ok(next) = pending
+                    && selected_channel.get_untracked() == strand
+                    && !changes.has_changed().unwrap_or(true)
                     && queued_outbound_local_operation_ids.get_untracked() != next
                 {
-                    {
-                        let next_value = next;
-                        queued_outbound_local_operation_ids.revise(|value| *value = next_value);
-                    };
+                    queued_outbound_local_operation_ids.revise(|value| *value = next);
                 }
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(2_500)).await;
+                tokio::select! {
+                    result = selected.changed() => if result.is_err() { break; },
+                    result = changes.changed() => if result.is_err() { break; },
+                    _ = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(5)), if retry => {},
+                }
             }
         });
     }
@@ -630,8 +649,20 @@ async move {
                 {
                     return;
                 }
+                let Some(session_ttl) =
+                    context
+                        .connected_station_description(&base)
+                        .and_then(|description| {
+                            crate::signal::session_outer_ttl(
+                                description.limits.signal_session_max_ttl_ms,
+                            )
+                            .ok()
+                        })
+                else {
+                    return;
+                };
                 let announce_key = format!(
-                    "{realm}|{actor}|{}|{state}|{}|{heartbeat_tick}",
+                    "{realm}|{actor}|{}|{state}|{}|{heartbeat_tick}|{session_ttl:?}",
                     visibility.as_wire(),
                     status_message.as_deref().unwrap_or("")
                 );
@@ -663,31 +694,31 @@ async move {
                             &base,
                             api_token,
                             |sub| async move {
-                                sub.send_scope_signal(
-                                    arkret_sdk::ScopeRef::Realm {
-                                        realm_id: arkret_sdk::RealmId::new(realm.clone())?,
-                                    },
-                                    &authority,
-                                    &device,
-                                    &material,
-                                    &crate::signal::SignalPayload::Presence {
-                                        state: state.clone(),
-                                        status_message: status_message.clone(),
-                                        last_active_at: None,
-                                    },
-                                    &presence_store,
-                                )
-                                .await
+                                sub.with_session_ttl(session_ttl)
+                                    .send_scope_signal(
+                                        arkret_sdk::ScopeRef::Realm {
+                                            realm_id: arkret_sdk::RealmId::new(realm.clone())?,
+                                        },
+                                        &authority,
+                                        &device,
+                                        &material,
+                                        &crate::signal::SignalPayload::Presence {
+                                            state: state.clone(),
+                                            status_message: status_message.clone(),
+                                            last_active_at: None,
+                                        },
+                                        &presence_store,
+                                    )
+                                    .await
                             },
                         )
                         .await;
                         // The Signal rail is intentionally cursorless and has no
                         // catch-up. Repeat the first presence announcement quickly so
                         // a subscriber reconnect racing this page mount does not stay
-                        // offline until the normal 25-second refresh; subsequent
-                        // announcements keep the normative 20-25 second cadence.
+                        // offline until the Station's steady-state refresh.
                         crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(
-                            presence_heartbeat_delay_secs(heartbeat_tick),
+                            presence_heartbeat_delay_secs(heartbeat_tick, session_ttl),
                         ))
                         .await;
                         let next_tick = (presence_heartbeat_tick.get_untracked()).wrapping_add(1);
@@ -735,13 +766,20 @@ async move {
                             let strand = strand.clone();
                             let readers = readers.clone();
                             async move {
+                                use futures_util::StreamExt;
+                                let http = &http;
+                                let mut pending = futures_util::stream::iter(readers)
+                                    .map(|id| async move {
+                                        let view = crate::identity::agent_participation::view(
+                                            http, &id, session,
+                                        )
+                                        .await;
+                                        (id, view)
+                                    })
+                                    .buffer_unordered(4);
                                 let mut visible = std::collections::BTreeMap::new();
-                                for id in readers {
-                                    if let Some(view) = crate::identity::agent_participation::view(
-                                        &http, &id, session,
-                                    )
-                                    .await
-                                    {
+                                while let Some((id, view)) = pending.next().await {
+                                    if let Some(view) = view {
                                         visible.insert(
                                             id,
                                             participation_allows_public_reply(
@@ -794,10 +832,6 @@ async move {
                 let realm = realm.clone();
                 let actor = actor.clone();
                 move || {
-                    let state_store = context.state_store.clone();
-
-                    let _ = context.state_revision.get();
-
                     let strand = selected_channel.get();
                     let (
                         participants_for_sync,
@@ -822,11 +856,9 @@ async move {
                     // Signal is a cursorless rail. Its admitted live projection and
                     // the visible roster drive this effect independently of account
                     // sync progress, including a roster that arrives after mount.
-                    let snapshot = state_store.read(|value| value.load());
-                    let next_sync_key = presence_projection_refresh_key(
-                        &presence_sync_key,
-                        &snapshot.presence_projection,
-                    );
+                    let (revision, signals) = context.live_presence.get();
+                    let next_sync_key =
+                        format!("{presence_sync_key}|{strand}|{self_label_for_sync}|{revision}");
                     if presence_sync_key_seen.get_untracked().as_str() == next_sync_key {
                         return;
                     }
@@ -835,11 +867,8 @@ async move {
                         presence_sync_key_seen.revise(|value| *value = next_value);
                     };
 
-                    let active_typing = typing_actor_snapshot_from_signals(
-                        &snapshot.presence_projection,
-                        &strand,
-                        &actor,
-                    );
+                    let active_typing =
+                        typing_actor_snapshot_from_signals(&signals, &strand, &actor);
                     if typing_actors_for_sync.get_untracked().as_slice()
                         != active_typing.actors.as_slice()
                         || typing_next_expires_at_ms_for_sync.get_untracked()
@@ -853,7 +882,7 @@ async move {
 
                     let (next_presence, next_labels, next_status_messages) =
                         presence_maps_from_sync_events(
-                            &snapshot.presence_projection,
+                            &signals,
                             &participants_for_sync,
                             &actor,
                             &self_label_for_sync,
@@ -915,6 +944,9 @@ async move {
             let selected_realm_for_load = selected_realm_id.clone();
             let poll_realm = arkret_sdk::RealmId::new(selected_realm_for_load.as_str()).ok();
             let principal_id_for_load = principal_id.clone();
+            let accepted_handle = context.active_account.get_untracked().as_ref()
+                .filter(|active| active.authority == authority_for_initial_sync)
+                .and_then(|_| normalize_account_handle(&context.account_primary_handle.get_untracked()));
             // P0 decrypt-on-read identity: this device's actor + device id let the
             // message projection decrypt remote members' canonical encrypted_content
             // envelopes from the local MLS snapshot.
@@ -978,7 +1010,9 @@ let _claim = claim;
                     return;
                 };
                 let mut loaded_messages = Vec::new();
-                if let Ok(account) =
+                if let Some(label) = accepted_handle {
+                    event_sink.emit(ChatProjectionEvent::AccountDisplayName(label));
+                } else if let Ok(account) =
                     async { crate::transport::account::account_me(&api.sdk_http_client()?).await }
                         .await
                     && crate::mls_api_helpers::principal_core_id(&principal_id_for_load)
@@ -996,7 +1030,16 @@ let _claim = claim;
                 // The main account stream owns account cursors and selected-Realm detail.
                 // Existing local messages and the explicit Realm read below populate this view.
 
-                if !selected_realm_for_load.trim().is_empty()
+                // A current view alone does not certify history. Require both
+                // an authorized complete product cut and its admitted cursor.
+                let covered = poll_realm.as_ref().is_some_and(|realm| state_store.read(|store| {
+                    let stream = arkret_sdk::StreamRef::Realm { realm_id: realm.clone() };
+                    store.current_product_cut_generation(realm.as_str()).is_some()
+                        && store.verified_commit_stream_cursor(&stream).ok().flatten().is_some_and(|head|
+                            store.current_product_view().is_some_and(|view|
+                                view.realm_id == realm.as_str() && view.realm_stream_position == Some(head.stream_position)))
+                }));
+                if !covered && !selected_realm_for_load.trim().is_empty()
                     && let Ok(sub) = api.event_submitter()
                 {
                     // Backfill supplements the local projection and ongoing

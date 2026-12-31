@@ -42,21 +42,23 @@ impl<T> SharedCell<T> {
     }
 
     /// Publish only after the exclusive borrow ends, so observers may read it.
+    pub fn write<R>(&self, write: impl FnOnce(&mut T) -> R) -> R {
+        let result = self.mutate(write);
+        self.revision
+            .send_modify(|revision| *revision = revision.wrapping_add(1));
+        result
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "poisoned owner state must not accept another authority mutation"
     )]
-    pub fn write<R>(&self, write: impl FnOnce(&mut T) -> R) -> R {
-        let result = {
-            let mut value = self
-                .value
-                .lock()
-                .expect("shared owner state is not poisoned");
-            write(&mut value)
-        };
-        self.revision
-            .send_modify(|revision| *revision = revision.wrapping_add(1));
-        result
+    fn mutate<R>(&self, write: impl FnOnce(&mut T) -> R) -> R {
+        let mut value = self
+            .value
+            .lock()
+            .expect("shared owner state is not poisoned");
+        write(&mut value)
     }
 
     pub fn subscribe(&self) -> watch::Receiver<u64> {
@@ -97,6 +99,9 @@ impl SharedStateStore {
 
 pub(crate) struct SharedLocalStateBackend(pub SharedStateStore);
 
+// Cursor, delivery journal and deduplication writes are durable transport
+// bookkeeping. They do not change the presentation. Product commits still use
+// SharedCell::write and cursor readiness has its own projection event.
 impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
     fn load_cursor(
         &self,
@@ -110,10 +115,10 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         cursor: garth::OpaqueCursor,
     ) -> arkret_sdk::Result<()> {
         self.0
-            .write(|store| store.save_client_cursor(scope, cursor))
+            .mutate(|store| store.save_client_cursor(scope, cursor))
     }
     fn clear_cursor(&self, scope: &garth::CursorScope) -> arkret_sdk::Result<()> {
-        self.0.write(|store| store.clear_client_cursor(scope))
+        self.0.mutate(|store| store.clear_client_cursor(scope))
     }
     fn load_account_checkpoint(
         &self,
@@ -127,7 +132,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         checkpoint: garth::AccountCursorCheckpoint,
     ) -> arkret_sdk::Result<()> {
         self.0
-            .write(|store| store.save_account_checkpoint(scope, checkpoint))
+            .mutate(|store| store.save_account_checkpoint(scope, checkpoint))
     }
     fn restore_account_checkpoint(
         &self,
@@ -135,7 +140,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         checkpoint: Option<garth::AccountCursorCheckpoint>,
     ) -> arkret_sdk::Result<()> {
         self.0
-            .write(|store| store.restore_account_checkpoint(scope, checkpoint))
+            .mutate(|store| store.restore_account_checkpoint(scope, checkpoint))
     }
     fn event_seen(&self, event_id: &arkret_sdk::EventId) -> arkret_sdk::Result<bool> {
         Ok(self
@@ -144,7 +149,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
     }
     fn remember_event(&self, event_id: &arkret_sdk::EventId) -> arkret_sdk::Result<()> {
         self.0
-            .write(|store| store.remember_client_core_event(event_id.as_str()));
+            .mutate(|store| store.remember_client_core_event(event_id.as_str()));
         Ok(())
     }
     fn commit_delivery(
@@ -154,7 +159,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         events: Vec<garth::ClientEvent>,
     ) -> arkret_sdk::Result<Option<garth::DeliveryId>> {
         self.0
-            .write(|store| store.commit_client_delivery(scope, cursor, events))
+            .mutate(|store| store.commit_client_delivery(scope, cursor, events))
     }
     fn pending_deliveries(
         &self,
@@ -163,7 +168,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         self.0.read(|store| store.pending_client_deliveries(limit))
     }
     fn ack_delivery(&self, id: garth::DeliveryId) -> arkret_sdk::Result<bool> {
-        self.0.write(|store| store.ack_client_delivery(id))
+        self.0.mutate(|store| store.ack_client_delivery(id))
     }
     fn retry_delivery(
         &self,
@@ -173,7 +178,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         error: String,
     ) -> arkret_sdk::Result<bool> {
         self.0
-            .write(|store| store.retry_client_delivery(id, next_attempt_at_ms, error_class, error))
+            .mutate(|store| store.retry_client_delivery(id, next_attempt_at_ms, error_class, error))
     }
     fn delivery_snapshot(
         &self,
@@ -186,7 +191,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         delivery: crate::state::StoredClientDelivery,
     ) -> arkret_sdk::Result<()> {
         self.0
-            .write(|store| store.restore_client_delivery(delivery))
+            .mutate(|store| store.restore_client_delivery(delivery))
     }
     fn rollback_delivery_commit(
         &self,
@@ -194,7 +199,7 @@ impl crate::client_core::LocalStateBackend for SharedLocalStateBackend {
         previous_cursor: Option<garth::OpaqueCursor>,
         delivery_id: Option<garth::DeliveryId>,
     ) -> arkret_sdk::Result<()> {
-        self.0.write(|store| {
+        self.0.mutate(|store| {
             store.rollback_client_delivery_commit(scope, previous_cursor, delivery_id)
         })
     }
@@ -226,6 +231,24 @@ mod tests {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| state.read(Clone::clone)))
                 .is_err()
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn transport_bookkeeping_does_not_publish_a_product_revision() {
+        use crate::client_core::LocalStateBackend;
+        let directory = tempfile::tempdir().unwrap();
+        let state = SharedCell::new(LocalStateStore::with_path(
+            directory.path().join("state.json"),
+        ));
+        let backend = SharedLocalStateBackend(state.clone());
+        let observer = state.subscribe();
+        let id = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [1; 32]);
+        backend.remember_event(&id).unwrap();
+        assert!(backend.event_seen(&id).unwrap());
+        assert!(!observer.has_changed().unwrap());
+        state.write(|_| ());
+        assert!(observer.has_changed().unwrap());
     }
 
     #[test]

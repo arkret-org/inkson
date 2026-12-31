@@ -38,32 +38,83 @@ pub(super) fn blob_bytes(
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn blob_source(
     scope: &Scope,
     context: Rc<InksonContext>,
     blob: String,
     mime: String,
 ) -> widgets::Resource<String> {
-    #[cfg(not(target_arch = "wasm32"))]
+    use super::blob_urls::ObjectUrl;
+    let registered = Rc::new(std::cell::RefCell::new(None));
+    widgets::resource(scope, move || {
+        registered.borrow_mut().take();
+        let registered = registered.clone();
+        let generation = context.session_generation.get();
+        let account = context.active_account.get();
+        let base = context.base_url.get();
+        let authenticated = !context.token.get().trim().is_empty();
+        let epoch = context.blob_urls.epoch();
+        let request = blob_bytes(context.clone(), blob.clone());
+        let context = context.clone();
+        let reference = crate::wire_helpers::canonical_blob_ref(&blob).to_owned();
+        let mime = mime.clone();
+        async move {
+            let active = account
+                .as_ref()
+                .ok_or("The media account is unavailable.")?;
+            if !authenticated
+                || !context.session_matches(generation, &account)
+                || context.blob_urls.epoch() != epoch
+            {
+                return Err("The media session ended.".into());
+            }
+            let key = (
+                generation,
+                base,
+                active.authority.clone(),
+                active.device_id.clone(),
+                reference,
+                mime.clone(),
+            );
+            let image = context
+                .blob_urls
+                .read(key, async move {
+                    let bytes = request.await?;
+                    ObjectUrl::new(&bytes, &mime)
+                })
+                .await?;
+            if !context.session_matches(generation, &account) || context.blob_urls.epoch() != epoch
+            {
+                return Err("The media session ended.".into());
+            }
+            let url = image.url.clone();
+            *registered.borrow_mut() = Some(image);
+            Ok(url)
+        }
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn blob_source(
+    scope: &Scope,
+    context: Rc<InksonContext>,
+    blob: String,
+    mime: String,
+) -> widgets::Resource<String> {
     let registration = Rc::new(std::cell::RefCell::new(None::<String>));
-    #[cfg(not(target_arch = "wasm32"))]
     let owner = scope.downgrade();
     widgets::resource(scope, move || {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(previous) = registration.borrow_mut().take() {
             context.revoke_native_image(&previous);
         }
         let request = blob_bytes(context.clone(), blob.clone());
         let mime = mime.clone();
-        #[cfg(not(target_arch = "wasm32"))]
         let native_context = context.clone();
-        #[cfg(not(target_arch = "wasm32"))]
         let native_owner = owner.clone();
-        #[cfg(not(target_arch = "wasm32"))]
         let registration = registration.clone();
         async move {
             let bytes = request.await?;
-            #[cfg(not(target_arch = "wasm32"))]
             if mime.starts_with("image/") {
                 // blob_bytes has already rechecked the authenticated account
                 // after transport completion. The provider separately fences

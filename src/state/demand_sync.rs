@@ -709,6 +709,17 @@ impl LocalStateStore {
         frame: &AccountSubscribeFrame,
     ) -> anyhow::Result<()> {
         let Some(segment) = FrameViews::decode(frame)?.baseline else {
+            // A Realm detail baseline can finish in a delta without a global
+            // baseline. Wake waiting readers to check the account and cut again.
+            if frame.realm_invalidations.is_some()
+                || frame.realms_page.as_ref().is_some_and(|page| {
+                    page.entries
+                        .values()
+                        .any(|entry| entry.baseline.is_some() || entry.unavailable.is_some())
+                })
+            {
+                crate::state::notify_current_change();
+            }
             return Ok(());
         };
         anyhow::ensure!(
@@ -805,6 +816,7 @@ impl LocalStateStore {
                 state.mutated.clear();
             }
         }
+        crate::state::notify_current_change();
         Ok(())
     }
 

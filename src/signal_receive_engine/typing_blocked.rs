@@ -167,6 +167,9 @@ impl InksonSignalSink {
                 rejected.push((key, typing.signal));
             }
         }
+        if rejected.is_empty() {
+            return;
+        }
         let Ok(mut live) = self.live.lock() else {
             return;
         };
@@ -182,22 +185,16 @@ impl InksonSignalSink {
         }
         let bodies = live.bodies();
         drop(live);
-        let cached = self
-            .state_store
-            .read(|store| store.load().presence_projection);
-        let mut next = cached.clone();
-        next.retain(|body| {
-            body.get("kind").and_then(Value::as_str) != Some("ak.typing") || bodies.contains(body)
-        });
-        if next != cached {
-            self.state_store
-                .write(|store| store.save_presence_projection(&next));
-        }
+        self.products.live_presence(bodies);
     }
 
     pub(super) async fn refresh_message_streams(&self, now: Timestamp) {
         let mut eligible = Vec::new();
-        for signal in self.products.retained_message_streams() {
+        let retained = self.products.retained_message_streams();
+        if retained.is_empty() {
+            return;
+        }
+        for signal in retained.iter().cloned() {
             let arkret_sdk::SignalPlaintext::MessageStream(_) = &signal.payload else {
                 continue;
             };
@@ -211,7 +208,10 @@ impl InksonSignalSink {
                 eligible.push(signal);
             }
         }
-        self.products.retain_message_streams(&eligible);
+        if eligible.len() != retained.len() && self.products.retained_message_streams() == retained
+        {
+            self.products.retain_message_streams(&eligible);
+        }
     }
 
     pub(super) async fn strand_target_at_verified_cut(
@@ -329,23 +329,25 @@ impl InksonSignalSink {
         let now = crate::clock::now_utc();
         let actor = serde_json::to_value(signal.actor_id()).ok();
         let target = serde_json::to_value(&typing.target_ref).ok();
-        let visible_count = self.state_store.read(|store| {
-            store
-                .load()
-                .presence_projection
-                .iter()
-                .filter(|body| {
-                    body.get("target_ref") == target.as_ref()
-                        && body.get("actor_id") == actor.as_ref()
-                        && body.get("typing").and_then(Value::as_bool) == Some(true)
-                        && body
-                            .get("expires_at")
-                            .and_then(Value::as_str)
-                            .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-                            .is_some_and(|expiry| expiry > now)
-                })
-                .count()
-        });
+        let visible_count = self
+            .live
+            .lock()
+            .map(|live| {
+                live.bodies()
+                    .iter()
+                    .filter(|body| {
+                        body.get("target_ref") == target.as_ref()
+                            && body.get("actor_id") == actor.as_ref()
+                            && body.get("typing").and_then(Value::as_bool) == Some(true)
+                            && body
+                                .get("expires_at")
+                                .and_then(Value::as_str)
+                                .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
+                                .is_some_and(|expiry| expiry > now)
+                    })
+                    .count()
+            })
+            .unwrap_or_default();
         record_signal_receiver_evidence(
             principal,
             epoch,

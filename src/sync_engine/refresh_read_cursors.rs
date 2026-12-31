@@ -523,7 +523,6 @@ impl InksonAccountProjector {
         self.ctx
             .projection_sink
             .sync_status(SyncStatusEvent::Online);
-        refresh_projection_events_from_sync_response(&response, &self.ctx);
         invalidate_projected_device_directories(&response, &self.ctx);
         self.ctx
             .projection_sink

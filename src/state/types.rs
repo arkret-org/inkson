@@ -903,8 +903,6 @@ pub struct ClientLocalState {
     #[serde(default)]
     pub notification_projection: super::account_items::Shared<Vec<StoredNotification>>,
     #[serde(default)]
-    pub presence_projection: super::account_items::Shared<Vec<Value>>,
-    #[serde(default)]
     pub presence_visibility: PresenceVisibility,
     /// Manual presence preference (`ak.presence.preference`,
     /// profiles-presence.md §3.6). Local state is authoritative; the
@@ -1480,7 +1478,6 @@ impl Default for ClientLocalState {
             scheduled_send_account_data: imbl::OrdMap::new(),
             scheduled_send_target_realms: imbl::OrdMap::new(),
             notification_projection: Vec::new().into(),
-            presence_projection: Vec::new().into(),
             presence_visibility: PresenceVisibility::Public,
             presence_preference: PresencePreference::default(),
             to_device_inbox: Vec::new().into(),

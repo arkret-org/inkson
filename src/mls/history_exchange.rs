@@ -141,6 +141,7 @@ pub(crate) async fn reconcile(
     state: &StateStoreHandle,
     realm: &RealmId,
     snapshot: &crate::realm_events_engine::OwnRealmSnapshot,
+    pages: &[garth::own_station_results::OwnStationScanPage],
 ) -> anyhow::Result<()> {
     let active = require_reader(source, state)?;
     let actor = ActorId::account(active.authority.clone());
@@ -168,12 +169,20 @@ pub(crate) async fn reconcile(
         "history current Realm differs"
     );
     let input = idle::Input::capture(source, state, snapshot, &originals)?;
-    if cache
+    let Some(completed) = cache
         .idle_history_exchanges
         .begin(realm, &input, controls.is_empty())
-    {
+    else {
         return Ok(());
-    }
+    };
+    let suffix = if controls.is_empty() {
+        idle::message_suffix(&input, snapshot, pages, &originals)?
+    } else {
+        None
+    };
+    let incremental = suffix
+        .as_ref()
+        .is_some_and(|(prior, _)| completed.as_ref() == Some(prior));
     observe_exchange("accepted_controls_loaded", controls.len(), None);
     let mut missing = false;
     let mut cut = None::<CommittedEventRef>;
@@ -187,10 +196,26 @@ pub(crate) async fn reconcile(
             continue;
         }
         key_originals.push(event);
-        let dependency =
-            garth::own_station_results::read_window_dependency_by_event_id(source, &event.event_id)
-                .await?;
-        let full = dependency.full()?;
+        // These live pages already crossed native scan, signer and durable
+        // checkpoint verification in this session. Never use a retained row
+        // or a subscription hint as an independent original.
+        let dependency;
+        let full = if let Some(full) = suffix
+            .as_ref()
+            .and_then(|(_, added)| added.get(&event.event_id))
+        {
+            source.check_session()?;
+            *full
+        } else if incremental {
+            continue;
+        } else {
+            dependency = garth::own_station_results::read_window_dependency_by_event_id(
+                source,
+                &event.event_id,
+            )
+            .await?;
+            dependency.full()?
+        };
         anyhow::ensure!(
             full.event == *event,
             "retained history differs from its native original"

@@ -126,6 +126,7 @@ impl ChatController {
                         target.base_url,
                         target.credential,
                         Some(target.request),
+                        None,
                     );
                 }
             }

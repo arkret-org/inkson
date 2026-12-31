@@ -193,14 +193,10 @@ mod native {
     }
 }
 
-// Browser callbacks populate the inbox without a cross-callback waker.
-// Use the same polling cadence as the Garth channel adapters.
-#[cfg(any(target_arch = "wasm32", test))]
-const BROWSER_POLL: std::time::Duration = std::time::Duration::from_millis(5);
-
 #[cfg(any(target_arch = "wasm32", test))]
 #[derive(Default)]
 struct BrowserInbox {
+    changed: std::rc::Rc<tokio::sync::Notify>,
     messages: std::collections::VecDeque<WebSocketInbound>,
     opened: bool,
     failed: bool,
@@ -211,6 +207,7 @@ async fn await_browser_upgrade(
     inbox: &std::cell::RefCell<BrowserInbox>,
     timeout: std::time::Duration,
 ) -> garth::Result<()> {
+    let changed = inbox.borrow().changed.clone();
     let deadline = crate::runtime_helpers::sleep_for(timeout);
     tokio::pin!(deadline);
     loop {
@@ -236,7 +233,7 @@ async fn await_browser_upgrade(
         tokio::select! {
             biased;
             _ = &mut deadline => return Err(garth::Error::Protocol("the WebSocket upgrade timed out".to_owned())),
-            _ = crate::runtime_helpers::sleep_for(BROWSER_POLL) => {}
+            _ = changed.notified() => {}
         }
     }
 }
@@ -282,6 +279,7 @@ mod browser {
                     None => WebSocketInbound::Binary,
                 };
                 message_inbox.borrow_mut().messages.push_back(entry);
+                message_inbox.borrow().changed.notify_one();
             });
             socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
 
@@ -291,18 +289,21 @@ mod browser {
                     .borrow_mut()
                     .messages
                     .push_back(WebSocketInbound::Closed(Some(event.code())));
+                close_inbox.borrow().changed.notify_one();
             });
             socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
 
             let error_inbox = inbox.clone();
             let on_error = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
                 error_inbox.borrow_mut().failed = true;
+                error_inbox.borrow().changed.notify_one();
             });
             socket.set_onerror(Some(on_error.as_ref().unchecked_ref()));
 
             let open_inbox = inbox.clone();
             let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
                 open_inbox.borrow_mut().opened = true;
+                open_inbox.borrow().changed.notify_one();
             });
             socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
 
@@ -351,6 +352,7 @@ mod browser {
     impl WebSocketSocket for PlatformWebSocket {
         fn recv(&mut self) -> BoxSocketFuture<'_, Option<WebSocketInbound>> {
             Box::pin(async move {
+                let changed = self.inbox.borrow().changed.clone();
                 loop {
                     {
                         let mut state = self.inbox.borrow_mut();
@@ -361,7 +363,7 @@ mod browser {
                             return Ok(None);
                         }
                     }
-                    crate::runtime_helpers::sleep_for(BROWSER_POLL).await;
+                    changed.notified().await;
                 }
             })
         }

@@ -237,12 +237,17 @@ impl InksonSignalSink {
         let Ok(mut live) = self.live.lock() else {
             return;
         };
+        if live.bodies.is_empty() {
+            return;
+        }
         let blocklist = self.state_store.read(|store| store.client_blocklist());
         let before = live.bodies.len();
         live.bodies.retain(|_, body| {
             body.body.get("kind").and_then(Value::as_str) != Some("ak.typing")
                 || body.typing.as_ref().is_some_and(|typing| {
-                    typing.session_epoch == crate::identity::device_directory::session_cache_epoch()
+                    !typing_body_blocked(&body.body, &blocklist)
+                        && typing.session_epoch
+                            == crate::identity::device_directory::session_cache_epoch()
                         && typing.recipient
                             == self.state_store.read(|store| store.active_authority())
                         && !self.typing_blocked(&typing.signal, now)
@@ -250,32 +255,9 @@ impl InksonSignalSink {
         });
         let changed = live.expire(now) || live.bodies.len() != before;
         let bodies = changed.then(|| live.bodies());
-        let retained_typing = live
-            .bodies
-            .values()
-            .filter(|body| body.typing.is_some())
-            .map(|body| body.body.clone())
-            .collect::<Vec<_>>();
         drop(live);
-        let cached = self
-            .state_store
-            .read(|store| store.load().presence_projection);
-        // A restarted receiver has no in-memory keys for the prior projection.
-        // Its admitted cached bodies still expire without a new network frame.
-        let mut bodies = bodies.unwrap_or_else(|| cached.to_vec());
-        bodies.retain(|body| {
-            (body.get("kind").and_then(Value::as_str) != Some("ak.typing")
-                || retained_typing.iter().any(|retained| retained == body))
-                && !typing_body_blocked(body, &blocklist)
-                && body
-                    .get("expires_at")
-                    .and_then(Value::as_str)
-                    .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
-                    .is_some_and(|expiry| expiry > now)
-        });
-        if bodies != *cached {
-            self.state_store
-                .write(|store| store.save_presence_projection(&bodies));
+        if let Some(bodies) = bodies {
+            self.products.live_presence(bodies);
         }
     }
 
@@ -359,8 +341,7 @@ impl InksonSignalSink {
         }
         let bodies = live.bodies();
         drop(live);
-        self.state_store
-            .write(|store| store.save_presence_projection(&bodies));
+        self.products.live_presence(bodies);
         Ok(true)
     }
 }

@@ -300,7 +300,6 @@ impl super::ClientLocalState {
             scheduled_send_account_data: _,
             scheduled_send_target_realms: _,
             notification_projection: _,
-            presence_projection: _,
             presence_visibility: _,
             presence_preference: _,
             to_device_inbox: _,
@@ -573,11 +572,6 @@ impl super::ClientLocalState {
             vec!["notification_projection".into()],
             &old.notification_projection,
             &self.notification_projection,
-        )?;
-        changes.sequence(
-            vec!["presence_projection".into()],
-            &old.presence_projection,
-            &self.presence_projection,
         )?;
         changes.scalar(
             vec!["presence_visibility".into()],

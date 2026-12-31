@@ -73,12 +73,10 @@ pub(crate) fn compact_roster(scope: &Scope, context: Rc<InksonContext>, realm: S
         let context = context.clone();
         move || {
             context.state_revision.get();
-            let (members, signals) = context.state_store.read(|store| {
-                (
-                    projected_member_profiles_for_realm(store, &realm),
-                    store.load().presence_projection.to_vec(),
-                )
-            });
+            let members = context
+                .state_store
+                .read(|store| projected_member_profiles_for_realm(store, &realm));
+            let (_, signals) = context.live_presence.get();
             let principal = context
                 .principal_id
                 .get()

@@ -492,21 +492,6 @@ impl LocalStateStore {
         let _ = self.flush();
     }
 
-    /// Replace the local presence projection with decrypted Signal bodies.
-    ///
-    /// v1 removed the plaintext presence bucket from account sync; presence now
-    /// arrives as `ak.presence` AEAD plaintext inside a `SignalEnvelope`, so
-    /// this takes already-decrypted bodies rather than wire envelopes.
-    pub fn save_presence_projection(&mut self, bodies: &[serde_json::Value]) {
-        let events = bodies.to_vec();
-        self.ensure_cached_loaded();
-        if *self.cached.presence_projection == events {
-            return;
-        }
-        *self.cached.presence_projection = events;
-        let _ = self.flush();
-    }
-
     /// Resolve each item against its immutable identity. An isolated stream
     /// retains its originals, but does not authorize pruning those positions.
     pub(crate) fn ingest_recipient_page(

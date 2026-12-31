@@ -341,6 +341,7 @@ pub(super) async fn current_index_maintenance(
     provider: &AccountTransportProvider,
     projector: &InksonAccountProjector,
 ) {
+    let mut idle_generation = None;
     let mut delay = Duration::from_secs(1);
     loop {
         crate::runtime_helpers::sleep_for(delay).await;
@@ -352,9 +353,19 @@ pub(super) async fn current_index_maintenance(
         }
         let index = projector.current_index.lock().await.clone();
         let Some(index) = index else { continue };
+        // Keep the navigation fence responsive without touching storage
+        // again after an idle pass on the same committed generation.
+        let generation = index.maintenance_generation();
+        if generation.is_some() && generation == idle_generation {
+            continue;
+        }
+        idle_generation = None;
         delay = match index.maintain().await {
             Ok(true) => Duration::from_millis(250),
-            Ok(false) => Duration::from_secs(1),
+            Ok(false) => {
+                idle_generation = generation;
+                Duration::from_secs(1)
+            }
             Err(error) => {
                 tracing::debug!(%error, "current index maintenance deferred");
                 Duration::from_secs(5)

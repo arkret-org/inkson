@@ -27,6 +27,22 @@ mod committed_read;
 mod record_tree;
 pub(crate) use committed_read::CommittedAccountRead;
 
+/// Wakes read-only authoring gates. Progress is never an authorization;
+/// each waiter must re-check the exact account, scope, and durable cut.
+fn current_changes() -> &'static tokio::sync::watch::Sender<u64> {
+    static CHANGES: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+        std::sync::OnceLock::new();
+    CHANGES.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+pub(crate) fn notify_current_change() {
+    current_changes().send_modify(|revision| *revision = revision.wrapping_add(1));
+}
+
+pub(crate) fn subscribe_current_changes() -> tokio::sync::watch::Receiver<u64> {
+    current_changes().subscribe()
+}
+
 static COMMITTED_ACCOUNT_CHANGES: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
     std::sync::OnceLock::new();
 

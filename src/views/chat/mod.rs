@@ -52,7 +52,6 @@ mod timeline_surface;
 mod timeline_window;
 pub(crate) use retained_host::retained_discussion_host;
 
-const PRESENCE_HEARTBEAT_SECS: u64 = 25;
 const PRESENCE_STARTUP_RETRY_SECS: u64 = 2;
 
 // Private-state restoration controls sending, not whether the already
@@ -136,11 +135,12 @@ fn trace_private_send_stage(_stage: &'static str) {
     tracing::warn!(target: "sidecar", stage = _stage, "joint Sidecar preparation stage");
 }
 
-fn presence_heartbeat_delay_secs(heartbeat_tick: u64) -> u64 {
+fn presence_heartbeat_delay_secs(heartbeat_tick: u64, ttl: jiff::SignedDuration) -> u64 {
     if heartbeat_tick == 0 {
         PRESENCE_STARTUP_RETRY_SECS
     } else {
-        PRESENCE_HEARTBEAT_SECS
+        let seconds = ttl.as_secs() as u64;
+        (seconds * 4 / 5).min(seconds.saturating_sub(5))
     }
 }
 

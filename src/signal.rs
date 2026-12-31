@@ -108,13 +108,21 @@ fn reserve_signal_counter_block_in_file(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut file = std::fs::OpenOptions::new()
+    // Lock a stable sibling before opening the replaceable journal. A lock
+    // on its old inode would allow a second writer to allocate stale values.
+    let lock = std::fs::OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
-        .append(true)
-        .open(path)?;
-    file.lock_exclusive()?;
+        .write(true)
+        .open(path.with_added_extension("lock"))?;
+    lock.lock_exclusive()?;
     let result = (|| -> anyhow::Result<u64> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(path)?;
         let mut journal = Vec::new();
         file.read_to_end(&mut journal)?;
         if !journal.is_empty() && !journal.ends_with(b"\n") {
@@ -124,6 +132,7 @@ fn reserve_signal_counter_block_in_file(
             );
         }
         let mut high_waters = std::collections::BTreeMap::new();
+        let mut records = 0usize;
         for line in journal
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -150,6 +159,7 @@ fn reserve_signal_counter_block_in_file(
                 anyhow::bail!("Signal reservation journal contains a counter rollback");
             }
             high_waters.insert(record.domain, record.next_unreserved);
+            records += 1;
         }
         let first = match high_waters.get(domain).copied() {
             Some(first) if first >= minimum => first,
@@ -169,9 +179,35 @@ fn reserve_signal_counter_block_in_file(
         encoded.push(b'\n');
         file.write_all(&encoded)?;
         file.sync_all()?;
+        drop(file);
+        if records + 1 > 64.max(high_waters.len().saturating_mul(2)) {
+            // Both sides of the atomic replacement include this reservation,
+            // even if the host crashes before the new directory entry settles.
+            high_waters.insert(domain.to_owned(), next_unreserved);
+            let directory = path
+                .parent()
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let mut compact = tempfile::NamedTempFile::new_in(directory)?;
+            for (domain, next_unreserved) in high_waters {
+                serde_json::to_writer(
+                    &mut compact,
+                    &SignalSequenceReservationRecord {
+                        version: 1,
+                        domain,
+                        next_unreserved,
+                    },
+                )?;
+                compact.write_all(b"\n")?;
+            }
+            compact.as_file().sync_all()?;
+            compact.persist(path)?;
+            #[cfg(unix)]
+            std::fs::File::open(directory)?.sync_all()?;
+        }
         Ok(first)
     })();
-    let unlock = fs2::FileExt::unlock(&file);
+    let unlock = fs2::FileExt::unlock(&lock);
     result.and_then(|value| {
         unlock?;
         Ok(value)
@@ -180,8 +216,11 @@ fn reserve_signal_counter_block_in_file(
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+let signalDatabase;
 function openSignalCounters() {
-  return new Promise((resolve, reject) => {
+  if (signalDatabase) return signalDatabase;
+  const clear = () => { if (signalDatabase === pending) signalDatabase = undefined; };
+  const pending = new Promise((resolve, reject) => {
     const request = indexedDB.open("inkson.signal_sequence.v1", 1);
     let blocked = false;
     request.onblocked = () => {
@@ -192,11 +231,15 @@ function openSignalCounters() {
     request.onupgradeneeded = () => request.result.createObjectStore("counters");
     request.onsuccess = () => {
       const db = request.result;
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => { clear(); db.close(); };
+      db.onclose = clear;
       if (blocked) db.close();
       else resolve(db);
     };
   });
+  signalDatabase = pending;
+  pending.catch(clear);
+  return pending;
 }
 
 export async function reserveSignalSequenceBlock(key, blockSize, minimum, allowMissing) {
@@ -206,49 +249,45 @@ export async function reserveSignalSequenceBlock(key, blockSize, minimum, allowM
   if (blockSize <= 0n || minimum < 0n) throw new Error("Invalid Signal counter reservation");
   return navigator.locks.request(key, {mode: "exclusive"}, async () => {
     const db = await openSignalCounters();
-    try {
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction("counters", "readwrite", {durability: "strict"});
-        let reserved;
-        let failure;
-        tx.onabort = () => reject(failure ?? tx.error ?? new Error("Signal reservation aborted"));
-        tx.oncomplete = () => resolve(reserved);
-        const counters = tx.objectStore("counters");
-        const read = counters.get(key);
-        read.onsuccess = () => {
-          try {
-            if (tx.durability !== "strict") throw new Error("Strict Signal counter durability unavailable");
-            // The independent marker detects loss of either store. It never
-            // supplies a counter value, even on first use after a restart.
-            const marker = "indexeddb:v1";
-            const fence = localStorage.getItem(key);
-            const encoded = read.result;
-            const fresh = encoded === undefined;
-            if (fresh && (!allowMissing || fence !== null)) {
-              throw new Error("Signal allocator is missing; recovery is required");
-            }
-            if (!fresh && fence !== marker) {
-              throw new Error("Signal allocator fence is missing or corrupt; recovery is required");
-            }
-            if (!fresh && (typeof encoded !== "string" || !/^[1-9][0-9]*$/.test(encoded))) {
-              throw new Error("Signal counter state is corrupt");
-            }
-            const first = fresh ? minimum : BigInt(encoded);
-            if (first < minimum) throw new Error("Signal counter state rolled back; recovery is required");
-            const next = first + blockSize;
-            if (next > 18446744073709551615n) throw new Error("Signal payload_sequence exhausted");
-            if (fresh) localStorage.setItem(key, marker);
-            counters.put(next.toString(), key);
-            reserved = first.toString();
-          } catch (error) {
-            failure = error;
-            tx.abort();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("counters", "readwrite", {durability: "strict"});
+      let reserved;
+      let failure;
+      tx.onabort = () => reject(failure ?? tx.error ?? new Error("Signal reservation aborted"));
+      tx.oncomplete = () => resolve(reserved);
+      const counters = tx.objectStore("counters");
+      const read = counters.get(key);
+      read.onsuccess = () => {
+        try {
+          if (tx.durability !== "strict") throw new Error("Strict Signal counter durability unavailable");
+          // The independent marker detects loss of either store. It never
+          // supplies a counter value, even on first use after a restart.
+          const marker = "indexeddb:v1";
+          const fence = localStorage.getItem(key);
+          const encoded = read.result;
+          const fresh = encoded === undefined;
+          if (fresh && (!allowMissing || fence !== null)) {
+            throw new Error("Signal allocator is missing; recovery is required");
           }
-        };
-      });
-    } finally {
-      db.close();
-    }
+          if (!fresh && fence !== marker) {
+            throw new Error("Signal allocator fence is missing or corrupt; recovery is required");
+          }
+          if (!fresh && (typeof encoded !== "string" || !/^[1-9][0-9]*$/.test(encoded))) {
+            throw new Error("Signal counter state is corrupt");
+          }
+          const first = fresh ? minimum : BigInt(encoded);
+          if (first < minimum) throw new Error("Signal counter state rolled back; recovery is required");
+          const next = first + blockSize;
+          if (next > 18446744073709551615n) throw new Error("Signal payload_sequence exhausted");
+          if (fresh) localStorage.setItem(key, marker);
+          counters.put(next.toString(), key);
+          reserved = first.toString();
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+    });
   });
 }
 "#)]
@@ -382,6 +421,15 @@ impl SignalPayload {
         actor_id: &arkret_sdk::ActorId,
         sequence: SignalSequence,
     ) -> anyhow::Result<Vec<u8>> {
+        self.to_plaintext_with_limit(actor_id, sequence, self.signal_class().max_ttl())
+    }
+
+    pub(crate) fn to_plaintext_with_limit(
+        &self,
+        actor_id: &arkret_sdk::ActorId,
+        sequence: SignalSequence,
+        outer_ttl: jiff::SignedDuration,
+    ) -> anyhow::Result<Vec<u8>> {
         let plaintext = |result: Result<Vec<u8>, arkret_wire::WireError>, what: &str| {
             result.map_err(|error| anyhow::anyhow!("{what} plaintext encoding failed: {error}"))
         };
@@ -420,7 +468,7 @@ impl SignalPayload {
                 let payload =
                     arkret_sdk::TypingPlaintext::new(sequence.get(), target_ref.clone(), *typing)
                         .map_err(|error| anyhow::anyhow!("typing plaintext rejected: {error}"))?
-                        .with_ttl_ms(self.ttl_ms()?)
+                        .with_ttl_ms(self.ttl_ms(outer_ttl)?)
                         .map_err(|error| anyhow::anyhow!("typing ttl_ms rejected: {error}"))?;
                 plaintext(arkret_sdk::seal_signal_plaintext(&payload), "typing")
             }
@@ -439,7 +487,7 @@ impl SignalPayload {
                     sequence.get(),
                     actor_id.clone(),
                     state,
-                    self.ttl_ms()?,
+                    self.ttl_ms(outer_ttl)?,
                 )
                 .map_err(|error| anyhow::anyhow!("presence plaintext rejected: {error}"))?;
                 if let Some(message) = status_message
@@ -485,8 +533,8 @@ impl SignalPayload {
 
     /// Product TTL in milliseconds, for the profiles whose closed schema has a
     /// `ttl_ms` field.
-    fn ttl_ms(&self) -> anyhow::Result<u64> {
-        u64::try_from(self.ttl().as_millis())
+    fn ttl_ms(&self, outer_ttl: jiff::SignedDuration) -> anyhow::Result<u64> {
+        u64::try_from(self.ttl().min(outer_ttl).as_millis())
             .map_err(|_| anyhow::anyhow!("signal ttl does not fit a plaintext ttl_ms"))
     }
 }
@@ -526,6 +574,17 @@ pub struct SignalHeader {
     pub signal_class: arkret_wire::SignalClass,
     pub sent_at: arkret_canonical::Timestamp,
     pub expires_at: arkret_canonical::Timestamp,
+}
+
+/// Session envelopes use the same outer lifetime for presence and typing.
+/// Reject a malformed advertisement instead of guessing a different limit.
+pub(crate) fn session_outer_ttl(advertised: Option<u64>) -> anyhow::Result<jiff::SignedDuration> {
+    let ttl = advertised.unwrap_or(120_000);
+    anyhow::ensure!(
+        (20_000..=120_000).contains(&ttl),
+        "invalid Station session Signal limit"
+    );
+    Ok(jiff::SignedDuration::from_millis(ttl as i64))
 }
 
 impl SignalHeader {

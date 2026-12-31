@@ -11,6 +11,10 @@
 //! Out of scope for this increment: OpenGraph fetching, syntax
 //! highlighting, lightbox interactions.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod blob_urls;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use blob_urls::BlobUrls;
 mod blob_widgets;
 #[cfg(not(target_arch = "wasm32"))]
 mod external_link;

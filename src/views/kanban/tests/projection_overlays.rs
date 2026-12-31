@@ -552,6 +552,7 @@ async fn accepted_board_create_at_root_replaces_a_seeded_selection_but_preserves
         });
         super::super::effects::mount_effects(
             app.scope(),
+            super::super::BoardReads::new(app.scope(), &context, PENDING_TEST_REALM),
             context.clone(),
             controller,
             app.scope().bond(Vec::new),

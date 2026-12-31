@@ -660,3 +660,21 @@ async fn idle_pump_and_channel_wake_on_commands_and_close() {
         std::task::Poll::Ready(Err(_))
     ));
 }
+
+#[tokio::test]
+async fn waiting_http_rails_wake_on_attachment_and_capacity_release() {
+    let rail = WebSocketRail::default();
+    let parameters = signal();
+    let preferred = rail.wait_until_open(&parameters);
+    tokio::pin!(preferred);
+    assert!(futures_util::poll!(&mut preferred).is_pending());
+    let connection = SharedConnection::new();
+    connection.set_channel_limit(1, 1);
+    rail.attach(connection.clone());
+    assert!(futures_util::poll!(&mut preferred).is_pending());
+    connection.set_ready(true);
+    let owner = connection.open(events()).unwrap().unwrap();
+    assert!(futures_util::poll!(&mut preferred).is_pending());
+    drop(owner);
+    assert!(futures_util::poll!(&mut preferred).is_ready());
+}

@@ -165,8 +165,58 @@ fn spawn_write(app: Rc<InksonContext>, future: impl std::future::Future<Output =
         app.kanban_state.track(key, task);
     }
 }
+#[derive(Clone, Copy)]
+struct BoardReads {
+    operations:
+        glory::Bond<crate::state::account_items::Shared<Vec<crate::state::RawOperationRecord>>>,
+    aliases: glory::Bond<Rc<BTreeMap<String, String>>>,
+    entries: glory::Bond<Rc<Vec<arkret_wire::CurrentState>>>,
+    pending: glory::Bond<Vec<PendingBoardCreate>>,
+}
+
+impl BoardReads {
+    fn new(scope: &Scope, app: &Rc<InksonContext>, realm: &str) -> Self {
+        // IDs may still be holder-local and receipts may supply aliases.
+        // Share the immutable account log; filter only Realm-specific readers.
+        let operations = scope.bond({
+            let app = app.clone();
+            move || {
+                let _ = app.state_revision.get();
+                let _ = app.active_account.get();
+                app.state_store.read(|store| {
+                    store.with_unoverlaid_account_fields(|state| state.raw_operations.clone())
+                })
+            }
+        });
+        let aliases = scope.bond(move || Rc::new(event_derived_target_aliases(&operations.get())));
+        let entries = scope.bond({
+            let app = app.clone();
+            let realm = realm.to_owned();
+            move || {
+                let _ = app.state_revision.get();
+                let _ = app.realm_live_epoch.get();
+                let _ = app.active_account.get();
+                app.state_store
+                    .read(|store| Rc::new(store.realm_current_state_entries(&realm)))
+            }
+        });
+        let pending = scope.bond({
+            let realm = realm.to_owned();
+            move || pending_board_creates_from_ops(&operations.get(), &realm)
+        });
+        Self {
+            operations,
+            aliases,
+            entries,
+            pending,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Board {
+    reads: BoardReads,
+    assignees: glory::Bond<Rc<BTreeMap<arkret_sdk::ActorId, String>>>,
     app: Rc<InksonContext>,
     controller: KanbanController,
     realm: String,
@@ -264,19 +314,16 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
     };
     let fallback = kanban_seed_fallback_allowed();
     let seed = if fallback { seed_columns() } else { Vec::new() };
-    let initial = app.state_store.read(|store| {
-        let state = store.load();
-        let entries = store.realm_current_state_entries(&local_realm);
-        let options = overlay_local_board_space_options(
+    let reads = BoardReads::new(scope, &app, &local_realm);
+    let initial = (
+        overlay_local_board_space_options(
             initial_board_space_options(fallback),
-            &state.raw_operations,
+            &reads.operations.get_untracked(),
             &local_realm,
-            &entries,
-        );
-        let pending =
-            !pending_board_creates_from_ops(&state.raw_operations, &local_realm).is_empty();
-        (options, pending)
-    });
+            &reads.entries.get_untracked(),
+        ),
+        !reads.pending.get_untracked().is_empty(),
+    );
     let board_id = route_board_id(&route).or_else(|| {
         if initial.1 {
             None
@@ -378,6 +425,8 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
             let _ = app.realm_live_epoch.get();
             let active = app.active_account.get();
             let inventory = current_inventory.get();
+            let raw_operations = reads.operations.get();
+            let entries = reads.entries.get();
             app.state_store.read(|decrypt_store| {
                 let Some(board_id) = selected_board.get() else {
                     // An unconfirmed draft has no Space id. The Realm inventory
@@ -391,7 +440,6 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                 }) {
                     return Default::default();
                 }
-                let raw_operations = decrypt_store.load().raw_operations;
                 if decrypt_store.account_scope_read_denied(&seed_realm_id) {
                     return Default::default();
                 }
@@ -430,7 +478,6 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                         BTreeSet::new(),
                     );
                 }
-                let entries = decrypt_store.realm_current_state_entries(&seed_realm_id);
                 presented_columns(
                     &raw_operations,
                     &fallback_containers,
@@ -582,7 +629,27 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
                 })
         })
     };
+    let assignees = scope.bond({
+        let app = app.clone();
+        let realm = local_realm.clone();
+        move || {
+            let _ = app.state_revision.get();
+            let _ = app.realm_live_epoch.get();
+            let _ = app.locale.get();
+            let actors = columns.with(|columns| {
+                columns
+                    .iter()
+                    .flat_map(|column| &column.cards)
+                    .flat_map(card_assigned_actor_ids)
+                    .collect::<BTreeSet<_>>()
+            });
+            app.state_store
+                .read(|store| Rc::new(board_assignee_labels(store, &realm, actors)))
+        }
+    });
     let board = Board {
+        reads,
+        assignees,
         app: app.clone(),
         controller,
         realm: realm.clone(),
@@ -612,6 +679,7 @@ pub fn page(scope: &Scope, app: Rc<InksonContext>, route: Route) -> View {
         matches!(&route, Route::RealmAdminSection { section, .. } if section == "boards");
     effects::mount_effects(
         scope,
+        reads,
         app.clone(),
         controller,
         columns,

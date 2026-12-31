@@ -532,6 +532,10 @@ impl LocalStateStore {
         self.load().pending_principal_registration
     }
 
+    pub(crate) fn has_recovery_material_evidence(&self) -> bool {
+        self.cached.recovery_material_evidence.is_some()
+    }
+
     pub fn recovery_material_evidence(&self) -> Option<RecoveryMaterialEvidence> {
         self.load().recovery_material_evidence
     }

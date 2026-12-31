@@ -53,14 +53,18 @@ impl MessageStreamHub {
     }
 
     fn prune_admitted(&mut self) {
-        self.projection.with(|projection| {
-            self.admitted.revise(|admitted| {
-                admitted.retain(|signal| {
-                    projection
-                        .previews()
-                        .any(|preview| signal_matches_preview(signal, preview))
-                })
-            })
+        self.projection.with_untracked(|projection| {
+            let keep = |signal: &crate::runtime::projection::AdmittedSignal| {
+                projection
+                    .previews()
+                    .any(|preview| signal_matches_preview(signal, preview))
+            };
+            if self
+                .admitted
+                .with_untracked(|admitted| admitted.iter().any(|signal| !keep(signal)))
+            {
+                self.admitted.revise(|admitted| admitted.retain(keep));
+            }
         });
     }
 
@@ -86,12 +90,57 @@ impl MessageStreamHub {
         event: &arkret_sdk::Event,
         verified_sender_endpoint: &arkret_sdk::SignalSequenceEndpoint,
     ) -> garth::Result<Option<garth::MessageStreamPreview>> {
-        self.projection.revise(|projection| {
+        let result = self.projection.revise(|projection| {
             projection.bind_committed_final(event, verified_sender_endpoint, None)
-        })
+        });
+        self.prune_admitted();
+        result
+    }
+
+    pub(crate) fn next_deadline(&self) -> Option<arkret_canonical::Timestamp> {
+        use arkret_models_collaboration::signal_message_stream::{
+            MAX_MESSAGE_STREAM_LIFETIME_SECONDS, MESSAGE_STREAM_STALLED_AFTER_SECONDS,
+        };
+        self.projection
+            .with_untracked(|projection| {
+                projection
+                    .previews()
+                    .map(|preview| {
+                        let expiry = preview.started_at
+                            + jiff::SignedDuration::from_secs(
+                                MAX_MESSAGE_STREAM_LIFETIME_SECONDS as i64,
+                            );
+                        if preview.status == garth::MessageStreamPreviewStatus::Active {
+                            expiry.min(
+                                preview.last_valid_at
+                                    + jiff::SignedDuration::from_secs(
+                                        MESSAGE_STREAM_STALLED_AFTER_SECONDS as i64,
+                                    ),
+                            )
+                        } else {
+                            expiry
+                        }
+                    })
+                    .min()
+            })
+            .into_iter()
+            .chain(
+                self.admitted
+                    .with_untracked(|signals| signals.iter().map(|signal| signal.expires_at).min()),
+            )
+            .min()
     }
 
     pub fn maintain(&mut self, now: arkret_canonical::Timestamp) {
+        if self.next_deadline().is_none_or(|deadline| deadline > now)
+            && !self.projection.with_untracked(|projection| {
+                projection
+                    .previews()
+                    .any(|preview| now < preview.started_at || now < preview.last_valid_at)
+            })
+        {
+            return;
+        }
         self.projection.revise(|projection| {
             projection.mark_stalled(now);
             projection.expire(now);

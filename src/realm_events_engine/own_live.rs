@@ -1,5 +1,6 @@
 //! Ordinary live projection consumes bound own-Station originals. Subscription
 //! frames are hints; only the independent admitted stream scan moves a cursor.
+use arkret_models_collaboration::sync_frames::committed_event_subscribe::AnchoredStreamCommit;
 use arkret_sdk::http_client::own_station_results::OwnStationStateClient;
 use garth::history_recovery::replay_with_admitted_replica;
 use garth::own_station_results::{OwnStationReplica, OwnStationScanPage};
@@ -131,6 +132,7 @@ type HintFrame = arkret_models_collaboration::sync_frames::committed_event_subsc
 /// bounded coordinates so a burst cannot retain dozens of large Event bodies.
 #[derive(Default)]
 struct HintBatch {
+    anchors: Vec<AnchoredStreamCommit>,
     positions: BTreeMap<(StreamRef, u64), arkret_sdk::StreamCommitId>,
     streams: BTreeSet<StreamRef>,
     discover: bool,
@@ -389,6 +391,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
     .await;
     let mut stream = resume.hint_read(opened)?;
     client.check_session()?;
+    let mut admitted_boundary = false;
     if resume.cursor.is_none() {
         let Some(frame) = resume.hint_read(stream.next_frame().await)? else {
             return Ok(None);
@@ -411,7 +414,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                 )),
             };
         }
-        boundary_hints(&frame, realm)?;
+        admitted_boundary = !boundary_hints(&frame, realm)?.streams.is_empty();
         let bytes = serde_json::to_vec(&frame).map_err(protocol)?;
         client.check_session()?;
         if !secrets
@@ -433,38 +436,31 @@ pub(super) async fn subscription<F: Fn() -> bool>(
         ctx.websocket_rail.record_applied_event_control(&frame);
         resume.cursor = frame.cursor;
     }
-    // The bounded hint subscription cannot notify every discovered stream.
-    // Re-enumerate at rollover and while idle or busy so the first 64 cannot
-    // permanently starve another stream. Only verified scans move checkpoints.
-    follow_once(client, realm, projector, is_active, current).await?;
-    // A verified cut is recovery progress even if the long-lived hint read
-    // later times out. Healthy admission must not inherit old transport delays.
+    // Admission already drained the exact selected stream. A resumed
+    // subscription or an empty boundary still needs an independent cut.
+    if !admitted_boundary {
+        follow_once(client, realm, projector, is_active, current).await?;
+    }
     backoff.reset();
     let mut coverage = None;
     let mut rediscovery = Box::pin(crate::runtime_helpers::sleep_for(DISCOVERY_INTERVAL));
     while is_active() {
         client.check_session()?;
-        let frame = loop {
-            use futures_util::future::{Either, select};
-            match select(
-                &mut rediscovery,
-                Box::pin(select(
-                    Box::pin(stream.next_frame()),
-                    Box::pin(crate::runtime_helpers::sleep_for(SUBSCRIBE_CANCEL_POLL)),
-                )),
-            )
-            .await
-            {
-                Either::Left(_) => {
-                    coverage = None;
-                    follow_once(client, realm, projector, is_active, current).await?;
-                    backoff.reset();
-                    rediscovery = Box::pin(crate::runtime_helpers::sleep_for(DISCOVERY_INTERVAL));
-                }
-                Either::Right((Either::Left((frame, _)), _)) => break resume.hint_read(frame)?,
-                Either::Right(_) if !is_active() => return Ok(None),
-                Either::Right(_) => client.check_session()?,
+        let selected = StreamRef::Realm {
+            realm_id: realm.clone(),
+        };
+        let fully_subscribed = current.snapshot().is_some_and(|cut|
+            matches!(cut.visible_stream_heads.as_slice(), [head] if head.stream_ref == selected));
+        let frame = tokio::select! {
+            frame = stream.next_frame() => resume.hint_read(frame)?,
+            _ = &mut rediscovery, if !fully_subscribed => {
+                coverage = None;
+                follow_once(client, realm, projector, is_active, current).await?;
+                backoff.reset();
+                rediscovery = Box::pin(crate::runtime_helpers::sleep_for(DISCOVERY_INTERVAL));
+                continue;
             }
+            _ = ctx.effect.cancelled() => return Ok(None),
         };
         client.check_session()?;
         let Some(mut frame) = frame else {
@@ -513,19 +509,7 @@ pub(super) async fn subscription<F: Fn() -> bool>(
                 if stream.realm_id() != Some(realm) {
                     return Err(protocol("anchored tail names another Realm"));
                 }
-                let scan = client
-                    .scan_commit_stream(&StreamScanRequestBody {
-                        stream_ref: stream.clone(),
-                        direction: arkret_sdk::StreamScanDirection::After(
-                            anchor.stream_position.checked_sub(1),
-                        ),
-                        limit: 1,
-                    })
-                    .await?;
-                let [row] = scan.value()?.committed_events.as_slice() else {
-                    return Err(protocol("missing original for anchored tail"));
-                };
-                garth::own_station_results::match_segment_original(anchor, row.commit())?;
+                hints.anchors.push(anchor.clone());
                 hints.streams.insert(stream.clone());
                 hints.positions.insert(
                     (stream.clone(), anchor.stream_position),
@@ -624,6 +608,7 @@ async fn follow_once<F: Fn() -> bool>(
         is_active,
         current,
         Some(&list_fence),
+        &[],
     )
     .await?;
     Ok(())
@@ -689,6 +674,7 @@ async fn drain_hints<F: Fn() -> bool>(
             is_active,
             current,
             Some(&list_fence),
+            &hints.anchors,
         )
         .await?;
         installed_generation = admitted.generation;
@@ -764,6 +750,7 @@ pub(super) async fn drain<F: Fn() -> bool>(
         is_active,
         current,
         Some(&list_fence),
+        &[],
     )
     .await
     .map(|_| ())
@@ -778,6 +765,7 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
     is_active: &F,
     current: &mut OwnStationReplica,
     list_fence: Option<&crate::state::RealmListReadFence>,
+    anchors: &[AnchoredStreamCommit],
 ) -> garth::Result<HintAdmission> {
     let mut candidate = current.clone();
     let transition = super::PinDisclosureTransition::install(&mut candidate, snapshot)?;
@@ -788,6 +776,36 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
         .map_err(protocol)?;
     let (replica, pages) =
         replay_with_admitted_replica(client, stream, snapshot, saved.as_ref(), candidate).await?;
+    // Match the anchor before publication. The verified live suffix usually
+    // contains its original already. An older tail still needs its exact scan.
+    for anchor in anchors.iter().filter(|anchor| &anchor.stream_ref == stream) {
+        let mut found = false;
+        for page in &pages {
+            if let Some(row) = page.rows()?.iter().find(|row| {
+                row.commit().stream_ref == *stream
+                    && row.commit().stream_position == anchor.stream_position
+            }) {
+                garth::own_station_results::match_segment_original(anchor, row.commit())?;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            let scan = client
+                .scan_commit_stream(&StreamScanRequestBody {
+                    stream_ref: stream.clone(),
+                    direction: arkret_sdk::StreamScanDirection::After(
+                        anchor.stream_position.checked_sub(1),
+                    ),
+                    limit: 1,
+                })
+                .await?;
+            let [row] = scan.value()?.committed_events.as_slice() else {
+                return Err(protocol("missing original for anchored tail"));
+            };
+            garth::own_station_results::match_segment_original(anchor, row.commit())?;
+        }
+    }
     let mut rows = Vec::new();
     let originals = admitted_hint_originals(&pages)?;
     for page in &pages {
@@ -858,7 +876,13 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
             .read(|store| store.historical_content_rosters.clone());
         let previous_revision = history_keys.content_key_revision();
         if let Err(error) = crate::runtime_helpers::boxed_future(|| {
-            crate::mls::history_exchange::reconcile(client, &projector.state_store, realm, snapshot)
+            crate::mls::history_exchange::reconcile(
+                client,
+                &projector.state_store,
+                realm,
+                snapshot,
+                &pages,
+            )
         })
         .await
         {
@@ -1196,6 +1220,9 @@ pub(super) async fn follow_private<F>(
     F: std::future::Future<Output = anyhow::Result<arkret_sdk::http_client::Client>>,
 {
     let mut backoff = garth::ReconnectScope::Realm(realm).schedule();
+    let mut wakeup = projector
+        .state_store
+        .read(|store| store.sidecar_history_wakeup.subscribe());
     let mut unauthorized = false;
     while is_active() {
         let result = async {
@@ -1248,14 +1275,9 @@ pub(super) async fn follow_private<F>(
         // The independent timer also discovers a new head when no frame arrives.
         let mut next = Box::pin(crate::runtime_helpers::sleep_for(discovery_interval));
         while is_active() {
-            use futures_util::future::{Either, select};
-            if let Either::Left(_) = select(
-                &mut next,
-                Box::pin(crate::runtime_helpers::sleep_for(SUBSCRIBE_CANCEL_POLL)),
-            )
-            .await
-            {
-                break;
+            tokio::select! {
+                _ = &mut next => break,
+                changed = wakeup.changed() => if changed.is_err() { return; },
             }
             if projector.state_store.read(|s| {
                 s.private_stream_for_project(&account, realm.as_str())

@@ -393,24 +393,6 @@ pub(super) async fn prefetch_member_identity_proof_keys<
     }
 }
 
-pub(super) fn refresh_projection_events_from_sync_response(
-    response: &AccountFrameStep,
-    ctx: &SyncEngineContext,
-) {
-    let state_store = ctx.state_store.clone();
-    let synced_projection_events = state_store.read(|store| {
-        crate::state::projection::projection_events_from_sync_realms(
-            &response.step.realm_projections,
-            Some(store),
-            Some((&ctx.account.authority, &ctx.account.device_id)),
-        )
-    });
-    for event in synced_projection_events {
-        ctx.projection_sink
-            .projection(ClientProjectionEvent::Account(event));
-    }
-}
-
 pub(super) fn rotate_live_device_id_after_revocation(
     live_device_id: &crate::runtime::input::ValueCell<String>,
 ) {

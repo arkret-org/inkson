@@ -62,6 +62,20 @@ pub fn rail_icon(name: &str) -> View {
 pub fn ui_icon_with_class(name: &str, class: &str) -> View {
     icon(name, class, false)
 }
+// Only static paths from the closed icon table enter this cache. Dynamic
+// diagrams retain their normal lifetime and never expand the map.
+fn icon_commands(path: &'static str) -> Vec<Cmd> {
+    thread_local! {
+        static GEOMETRY: std::cell::RefCell<std::collections::HashMap<&'static str, Vec<Cmd>>> = std::cell::RefCell::default();
+    }
+    GEOMETRY.with_borrow_mut(|paths| {
+        paths
+            .entry(path)
+            .or_insert_with(|| path_commands(path))
+            .clone()
+    })
+}
+
 fn icon(name: &str, class: &str, fixed_size: bool) -> View {
     let path = match name {
         "archive" => "M21 8v13H3V8M1 3h22v5H1V3Zm9 9h4",
@@ -203,7 +217,7 @@ fn icon(name: &str, class: &str, fixed_size: bool) -> View {
             .drawing(GraphicProps {
                 width: 24.0,
                 height: 24.0,
-                commands: path_commands(path),
+                commands: icon_commands(path),
                 stroke: Some(GraphicStroke {
                     color: Color(100, 116, 139, 255),
                     width: 2.0,

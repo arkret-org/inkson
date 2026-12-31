@@ -214,11 +214,11 @@ struct TypingAdmission {
     session_epoch: u64,
 }
 
-struct TypingSessionGuard<'a>(&'a InksonSignalSink);
+struct LiveSessionGuard<'a>(&'a InksonSignalSink);
 
-impl Drop for TypingSessionGuard<'_> {
+impl Drop for LiveSessionGuard<'_> {
     fn drop(&mut self) {
-        self.0.clear_typing();
+        self.0.clear_live_presence();
     }
 }
 
@@ -374,24 +374,11 @@ pub(crate) struct InksonSignalSink {
 }
 
 impl InksonSignalSink {
-    fn clear_typing(&self) {
-        let retained = if let Ok(mut live) = self.live.lock() {
-            let retained = live
-                .bodies
-                .values()
-                .filter(|body| body.typing.is_some())
-                .map(|body| body.body.clone())
-                .collect::<Vec<_>>();
-            live.bodies.retain(|_, body| body.typing.is_none());
-            retained
-        } else {
-            return;
-        };
-        self.state_store.write(|store| {
-            let mut bodies = store.load().presence_projection;
-            bodies.retain(|body| !retained.contains(body));
-            store.save_presence_projection(&bodies);
-        });
+    fn clear_live_presence(&self) {
+        if let Ok(mut live) = self.live.lock() {
+            live.bodies.clear();
+        }
+        self.products.live_presence(Vec::new());
     }
 
     /// One receiver decision.
@@ -709,10 +696,10 @@ pub async fn run_signal_receive_engine(
         call_account: Some(ctx.account.clone()),
         call_http: None,
         state_store: ctx.state_store.clone(),
-        products: ctx.products.clone(),
+        products: ctx.products.for_receiver(),
         live: Mutex::new(LiveSignalProjection::new()),
     };
-    let _typing_session = TypingSessionGuard(&sink);
+    let _live_session = LiveSessionGuard(&sink);
     let receive = run_signal_receive_loop(
         start_generation,
         &generation,
@@ -722,6 +709,7 @@ pub async fn run_signal_receive_engine(
         &sink,
     );
     let clock = async {
+        let mut changes = crate::state::subscribe_committed_account_changes();
         while signal_engine_is_active(
             &ctx,
             &generation,
@@ -733,7 +721,29 @@ pub async fn run_signal_receive_engine(
             sink.refresh_typing(now).await;
             sink.refresh_message_streams(now).await;
             sink.products.advance_clock(now);
-            crate::runtime_helpers::sleep_for(Duration::from_secs(1)).await;
+            let (live_deadline, typing) = sink
+                .live
+                .lock()
+                .map(|live| {
+                    (
+                        live.bodies.values().map(|body| body.expires_at).min(),
+                        live.bodies.values().any(|body| body.typing.is_some()),
+                    )
+                })
+                .unwrap_or_default();
+            let preview = sink.products.preview_deadline();
+            let deadline = live_deadline.into_iter().chain(preview).min();
+            tokio::select! {
+                _ = ctx.effect.cancelled() => break,
+                _ = sink.products.clock_changed.notified() => {},
+                _ = changes.changed(), if typing || preview.is_some() => {},
+                _ = async {
+                    if let Some(deadline) = deadline {
+                        let delay = Duration::try_from(deadline - crate::clock::now_utc()).unwrap_or_default();
+                        crate::runtime_helpers::sleep_for(delay.max(Duration::from_millis(1))).await;
+                    }
+                }, if deadline.is_some() => {},
+            }
         }
     };
     futures_util::pin_mut!(receive, clock);
@@ -766,6 +776,7 @@ async fn run_signal_receive_loop(
             &mut healthy_progress,
         )
         .await;
+        sink.clear_live_presence();
         if !active() {
             break;
         }
@@ -872,30 +883,14 @@ async fn run_signal_receive_attempt(
             .await?;
     let mut received_heartbeat = false;
     while signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
-        let frame = loop {
-            use futures_util::future::{Either, select};
-            match select(
-                Box::pin(stream.next_frame()),
-                Box::pin(crate::runtime_helpers::sleep_for(Duration::from_millis(
-                    250,
-                ))),
-            )
-            .await
-            {
-                Either::Left((frame, _)) => break frame?,
-                Either::Right(_)
-                    if !signal_engine_is_active(
-                        ctx,
-                        generation,
-                        start_generation,
-                        start_profile_id,
-                    ) =>
-                {
-                    return Ok(SignalStreamStopReason::Ended);
-                }
-                Either::Right(_) => {}
-            }
+        let frame = tokio::select! {
+            biased;
+            _ = ctx.effect.cancelled() => return Ok(SignalStreamStopReason::Ended),
+            frame = stream.next_frame() => frame?,
         };
+        if !signal_engine_is_active(ctx, generation, start_generation, start_profile_id) {
+            return Ok(SignalStreamStopReason::Ended);
+        }
         let Some(frame) = frame else {
             return Ok(SignalStreamStopReason::Ended);
         };
@@ -956,6 +951,7 @@ async fn run_signal_receive_attempt(
                     continue;
                 };
                 sink.handle(outcome).await?;
+                sink.products.clock_changed.notify_one();
                 *healthy_progress = true;
             }
             lease @ arkret_models_collaboration::SignalStreamFrame::CallMediaLease { .. } => {

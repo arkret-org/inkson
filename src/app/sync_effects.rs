@@ -239,6 +239,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
     });
 
     let realm_effects = runtime_services.effects.clone();
+    let running_realm = std::cell::RefCell::new(None::<crate::runtime::effects::EffectHandle>);
     let realm_websocket_rail = runtime_services.websocket_rail.clone();
     let state_store = context.state_store.clone();
     let owner = scope.downgrade();
@@ -278,16 +279,23 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 diagnostic.revise(|value| *value = Some(next));
             }
         }
-        if base.trim().is_empty()
-            || session.trim().is_empty()
-            || realm_id.trim().is_empty()
-            || !route_enabled
-            || !sync_bootstrap_complete.get()
+        let active_key = format!("{current_gen}|{realm_id}");
+        let enabled = !base.trim().is_empty()
+            && !session.trim().is_empty()
+            && !realm_id.trim().is_empty()
+            && route_enabled
+            && sync_bootstrap_complete.get();
+        if enabled
+            && realm_events_engine_active_key.get_untracked().as_deref()
+                == Some(active_key.as_str())
         {
             return;
         }
-        let active_key = format!("{current_gen}|{realm_id}");
-        if realm_events_engine_active_key.get_untracked().as_deref() == Some(active_key.as_str()) {
+        if let Some(old) = running_realm.take() {
+            old.cancel();
+        }
+        if !enabled {
+            realm_events_engine_active_key.revise(|key| *key = None);
             return;
         }
         realm_events_engine_active_key.revise(|current| *current = Some(active_key.clone()));
@@ -299,6 +307,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             name: "realm-events".to_owned(),
             generation: current_gen,
         });
+        running_realm.replace(Some(effect.clone()));
         let completion_effects = realm_effects.clone();
         let ctx = crate::realm_events_engine::RealmEventsEngineContext {
             websocket_rail: realm_websocket_rail.clone(),
@@ -322,7 +331,9 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
             )
             .await;
             completion_effects.complete(&effect);
-            if active_key_signal.get_untracked().as_deref() == Some(active_key.as_str()) {
+            if !effect.is_cancelled()
+                && active_key_signal.get_untracked().as_deref() == Some(active_key.as_str())
+            {
                 active_key_signal.revise(|current| *current = None);
             }
         }) {

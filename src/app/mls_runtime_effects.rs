@@ -131,10 +131,41 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
         let context = context.clone();
         let task_scope = scope.clone();
         let task_context = context.clone();
+        let (wake, mut changed) = tokio::sync::watch::channel(());
+        let mut queue = crate::outbound_store::subscribe_outbound_changes();
+        let previous = std::cell::RefCell::new(None);
+        let evidence_store = context.state_store.clone();
+        let revision = context.state_revision;
+        let network = context.network_available;
+        scope.effect(move || {
+            let _ = revision.get();
+            let ready = (
+                secure_store_bootstrap_ready.get(),
+                sync_bootstrap_complete.get(),
+                active_account
+                    .get()
+                    .map(|account| (account.authority, account.device_id, account.server_url)),
+                token.get().is_empty(),
+                network.get(),
+                evidence_store.read(|store| store.has_recovery_material_evidence()),
+            );
+            if previous.borrow().as_ref() != Some(&ready) {
+                *previous.borrow_mut() = Some(ready);
+                wake.send_replace(());
+            }
+        });
         if let Err(error) = crate::runtime_helpers::spawn_owned(&task_scope, async move {
             let state_store = task_context.state_store.clone();
+            let mut retry = false;
+            let mut delay = 5;
             loop {
-                crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(5)).await;
+                tokio::select! {
+                    result = changed.changed() => if result.is_err() { break; },
+                    result = queue.changed() => if result.is_err() { break; },
+                    _ = crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay)), if retry => {},
+                }
+                delay = if retry { (delay * 2).min(120) } else { 5 };
+                retry = false;
                 if !secure_store_bootstrap_ready.get_untracked()
                     || !sync_bootstrap_complete.get_untracked()
                 {
@@ -156,6 +187,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                 {
                     continue;
                 }
+                retry = true;
                 let Ok(vault) = crate::outbound_store::InksonOutboundStore::open(
                     &account.authority,
                     crate::outbound_store::OutboundLane::Standard,
@@ -166,6 +198,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                     Ok(records) => records,
                     Err(_) => continue,
                 };
+                retry = false;
                 for original in records {
                     if original.device_id != account.device_id
                         || original.controller_did != *account.did()
@@ -194,6 +227,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>) {
                             }
                         }
                         Err(error) => {
+                            retry = true;
                             tracing::debug!(%error, "Original Agent ceremony remains pending")
                         }
                     }

@@ -283,22 +283,15 @@ where
             }
             Err(_) => return (WebSocketCloseCode::InternalError, reconnect),
         };
-        let generic = match ingress.decode_server_frame(text.as_bytes()) {
-            Ok(frame) => frame,
-            Err(error) => {
-                let code = error
-                    .close_code
-                    .unwrap_or(WebSocketCloseCode::ProtocolError);
-                let _ = socket.close(code, "frame_schema").await;
-                return (code, reconnect);
-            }
-        };
         let frame = match ingress.decode_server_frame_for_channels(text.as_bytes(), |id| {
             state.channel(id).map(|channel| channel.operation)
         }) {
             Ok(frame) => frame,
             Err(error) => {
-                if let Some(id) = generic.channel_key()
+                // Only a failure needs the generic schema to distinguish a
+                // malformed connection frame from a selector-local mismatch.
+                if let Ok(generic) = ingress.decode_server_frame(text.as_bytes())
+                    && let Some(id) = generic.channel_key()
                     && state.channel(id).is_some()
                 {
                     connection.refuse(id, "channel payload schema mismatch");
@@ -432,7 +425,7 @@ where
                 return (code, reconnect);
             }
             _ => {
-                if connection.publish(frame).is_err() {
+                if connection.publish_received(frame, text.len()).is_err() {
                     let _ = socket
                         .close(WebSocketCloseCode::ProtocolError, "channel_state")
                         .await;

@@ -114,6 +114,7 @@ impl LocalStateStore {
                 view,
                 required_ready,
             });
+        crate::state::notify_current_change();
         Ok(())
     }
 
@@ -247,6 +248,34 @@ impl LocalStateStore {
                     && view.view.complete_cut
             })
             .map(|view| view.generation)
+    }
+
+    /// Invalidation hint only. A missing row never supplies a write preimage
+    /// or an authenticated NeverWritten observation.
+    pub(crate) fn strand_watch_dependency(
+        &self,
+        target: &crate::watch_observation::StrandWatchTarget,
+    ) -> Option<Option<arkret_wire::CurrentState>> {
+        let realm = target.realm_id.as_str();
+        let generation = self.current_product_cut_generation(realm)?;
+        if self.active_authority().as_ref() != target.watcher_actor_id.as_account_id() {
+            return None;
+        }
+        let current = self.current_view.lock().unwrap_or_else(|p| p.into_inner());
+        let view = current.as_ref()?;
+        if view.generation != generation
+            || view.view.realm_id != realm
+            || view.account_key != self.cached_account_key
+            || !view.view.complete_cut
+        {
+            return None;
+        }
+        Some(view.view.entries.iter().find(|row| matches!(row,
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::StrandWatch { strand_id, watcher_actor_id },
+                ..
+            } if strand_id == &target.strand_id && watcher_actor_id == &target.watcher_actor_id
+        )).cloned())
     }
 
     pub(crate) fn member_read_grants(

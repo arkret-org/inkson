@@ -49,6 +49,29 @@ fn nonce_journal_burns_before_seal_and_rejects_missing_rollback_and_torn_tail() 
 }
 
 #[test]
+fn nonce_journal_compaction_preserves_every_counter_and_rejects_rollback() {
+    let path = directory().join("compact.jsonl");
+    reserve_signal_sequence_block_in_file(&path, "business:test", 256).unwrap();
+    for index in 0..64 {
+        assert_eq!(
+            reserve_signal_counter_block_in_file(&path, "nonce:test", 1, index, index == 0)
+                .unwrap(),
+            index
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2);
+    assert!(reserve_signal_counter_block_in_file(&path, "nonce:test", 1, 65, false).is_err());
+    assert_eq!(
+        reserve_signal_counter_block_in_file(&path, "nonce:test", 1, 64, false).unwrap(),
+        64
+    );
+    assert_eq!(
+        reserve_signal_sequence_block_in_file(&path, "business:test", 256).unwrap(),
+        257
+    );
+}
+
+#[test]
 fn nonce_journal_rejects_record_rollback_and_overflow() {
     let path = directory().join("reservations.jsonl");
     reserve_signal_counter_block_in_file(&path, "nonce:test", 1, 0, true).unwrap();

@@ -1,5 +1,32 @@
 use super::*;
 
+pub(super) struct CurrentWait {
+    changes: tokio::sync::watch::Receiver<u64>,
+    commits: tokio::sync::watch::Receiver<u64>,
+    started: web_time::Instant,
+}
+
+impl CurrentWait {
+    pub(super) fn new() -> Self {
+        Self {
+            changes: crate::state::subscribe_current_changes(),
+            commits: crate::state::subscribe_committed_account_changes(),
+            started: web_time::Instant::now(),
+        }
+    }
+
+    pub(super) async fn changed(&mut self) -> bool {
+        let Some(remaining) = Duration::from_secs(15).checked_sub(self.started.elapsed()) else {
+            return false;
+        };
+        tokio::select! {
+            result = self.changes.changed() => result.is_ok(),
+            result = self.commits.changed() => result.is_ok(),
+            _ = crate::runtime_helpers::sleep_for(remaining) => false,
+        }
+    }
+}
+
 impl EventSubmitter {
     // ------------------------------------------------------------- authoring
     //                                                                 gates
@@ -23,7 +50,8 @@ impl EventSubmitter {
         let realm = intent
             .realm_id_opt()
             .ok_or_else(|| anyhow::anyhow!("application scope has no Realm"))?;
-        for _ in 0..60 {
+        let mut wait = super::await_application_current::CurrentWait::new();
+        loop {
             anyhow::ensure!(
                 store.read(|state| state.active_authority().as_ref() == Some(authority)),
                 "application current crossed its Account fence"
@@ -31,7 +59,9 @@ impl EventSubmitter {
             if store.read(|state| {
                 state.current_reset_required() || state.realm_detail_invalidated(realm.as_str())
             }) {
-                crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+                if !wait.changed().await {
+                    break;
+                }
                 continue;
             }
             // Private streams carry their own signed cut, outside the ordinary
@@ -75,12 +105,16 @@ impl EventSubmitter {
                 if store.read(|state| {
                     state.current_reset_required() || state.realm_detail_invalidated(realm.as_str())
                 }) {
-                    crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+                    if !wait.changed().await {
+                        break;
+                    }
                     continue;
                 }
                 return Ok(());
             }
-            crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+            if !wait.changed().await {
+                break;
+            }
         }
         anyhow::bail!("application current is unavailable: Realm baseline is still incomplete")
     }
@@ -166,7 +200,8 @@ impl EventSubmitter {
         let store = self.state_store.as_ref().ok_or_else(|| {
             anyhow::anyhow!("membership authoring requires an account current index")
         })?;
-        for _ in 0..60 {
+        let mut wait = super::await_application_current::CurrentWait::new();
+        loop {
             let location = store.read(|state| state.current_index_location());
             let index = crate::state::CurrentIndex::open_committed(&authority, location, || {
                 store.read(|state| {
@@ -188,7 +223,9 @@ impl EventSubmitter {
             {
                 return Ok(revision);
             }
-            crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+            if !wait.changed().await {
+                break;
+            }
         }
         anyhow::bail!("membership authoring requires a complete verified parent Realm cut")
     }

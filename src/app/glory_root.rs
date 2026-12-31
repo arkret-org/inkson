@@ -299,7 +299,6 @@ fn account_owner(scope: &Scope, context: Rc<InksonContext>) -> View {
         context.services.projection_sink.install(Rc::new(
             super::projection_adapter::ProjectionAdapter::new(
                 context.clone(),
-                context.projection_events,
                 context.sync_cursor,
                 context.connection_status,
                 context.network_state,
@@ -519,7 +518,9 @@ fn install_browser_navigation(scope: &Scope, context: &Rc<InksonContext>) {
                 format!("{route_title} | Inkson | Arkret")
             }
         });
-        if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        if let Some(document) = web_sys::window().and_then(|window| window.document())
+            && document.title() != title
+        {
             document.set_title(&title);
         }
     });

@@ -309,3 +309,39 @@ fn composer_switch_keeps_draft_reply_edit_and_late_results_on_original_chat() {
         "restored a with attachment"
     );
 }
+
+#[test]
+fn watch_reads_follow_the_cell_instead_of_every_publication() {
+    let mut queue = WatchRefreshQueue::<u8>::default();
+    assert!(queue.needs_read(Some(&7), None, false));
+    assert!(queue.enqueue(Some((1, 7))));
+    assert!(!queue.needs_read(Some(&7), None, false));
+    assert!(queue.needs_read(Some(&7), Some(None), false));
+    queue.finish_read();
+    for _ in 0..20 {
+        assert!(!queue.needs_read(Some(&7), None, true));
+        assert!(!queue.needs_read(Some(&7), Some(None), true));
+    }
+    assert!(queue.needs_read(Some(&7), Some(None), false));
+    let updated = arkret_wire::CurrentState::Value {
+        selector: arkret_wire::CurrentSelector::StrandWatch {
+            strand_id: arkret_sdk::StrandId::new(
+                "ak:strand:AWXzIPVUImfYgHnXgbHa3_vgjelzSn9R639KPlpGif5c",
+            )
+            .unwrap(),
+            watcher_actor_id: arkret_sdk::ActorId::account(crate::test_support::authority(
+                "did:web:alice.example",
+            )),
+        },
+        revision: arkret_sdk::CurrentRevision {
+            stream_position: 5,
+            commit_id: arkret_sdk::StreamCommitId::from_digest([7; 32]),
+        },
+        value: serde_json::json!({}),
+    };
+    assert!(queue.needs_read(Some(&7), Some(Some(updated.clone())), true));
+    assert!(!queue.needs_read(Some(&7), Some(Some(updated)), true));
+    assert!(queue.needs_read(Some(&7), Some(None), true));
+    assert!(queue.needs_read(Some(&8), Some(None), true));
+    assert!(queue.needs_read(None, None, true));
+}

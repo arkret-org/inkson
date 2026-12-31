@@ -109,7 +109,10 @@ mod account_persist;
 mod account_store;
 #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
 pub(crate) use account_store::run_browser_account_persist_fault_contract;
-pub(crate) use account_store::{CommittedAccountRead, subscribe_committed_account_changes};
+pub(crate) use account_store::{
+    CommittedAccountRead, notify_current_change, subscribe_committed_account_changes,
+    subscribe_current_changes,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AccountCommitState {
@@ -260,6 +263,7 @@ pub struct LocalStateStore {
     pub(crate) test_checkpoint_secret: String,
     // Reuse only the authenticated prefix admitted by this live account session.
     // Never serialize these capabilities or recreate them from stored cursor bytes.
+    pub(crate) sidecar_history_wakeup: tokio::sync::watch::Sender<()>,
     sidecar_replicas: sidecar_commits::LivePrivateReplicas,
     /// Process-only hydration fences for in-flight secure-cache clears.
     /// Shared by clones and bound to the exact account cache key.
@@ -343,6 +347,7 @@ impl Clone for LocalStateStore {
             mls_receive_overlay: Arc::clone(&self.mls_receive_overlay),
             #[cfg(test)]
             test_checkpoint_secret: self.test_checkpoint_secret.clone(),
+            sidecar_history_wakeup: self.sidecar_history_wakeup.clone(),
             sidecar_replicas: self.sidecar_replicas.clone(),
             e2ee_cache_clears: Arc::clone(&self.e2ee_cache_clears),
             e2ee_cache_reconciliations_seen: self.e2ee_cache_reconciliations_seen.clone(),
@@ -414,6 +419,7 @@ impl Default for LocalStateStore {
             mls_receive_overlay: Arc::new(Mutex::new(MlsReceiveOverlay::default())),
             #[cfg(test)]
             test_checkpoint_secret: String::new(),
+            sidecar_history_wakeup: tokio::sync::watch::channel(()).0,
             sidecar_replicas: Default::default(),
             e2ee_cache_clears: Arc::new(Mutex::new(Default::default())),
             e2ee_cache_reconciliations_seen: imbl::OrdSet::new(),
@@ -446,6 +452,8 @@ fn member_handle_cache_key(
 
 mod read_root;
 mod set_device_authoring_authority;
+mod timeline_inputs;
+pub(crate) use timeline_inputs::TimelineJournals;
 
 #[cfg(test)]
 fn e2ee_safe_persist_state(state: &ClientLocalState) -> ClientLocalState {

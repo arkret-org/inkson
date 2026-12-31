@@ -300,6 +300,10 @@ impl CurrentIndex {
         Ok(reclaimed)
     }
 
+    pub(crate) fn maintenance_generation(&self) -> Option<u64> {
+        (!self.is_poisoned()).then(|| self.generation.load(Ordering::Acquire))
+    }
+
     /// At most two selectors and 200 historical row keys per pass. Logical
     /// coverage removal was already atomic with the frame; this reclaims bytes.
     pub(crate) async fn maintain(&self) -> anyhow::Result<bool> {

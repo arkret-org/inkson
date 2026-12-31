@@ -308,6 +308,7 @@ impl LocalStateStore {
             mls_receive_overlay: Arc::new(Mutex::new(MlsReceiveOverlay::default())),
             #[cfg(test)]
             test_checkpoint_secret: String::new(),
+            sidecar_history_wakeup: tokio::sync::watch::channel(()).0,
             sidecar_replicas: Default::default(),
             e2ee_cache_clears: Arc::new(Mutex::new(Default::default())),
             e2ee_cache_reconciliations_seen: imbl::OrdSet::new(),

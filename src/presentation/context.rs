@@ -13,7 +13,6 @@ use crate::models::{ContactView, RealmTreeNode, ServiceDescribe};
 use crate::routes::Route;
 use crate::runtime::services::RuntimeServices;
 use crate::runtime::session::{CurrentSessionRefresh, LocalRefreshFuture, SessionCoordinator};
-use crate::state::projection::ProjectionEvent;
 use crate::sync_engine::ConnectionState;
 
 mod palettes {
@@ -52,6 +51,7 @@ pub struct InksonContext {
     pub services: RuntimeServices,
     pending_chat_call: RefCell<Option<(Route, Vec<String>)>>,
     pub call_signal_hub: crate::views::call_signals::CallSignalHub,
+    pub live_presence: Cage<(u64, std::rc::Rc<Vec<serde_json::Value>>)>,
     pub message_stream_hub: crate::views::message_streams::MessageStreamHub,
     pub read_receipt_hub: crate::views::read_receipts::ReadReceiptHub,
     pub hosted_sidecar: Cage<Option<crate::sidecar::HostedSidecarState>>,
@@ -68,7 +68,6 @@ pub struct InksonContext {
     pub system_theme_is_night: Cage<bool>,
     pub realm_live_epoch: Cage<u64>,
     pub sync_cursor: Cage<String>,
-    pub projection_events: Cage<Vec<ProjectionEvent>>,
     pub realm_tree_nodes: Cage<Vec<RealmTreeNode>>,
     pub(crate) invite_operations:
         Cage<std::collections::BTreeMap<String, crate::app::InvitationStatus>>,
@@ -132,6 +131,8 @@ pub struct InksonContext {
     pub(crate) native_renderer: RefCell<Option<glory::apace::Renderer>>,
     #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
     native_images: RefCell<Option<std::sync::Arc<super::native_images::ScopedImageRegistry>>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) blob_urls: crate::content::BlobUrls,
 }
 
 impl InksonContext {
@@ -232,6 +233,7 @@ impl InksonContext {
             services,
             pending_chat_call: RefCell::default(),
             call_signal_hub: crate::views::call_signals::CallSignalHub::new(scope),
+            live_presence: scope.cage((0, Default::default())),
             message_stream_hub: crate::views::message_streams::MessageStreamHub::new(scope),
             read_receipt_hub: crate::views::read_receipts::ReadReceiptHub::new(scope),
             hosted_sidecar: scope.cage(None),
@@ -254,7 +256,6 @@ impl InksonContext {
             sync_cursor: scope.cage(crate::app::initial_sync_cursor(
                 initial_snapshot.sync_cursor.clone(),
             )),
-            projection_events: scope.cage(Vec::new()),
             realm_tree_nodes: scope.cage(realm_tree_nodes),
             invite_operations: scope.cage(Default::default()),
             notification_focus: scope.cage(None),
@@ -315,6 +316,8 @@ impl InksonContext {
             native_renderer: RefCell::new(None),
             #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
             native_images: RefCell::new(None),
+            #[cfg(target_arch = "wasm32")]
+            blob_urls: Default::default(),
         });
         let _ = context.account_avatar().begin_read();
         *context_slot.borrow_mut() = Rc::downgrade(&context);
@@ -385,6 +388,8 @@ impl InksonContext {
     }
 
     pub(crate) fn clear_account_projections(&self) {
+        #[cfg(target_arch = "wasm32")]
+        self.blob_urls.clear();
         #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
         if let Some(images) = self.native_images.borrow().as_ref() {
             images.retire();
@@ -396,6 +401,10 @@ impl InksonContext {
         self.realm_navigation.retire_session();
         self.pending_chat_call.take();
         self.call_signal_hub.reset();
+        self.live_presence.revise(|(revision, bodies)| {
+            *revision = revision.wrapping_add(1);
+            *bodies = Default::default();
+        });
         self.message_stream_hub.reset();
         self.read_receipt_hub.reset();
         self.hosted_sidecar.revise(|value| *value = None);
@@ -403,7 +412,6 @@ impl InksonContext {
         self.realm_tree_nodes.revise(Vec::clear);
         self.contact_rows.revise(Vec::clear);
         self.contact_status.revise(|value| *value = None);
-        self.projection_events.revise(Vec::clear);
         self.selected_realm_id.revise(String::clear);
         self.new_space_context_node.revise(String::clear);
         self.requested_panel.revise(|request| *request = None);

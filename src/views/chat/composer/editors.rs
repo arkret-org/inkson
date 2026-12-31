@@ -37,8 +37,18 @@ pub(super) fn edit_draft(
     else {
         return;
     };
+    let base_url = app.base_url.get_untracked();
+    let Some(session_ttl) = app
+        .connected_station_description(&base_url)
+        .and_then(|description| {
+            crate::signal::session_outer_ttl(description.limits.signal_session_max_ttl_ms).ok()
+        })
+    else {
+        return;
+    };
     let target = commands::TypingSignalTarget {
-        base_url: app.base_url.get_untracked(),
+        session_ttl,
+        base_url,
         realm_id: context.selected_realm_id.clone(),
         strand_id: strand,
         authority: context.authority.clone(),

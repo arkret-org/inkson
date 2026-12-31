@@ -3,8 +3,6 @@ use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientProjectionEvent {
-    Account(crate::state::projection::ProjectionEvent),
-    Realm(crate::state::projection::ProjectionEvent),
     CursorCheckpoint { scope: String, cursor: String },
     CursorReset { scope: String },
     DeviceQueue { pending: usize },
@@ -13,7 +11,6 @@ pub enum ClientProjectionEvent {
     HistoryBackupSynced,
     Theme { value: String },
     SelectedRealm { realm_id: String },
-    Reset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +167,12 @@ pub trait SignalProductSink {
     }
     fn retain_message_streams(&self, _eligible: &[AdmittedSignal]) {}
 
+    fn live_presence(&self, _bodies: Vec<serde_json::Value>) {}
+
+    fn preview_deadline(&self) -> Option<arkret_canonical::Timestamp> {
+        None
+    }
+
     fn advance_clock(&self, now: arkret_canonical::Timestamp);
 }
 
@@ -199,17 +202,36 @@ pub type SharedSignalProductSink = Rc<dyn SignalProductSink>;
 #[derive(Clone)]
 pub struct SignalProductRouter {
     sink: Rc<RefCell<SharedSignalProductSink>>,
+    active_receiver: Rc<std::cell::Cell<u64>>,
+    receiver: u64,
+    pub(crate) clock_changed: Rc<tokio::sync::Notify>,
 }
 
 impl Default for SignalProductRouter {
     fn default() -> Self {
         Self {
             sink: Rc::new(RefCell::new(Rc::new(NoopSignalProductSink))),
+            active_receiver: Default::default(),
+            receiver: 0,
+            clock_changed: Default::default(),
         }
     }
 }
 
 impl SignalProductRouter {
+    /// A retiring receiver must not clear a successor's live indicators.
+    pub(crate) fn for_receiver(&self) -> Self {
+        let receiver = self.active_receiver.get().wrapping_add(1);
+        self.active_receiver.set(receiver);
+        let router = Self {
+            receiver,
+            clock_changed: Default::default(),
+            ..self.clone()
+        };
+        router.live_presence(Vec::new());
+        router
+    }
+
     pub fn install(&self, sink: SharedSignalProductSink) {
         *self.sink.borrow_mut() = sink;
     }
@@ -239,6 +261,16 @@ impl SignalProductSink for SignalProductRouter {
     }
     fn retain_message_streams(&self, eligible: &[AdmittedSignal]) {
         self.sink.borrow().retain_message_streams(eligible);
+    }
+
+    fn live_presence(&self, bodies: Vec<serde_json::Value>) {
+        if self.active_receiver.get() == self.receiver {
+            self.sink.borrow().live_presence(bodies);
+        }
+    }
+
+    fn preview_deadline(&self) -> Option<arkret_canonical::Timestamp> {
+        self.sink.borrow().preview_deadline()
     }
 
     fn advance_clock(&self, now: arkret_canonical::Timestamp) {

@@ -9,26 +9,14 @@ use arkret_models_collaboration::sync_frames::account_subscribe::{
 use arkret_models_collaboration::sync_frames::websocket::*;
 use arkret_wire::websocket_binding::{WebSocketChannelErrorCode, WebSocketOperationId};
 use garth::websocket::{
-    BoxSocketFuture, ChannelBackpressureDecision, DEFAULT_CHANNEL_RETIREMENT_GRACE,
-    DEFAULT_MAX_OPEN_CHANNELS, DEFAULT_MAX_USED_CHANNELS, RailRolloverDecision, WebSocketPacer,
-    WebSocketTransportSelector, can_accept_channel_frame, decide_rollover,
-    operation_for_parameters as operation, selector_key,
+    ChannelBackpressureDecision, DEFAULT_CHANNEL_RETIREMENT_GRACE, DEFAULT_MAX_OPEN_CHANNELS,
+    DEFAULT_MAX_USED_CHANNELS, RailRolloverDecision, WebSocketTransportSelector,
+    can_accept_channel_frame, decide_rollover, operation_for_parameters as operation, selector_key,
 };
 
 const USED_CHANNELS: usize = DEFAULT_MAX_USED_CHANNELS;
 const OPEN_CHANNELS: usize = DEFAULT_MAX_OPEN_CHANNELS;
 const RETIREMENT_GRACE: std::time::Duration = DEFAULT_CHANNEL_RETIREMENT_GRACE;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct InksonPacer;
-impl WebSocketPacer for InksonPacer {
-    fn pace(&self) -> BoxSocketFuture<'_, ()> {
-        Box::pin(async move {
-            crate::runtime_helpers::sleep_for(garth::websocket::socket::CHANNEL_PACE).await;
-            Ok(())
-        })
-    }
-}
 
 #[derive(Debug)]
 enum ChannelFailure {
@@ -91,6 +79,7 @@ impl RailQueues {
 }
 #[derive(Clone, Debug, Default)]
 pub struct SharedConnection {
+    availability: Arc<tokio::sync::Notify>,
     commands: Arc<tokio::sync::Notify>,
     queues: Arc<Mutex<RailQueues>>,
 }
@@ -104,6 +93,7 @@ impl SharedConnection {
     }
     pub fn set_ready(&self, ready: bool) {
         self.with(|q| q.ready = ready);
+        self.availability.notify_waiters();
         if ready {
             self.commands.notify_one();
         }
@@ -120,6 +110,7 @@ impl SharedConnection {
         self.with(|q| {
             q.channel_limit = Some((advertised.min(welcomed) as usize).min(OPEN_CHANNELS));
         });
+        self.availability.notify_waiters();
     }
     pub fn can_open(&self, parameters: &WebSocketOpenParameters) -> bool {
         let Ok(key) = selector_key(parameters) else {
@@ -225,6 +216,7 @@ impl SharedConnection {
                 q.commands.push_back(WebSocketClientFrame::Close { channel_key: id.to_owned(), reason: WebSocketCloseReason::ClientRequest });
             }
         });
+        self.availability.notify_waiters();
     }
     /// A failure is confined to this selector on this physical connection.
     pub fn refuse(&self, id: &str, reason: &str) {
@@ -247,15 +239,28 @@ impl SharedConnection {
                 c.available.notify_one();
             }
         });
+        self.availability.notify_waiters();
     }
+    #[cfg(test)]
     pub fn publish(&self, frame: WebSocketServerFrame) -> garth::Result<()> {
+        let bytes = arkret_sdk::canonical::canonical_json_bytes(&frame)?.len();
+        self.publish_received(frame, bytes)
+    }
+    pub(crate) fn publish_received(
+        &self,
+        frame: WebSocketServerFrame,
+        bytes: usize,
+    ) -> garth::Result<()> {
         let id = frame
             .channel_key()
             .ok_or_else(|| {
                 garth::Error::Protocol("connection frame cannot enter a channel queue".to_owned())
             })?
             .to_owned();
-        let bytes = arkret_sdk::canonical::canonical_json_bytes(&frame)?.len();
+        let releases = matches!(
+            &frame,
+            WebSocketServerFrame::Closed { .. } | WebSocketServerFrame::ChannelError { .. }
+        ) || matches!(&frame, WebSocketServerFrame::ChannelControl { payload, .. } if payload.is_terminal());
         let full = self.with(|q| -> garth::Result<bool> {
             let c = q.channels.get_mut(&id).ok_or_else(|| garth::Error::Protocol("unsolicited socket channel".to_owned()))?;
             // One consumer per channel. A stored permit covers a frame arriving
@@ -310,6 +315,9 @@ impl SharedConnection {
             q.pending_frames += 1;
             Ok(false)
         })?;
+        if releases {
+            self.availability.notify_waiters();
+        }
         if full {
             self.refuse(&id, "socket channel backlog");
         }
@@ -413,6 +421,7 @@ impl garth::signal::SignalFrameSource for SocketChannel {
 
 #[derive(Clone, Debug, Default)]
 pub struct WebSocketRail {
+    changed: Arc<tokio::sync::Notify>,
     inner: Arc<Mutex<RailState>>,
 }
 #[derive(Debug, Default)]
@@ -484,6 +493,7 @@ impl WebSocketRail {
     }
     pub fn attach(&self, connection: SharedConnection) {
         self.with(|s| s.connection = Some(connection));
+        self.changed.notify_waiters();
     }
     pub fn detach(&self) {
         self.with(|s| {
@@ -520,6 +530,37 @@ impl WebSocketRail {
             None => Ok(None),
         }
     }
+    // Subscribe before reading each level. notify_waiters records a generation
+    // even if the future has not been polled when the state changes.
+    async fn wait_for_connection<R>(
+        &self,
+        inspect: impl Fn(Option<&SharedConnection>) -> Option<R>,
+    ) -> R {
+        loop {
+            let replaced = self.changed.notified();
+            let Some(connection) = self.connection() else {
+                if let Some(result) = inspect(None) {
+                    return result;
+                }
+                replaced.await;
+                continue;
+            };
+            let available = connection.availability.notified();
+            if let Some(result) = inspect(Some(&connection)) {
+                return result;
+            }
+            tokio::select! {
+                _ = replaced => {},
+                _ = available => {},
+            }
+        }
+    }
+
+    async fn wait_until_open(&self, parameters: &WebSocketOpenParameters) {
+        self.wait_for_connection(|connection| connection?.can_open(parameters).then_some(()))
+            .await
+    }
+
     /// A normal batch rollover must not start HTTP while its previous socket
     /// channel is awaiting the server's close acknowledgement. A missing ACK
     /// gets only a bounded grace period before the retired consumer's HTTP
@@ -532,27 +573,24 @@ impl WebSocketRail {
         parameters.validate_for(operation(&parameters))?;
         let key = selector_key(&parameters)?;
         let started = web_time::Instant::now();
-        let wait = async {
-            loop {
-                let decision = match self.connection() {
-                    Some(connection) => connection.with(|q| {
-                        decide_rollover(
-                            q.ready,
-                            q.closed,
-                            q.has_retiring_owner(operation(&parameters), &key),
-                            started.elapsed(),
-                            RETIREMENT_GRACE,
-                        )
-                    }),
-                    None => RailRolloverDecision::FallbackHttp,
-                };
-                match decision {
-                    RailRolloverDecision::OpenSocket => return self.open(parameters.clone()),
-                    RailRolloverDecision::FallbackHttp => return Ok(None),
-                    RailRolloverDecision::WaitForCloseAck => InksonPacer.pace().await?,
-                }
+        let wait = self.wait_for_connection(|connection| {
+            let decision = connection.map_or(RailRolloverDecision::FallbackHttp, |connection| {
+                connection.with(|q| {
+                    decide_rollover(
+                        q.ready,
+                        q.closed,
+                        q.has_retiring_owner(operation(&parameters), &key),
+                        started.elapsed(),
+                        RETIREMENT_GRACE,
+                    )
+                })
+            });
+            match decision {
+                RailRolloverDecision::OpenSocket => Some(self.open(parameters.clone())),
+                RailRolloverDecision::FallbackHttp => Some(Ok(None)),
+                RailRolloverDecision::WaitForCloseAck => None,
             }
-        };
+        });
         match select(
             Box::pin(wait),
             Box::pin(crate::runtime_helpers::sleep_for(RETIREMENT_GRACE)),
@@ -683,24 +721,10 @@ impl<H: garth::AccountSubscribeTransport> garth::AccountSubscribeTransport for S
                     }
                 }
             }
-            let pending = self.http.subscribe(request);
-            let mut pending = Box::pin(pending);
-            loop {
-                use futures_util::future::{Either, select};
-                match select(pending, Box::pin(InksonPacer.pace())).await {
-                    Either::Left((result, _)) => return result,
-                    Either::Right((paced, future)) => {
-                        paced?;
-                        pending = future;
-                        if self.rail.can_open(&parameters) {
-                            // A preferred rail becoming ready is a lifecycle
-                            // transition. Retain the original durable request and
-                            // retire HTTP before opening its socket replacement.
-                            drop(pending);
-                            break;
-                        }
-                    }
-                }
+            tokio::select! {
+                biased;
+                result = self.http.subscribe(request) => return result,
+                _ = self.rail.wait_until_open(&parameters) => {},
             }
         }
     }
@@ -757,18 +781,13 @@ impl CommittedRailSource {
                 stream,
                 rail,
                 parameters,
-            } => loop {
-                use futures_util::future::{Either, select};
-                if rail.can_open(parameters) {
-                    return Err(garth::Error::Http("committed transport handoff".to_owned()));
+            } => {
+                tokio::select! {
+                    biased;
+                    _ = rail.wait_until_open(parameters) => Err(garth::Error::Http("committed transport handoff".to_owned())),
+                    frame = stream.next_frame() => Ok(frame?),
                 }
-                match select(Box::pin(stream.next_frame()), Box::pin(InksonPacer.pace())).await {
-                    Either::Left((frame, _)) => return Ok(frame?),
-                    Either::Right((paced, _)) => {
-                        paced?;
-                    }
-                }
-            },
+            }
         }
     }
 }
@@ -802,7 +821,6 @@ impl<S: garth::signal::SignalFrameSource + garth::MaybeSend> garth::signal::Sign
     async fn next_frame(
         &mut self,
     ) -> garth::Result<Option<arkret_models_collaboration::SignalStreamFrame>> {
-        use futures_util::future::{Either, select};
         loop {
             match self {
                 Self::Socket(channel) => {
@@ -812,17 +830,16 @@ impl<S: garth::signal::SignalFrameSource + garth::MaybeSend> garth::signal::Sign
                     let parameters =
                         WebSocketOpenParameters::Signal(WebSocketSignalOpenParameters {});
                     if rail.can_open(&parameters)
-                        && let Some(channel) = rail.open(parameters)?
+                        && let Some(channel) = rail.open(parameters.clone())?
                     {
                         // Retire HTTP before polling the socket. A preferred transport
                         // becoming ready is not a failed subscription or a retry.
                         *self = Self::Socket(channel);
                         continue;
                     }
-                    match select(Box::pin(stream.next_frame()), Box::pin(InksonPacer.pace())).await
-                    {
-                        Either::Left((frame, _)) => return frame,
-                        Either::Right((paced, _)) => paced?,
+                    tokio::select! {
+                        frame = stream.next_frame() => return frame,
+                        _ = rail.wait_until_open(&parameters) => {},
                     }
                 }
             }

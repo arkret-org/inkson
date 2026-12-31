@@ -109,6 +109,20 @@ fn outbound_write_gate(lane: OutboundLane) -> &'static tokio::sync::Mutex<()> {
     }
 }
 
+fn outbound_changes() -> &'static tokio::sync::watch::Sender<u64> {
+    static CHANGES: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
+        std::sync::OnceLock::new();
+    CHANGES.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+pub(crate) fn subscribe_outbound_changes() -> tokio::sync::watch::Receiver<u64> {
+    outbound_changes().subscribe()
+}
+
+fn notify_outbound_change() {
+    outbound_changes().send_modify(|revision| *revision = revision.wrapping_add(1));
+}
+
 fn creator_committed_changes() -> &'static tokio::sync::watch::Sender<u64> {
     static CHANGES: std::sync::OnceLock<tokio::sync::watch::Sender<u64>> =
         std::sync::OnceLock::new();
@@ -693,6 +707,7 @@ async fn mutate_authenticated_state_in_store<R>(
             "outbound queue changed in another holder; retry from its committed snapshot".into(),
         ));
     }
+    notify_outbound_change();
     if quarantined || baseline.creator_bootstrap_records != state.creator_bootstrap_records {
         notify_creator_committed_change();
     }
@@ -887,6 +902,7 @@ fn persist_file_state(
                 garth::Error::Storage(format!("sync outbound queue directory: {error}"))
             })?;
     }
+    notify_outbound_change();
     if creators_changed {
         notify_creator_committed_change();
     }

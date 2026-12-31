@@ -248,6 +248,7 @@ impl CurrentIndex {
             .map_err(|_| anyhow::anyhow!("current publication lock poisoned"))?
             .take();
         self._shared.poisoned.store(false, Ordering::Release);
+        crate::state::notify_current_change();
         Ok(())
     }
     fn preview_value(&self, prefix: &str, generation: u64) -> Option<&[u8]> {

@@ -22,29 +22,22 @@ impl InksonAccountProjector {
                 return Ok(());
             }
 
-            let agent_evidence_changed =
-                crate::identity::agent_signer_evidence::prefetch_durable_historical_agent_keys(
-                    http,
-                    &self.ctx.state_store,
-                )
-                .await;
+            crate::identity::agent_signer_evidence::prefetch_durable_historical_agent_keys(
+                http,
+                &self.ctx.state_store,
+            )
+            .await;
 
             // A durable frame can contain only batch context. Product projection
             // remains delta-driven after the outbound retry pass above.
             if response.is_empty() {
                 crate::runtime::boxed_future_from(|| self.reconcile_mls_scopes(response)).await;
-                if agent_evidence_changed {
-                    refresh_projection_events_from_sync_response(response, &self.ctx);
-                }
                 return Ok(());
             }
             let api = TransportClient::from_http(
                 http.clone(),
                 crate::transport::RequestContext::new(self.ctx.token.get()),
             );
-            if agent_evidence_changed {
-                refresh_projection_events_from_sync_response(response, &self.ctx);
-            }
             crate::runtime::boxed_future_from(|| {
                 prefetch_member_identity_proof_keys(&api, response, self.ctx.state_store.clone())
             })

@@ -161,8 +161,10 @@ fn dispatch(
 }
 
 fn is_poll_message(controller: ChatController, message: &ChatMessage) -> bool {
-    controller.poll_cards.get().iter().any(|card| {
-        poll_card_matches_render_ids(card, &message.id, message.protocol_message_id.as_deref())
+    controller.poll_cards.with_untracked(|cards| {
+        cards.iter().any(|card| {
+            poll_card_matches_render_ids(card, &message.id, message.protocol_message_id.as_deref())
+        })
     })
 }
 
@@ -178,7 +180,13 @@ fn entries(
     let mut actions = Vec::new();
     if !redacted && !private {
         actions.extend([MessageMenuAction::Reply, MessageMenuAction::React]);
-        if !is_poll_message(controller, &row.get()) {
+        if !row.with_untracked(|message| {
+            context.with_untracked(|context| {
+                context
+                    .poll_lookup
+                    .with_untracked(|index| index.position(message).is_some())
+            })
+        }) {
             actions.push(MessageMenuAction::Edit);
         }
     }
@@ -242,7 +250,6 @@ fn entries(
                     _ => true,
                 }
             });
-            let _ = context;
             MessageMenuEntry {
                 action,
                 label: label.into(),
@@ -333,21 +340,24 @@ fn row_surface(
             controller.close_message_menu();
         }
     });
+    let actions = entries(
+        scope,
+        app.clone(),
+        controller,
+        row,
+        context,
+        private,
+        redacted,
+    );
+    #[cfg(target_arch = "wasm32")]
+    let context_actions = actions.clone();
     let overflow = message_actions_menu(
         scope,
         MessageActionsMenuProps {
             key: format!("message-actions-{}", scope.id().slot()),
             label: app.translated(scope, "message.actions").into(),
             open: dropdown_open,
-            entries: entries(
-                scope,
-                app.clone(),
-                controller,
-                row,
-                context,
-                private,
-                redacted,
-            ),
+            entries: actions,
             on_open_change: changed,
             on_action: action.clone(),
             boundary: Some(boundary),
@@ -618,17 +628,21 @@ fn row_surface(
     let reply_app = app.clone();
     let reply = reactive_distinct(
         scope.bond(move || {
-            let message = row.get();
-            let context = context.get();
-            message.reply_to.as_ref().map(|reply| {
-                chat_reply_quote_preview_attributed(
-                    &context.visible_messages.get(),
-                    reply,
-                    context.principal_id.as_str(),
-                    &context.account_display_label,
-                    &context.participants,
-                )
-            })
+            let reply = row.with(|message| message.reply_to.clone())?;
+            Some(context.with(|context| {
+                let index = context
+                    .reply_lookup
+                    .with(|index| index.get(&reply).copied())?;
+                context.visible_messages.with(|messages| {
+                    chat_reply_quote_preview_attributed(
+                        std::slice::from_ref(messages.get(index)?),
+                        &reply,
+                        context.principal_id.as_str(),
+                        &context.account_display_label,
+                        &context.participants,
+                    )
+                })
+            }))
         }),
         move |scope, reply| match reply {
             None => empty(),
@@ -851,46 +865,23 @@ fn row_surface(
     );
     let editor = edit_controls(scope, app.clone(), controller, row, context, private);
     let receipt_app = app.clone();
-    let receipt_revision = app.state_revision;
-    let receipt = crate::presentation::widgets::reactive(
-        scope.bond(move || {
-            (
-                receipt_revision.get(),
-                row.get().protocol_message_id,
-                row.get().actor_id,
-                context.get().selected_channel_id,
-            )
-        }),
-        move |scope, (..)| {
-            let message = row.get_untracked();
-            let current = context.get_untracked();
-            let (display, policy) = receipt_app.state_store.read(|store| {
-                (
-                    chat_visible_read_receipt_should_display(
-                        store,
-                        &current.selected_channel_id,
-                        &current.selected_realm_id,
-                    ),
-                    message
-                        .protocol_content
-                        .as_ref()
-                        .and_then(|target| store.current_read_receipt_policy(&target.scope).ok()),
-                )
+    let receipt = reactive_distinct(
+        scope.bond(move || context.with(|current| row.with(|message| {
+            let (display, policy) = current.receipt_policy.get();
+            let matches_scope = message.protocol_content.as_ref().is_some_and(|content| {
+                matches!(&content.scope, arkret_sdk::ScopeRef::Realm { realm_id } if realm_id.as_str() == current.selected_realm_id)
             });
-            crate::views::read_receipts::read_receipt_indicator(
-                scope,
-                receipt_app.clone(),
-                crate::views::read_receipts::ReadReceiptIndicatorProps {
-                    realm_id: current.selected_realm_id,
-                    strand_id: current.selected_channel_id,
-                    message_id: message.protocol_message_id,
-                    target_author: message.actor_id,
-                    viewer: arkret_sdk::ActorId::account(current.authority),
-                    display,
-                    policy,
-                },
-            )
-        },
+            crate::views::read_receipts::ReadReceiptIndicatorProps {
+                realm_id: current.selected_realm_id.clone(),
+                strand_id: current.selected_channel_id.clone(),
+                message_id: message.protocol_message_id.clone(),
+                target_author: message.actor_id.clone(),
+                viewer: arkret_sdk::ActorId::account(current.authority.clone()),
+                display,
+                policy: policy.filter(|_| matches_scope),
+            }
+        }))),
+        move |scope, props| crate::views::read_receipts::read_receipt_indicator(scope, receipt_app.clone(), props),
     );
     let Ok(identity) =
         glory::render::SemanticId::new(format!("chat-message-{}", presentation_key(&id)))
@@ -945,10 +936,7 @@ fn row_surface(
             .target_name("Message")
             .open(context_open)
             .on_open_change(on_context)
-            .items(menu_items(
-                entries(scope, app, controller, row, context, private, redacted),
-                action,
-            ))
+            .items(menu_items(context_actions, action))
             .target(surface),
     );
     #[cfg(not(target_arch = "wasm32"))]
@@ -982,10 +970,12 @@ fn poll_card(
         if body.redacted || body.blocked {
             return None;
         };
-        let message = row.get();
-        controller.poll_cards.get().into_iter().find(|card| {
-            poll_card_matches_render_ids(card, &message.id, message.protocol_message_id.as_deref())
-        })
+        let index = row.with(|message| {
+            context.with(|current| current.poll_lookup.with(|index| index.position(message)))
+        })?;
+        controller
+            .poll_cards
+            .with(|cards| cards.get(index).cloned())
     });
     reactive_distinct(card, move |_, card| {
         let Some(card) = card else { return empty() };

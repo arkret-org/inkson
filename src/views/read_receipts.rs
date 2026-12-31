@@ -18,7 +18,7 @@
 //! key this projection stores under, so the sender-side debounce/merge and the
 //! receiver-side merge agree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use glory::{Cage, Scope};
 
@@ -53,9 +53,34 @@ struct ReadPosition {
     stored_at: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ReceiptTarget {
+    viewer: arkret_sdk::ActorId,
+    realm_id: String,
+    strand_id: String,
+    message_id: String,
+    author: arkret_sdk::ActorId,
+}
+
+impl ReceiptTarget {
+    fn new(
+        (viewer, key): &(arkret_sdk::ActorId, ReadPositionKey),
+        position: &ReadPosition,
+    ) -> Self {
+        Self {
+            viewer: viewer.clone(),
+            realm_id: key.realm_id.clone(),
+            strand_id: key.scope_ref.clone(),
+            message_id: position.message_id.clone(),
+            author: position.target_author.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ReadReceiptProjection {
     positions: BTreeMap<(arkret_sdk::ActorId, ReadPositionKey), ReadPosition>,
+    by_target: BTreeMap<ReceiptTarget, BTreeSet<arkret_sdk::ActorId>>,
     stored_counter: u64,
     generation: Option<(arkret_sdk::ActorId, u64)>,
 }
@@ -80,15 +105,18 @@ impl ReadReceiptProjection {
             return false;
         }
         self.stored_counter = self.stored_counter.saturating_add(1);
-        self.positions.insert(
-            key,
-            ReadPosition {
-                message_id,
-                payload_sequence,
-                target_author,
-                stored_at: self.stored_counter,
-            },
-        );
+        self.remove(&key);
+        let position = ReadPosition {
+            message_id,
+            payload_sequence,
+            target_author,
+            stored_at: self.stored_counter,
+        };
+        self.by_target
+            .entry(ReceiptTarget::new(&key, &position))
+            .or_default()
+            .insert(key.1.actor_id.clone());
+        self.positions.insert(key, position);
         while self.positions.len() > MAX_READ_POSITIONS {
             let Some(oldest) = self
                 .positions
@@ -98,9 +126,21 @@ impl ReadReceiptProjection {
             else {
                 break;
             };
-            self.positions.remove(&oldest);
+            self.remove(&oldest);
         }
         true
+    }
+
+    fn remove(&mut self, key: &(arkret_sdk::ActorId, ReadPositionKey)) {
+        if let Some(old) = self.positions.remove(key) {
+            let target = ReceiptTarget::new(key, &old);
+            if let Some(readers) = self.by_target.get_mut(&target) {
+                readers.remove(&key.1.actor_id);
+                if readers.is_empty() {
+                    self.by_target.remove(&target);
+                }
+            }
+        }
     }
 
     fn readers_of(
@@ -111,16 +151,17 @@ impl ReadReceiptProjection {
         viewer: &arkret_sdk::ActorId,
         target_author: &arkret_sdk::ActorId,
     ) -> Vec<arkret_sdk::ActorId> {
-        self.positions
-            .iter()
-            .filter(|((owner, key), position)| {
-                owner == viewer
-                    && key.realm_id == realm_id
-                    && key.scope_ref == scope_ref
-                    && position.message_id == message_id
-                    && &position.target_author == target_author
+        self.by_target
+            .get(&ReceiptTarget {
+                viewer: viewer.clone(),
+                realm_id: realm_id.into(),
+                strand_id: scope_ref.into(),
+                message_id: message_id.into(),
+                author: target_author.clone(),
             })
-            .map(|((_, key), _)| key.actor_id.clone())
+            .into_iter()
+            .flatten()
+            .cloned()
             .collect()
     }
 }
@@ -229,6 +270,7 @@ impl ReadReceiptHub {
         {
             self.projection.revise(|projection| {
                 projection.positions.clear();
+                projection.by_target.clear();
                 projection.generation = next;
             });
         }
@@ -240,16 +282,19 @@ impl ReadReceiptHub {
                 && key.scope_ref == strand
                 && message.is_none_or(|message| position.message_id == message)
         };
-        if self.projection.with_untracked(|projection| {
+        let retired = self.projection.with_untracked(|projection| {
             projection
                 .positions
                 .iter()
-                .any(|((_, key), position)| remove(key, position))
-        }) {
+                .filter(|((_, key), position)| remove(key, position))
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>()
+        });
+        if !retired.is_empty() {
             self.projection.revise(|projection| {
-                projection
-                    .positions
-                    .retain(|(_, key), position| !remove(key, position))
+                for key in retired {
+                    projection.remove(&key);
+                }
             });
         }
     }
@@ -326,7 +371,7 @@ fn strand_read_position(
 
 /// The timeline's receipt row. Both the current viewer and locally visible
 /// Message author must still match the evidence accepted with the receipt.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ReadReceiptIndicatorProps {
     pub realm_id: String,
     pub strand_id: String,
@@ -344,7 +389,7 @@ pub fn read_receipt_indicator(
 ) -> crate::presentation::View {
     use glory::ui::row;
 
-    use crate::presentation::widgets::{empty, reactive};
+    use crate::presentation::widgets::{empty, reactive_distinct};
     let mut hub = context.read_receipt_hub;
     let allowed = props.display
         && props.target_author.as_ref().is_some_and(|author| {
@@ -382,7 +427,7 @@ pub fn read_receipt_indicator(
             _ => Vec::new(),
         }
     });
-    reactive(readers, move |scope, readers| {
+    reactive_distinct(readers, move |scope, readers| {
         if readers.is_empty() {
             return empty();
         }
@@ -423,6 +468,34 @@ mod tests {
             scope_ref: "strand".to_owned(),
             actor_id: reader,
         }
+    }
+
+    #[test]
+    fn a_moved_or_retracted_position_leaves_no_reverse_entry() {
+        let mut projection = ReadReceiptProjection::default();
+        let reader = actor("reader", "station-a");
+        let author = actor("author", "station-a");
+        for sequence in 1..=3 {
+            assert!(projection.apply(
+                key(reader.clone()),
+                sequence.to_string(),
+                sequence,
+                author.clone(),
+                author.clone()
+            ));
+            assert_eq!(projection.by_target.len(), 1);
+            assert_eq!(
+                projection.readers_of("realm", "strand", &sequence.to_string(), &author, &author),
+                vec![reader.clone()]
+            );
+        }
+        assert!(
+            projection
+                .readers_of("realm", "strand", "1", &author, &author)
+                .is_empty()
+        );
+        projection.remove(&(author, key(reader)));
+        assert!(projection.by_target.is_empty());
     }
 
     #[test]

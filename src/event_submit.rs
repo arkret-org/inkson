@@ -879,6 +879,7 @@ fn settled_outbound_result(item: &garth::SendQueueItem) -> anyhow::Result<EventS
 /// call from the shared SDK http-client (see
 /// `crate::transport::auth::with_event_submitter`).
 pub struct EventSubmitter {
+    session_ttl: Option<jiff::SignedDuration>,
     http: arkret_sdk::http_client::Client,
     /// Exact account authority captured when this submitter is constructed.
     /// Durable queue operations never re-read the process-global active scope.

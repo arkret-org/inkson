@@ -53,9 +53,6 @@ pub use crate::runtime::input::{StateStoreHandle, ValueCell, ValueReader};
 pub use crate::state::LocalStateStore;
 pub use crate::transport::websocket_rail::{SharedConnection, WebSocketRail};
 
-/// Cancellation checks while the bounded subscription waits for a live hint.
-const SUBSCRIBE_CANCEL_POLL: Duration = Duration::from_millis(250);
-
 /// Runtime inputs consumed by the realm events engine. UI frameworks are
 /// confined to the app adapter that constructs these handles.
 #[derive(Clone)]
@@ -239,7 +236,11 @@ pub async fn run_realm_events_engine_with_transport<P, F>(
         },
     );
     futures_util::pin_mut!(project, private);
-    let _ = futures_util::future::select(project, private).await;
+    tokio::select! {
+        _ = project => {},
+        _ = private => {},
+        _ = ctx.effect.cancelled() => {},
+    }
 }
 
 async fn follow_project<F>(

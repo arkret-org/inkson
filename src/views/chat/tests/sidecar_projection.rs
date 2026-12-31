@@ -16,6 +16,7 @@ struct ProjectionSignals {
     realm: Cage<String>,
     authority: Cage<arkret_sdk::AccountId>,
     ordinary: Bond<Vec<ChatMessage>>,
+    controller_rows: Cage<Vec<ChatMessage>>,
     realm_epoch: Cage<u64>,
 }
 fn projection_harness(control: ProjectionControl) -> NativeHarness {
@@ -28,7 +29,8 @@ fn projection_harness(control: ProjectionControl) -> NativeHarness {
     let realm = scope.cage("ak:realm:ARUALC69_WeDbu3WQ3suidUfmxa1MAW5tIIxjRS1C9yE".to_owned());
     let authority = scope.cage(local_fixture_account("did:web:alice.example"));
     let realm_epoch = context.realm_live_epoch;
-    let basis = super::super::timeline_projection::timeline_projection_basis(scope, context);
+    let basis =
+        super::super::timeline_projection::timeline_projection_basis(scope, context, realm.into());
     let messages = scope.cage(Vec::new());
     let published = scope.cage(Vec::<ChatMessage>::new());
     let ordinary = scope.bond(move || published.get());
@@ -39,6 +41,7 @@ fn projection_harness(control: ProjectionControl) -> NativeHarness {
         realm,
         authority,
         ordinary,
+        controller_rows: messages,
         realm_epoch,
     });
     let source = scope.bond(move || (evidence.get(), realm.get(), authority.get()));
@@ -141,11 +144,21 @@ fn ordinary_accepted_event_appears_without_cursor_or_controller_update() {
         );
     };
     let builds = ORDINARY_BUILDS.with(|count| count.get());
+    // Publishing accepted rows back to the controller must leave the local
+    // optimistic seed unchanged.
+    signals
+        .controller_rows
+        .revise(|rows| *rows = signals.ordinary.get_untracked());
+    settle(&mut dom);
+    assert_eq!(ORDINARY_BUILDS.with(|count| count.get()), builds);
     for update in 0..20 {
         {
             let mut state = signals.store.read(|store| store.load());
             state.sync_cursor = Some(format!("cursor-only-{update}"));
-            state.presence_projection = vec![json!({"presence":update})].into();
+            state
+                .realm_tree_projections
+                .insert("another-realm".into(), json!({"version": update}));
+            state.primary_handle = format!("unrelated-{update}");
             signals.store.write(|store| store.save(state));
         };
         settle(&mut dom);
@@ -287,7 +300,6 @@ fn sidecar_projection_ignores_ui_repaints_but_invalidates_security_inputs() {
         {
             let mut state = signals.store.read(|store| store.load());
             state.sync_cursor = Some(format!("opaque-resume-{update}"));
-            state.presence_projection = vec![json!({"presence": update})].into();
             signals.store.write(|store| store.save(state));
         };
         settle(&mut dom);

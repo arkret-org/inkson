@@ -374,8 +374,7 @@ pub(crate) use presence::chat_messages_from_local_state_for_realm_with_sidecar;
 pub(crate) use presence::sync_presence_actor;
 pub(crate) use presence::{
     chat_messages_from_local_state_with_sidecar, chat_messages_from_search_originals,
-    presence_maps_from_sync_events, presence_projection_refresh_key,
-    typing_actor_snapshot_from_signals,
+    presence_maps_from_sync_events, typing_actor_snapshot_from_signals,
 };
 
 mod polls;

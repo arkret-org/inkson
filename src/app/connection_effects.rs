@@ -17,7 +17,6 @@ pub(super) fn install(
     let device_id = context.device_id;
     let selected_realm_id = context.selected_realm_id;
     let realm_tree_nodes = context.realm_tree_nodes;
-    let projection_events = context.projection_events;
     let device_queue = context.device_queue;
     let crypto_state = context.crypto_state;
     let config_store = context.config_store;
@@ -67,7 +66,6 @@ pub(super) fn install(
                 sync_cursor.revise(|current| *current = String::new());
                 selected_realm_id.revise(|current| *current = String::new());
                 realm_tree_nodes.revise(|current| *current = Vec::new());
-                projection_events.revise(|current| *current = Vec::new());
                 device_queue.revise(|current| *current = 0);
                 crypto_state.revise(|current| *current = "Session expired".to_owned());
                 connection_status

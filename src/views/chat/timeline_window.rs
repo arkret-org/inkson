@@ -46,6 +46,38 @@ impl TimelineWindow {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct WindowSignals {
+    pub mounted: Cage<(usize, usize)>,
+    pub visible: Cage<Option<(usize, usize)>>,
+    pub layout: Cage<(f64, f64)>,
+}
+
+impl WindowSignals {
+    fn new(scope: &Scope, window: TimelineWindow) -> Self {
+        Self {
+            mounted: scope.cage((window.start, window.end)),
+            visible: scope.cage(window.visible_start.zip(window.visible_end)),
+            layout: scope.cage((window.top, window.total)),
+        }
+    }
+
+    fn publish(self, next: TimelineWindow) {
+        let mounted = (next.start, next.end);
+        let visible = next.visible_start.zip(next.visible_end);
+        let layout = (next.top, next.total);
+        if self.mounted.get_untracked() != mounted {
+            self.mounted.revise(|value| *value = mounted);
+        }
+        if self.visible.get_untracked() != visible {
+            self.visible.revise(|value| *value = visible);
+        }
+        if self.layout.get_untracked() != layout {
+            self.layout.revise(|value| *value = layout);
+        }
+    }
+}
+
 pub(super) fn virtual_timeline(
     scope: &Scope,
     rows: Bond<Vec<ChatMessage>>,
@@ -53,15 +85,16 @@ pub(super) fn virtual_timeline(
     follows_latest: bool,
     restore_top: f64,
     save_position: Rc<dyn Fn(f64, bool)>,
-) -> (String, Cage<TimelineWindow>) {
+) -> (String, WindowSignals) {
     let feed_id = format!("chat-feed-{}", uuid_v7());
-    let initial = rows.get_untracked();
-    let window = scope.cage(TimelineWindow::initial(
-        initial.len(),
-        initial
-            .iter()
-            .position(|row| row.matches_id_or_protocol(&focus)),
-    ));
+    let initial = rows.with_untracked(|rows| {
+        TimelineWindow::initial(
+            rows.len(),
+            rows.iter()
+                .position(|row| row.matches_id_or_protocol(&focus)),
+        )
+    });
+    let window = WindowSignals::new(scope, initial);
     #[cfg(target_arch = "wasm32")]
     browser::install(
         scope,
@@ -102,6 +135,34 @@ mod browser {
         _position: Closure<dyn FnMut(f64, bool)>,
     }
     impl Bridge {
+        fn update_rows(
+            &self,
+            rows: &[ChatMessage],
+            focus: &str,
+            generation: &Cell<u64>,
+            previous: &RefCell<Option<(Vec<String>, Option<usize>)>>,
+        ) {
+            let target = rows
+                .iter()
+                .position(|row| row.matches_id_or_protocol(focus));
+            if previous.borrow().as_ref().is_some_and(|(ids, index)| {
+                *index == target && ids.iter().eq(rows.iter().map(|row| &row.id))
+            }) {
+                return;
+            }
+            let next = generation.get().wrapping_add(1);
+            let keys = rows
+                .iter()
+                .map(|row| message_row::presentation_key(&row.id))
+                .collect::<Vec<_>>();
+            generation.set(next);
+            self.update(
+                &json!({"generation":next,"focus":target.map(|index| &keys[index]),"keys":keys}),
+            );
+            *previous.borrow_mut() =
+                Some((rows.iter().map(|row| row.id.clone()).collect(), target));
+        }
+
         fn update(&self, value: &serde_json::Value) {
             if let Ok(value) = js_sys::JSON::parse(&value.to_string()) {
                 let _ = self.call("update", &value);
@@ -125,7 +186,7 @@ mod browser {
         focus: String,
         follows_latest: bool,
         restore_top: f64,
-        window: Cage<TimelineWindow>,
+        window: WindowSignals,
         save_position: Rc<dyn Fn(f64, bool)>,
     ) {
         let bridge: Rc<RefCell<Option<Bridge>>> = Rc::new(RefCell::new(None));
@@ -133,11 +194,14 @@ mod browser {
         let observed_bridge = bridge.clone();
         let observed_generation = generation.clone();
         let observed_focus = focus.clone();
+        let observed_keys = Rc::new(RefCell::new(None));
+        let effect_keys = observed_keys.clone();
         scope.effect(move || {
-            let next=observed_generation.get().wrapping_add(1);observed_generation.set(next);
-            let rows=rows.get();
-            let target=rows.iter().find(|row|row.matches_id_or_protocol(&observed_focus)).map(|row|message_row::presentation_key(&row.id));
-            if let Some(bridge)=observed_bridge.borrow().as_ref(){bridge.update(&json!({"generation":next,"focus":target,"keys":rows.iter().map(|row|message_row::presentation_key(&row.id)).collect::<Vec<_>>()}));}
+            rows.with(|rows| {
+                if let Some(bridge) = observed_bridge.borrow().as_ref() {
+                    bridge.update_rows(rows, &observed_focus, &observed_generation, &effect_keys);
+                }
+            });
         });
         let retired = bridge.clone();
         scope
@@ -148,12 +212,12 @@ mod browser {
         let owner = scope.downgrade();
         let _=scope.spawn(async move {
             let _ = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&JsValue::UNDEFINED)).await;
-                let callback_bridge=bridge.clone();let callback_generation=generation.clone();
+                let callback_generation=generation.clone();
                 let publish=Closure::wrap(Box::new(move |value:JsValue| {
                     let candidate=js_sys::JSON::stringify(&value).ok().and_then(|value|value.as_string()).and_then(|value|serde_json::from_str::<TimelineWindow>(&value).ok());
-                    if let Some(candidate)=candidate.filter(|value|value.valid_for(callback_generation.get(),rows.get_untracked().len()))
-                        && window.get_untracked()!=candidate {window.revise(|value|*value=candidate);}
-                    if let Some(bridge)=callback_bridge.borrow().as_ref(){bridge.update(&json!({"ack":true}));}
+                    if let Some(candidate) = candidate.filter(|value| value.valid_for(callback_generation.get(), rows.with_untracked(Vec::len))) {
+                        window.publish(candidate);
+                    }
                 }) as Box<dyn FnMut(JsValue)>);
                 let configuration=match js_sys::JSON::parse(&json!({"feed_id":feed_id,"follows_latest":follows_latest,"restore_top":restore_top}).to_string()) {
                     Ok(configuration)=>configuration,
@@ -166,9 +230,7 @@ mod browser {
                 match mount_virtual_timeline(&configuration,publish.as_ref().unchecked_ref(),position.as_ref().unchecked_ref()) {
                     Ok(controller) if !controller.is_undefined() && !controller.is_null() => {
                         let next=Bridge{controller,_publish:publish,_position:position};
-                        let rows=rows.get_untracked();
-                        let focus=rows.iter().find(|row|row.matches_id_or_protocol(&focus)).map(|row|message_row::presentation_key(&row.id));
-                        next.update(&json!({"generation":generation.get(),"focus":focus,"keys":rows.iter().map(|row|message_row::presentation_key(&row.id)).collect::<Vec<_>>()}));
+                        rows.with_untracked(|rows| next.update_rows(rows, &focus, &generation, &observed_keys));
                         *bridge.borrow_mut()=Some(next);return;
                     }
                     Ok(_) => crate::runtime_helpers::sleep_for(std::time::Duration::from_millis(16)).await,
@@ -190,10 +252,35 @@ mod tests {
         let rows = scope.bond(Vec::<ChatMessage>::new);
         let (_, window) =
             virtual_timeline(scope, rows, String::new(), true, 0.0, Rc::new(|_, _| {}));
-        assert_eq!(window.get_untracked().end, 0);
+        assert_eq!(window.mounted.get_untracked().1, 0);
         scope.dispose();
-        assert!(!window.is_alive());
+        assert!(!window.mounted.is_alive());
     }
+    #[test]
+    fn visibility_and_height_updates_leave_the_mounted_slice_untouched() {
+        let app = glory::ui::App::memory();
+        let scope = app.scope();
+        let mut current = TimelineWindow::initial(32, None);
+        let signals = WindowSignals::new(scope, current);
+        let reads = Rc::new(std::cell::Cell::new(0));
+        let count = reads.clone();
+        scope.effect(move || {
+            let _ = signals.mounted.get();
+            count.set(count.get() + 1);
+        });
+        let initial = reads.get();
+        current.visible_start = Some(2);
+        current.visible_end = Some(8);
+        current.total += 12.0;
+        signals.publish(current);
+        assert_eq!(reads.get(), initial);
+        assert_eq!(signals.visible.get_untracked(), Some((2, 8)));
+        assert_eq!(signals.layout.get_untracked().1, current.total);
+        current.start = 1;
+        signals.publish(current);
+        assert_eq!(signals.mounted.get_untracked(), (1, 32));
+    }
+
     #[test]
     fn initial_window_is_bounded_and_can_focus_an_old_message() {
         let tail = TimelineWindow::initial(10_000, None);

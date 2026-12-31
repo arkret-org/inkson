@@ -184,21 +184,18 @@ fn presence_rejects_expired_missing_expiry_and_legacy_projection_fields() {
 }
 
 #[test]
-fn presence_projection_refresh_key_changes_without_a_cursor_advance() {
-    let bob = presence_actor("bob.example", "station.example");
-    let online = vec![presence_body(&bob, "online", 0)];
-    let mut offline = online.clone();
-    offline[0]["state"] = json!("offline");
-    let key = presence_projection_refresh_key("realm", &online);
-    assert_eq!(key, presence_projection_refresh_key("realm", &online));
-    assert_ne!(key, presence_projection_refresh_key("realm", &offline));
-}
-
-#[test]
 fn presence_retries_once_after_mount_then_uses_the_normal_refresh_cadence() {
-    assert_eq!(presence_heartbeat_delay_secs(0), 2);
-    assert_eq!(presence_heartbeat_delay_secs(1), 25);
-    assert_eq!(presence_heartbeat_delay_secs(u64::MAX), 25);
+    let ttl = crate::signal::session_outer_ttl(None).unwrap();
+    assert_eq!(presence_heartbeat_delay_secs(0, ttl), 2);
+    assert_eq!(presence_heartbeat_delay_secs(1, ttl), 96);
+    for (seconds, expected) in [(20, 15), (30, 24), (60, 48)] {
+        assert_eq!(
+            presence_heartbeat_delay_secs(u64::MAX, jiff::SignedDuration::from_secs(seconds)),
+            expected
+        );
+    }
+    assert!(crate::signal::session_outer_ttl(Some(19_999)).is_err());
+    assert!(crate::signal::session_outer_ttl(Some(120_001)).is_err());
 }
 
 #[test]

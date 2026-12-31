@@ -117,6 +117,7 @@ async fn fetch_kanban_projection_snapshot(
 
 pub(super) fn mount_effects(
     scope: &Scope,
+    reads: BoardReads,
     app: Rc<InksonContext>,
     controller: KanbanController,
     columns: glory::Bond<Vec<KanbanColumn>>,
@@ -178,16 +179,13 @@ pub(super) fn mount_effects(
     // the receipt lands.
     {
         let route_realm_id = selected_realm_id.clone();
-        let pending_realm_id = local_realm_id.clone();
         {
             let app = app.clone();
-            let state_store = state_store.clone();
             let _weak = weak.clone();
             scope.effect(move || {
                 let _ = app.state_revision.get();
-                let raw_operations = state_store.read(|store| store.load()).raw_operations;
-                let pending = pending_board_creates_from_ops(&raw_operations, &pending_realm_id);
-                let aliases = event_derived_target_aliases(&raw_operations);
+                let pending = reads.pending.get();
+                let aliases = reads.aliases.get();
                 let (accepted, still_pending) = accepted_board_create_transition(
                     &awaiting_board_ops.get_untracked(),
                     &pending,
@@ -231,8 +229,8 @@ pub(super) fn mount_effects(
             let _weak = weak.clone();
             scope.effect(move || {
                 let _ = app.state_revision.get();
-                let operations = state_store.read(|store| store.load()).raw_operations;
-                let entries = state_store.read(|store| store.realm_current_state_entries(&realm));
+                let operations = reads.operations.get();
+                let entries = reads.entries.get();
                 let (projected, raw_operations) = match current_inventory.get() {
                     Ok(Some(inventory)) => (
                         inventory.containers,
@@ -361,7 +359,7 @@ pub(super) fn mount_effects(
             let preserve_edit_basis = editing_card_detail.get()
                 || due_picker_open.get()
                 || (assignee_picker_open.get() && assignee_picker_dirty.get());
-            let raw_operations = state_store.read(|store| store.load()).raw_operations;
+            let raw_operations = reads.operations.get();
             let refreshing_content = {
                 state_store.read(|store| {
                     !store.current_reset_required()
@@ -392,14 +390,13 @@ pub(super) fn mount_effects(
         let card_route = route.clone();
         {
             let app = app.clone();
-            let state_store = state_store.clone();
             let _weak = weak.clone();
             scope.effect(move || {
                 let _ = app.state_revision.get();
                 let Some(card) = selected_card.get() else {
                     return;
                 };
-                let raw_operations = state_store.read(|store| store.load()).raw_operations;
+                let raw_operations = reads.operations.get();
                 let Some(accepted_route) =
                     card_task_route_after_acceptance(&card_route, &card, &raw_operations)
                 else {
@@ -414,7 +411,6 @@ pub(super) fn mount_effects(
         let routed_strand_id = route_card_strand_id(&route);
         {
             let app = app.clone();
-            let state_store = state_store.clone();
             let _weak = weak.clone();
             scope.effect(move || {
                 let _ = app.state_revision.get();
@@ -422,8 +418,7 @@ pub(super) fn mount_effects(
                 let Some(strand_id) = routed_strand_id.clone() else {
                     return;
                 };
-                let raw_operations = state_store.read(|store| store.load()).raw_operations;
-                let aliases = event_derived_target_aliases(&raw_operations);
+                let aliases = reads.aliases.get();
                 let strand_id = resolve_event_derived_target_alias(&aliases, &strand_id);
                 if selected_card
                     .get()
@@ -561,15 +556,14 @@ pub(super) fn mount_effects(
         let routed_strand_id = route_card_strand_id(&route);
         {
             let app = app.clone();
-            let state_store = state_store.clone();
             let _weak = weak.clone();
             scope.effect(move || {
                 let _ = app.state_revision.get();
                 let Some(strand_id) = routed_strand_id.clone() else {
                     return;
                 };
-                let raw_operations = state_store.read(|store| store.load()).raw_operations;
-                let aliases = event_derived_target_aliases(&raw_operations);
+                let raw_operations = reads.operations.get();
+                let aliases = reads.aliases.get();
                 let strand_id = resolve_event_derived_target_alias(&aliases, &strand_id);
                 let (projected, overlay) = match current_inventory.get() {
                     Ok(Some(inventory)) => (

@@ -1299,6 +1299,15 @@ impl InksonAccountProjector {
                     last_private == Some(index),
                 )
                 .await?;
+                if frame
+                    .sidecar_windows
+                    .as_ref()
+                    .is_some_and(|windows| !windows.is_empty())
+                {
+                    self.ctx
+                        .state_store
+                        .read(|store| store.sidecar_history_wakeup.send_replace(()));
+                }
                 generation = generation
                     .checked_add(1)
                     .ok_or_else(|| garth::Error::Protocol("current generation exhausted".into()))?;
@@ -1502,8 +1511,8 @@ pub(crate) use device_messages::{
 mod membership;
 use membership::{
     await_account_state_durable, prefetch_member_identity_proof_keys,
-    refresh_projection_events_from_sync_response, rotate_live_device_id_after_revocation,
-    run_idle_self_update_pass, run_realm_membership_removal_pass,
+    rotate_live_device_id_after_revocation, run_idle_self_update_pass,
+    run_realm_membership_removal_pass,
 };
 
 mod local_device;

@@ -298,6 +298,7 @@ impl ChatController {
         base_url: String,
         api_token: String,
         request: Option<crate::watch_observation::StrandWatchTarget>,
+        cell: Option<Option<arkret_wire::CurrentState>>,
     ) {
         let sequence = self.strand_watch_request.get_untracked().wrapping_add(1);
         let target =
@@ -309,6 +310,9 @@ impl ChatController {
                 .as_ref()
                 .is_some_and(|current| current.validate_for_request(&target.request).is_ok())
         });
+        if !queue.needs_read(target.as_ref(), cell, valid_display) {
+            return;
+        }
         let queued = self.strand_watch_queued.get_untracked()
             && self.strand_watch_current.get_untracked().is_none();
         if !queue.may_retain_presentation(target.as_ref(), valid_display, queued) {

@@ -1,6 +1,13 @@
 use super::*;
 
 impl EventSubmitter {
+    /// Only the connected account's validated Station description supplies
+    /// this limit. Non-UI producers resolve the Station themselves.
+    pub(crate) fn with_session_ttl(mut self, ttl: jiff::SignedDuration) -> Self {
+        self.session_ttl = Some(ttl);
+        self
+    }
+
     // --------------------------------------------------------------- signals
 
     /// The current head of the commit stream a Signal is scoped to.
@@ -131,7 +138,7 @@ impl EventSubmitter {
     pub(super) async fn seal_signal_for_scope(
         &self,
         authority: &arkret_sdk::AccountId,
-        header: crate::signal::SignalHeader,
+        mut header: crate::signal::SignalHeader,
         material: &crate::signal::SignalKeyMaterial,
         payload: &crate::signal::SignalPayload,
         state_store: &crate::runtime::input::StateStoreHandle,
@@ -139,6 +146,19 @@ impl EventSubmitter {
         state_store.read(|store| store.require_blocklist_signal_freshness(payload))?;
         if header.sender_actor_id.as_account_id() != Some(authority) {
             anyhow::bail!("Signal sender does not match the encryption authority");
+        }
+        if payload.signal_class() == arkret_wire::SignalClass::Session {
+            let ttl = if let Some(ttl) = self.session_ttl {
+                ttl
+            } else {
+                let description = self.service_describe().await?;
+                anyhow::ensure!(
+                    description.service_id == authority.station_id,
+                    "Signal limit belongs to another Station"
+                );
+                crate::signal::session_outer_ttl(description.limits.signal_session_max_ttl_ms)?
+            };
+            header.expires_at = header.sent_at + ttl;
         }
         if let crate::signal::SignalPayload::CallSignal { call_id, .. } = payload {
             let own = crate::runtime::boxed_future_from(|| {
@@ -229,7 +249,11 @@ impl EventSubmitter {
                 store.require_read_receipt_send(&header.scope_ref, strand_id, event_id)
             })?;
         }
-        let plaintext = payload.to_plaintext(&header.sender_actor_id, sequence)?;
+        let plaintext = payload.to_plaintext_with_limit(
+            &header.sender_actor_id,
+            sequence,
+            header.expires_at - header.sent_at,
+        )?;
         let secure_store = crate::secure_key_store::default_secure_key_store("inkson");
         state_store.read(|store| -> anyhow::Result<()> {
             if let crate::signal::SignalPayload::ReadReceipt {

@@ -81,7 +81,10 @@ pub(super) fn menu_items(
         })
         .collect()
 }
+type MountItems = Box<dyn FnOnce() -> glory::ui::Result>;
+
 struct ActionMenu {
+    pending_items: RefCell<Option<MountItems>>,
     open: Cage<bool>,
     changed: Rc<dyn Fn(bool)>,
     collection: sapid::Collection,
@@ -107,7 +110,18 @@ struct MenuMeasurement {
 }
 
 impl ActionMenu {
+    fn ensure_items(&self) -> glory::ui::Result {
+        if let Some(mount) = self.pending_items.take() {
+            mount()?;
+        }
+        Ok(())
+    }
+
     fn request(&self, next: bool) -> glory::ui::Result {
+        if next {
+            // Keyboard First/Last needs registered items in this same event.
+            self.ensure_items()?;
+        }
         if self.open.try_get()? != next {
             self.open.try_revise(|open| *open = next)?;
             (self.changed)(next);
@@ -418,23 +432,30 @@ pub fn message_actions_menu(_scope: &Scope, props: MessageActionsMenuProps) -> V
             }
         })
         .collect();
-    finite_menu(FiniteMenuProps {
-        key: props.key,
-        label: props.label,
-        enabled: true.into(),
-        open: props.open,
-        entries,
-        on_open_change: props.on_open_change,
-        boundary: props.boundary,
-        wrapper_class: "chat-message-actions chat-message-menu-button",
-        trigger_class: "chat-action-menu-trigger",
-        panel_class: "sapid-menu sapid-layer message-context-menu",
-        trigger_content: Rc::new(|_| crate::components::ui_icon("more-horizontal")),
-        gap: 6.0,
-    })
+    mount_finite_menu(
+        FiniteMenuProps {
+            key: props.key,
+            label: props.label,
+            enabled: true.into(),
+            open: props.open,
+            entries,
+            on_open_change: props.on_open_change,
+            boundary: props.boundary,
+            wrapper_class: "chat-message-actions chat-message-menu-button",
+            trigger_class: "chat-action-menu-trigger",
+            panel_class: "sapid-menu sapid-layer message-context-menu",
+            trigger_content: Rc::new(|_| crate::components::ui_icon("more-horizontal")),
+            gap: 6.0,
+        },
+        true,
+    )
 }
 
 pub(super) fn finite_menu(props: FiniteMenuProps) -> View {
+    mount_finite_menu(props, false)
+}
+
+fn mount_finite_menu(props: FiniteMenuProps, lazy_items: bool) -> View {
     let mut props = Some(props);
     Box::new(widget(move |scope| {
         use glory::render::{
@@ -457,6 +478,7 @@ pub(super) fn finite_menu(props: FiniteMenuProps) -> View {
             },
         )?;
         let menu = Rc::new(ActionMenu {
+            pending_items: RefCell::new(None),
             open: props.open,
             changed: props.on_open_change,
             roving: sapid::RovingFocus::new(scope, collection.clone(), true)?,
@@ -634,90 +656,109 @@ pub(super) fn finite_menu(props: FiniteMenuProps) -> View {
             .child_in(navigation_node.get().ok_or(glory::ui::Error::Gone)?)?;
         #[cfg(target_arch = "wasm32")]
         let items = items_parent;
-        for entry in props.entries {
-            let owner = items.child()?;
-            let reference = owner.cage(None);
-            let token = owner.cage(None::<sapid::CollectionMember>);
-            let roving = menu.roving.clone();
-            let focus = owner.bond(move || {
-                if token
-                    .get()
-                    .is_some_and(|member| roving.is_tab_stop(&member).unwrap_or(false))
-                {
-                    FocusMode::TabStop
-                } else {
-                    FocusMode::Programmatic
+        // Keep the semantic trigger and layer mounted for focus restoration,
+        // but create no hidden action buttons for untouched timeline rows.
+        let weak_items = items.downgrade();
+        let weak_menu = Rc::downgrade(&menu);
+        let entries = props.entries;
+        *menu.pending_items.borrow_mut() = Some(Box::new(move || {
+            let items = weak_items.upgrade().ok_or(glory::ui::Error::Gone)?;
+            let menu = weak_menu.upgrade().ok_or(glory::ui::Error::Gone)?;
+            for entry in entries {
+                let owner = items.child()?;
+                let reference = owner.cage(None);
+                let token = owner.cage(None::<sapid::CollectionMember>);
+                let roving = menu.roving.clone();
+                let focus = owner.bond(move || {
+                    if token
+                        .get()
+                        .is_some_and(|member| roving.is_tab_stop(&member).unwrap_or(false))
+                    {
+                        FocusMode::TabStop
+                    } else {
+                        FocusMode::Programmatic
+                    }
+                });
+                let live = menu.clone();
+                let invoke = entry.on_activate;
+                let weak = owner.downgrade();
+                let item = glory::ui::button()
+                    .class(entry.class)
+                    .name(entry.label.clone())
+                    .fill(match entry.content {
+                        Some(content) => content(&owner),
+                        None => Box::new(text().content(entry.label.clone())) as View,
+                    })
+                    .enabled(entry.enabled.clone())
+                    .focus(focus)
+                    .node_ref(reference)
+                    .semantics(Some(Box::new(Semantics {
+                        id: Some(SemanticId::new(format!("{namespace}-{}", entry.key))?),
+                        menu_item: cfg!(target_arch = "wasm32").then(|| MenuItemSemantics {
+                            kind: MenuItemKind::Action,
+                            owner: panel_id.clone(),
+                        }),
+                        navigation_item: true,
+                        ..Default::default()
+                    })))
+                    .on(EventKind::Activate, move |_| {
+                        let Some(scope) = weak.upgrade() else { return };
+                        match live.request(false) {
+                            Ok(()) => invoke(),
+                            Err(error) => scope.report_error(error),
+                        }
+                    })
+                    .mount(&owner)?;
+                let member = menu.collection.register(
+                    item.scope(),
+                    entry.key,
+                    reference,
+                    entry.enabled,
+                    entry.label,
+                )?;
+                token.revise(|token| *token = Some(member.clone()));
+                let roving = menu.roving.clone();
+                let weak = owner.downgrade();
+                owner.on(
+                    reference.get().ok_or(glory::ui::Error::Gone)?,
+                    EventKind::FocusChanged,
+                    move |event| {
+                        let Some(scope) = weak.upgrade() else { return };
+                        if event == Event::FocusChanged(true)
+                            && let Err(error) = roving.observe(&member)
+                        {
+                            scope.report_error(error);
+                        }
+                    },
+                )?;
+                owner.retain(item)?;
+                items.retain(owner)?;
+            }
+            menu.roving.repair(None)?;
+            let live = menu.clone();
+            let weak = items.downgrade();
+            items.effect(move || {
+                let Some(scope) = weak.upgrade() else { return };
+                if let Err(error) = live.roving.repair(None) {
+                    scope.report_error(error);
                 }
             });
-            let live = menu.clone();
-            let invoke = entry.on_activate;
-            let weak = owner.downgrade();
-            let item = glory::ui::button()
-                .class(entry.class)
-                .name(entry.label.clone())
-                .fill(match entry.content {
-                    Some(content) => content(&owner),
-                    None => Box::new(text().content(entry.label.clone())) as View,
-                })
-                .enabled(entry.enabled.clone())
-                .focus(focus)
-                .node_ref(reference)
-                .semantics(Some(Box::new(Semantics {
-                    id: Some(SemanticId::new(format!("{namespace}-{}", entry.key))?),
-                    menu_item: cfg!(target_arch = "wasm32").then(|| MenuItemSemantics {
-                        kind: MenuItemKind::Action,
-                        owner: panel_id.clone(),
-                    }),
-                    navigation_item: true,
-                    ..Default::default()
-                })))
-                .on(EventKind::Activate, move |_| {
-                    let Some(scope) = weak.upgrade() else { return };
-                    match live.request(false) {
-                        Ok(()) => invoke(),
-                        Err(error) => scope.report_error(error),
-                    }
-                })
-                .mount(&owner)?;
-            let member = menu.collection.register(
-                item.scope(),
-                entry.key,
-                reference,
-                entry.enabled,
-                entry.label,
-            )?;
-            token.revise(|token| *token = Some(member.clone()));
-            let roving = menu.roving.clone();
-            let weak = owner.downgrade();
-            owner.on(
-                reference.get().ok_or(glory::ui::Error::Gone)?,
-                EventKind::FocusChanged,
-                move |event| {
-                    let Some(scope) = weak.upgrade() else { return };
-                    if event == Event::FocusChanged(true)
-                        && let Err(error) = roving.observe(&member)
-                    {
-                        scope.report_error(error);
-                    }
-                },
-            )?;
-            owner.retain(item)?;
-            items.retain(owner)?;
+            Ok(())
+        }));
+        if !lazy_items || open.get_untracked() {
+            menu.ensure_items()?;
         }
-        menu.roving.repair(None)?;
         let live = menu.clone();
         let weak = content.downgrade();
         content.effect(move || {
             let Some(scope) = weak.upgrade() else { return };
-            if let Err(error) = live.roving.repair(None) {
-                scope.report_error(error);
+            if !live.open.get() {
+                return;
             }
-        });
-        let live = menu.clone();
-        let weak = content.downgrade();
-        content.effect(move || {
-            let Some(scope) = weak.upgrade() else { return };
-            let _ = live.open.get();
+            if let Err(error) = live.ensure_items() {
+                scope.report_error(error);
+                return;
+            }
             if let Some(boundary) = live.boundary {
                 let _ = boundary.revision.get();
                 let _ = boundary.node.get();
@@ -822,7 +863,9 @@ mod tests {
                 .navigation,
             Some(glory::render::Orientation::Vertical)
         );
+        assert!(app.tree().node(navigation).unwrap().children.is_empty());
         app.dispatch(trigger, Event::Activate).unwrap();
+        app.flush().unwrap();
         assert!(open.get_untracked());
         let reply = find(&app, "message-context-reply-button");
         assert!(

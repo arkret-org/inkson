@@ -770,7 +770,9 @@ impl CurrentStage {
         }
         let mut installed = store.current_view.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(current) = installed.as_mut()
-            && current.generation == previous
+            // Several verified appends may publish before the product reader
+            // catches up. Recheck the original rows and grants at every step.
+            && (current.generation == previous || current.display_generation == Some(previous))
             && current.account_key == store.cached_account_key
             && next.preserves_display(&current.view)
             && current

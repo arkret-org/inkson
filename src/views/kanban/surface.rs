@@ -112,18 +112,8 @@ fn add_list_popover(
     )
 }
 
-fn pending_boards(scope: &Scope, board: &Board) -> glory::Bond<Vec<PendingBoardCreate>> {
-    scope.bond({
-        let board = board.clone();
-        move || {
-            board.app.state_revision.get();
-            board.app.state_store.read(|store| {
-                store.with_unoverlaid_account_fields(|state| {
-                    pending_board_creates_from_ops(&state.raw_operations, &board.local_realm)
-                })
-            })
-        }
-    })
+fn pending_boards(_scope: &Scope, board: &Board) -> glory::Bond<Vec<PendingBoardCreate>> {
+    board.reads.pending
 }
 
 fn dialogs(_scope: &Scope, board: Board) -> View {

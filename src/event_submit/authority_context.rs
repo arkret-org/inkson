@@ -319,6 +319,7 @@ impl EventSubmitter {
             authority: crate::secure_key_store::active_device_seed_scope()
                 .map(|scope| scope.authority),
             state_store: None,
+            session_ttl: None,
         }
     }
 
@@ -557,7 +558,8 @@ impl EventSubmitter {
         // remove the verified current view. Keep the authoring gate closed
         // while the account subscription replaces that bounded baseline, then
         // submit the original intent without asking the user to retry it.
-        for _ in 0..60 {
+        let mut wait = super::await_application_current::CurrentWait::new();
+        loop {
             let invalidated_without_projection = self
                 .state_store
                 .as_ref()
@@ -565,7 +567,9 @@ impl EventSubmitter {
             if !invalidated_without_projection {
                 return Ok(());
             }
-            crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+            if !wait.changed().await {
+                break;
+            }
         }
         Err(anyhow::Error::new(arkret_sdk::Error::Http(
             "Realm current state is refreshing after an account invalidation".to_owned(),

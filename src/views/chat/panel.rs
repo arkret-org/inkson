@@ -39,7 +39,11 @@ pub(super) fn target(
             })
         })
         .unwrap_or_else(|error| scope.report_error(error));
-    let basis = timeline_projection::timeline_projection_basis(scope, context.clone());
+    let basis = timeline_projection::timeline_projection_basis(
+        scope,
+        context.clone(),
+        props.selected_realm_id.clone().into(),
+    );
     let private = sidecar_projection::sidecar_timeline_projection(
         scope,
         context.state_store.clone(),
@@ -85,8 +89,7 @@ pub(super) fn target(
     let display_clock = scope.cage(0u64);
     let projected = scope.bond(move || {
         let _ = display_clock.get();
-        let _ = visible_context.state_revision.get();
-        let _ = visible_context.realm_live_epoch.get();
+        let _ = basis.get();
         let private = private.get();
         let projections = private.current.clone().unwrap_or_default();
         let strand = controller.selected_channel.get();
@@ -268,6 +271,54 @@ pub(super) fn target(
             frontier_state: composer_context.frontier_state,
         }
     });
+    // Index visible aliases only. Replies must never recover a hidden row or
+    // retain a plaintext copy after a grant has been withdrawn.
+    let reply_lookup = scope.bond(move || {
+        visible.with(|rows| {
+            let mut index = std::collections::HashMap::with_capacity(rows.len());
+            for (i, row) in rows.iter().enumerate() {
+                index.entry(row.id.clone()).or_insert(i);
+                if let Some(id) = &row.protocol_message_id {
+                    index.entry(id.clone()).or_insert(i);
+                }
+            }
+            Rc::new(index)
+        })
+    });
+    let poll_lookup = scope.bond(move || {
+        controller
+            .poll_cards
+            .with(|cards| Rc::new(timeline_surface::PollLookup::new(cards)))
+    });
+    let receipt_context = context.clone();
+    let receipt_realm = props.selected_realm_id.clone();
+    let receipt_authority = account.authority.clone();
+    let receipt_props = props.clone();
+    let receipt_policy = scope.bond(move || {
+        let _ = receipt_context.state_revision.get();
+        let _ = receipt_context.realm_live_epoch.get();
+        let selected = controller.selected_channel.get();
+        let sidecar = super::snapshot::active_sidecar(
+            &receipt_context,
+            &receipt_props,
+            &receipt_authority,
+            &selected,
+        );
+        let strand = sidecar.as_ref().map_or(selected.as_str(), |session| {
+            session.source_strand_id.as_str()
+        });
+        receipt_context.state_store.read(|store| {
+            let display = chat_visible_read_receipt_should_display(store, strand, &receipt_realm);
+            let policy = arkret_sdk::RealmId::new(receipt_realm.clone())
+                .ok()
+                .and_then(|id| {
+                    store
+                        .current_read_receipt_policy(&arkret_sdk::ScopeRef::realm(id))
+                        .ok()
+                });
+            (display, policy)
+        })
+    });
     let timeline_context = context.clone();
     let timeline_props = props.clone();
     let timeline_account = account.clone();
@@ -285,6 +336,9 @@ pub(super) fn target(
             embedded: timeline_props.embedded,
             available,
             visible_messages: visible,
+            reply_lookup,
+            poll_lookup,
+            receipt_policy,
             private_sidecar_event_ids: private.private_event_ids,
             authority: timeline_account.authority.clone(),
             principal_id: timeline_account.principal_id().clone(),
@@ -305,7 +359,7 @@ pub(super) fn target(
             }),
             selected_channel_security_encrypted: snapshot.selected_channel_security_encrypted,
             channels_empty: snapshot.channels_empty,
-            visible_message_count: visible.get().len(),
+            visible_message_count: visible.with(Vec::len),
             loading: snapshot.discussion_feed_loading,
             token: timeline_context.token,
             frontier_state: timeline_context.frontier_state,

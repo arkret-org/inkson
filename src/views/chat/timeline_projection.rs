@@ -2,7 +2,10 @@ use super::*;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct TimelineProjectionBasis {
-    state: ClientLocalState,
+    state: Rc<ClientLocalState>,
+    realm: String,
+    current_generation: Option<u64>,
+    display_generation: Option<u64>,
     current: Option<crate::current_projection::RealmCurrentView>,
     historical_content_revision: u64,
 }
@@ -245,16 +248,25 @@ pub(super) fn ordinary_timeline_projection(
     device: arkret_sdk::DeviceId,
     evidence_epoch: u64,
 ) -> Bond<Vec<ChatMessage>> {
+    // The controller also holds accepted rows for commands and retry.
+    // Publishing those rows must not trigger a second full history fold.
+    let seeds = scope.cage(messages.with_untracked(|rows| verified_scope_timeline_seed(rows)));
+    scope.effect(move || {
+        let next = messages.with(|rows| verified_scope_timeline_seed(rows));
+        if seeds.with_untracked(|old| old != &next) {
+            seeds.revise(|old| *old = next);
+        }
+    });
     scope.bond(move || {
         let _ = evidence_epoch;
         #[cfg(test)]
         ORDINARY_BUILDS.with(|count| count.set(count.get() + 1));
-        let rows = messages.get();
+        let rows = seeds.get();
         let snapshot = basis.get();
         state_store.read(|store| {
             let identity = Some((&authority, principal.as_str(), &device));
             let mut folded = fold_local_state_into_chat_messages_with_sidecar(
-                verified_scope_timeline_seed(&rows),
+                rows,
                 &snapshot.state,
                 Some(store),
                 identity,
@@ -293,6 +305,7 @@ pub(super) fn ordinary_timeline_projection(
             {
                 apply_current_message_redactions(&mut folded, view);
             }
+            folded.retain(|row| row.realm_id == snapshot.realm);
             position_local_timeline_rows(folded)
         })
     })
@@ -302,27 +315,24 @@ pub(super) fn ordinary_timeline_projection(
 pub(super) fn timeline_projection_basis(
     scope: &Scope,
     context: Rc<crate::presentation::InksonContext>,
+    selected: Vary<String>,
 ) -> Bond<TimelineProjectionBasis> {
     let read_context = context.clone();
+    let journals = std::cell::RefCell::new(crate::state::TimelineJournals::default());
     let read = move || {
-        read_context.state_store.read(|store| {
-            let mut state = store.load();
-            state.sync_cursor = None;
-            state.commit_stream_cursors.clear();
-            state.device_message_cursors.clear();
-            state.client_core_pending_deliveries.clear();
-            state.client_core_next_delivery_id = 0;
-            state.client_core_seen_event_ids.clear();
-            state.presence_projection.clear();
-            state.notification_projection.clear();
-            state.notification_client_state.clear();
-            state.read_cursors.clear();
-            TimelineProjectionBasis {
-                state,
-                current: store.current_product_view(),
+        let realm = selected.get();
+        read_context
+            .state_store
+            .read(|store| TimelineProjectionBasis {
+                state: Rc::new(store.timeline_inputs(&realm, &mut journals.borrow_mut())),
+                current: store
+                    .current_product_view()
+                    .filter(|view| view.realm_id == realm),
+                current_generation: store.current_product_cut_generation(&realm),
+                display_generation: store.display_cut_generation(&realm),
+                realm,
                 historical_content_revision: store.historical_content_rosters.revision(),
-            }
-        })
+            })
     };
     let published = scope.cage(read());
     scope.effect(move || {

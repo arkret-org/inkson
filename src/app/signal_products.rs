@@ -123,6 +123,26 @@ impl SignalProductSink for AppSignalProductSink {
         hub.retain_eligible(eligible);
     }
 
+    fn live_presence(&self, bodies: Vec<serde_json::Value>) {
+        let Some(context) = self.live_context() else {
+            return;
+        };
+        if context
+            .live_presence
+            .with_untracked(|(_, old)| old.as_ref() != &bodies)
+        {
+            context.live_presence.revise(|(revision, current)| {
+                *revision = revision.wrapping_add(1);
+                *current = Rc::new(bodies);
+            });
+        }
+    }
+
+    fn preview_deadline(&self) -> Option<arkret_canonical::Timestamp> {
+        self.live_context()?;
+        self.message_hub.next_deadline()
+    }
+
     fn advance_clock(&self, now: arkret_canonical::Timestamp) {
         if self.live_context().is_none() {
             return;

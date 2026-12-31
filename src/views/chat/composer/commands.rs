@@ -179,6 +179,7 @@ impl AttachmentUploadTarget {
 /// both edges, so this is built once per keystroke burst and reused.
 #[derive(Clone)]
 pub(super) struct TypingSignalTarget {
+    pub session_ttl: jiff::SignedDuration,
     pub base_url: String,
     pub realm_id: String,
     pub strand_id: String,
@@ -195,6 +196,7 @@ pub(super) struct TypingSignalTarget {
 pub(super) fn send_typing_signal(target: TypingSignalTarget, api_token: String, typing: bool) {
     super::super::task::dispatch(async move {
         let TypingSignalTarget {
+            session_ttl,
             base_url,
             realm_id,
             strand_id,
@@ -205,7 +207,7 @@ pub(super) fn send_typing_signal(target: TypingSignalTarget, api_token: String, 
         } = target;
         let _ =
             crate::transport::auth::with_event_submitter(&base_url, api_token, |sub| async move {
-                sub.send_scope_signal(
+                sub.with_session_ttl(session_ttl).send_scope_signal(
                     arkret_sdk::ScopeRef::Realm {
                         realm_id: arkret_sdk::RealmId::new(realm_id)?,
                     },

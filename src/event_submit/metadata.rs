@@ -15,7 +15,8 @@ async fn await_metadata_view(
     check_endpoint: impl Fn() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let realm = scope.realm_id().context("Metadata has no Realm")?;
-    for _ in 0..60 {
+    let mut wait = super::await_application_current::CurrentWait::new();
+    loop {
         check_endpoint()?;
         let ready = store.read(|state| -> anyhow::Result<bool> {
             anyhow::ensure!(
@@ -33,7 +34,9 @@ async fn await_metadata_view(
         if ready {
             return Ok(());
         }
-        crate::runtime_helpers::sleep_for(Duration::from_millis(250)).await;
+        if !wait.changed().await {
+            break;
+        }
     }
     Err(MlsSendGateBlocked::DetailBaselinePending.into())
 }
@@ -626,6 +629,7 @@ mod tests {
         let first = AtomicBool::new(true);
         let waiting = await_metadata_view(&handle, &scope, &authority, &gate, || {
             anyhow::ensure!(first.swap(false, Ordering::SeqCst), "session replaced");
+            crate::state::notify_current_change();
             Ok(())
         });
         let error = tokio::time::timeout(Duration::from_secs(5), waiting)
@@ -721,6 +725,7 @@ mod tests {
                         store.promote_accepted_context_for_test(
                             &arkret_sdk::Did::new("did:web:replacement-metadata.example").unwrap(),
                         );
+                        crate::state::notify_current_change();
                     }
                 }
             },

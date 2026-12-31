@@ -380,7 +380,6 @@ pub(super) struct ConnectContext {
     pub(super) principal_id: glory::Cage<Option<arkret_sdk::DidCoreId>>,
     pub(super) selected_realm_id: glory::Cage<String>,
     pub(super) realm_tree_nodes: glory::Cage<Vec<RealmTreeNode>>,
-    pub(super) projection_events: glory::Cage<Vec<ProjectionEvent>>,
     pub(super) device_queue: glory::Cage<usize>,
     pub(super) crypto_state: glory::Cage<String>,
     pub(super) config_store: glory::Cage<LocalConfigStore>,
@@ -432,7 +431,6 @@ impl ConnectContext {
             principal_id: context.principal_id,
             selected_realm_id: context.selected_realm_id,
             realm_tree_nodes: context.realm_tree_nodes,
-            projection_events: context.projection_events,
             device_queue: context.device_queue,
             crypto_state: context.crypto_state,
             config_store: context.config_store,
@@ -652,7 +650,6 @@ pub(super) fn connect(
             let principal_id = ctx.principal_id;
             let selected_realm_id = ctx.selected_realm_id;
             let realm_tree_nodes = ctx.realm_tree_nodes;
-            let projection_events = ctx.projection_events;
             let device_queue = ctx.device_queue;
             let crypto_state = ctx.crypto_state;
             let config_store = ctx.config_store;
@@ -1231,7 +1228,6 @@ pub(super) fn connect(
                             // about to run.
 
                             realm_tree_nodes.revise(|current| *current = Vec::new());
-                            projection_events.revise(|current| *current = Vec::new());
                             selected_realm_id.revise(|current| *current = String::new());
                             sync_cursor.revise(|current| *current = String::new());
                             device_queue.revise(|current| *current = 0);

@@ -79,8 +79,12 @@ async fn twenty_queued_hints_use_one_snapshot_and_one_real_scan() {
     let mut stream = queued_hints(&realm, frames);
     let first = stream.next_frame().await.unwrap().unwrap();
     let mut resume = SubscriptionState::default();
-    let (hints, control, ended) =
+    let (mut hints, control, ended) =
         collect_ready_hints(&realm, first, &mut stream, &mut resume, &|| true).unwrap();
+    // A checkpoint covering this suffix uses the very same admitted scan.
+    hints
+        .anchors
+        .push(AnchoredStreamCommit::from(rows.last().unwrap().commit()));
     assert_eq!(hints.positions.len(), 20);
     assert_eq!(hints.streams.len(), 1);
     assert!(control.is_none() && !ended);
@@ -440,6 +444,7 @@ async fn idle_history_exchange_does_not_reread_originals_on_twenty_same_cut_wake
                 &projector.state_store,
                 &realm,
                 &snapshot,
+                &[],
             )
         })
     };

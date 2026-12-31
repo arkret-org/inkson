@@ -5,11 +5,47 @@ use super::native::{block, button};
 use super::*;
 use crate::presentation::widgets::{empty, line, paragraph, reactive_distinct};
 
+#[derive(Default)]
+pub(super) struct PollLookup {
+    by_message: std::collections::HashMap<String, usize>,
+    by_protocol: std::collections::HashMap<String, usize>,
+}
+
+impl PollLookup {
+    pub(super) fn new(cards: &[crate::messaging::polls::PollCard]) -> Self {
+        let mut index = Self::default();
+        for (i, card) in cards.iter().enumerate() {
+            index.by_message.entry(card.message_id.clone()).or_insert(i);
+            if let Some(id) = &card.poll_ref {
+                index.by_protocol.entry(id.as_str().to_owned()).or_insert(i);
+            }
+        }
+        index
+    }
+
+    pub(super) fn position(&self, row: &ChatMessage) -> Option<usize> {
+        // Preserve the first matching card when both aliases resolve.
+        self.by_message
+            .get(&row.id)
+            .into_iter()
+            .chain(
+                row.protocol_message_id
+                    .as_ref()
+                    .and_then(|id| self.by_protocol.get(id)),
+            )
+            .copied()
+            .min()
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct ChatTimelineContext {
     pub embedded: bool,
     pub available: Cage<bool>,
     pub visible_messages: Bond<Vec<ChatMessage>>,
+    pub reply_lookup: Bond<Rc<std::collections::HashMap<String, usize>>>,
+    pub poll_lookup: Bond<Rc<PollLookup>>,
+    pub receipt_policy: Bond<(bool, Option<arkret_sdk::ReadReceiptPolicy>)>,
     pub private_sidecar_event_ids: std::collections::BTreeSet<String>,
     pub authority: arkret_sdk::AccountId,
     pub principal_id: arkret_sdk::DidCoreId,
@@ -114,8 +150,8 @@ pub(super) fn chat_timeline(
         );
         #[cfg(target_arch = "wasm32")]
         scope.effect(move || {
-            let end = window.get().visible_end;
-            let id = end.and_then(|end| rows.get().get(end.saturating_sub(1)).cloned());
+            let end = window.visible.get().map(|(_, end)| end);
+            let id = end.and_then(|end| rows.with(|rows| rows.get(end.saturating_sub(1)).cloned()));
             if controller.viewport_message.get_untracked() != id {
                 controller.viewport_message.revise(|v| *v = id);
             }
@@ -192,11 +228,8 @@ pub(super) fn chat_timeline(
         #[cfg(target_arch = "wasm32")]
         let messages: View = {
             let selected = scope.bond(move || {
-                let rows = rows.get();
-                let window = window.get();
-                rows[window.start.min(rows.len())
-                    ..window.end.min(rows.len()).max(window.start.min(rows.len()))]
-                    .to_vec()
+                let (start, end) = window.mounted.get();
+                rows.with(|rows| rows[start.min(rows.len())..end.min(rows.len())].to_vec())
             });
             // Keep explicit file demand across virtual row eviction, scoped
             // to this account, device, Realm and Strand.
@@ -218,11 +251,10 @@ pub(super) fn chat_timeline(
                             row,
                             context,
                             scope.bond(move || {
-                                let slice = window.get();
-                                let index = slice.start + index.get();
-                                slice
-                                    .visible_start
-                                    .zip(slice.visible_end)
+                                let index = window.mounted.get().0 + index.get();
+                                window
+                                    .visible
+                                    .get()
                                     .is_some_and(|(start, end)| (start..end).contains(&index))
                             }),
                             boundary,
@@ -235,7 +267,7 @@ pub(super) fn chat_timeline(
                     .class("chat-virtual-rows virtual-timeline")
                     .style(scope.bond(move || {
                         glory::style::Style::new()
-                            .height(glory::style::Length::Px(window.get().total))
+                            .height(glory::style::Length::Px(window.layout.get().1))
                     }))
                     .fill(
                         view()
@@ -243,7 +275,7 @@ pub(super) fn chat_timeline(
                             .style(scope.bond(move || {
                                 glory::style::Style::new()
                                     .position(glory::style::Position::Absolute)
-                                    .top(glory::style::Length::Px(window.get().top))
+                                    .top(glory::style::Length::Px(window.layout.get().0))
                             }))
                             .fill(items),
                     ),

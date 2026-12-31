@@ -160,17 +160,14 @@ pub(super) fn card_contents(scope: &Scope, board: &Board, card: KanbanCard) -> V
     let actors = card_assigned_actor_ids(&card);
     if !actors.is_empty() {
         let app = board.app.clone();
-        let realm = board.local_realm.clone();
+        let assignees = board.assignees;
         let label = scope.bond(move || {
-            let _ = app.state_revision.get();
             let _ = app.locale.get();
-            let names = app.state_store.read(|store| {
-                let members = card_member_roster(store, &realm);
-                actors
-                    .iter()
-                    .map(|actor| assignee_label_for_actor(store, &realm, &members, actor))
-                    .collect::<Vec<_>>()
-            });
+            let labels = assignees.get();
+            let names = actors
+                .iter()
+                .filter_map(|actor| labels.get(actor).map(String::as_str))
+                .collect::<Vec<_>>();
             format!(
                 "{}: {}",
                 crate::i18n::tr("kanban.ui.assignees"),

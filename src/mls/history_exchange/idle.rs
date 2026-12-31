@@ -34,14 +34,6 @@ impl Input {
         );
         // Snapshot timestamps/signatures can change at an unchanged cut.
         // Keep every semantic current/floor input, not just a head number.
-        let bytes = arkret_sdk::canonical::canonical_json_bytes(&(
-            &current.realm_id,
-            current.governance_generation,
-            &current.visible_stream_heads,
-            &current.current_state_entries,
-            &current.retention_and_history_floor,
-            originals,
-        ))?;
         let realm_id = &current.realm_id;
         let (visibility, key_revision) = state.read(|store| {
             (
@@ -54,29 +46,134 @@ impl Input {
             device,
             visibility,
             key_revision,
-            digest: arkret_sdk::canonical::sha256_bytes(bytes),
+            digest: digest(
+                current,
+                &current.visible_stream_heads,
+                originals.iter(),
+                current.current_state_entries.iter(),
+            )?,
         })
     }
+}
+
+fn digest<'a>(
+    current: &arkret_sdk::RealmStateSnapshot,
+    heads: &[arkret_sdk::CommitStreamHead],
+    originals: impl Iterator<Item = &'a Event>,
+    entries: impl Iterator<Item = &'a arkret_sdk::CurrentState>,
+) -> anyhow::Result<[u8; 32]> {
+    let bytes = arkret_sdk::canonical::canonical_json_bytes(&(
+        &current.realm_id,
+        current.governance_generation,
+        heads,
+        entries.collect::<Vec<_>>(),
+        &current.retention_and_history_floor,
+        originals.collect::<Vec<_>>(),
+    ))?;
+    Ok(arkret_sdk::canonical::sha256_bytes(bytes))
+}
+
+/// Only a contiguous, freshly admitted message suffix may extend a completed
+/// idle pass. Removing that suffix must reproduce the *entire* former input,
+/// including all other heads, floors, current rows and retained ciphertexts.
+pub(super) fn message_suffix<'a>(
+    input: &Input,
+    snapshot: &crate::realm_events_engine::OwnRealmSnapshot,
+    pages: &'a [garth::own_station_results::OwnStationScanPage],
+    originals: &[Event],
+) -> anyhow::Result<
+    Option<(
+        Input,
+        BTreeMap<arkret_sdk::EventId, &'a CommittedEventFullView>,
+    )>,
+> {
+    let current = snapshot.value()?;
+    let stream = arkret_sdk::StreamRef::Realm {
+        realm_id: current.realm_id.clone(),
+    };
+    let mut heads = current.visible_stream_heads.clone();
+    let Some(head) = heads.iter_mut().find(|head| head.stream_ref == stream) else {
+        return Ok(None);
+    };
+    let mut added = BTreeMap::new();
+    for page in pages.iter().rev() {
+        if page.session() != &input.session {
+            return Ok(None);
+        }
+        for row in page.rows()?.iter().rev() {
+            let arkret_sdk::CommittedEventView::Full(full) = row else {
+                return Ok(None);
+            };
+            let commit = &full.commit;
+            if full.event.kind != EventKind::MessageCreate
+                || commit.stream_ref != stream
+                || commit.stream_position != head.stream_position
+                || commit.commit_id != head.commit_id
+                || head.stream_position == 0
+                || added.insert(full.event.event_id.clone(), full).is_some()
+            {
+                return Ok(None);
+            }
+            let Some(previous) = &commit.previous_commit_ref else {
+                return Ok(None);
+            };
+            head.stream_position -= 1;
+            head.commit_id = previous.clone();
+        }
+    }
+    if added.is_empty()
+        || originals
+            .iter()
+            .filter(|event| {
+                added
+                    .get(&event.event_id)
+                    .is_some_and(|full| &full.event == *event)
+            })
+            .count()
+            != added.len()
+    {
+        return Ok(None);
+    }
+    let mut prior = input.clone();
+    prior.digest = digest(
+        current,
+        &heads,
+        originals
+            .iter()
+            .filter(|event| !added.contains_key(&event.event_id)),
+        current.current_state_entries.iter().filter(|entry| {
+            // A creation can introduce its own current selector. Never
+            // subtract an edit or redaction with a different revision.
+            !matches!(entry, arkret_sdk::CurrentState::Value {
+                selector: arkret_sdk::CurrentSelector::MessageRevision { message_id },
+                revision, ..
+            } if added.get(&message_id.event_id()).is_some_and(|full|
+                revision.commit_id == full.commit.commit_id &&
+                revision.stream_position == full.commit.stream_position))
+        }),
+    )?;
+    Ok(Some((prior, added)))
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct IdleReconciliations(Arc<Mutex<BTreeMap<RealmId, Input>>>);
 
 impl IdleReconciliations {
-    pub(super) fn begin(&self, realm: &RealmId, input: &Input, no_controls: bool) -> bool {
+    pub(super) fn begin(
+        &self,
+        realm: &RealmId,
+        input: &Input,
+        no_controls: bool,
+    ) -> Option<Option<Input>> {
         let Ok(mut entries) = self.0.lock() else {
-            return false;
+            return Some(None);
         };
-        let previous = entries.remove(realm);
-        if no_controls
-            && let Some(previous) = previous
-            && &previous == input
-        {
-            entries.insert(realm.clone(), previous);
-            true
-        } else {
-            false
+        let previous = entries.remove(realm).filter(|_| no_controls);
+        if previous.as_ref() == Some(input) {
+            entries.insert(realm.clone(), input.clone());
+            return None;
         }
+        Some(previous)
     }
 
     pub(super) fn finish(&self, realm: &RealmId, input: Input) {
@@ -147,16 +244,16 @@ mod tests {
         ));
         let idle = IdleReconciliations::default();
         let original = input();
-        assert!(!idle.begin(&realm, &original, true));
+        assert!(idle.begin(&realm, &original, true).is_some());
         // Failed or still-missing passes never call finish and must retry.
-        assert!(!idle.begin(&realm, &original, true));
+        assert!(idle.begin(&realm, &original, true).is_some());
         idle.finish(&realm, original.clone());
         for _ in 0..20 {
-            assert!(idle.begin(&realm, &original, true));
+            assert!(idle.begin(&realm, &original, true).is_none());
         }
         // A delayed control is work even at a previously completed cut.
-        assert!(!idle.begin(&realm, &original, false));
-        assert!(!idle.begin(&realm, &original, true));
+        assert!(idle.begin(&realm, &original, false).is_some());
+        assert!(idle.begin(&realm, &original, true).is_some());
     }
 
     #[test]
@@ -185,12 +282,12 @@ mod tests {
         for changed in changes {
             let idle = IdleReconciliations::default();
             idle.finish(&realm, original.clone());
-            assert!(!idle.begin(&realm, &changed, true));
-            assert!(!idle.begin(&realm, &original, true));
+            assert!(idle.begin(&realm, &changed, true).is_some());
+            assert!(idle.begin(&realm, &original, true).is_some());
         }
         let idle = IdleReconciliations::default();
         idle.finish(&realm, original.clone());
         idle.clone().clear();
-        assert!(!idle.begin(&realm, &original, true));
+        assert!(idle.begin(&realm, &original, true).is_some());
     }
 }

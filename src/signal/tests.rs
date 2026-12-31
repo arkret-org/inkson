@@ -474,6 +474,7 @@ fn durable_sequence_reservations_survive_restart_and_allow_crash_gaps() {
     assert!(error.to_string().contains("incomplete tail"));
 
     std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(path.with_added_extension("lock")).unwrap();
     std::fs::remove_dir(&dir).unwrap();
 }
 
@@ -505,5 +506,6 @@ fn concurrent_process_style_reservations_never_overlap() {
     assert_eq!(starts, vec![1, 33, 65, 97, 129, 161, 193, 225]);
 
     std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(path.with_added_extension("lock")).unwrap();
     std::fs::remove_dir(&dir).unwrap();
 }

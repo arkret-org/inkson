@@ -210,6 +210,35 @@ pub(super) fn card_member_roster(store: &LocalStateStore, realm_id: &str) -> Vec
         .collect()
 }
 
+pub(super) fn board_assignee_labels(
+    store: &LocalStateStore,
+    realm: &str,
+    actors: std::collections::BTreeSet<arkret_sdk::ActorId>,
+) -> BTreeMap<arkret_sdk::ActorId, String> {
+    if actors.is_empty() {
+        return BTreeMap::new();
+    }
+    let members = card_member_roster(store, realm)
+        .into_iter()
+        .map(|row| (row.actor_id.clone(), row))
+        .collect::<BTreeMap<_, _>>();
+    let policies = crate::views::member_display::realm_handle_issuer_policies(store, realm);
+    actors
+        .into_iter()
+        .map(|actor| {
+            let label = if let Some(row) = members.get(&actor) {
+                crate::views::member_display::resolve_member_display_with_policies(
+                    store, realm, row, &policies,
+                )
+                .label
+            } else {
+                assignee_label_for_actor(store, realm, &[], &actor)
+            };
+            (actor, label)
+        })
+        .collect()
+}
+
 pub(super) fn assignment_picker_roster(
     member_rows: &[RealmMemberRow],
     card: &KanbanCard,

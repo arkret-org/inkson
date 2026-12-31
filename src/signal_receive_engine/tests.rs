@@ -46,7 +46,7 @@ fn at(seconds: i64) -> arkret_canonical::Timestamp {
 }
 
 #[test]
-fn restarted_projection_expires_without_a_transport_heartbeat() {
+fn volatile_projection_expires_without_transport_heartbeat_or_storage_writes() {
     use std::sync::Arc;
 
     let directory = tempfile::tempdir().unwrap();
@@ -55,10 +55,6 @@ fn restarted_projection_expires_without_a_transport_heartbeat() {
     )));
     let expired = json!({"kind": "ak.presence", "state": "online", "expires_at": at(30)});
     let live = json!({"kind": "ak.presence", "state": "idle", "expires_at": at(45)});
-    store
-        .lock()
-        .unwrap()
-        .save_presence_projection(&[expired.clone(), live.clone()]);
     let read = store.clone();
     let write = store.clone();
     let sink = InksonSignalSink {
@@ -71,15 +67,17 @@ fn restarted_projection_expires_without_a_transport_heartbeat() {
         products: SignalProductRouter::default(),
         live: Mutex::new(Default::default()),
     };
+    let mut projection = sink.live.lock().unwrap();
+    projection.apply("a".into(), 1, at(30), expired.clone(), at(0));
+    projection.apply("b".into(), 1, at(45), live.clone(), at(0));
+    drop(projection);
     sink.expire_live_bodies(at(29));
-    assert_eq!(
-        store.lock().unwrap().load().presence_projection,
-        [expired, live.clone()]
-    );
+    assert_eq!(sink.live.lock().unwrap().bodies(), [expired, live.clone()]);
     sink.expire_live_bodies(at(30));
-    assert_eq!(store.lock().unwrap().load().presence_projection, [live]);
+    assert_eq!(sink.live.lock().unwrap().bodies(), [live]);
     sink.expire_live_bodies(at(45));
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
+    assert!(sink.live.lock().unwrap().is_empty());
+    assert!(!directory.path().join("presence-clock.json").exists());
 }
 
 fn plaintext_of(kind: &str, body: Value) -> AdmittedSignal {
@@ -259,7 +257,6 @@ async fn typing_authority_revocation_and_restart_clear_old_indicators_without_a_
     );
     signal.expires_at = crate::clock::now_utc() + jiff::SignedDuration::from_secs(5);
     assert!(!sink.apply_live_body(&signal).unwrap());
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
     authorize_typing(&mut signal);
     let realm = signal.scope_ref().require_realm_id().unwrap().clone();
     let stream = arkret_sdk::StreamRef::Realm {
@@ -334,7 +331,6 @@ async fn typing_authority_revocation_and_restart_clear_old_indicators_without_a_
     assert!(sink.apply_live_body(&signal).unwrap());
     sink.refresh_typing(crate::clock::now_utc()).await;
     assert_eq!(sink.live.lock().unwrap().len(), 1);
-    let cached = store.lock().unwrap().load().presence_projection;
     let mut revoked = signal.clone();
     let arkret_models_collaboration::SignalProductAuthority::Realm(material) =
         revoked.product_authority.as_deref_mut().unwrap()
@@ -355,17 +351,13 @@ async fn typing_authority_revocation_and_restart_clear_old_indicators_without_a_
     assert!(signal.expires_at > crate::clock::now_utc());
     sink.refresh_typing(crate::clock::now_utc()).await;
     assert!(sink.live.lock().unwrap().is_empty());
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
-    store.lock().unwrap().save_presence_projection(&cached);
     sink.expire_live_bodies(crate::clock::now_utc());
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
     // Ending the receiver session also removes its still-live indicators.
     assert!(sink.apply_live_body(&signal).unwrap());
     {
-        let _guard = TypingSessionGuard(&sink);
+        let _guard = LiveSessionGuard(&sink);
     }
     assert!(sink.live.lock().unwrap().is_empty());
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
 }
 
 #[test]
@@ -545,7 +537,6 @@ fn typing_product_observes_exact_private_blocklist_and_clears_retained_bodies() 
     assert!(!sink.apply_live_body(&signal).unwrap());
     sink.expire_live_bodies(crate::clock::now_utc());
     assert!(sink.live.lock().unwrap().is_empty());
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
     if let arkret_sdk::ActorId::Account { account_id } = &mut signal.domain.sender_actor_id {
         account_id.station_id =
             arkret_sdk::DidCoreId::new("ak:did_core:web:other-station.example").unwrap();
@@ -599,7 +590,6 @@ async fn decrypted_typing_without_verified_current_produces_no_live_body() {
     .await
     .unwrap();
     assert!(sink.live.lock().unwrap().is_empty());
-    assert!(store.lock().unwrap().load().presence_projection.is_empty());
 }
 
 // These are product-layer regression checks. The already-admitted profile

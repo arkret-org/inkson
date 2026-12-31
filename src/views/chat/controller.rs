@@ -44,6 +44,7 @@ impl WatchRefreshTarget {
 #[derive(Clone, PartialEq)]
 pub(super) struct WatchRefreshQueue<T = WatchRefreshTarget> {
     latest: Option<(u64, T)>,
+    cell: Option<Option<arkret_wire::CurrentState>>,
     running: bool,
     publication: u64,
     next_write: u64,
@@ -54,6 +55,7 @@ impl<T> Default for WatchRefreshQueue<T> {
     fn default() -> Self {
         Self {
             latest: None,
+            cell: None,
             running: false,
             publication: 0,
             next_write: 0,
@@ -65,6 +67,25 @@ impl<T> Default for WatchRefreshQueue<T> {
 impl<T: Clone + PartialEq> WatchRefreshQueue<T> {
     fn target_changed(&self, target: Option<&T>) -> bool {
         self.latest.as_ref().map(|(_, target)| target) != target
+    }
+
+    fn needs_read(
+        &mut self,
+        target: Option<&T>,
+        cell: Option<Option<arkret_wire::CurrentState>>,
+        valid_display: bool,
+    ) -> bool {
+        if self.target_changed(target) {
+            self.cell = cell;
+            return true;
+        }
+        // Publishing another stream position can temporarily hide the cut.
+        // Keep the last complete dependency until the next complete view.
+        let changed = cell.is_some() && self.cell != cell;
+        if changed {
+            self.cell = cell;
+        }
+        target.is_some() && (changed || (!valid_display && !self.running && self.write.is_none()))
     }
 
     fn enqueue(&mut self, target: Option<(u64, T)>) -> bool {
