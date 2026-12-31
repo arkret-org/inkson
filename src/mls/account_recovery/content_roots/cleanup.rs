@@ -196,8 +196,9 @@ fn verify_retired_response(
         | ContentScopeRetirementProof::Terminated { attested_at, .. } => *attested_at,
     };
     ensure!(
-        proof_attested_at <= verified_at,
-        "retirement proof is from the future"
+        arkret_wire::ProtocolTimeToleranceScenario::ContentRetirement
+            .accepts_at(proof_attested_at, verified_at),
+        "retirement proof exceeds the allowed clock skew"
     );
     proof.validate_binding(replacement, entry, inventory_digest)?;
     let (proof_sig, intent) = match proof {
@@ -455,6 +456,38 @@ mod tests {
             )
             .expect("valid signed retirement proof should yield ContentScopeCleanup::Retired");
             assert!(matches!(cleanup, ContentScopeCleanup::Retired(_)));
+        }
+    }
+
+    #[test]
+    fn retirement_proof_observation_uses_the_registered_clock_bound() {
+        for terminated in [false, true] {
+            let (response, request, source) = test_self_retirement(terminated);
+            let ContentRecoveryScopeCleanupSelfDelivery::Retired(retired) = &response.delivery
+            else {
+                panic!("expected retirement proof")
+            };
+            let observed = match &retired.cleanup.retirement_proof {
+                ContentScopeRetirementProof::Removed { attested_at, .. }
+                | ContentScopeRetirementProof::Terminated { attested_at, .. } => *attested_at,
+            };
+            for (ahead_ms, accepted) in [(30_000, true), (30_001, false)] {
+                let result = verify_retired_response(
+                    response.clone(),
+                    &request,
+                    &source.replacement,
+                    &source.inventory_entry,
+                    &source.inventory_digest,
+                    &source
+                        .replacement
+                        .actor_id
+                        .as_account_id()
+                        .unwrap()
+                        .station_id,
+                    observed - jiff::SignedDuration::from_millis(ahead_ms),
+                );
+                assert_eq!(result.is_ok(), accepted);
+            }
         }
     }
 
