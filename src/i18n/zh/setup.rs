@@ -121,6 +121,23 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "签名密钥尚未就绪,无法创建 Realm。请稍后重试。详情:{error}",
     );
     dict.set("setup.error.create_failed", "创建失败:{error}");
+    dict.set("setup.error.device_clock_skew", "设备证明的签发时间比本机时间快 {ahead} 毫秒，超过了 {limit} 毫秒的上限。请检查本机和服务器的自动时间同步设置后重试。");
+    dict.set(
+        "setup.error.device_attestation_expired",
+        "设备证明已过期。请检查本机时间后重试，以获取新的证明。",
+    );
+    dict.set(
+        "setup.error.device_authorization_pending",
+        "设备授权尚未生效。请检查本机时间，或等授权生效后重试。",
+    );
+    dict.set(
+        "setup.error.device_authorization_expired",
+        "设备授权已过期。请检查本机时间并重新授权此设备。",
+    );
+    dict.set(
+        "setup.error.device_invalid_window",
+        "服务器返回的设备证明有效期不符合要求。请联系服务器管理员。",
+    );
     dict.set("setup.error.invalid_server_url", "无效的服务器地址:{error}");
 
     // Done.

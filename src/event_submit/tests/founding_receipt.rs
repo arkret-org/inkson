@@ -31,6 +31,9 @@ fn staged_unit(
     )
     .unwrap();
     let now = crate::clock::now_utc_millis();
+    // The Station may observe the device slightly ahead of the creator's clock.
+    // The staged epoch and its recovery must both accept the original cut.
+    let observed = now + jiff::SignedDuration::from_secs(1);
     let authorization = arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [23; 32]);
     let projection = arkret_models_crypto::VerifiedDeviceProjection {
         device_signing_key_did: arkret_sdk::DidKey::new(format!(
@@ -45,8 +48,8 @@ fn staged_unit(
             not_before: now,
             expires_at: None,
         },
-        attested_at: now,
-        expires_at: now + jiff::SignedDuration::from_secs(30),
+        attested_at: observed,
+        expires_at: observed + jiff::SignedDuration::from_secs(30),
     };
     let evidence =
         MlsCreatorBootstrapDeviceAuthority::from_verified_projection(&intent, projection, 1, now)

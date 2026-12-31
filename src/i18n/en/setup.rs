@@ -142,6 +142,17 @@ pub(super) fn setup_strings(dict: &mut BuiltinTranslationDict) {
         "Your signing key is not ready yet, so the Realm could not be created. Try again in a moment. Details: {error}",
     );
     dict.set("setup.error.create_failed", "create failed: {error}");
+    dict.set("setup.error.device_clock_skew", "The device attestation is {ahead} ms ahead of local time. The limit is {limit} ms. Check automatic time sync on this device and the Station, then retry.");
+    dict.set(
+        "setup.error.device_attestation_expired",
+        "The device attestation expired. Check your system time and retry to refresh it.",
+    );
+    dict.set("setup.error.device_authorization_pending", "Device authorization has not started. Check your system time or wait until the authorization starts.");
+    dict.set(
+        "setup.error.device_authorization_expired",
+        "Device authorization expired. Check your system time and renew the authorization.",
+    );
+    dict.set("setup.error.device_invalid_window", "The Station returned an invalid device attestation time window. Contact the Station administrator.");
     dict.set(
         "setup.error.invalid_server_url",
         "invalid server URL: {error}",

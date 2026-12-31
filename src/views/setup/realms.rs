@@ -14,6 +14,32 @@ use crate::transport::auth::authed_api_ready;
 use crate::views::settings::widgets::*;
 
 mod presentation;
+
+fn device_time_notice(
+    error: &anyhow::Error,
+) -> Option<(&'static str, Vec<(&'static str, String)>)> {
+    use arkret_wire::DeviceTimeError as Time;
+    let reason = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<Time>())?;
+    let key = match reason {
+        Time::ClockSkew { ahead_ms, limit_ms } => {
+            return Some((
+                "setup.error.device_clock_skew",
+                vec![
+                    ("ahead", ahead_ms.to_string()),
+                    ("limit", limit_ms.to_string()),
+                ],
+            ));
+        }
+        Time::AttestationExpired => "setup.error.device_attestation_expired",
+        Time::AuthorizationPending => "setup.error.device_authorization_pending",
+        Time::AuthorizationExpired => "setup.error.device_authorization_expired",
+        Time::InvalidWindow => "setup.error.device_invalid_window",
+    };
+    Some((key, vec![]))
+}
+
 #[derive(Clone)]
 struct BootstrapProgressStrings {
     created: String,
@@ -318,7 +344,13 @@ impl super::SetupDraft {
                                                         }
                                                     }
                                                     Err(error) => {
-                                                        let message = if is_auth_expired_error(&error) {
+                                                        let notice = device_time_notice(&error);
+                                                        let message = if let Some((key, args)) = &notice {
+                                                            BootstrapProgressStrings::fill(
+                                                                &strings.create_failed,
+                                                                &[("error", tr_args(key, args))],
+                                                            )
+                                                        } else if is_auth_expired_error(&error) {
                                                             strings.session_expired.clone()
                                                         } else {
                                                             BootstrapProgressStrings::fill(
@@ -328,11 +360,8 @@ impl super::SetupDraft {
                                                         };
                                                         realm_create_busy.revise(|value|{*value=false;});
                                                         realm_state.revise(|value|{*value=message.clone();});
-                                                        crate::components::feedback::toast_error(
-                                                            "feedback.realm_create_failed",
-                                                            vec![],
-                                                            Some(message),
-                                                        );
+                                                        let (key, args) = notice.unwrap_or(("feedback.realm_create_failed", vec![]));
+                                                        crate::components::feedback::toast_error(key, args, Some(message));
                                                     }
                                                 }
                                                 }
