@@ -241,7 +241,7 @@ impl SharedConnection {
         });
         self.availability.notify_waiters();
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "spec-conformance"))]
     pub fn publish(&self, frame: WebSocketServerFrame) -> garth::Result<()> {
         let bytes = arkret_sdk::canonical::canonical_json_bytes(&frame)?.len();
         self.publish_received(frame, bytes)
