@@ -9,7 +9,7 @@
 
 | Tool | Version |
 | --- | --- |
-| Rust | `1.98` (matches `Cargo.toml::rust-version`) |
+| Rust | `1.100` (matches `Cargo.toml::rust-version`) |
 | `cargo` | bundled with the rustup toolchain |
 | `wasm32-unknown-unknown` target | `rustup target add wasm32-unknown-unknown` |
 | Python / wasm-bindgen | Python 3; `.ci/install-wasm-bindgen.py` installs the locked CLI |
