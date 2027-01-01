@@ -401,7 +401,6 @@ fn row_surface(
         head_app.state_revision.get();
         let message = row.get();
         let context = context.get();
-        let own = is_own_message_sender(&message.sender, context.principal_id.as_str());
         let participant = context
             .participants
             .iter()
@@ -423,39 +422,6 @@ fn row_surface(
                     })
                 })
             });
-        let pending_state = if own && message.pending && !message.failed {
-            head_app.state_store.read(|store| {
-                let state = store.load();
-                if state.raw_operations.iter().any(|record| {
-                    record
-                        .payload
-                        .get("write_state")
-                        .and_then(serde_json::Value::as_str)
-                        == Some("unconfirmed")
-                        && (message.matches_id_or_protocol(&record.operation_id)
-                            || record
-                                .payload
-                                .get("event_id")
-                                .and_then(serde_json::Value::as_str)
-                                .is_some_and(|id| message.matches_id_or_protocol(id)))
-                }) {
-                    return crate::components::WriteState::Unconfirmed;
-                }
-                if crate::event_submit::pending_chat_message_identities(
-                    &controller.queued_outbound_local_operation_ids.get(),
-                    &state,
-                )
-                .iter()
-                .any(|id| message.matches_id_or_protocol(id))
-                {
-                    crate::components::WriteState::Queued
-                } else {
-                    crate::components::WriteState::Submitted
-                }
-            })
-        } else {
-            crate::components::WriteState::Submitted
-        };
         (
             message,
             context.principal_id,
@@ -463,7 +429,6 @@ fn row_surface(
             context.participants,
             context.sidecar_active,
             agent,
-            pending_state,
         )
     });
     let head_app = app.clone();
@@ -477,7 +442,6 @@ fn row_surface(
             participants,
             sidecar_active,
             agent,
-            pending_state,
         )| {
             let own = is_own_message_sender(&message.sender, principal_id.as_str());
             let participant = participants
@@ -550,28 +514,67 @@ fn row_surface(
             parts.push(paragraph("message-time", message.timestamp.clone()));
             if own && message.failed {
                 parts.push(paragraph(
-                    "message-status-icon is-failed message-send-status",
-                    "!",
+                    "message-send-status is-failed",
+                    head_app.translated(scope, "write_state.soft_failed.label"),
                 ));
             } else if own && message.pending {
-                parts.push(
-                    if pending_state == crate::components::WriteState::Unconfirmed {
-                        paragraph(
-                            "badge message-send-status",
-                            head_app.translated(scope, "write_state.unconfirmed.label"),
+                // Subscribe only the pending row's label to queue changes.
+                // Other rows and the sender header keep their mounted nodes.
+                let status_app = head_app.clone();
+                let operation_id = message.id.clone();
+                let protocol_id = message.protocol_message_id.clone();
+                let status = scope.bond(move || {
+                    let matches =
+                        |id: &str| operation_id == id || protocol_id.as_deref() == Some(id);
+                    status_app.state_revision.get();
+                    status_app.state_store.read(|store| {
+                        let state = store.load();
+                        if state.raw_operations.iter().any(|record| {
+                            record
+                                .payload
+                                .get("write_state")
+                                .and_then(serde_json::Value::as_str)
+                                == Some("unconfirmed")
+                                && (matches(&record.operation_id)
+                                    || record
+                                        .payload
+                                        .get("event_id")
+                                        .and_then(serde_json::Value::as_str)
+                                        .is_some_and(matches))
+                        }) {
+                            return crate::components::WriteState::Unconfirmed;
+                        }
+                        if crate::event_submit::pending_chat_message_identities(
+                            &controller.queued_outbound_local_operation_ids.get(),
+                            &state,
                         )
-                    } else if pending_state == crate::components::WriteState::Queued {
-                        paragraph(
-                            "message-status-icon is-queued-offline message-send-status",
-                            "⏸",
-                        )
-                    } else {
-                        block(
-                            "message-status-icon is-pending message-send-status",
-                            Vec::new(),
-                        )
-                    },
-                );
+                        .iter()
+                        .any(|id| matches(id))
+                        {
+                            crate::components::WriteState::Queued
+                        } else {
+                            crate::components::WriteState::Submitted
+                        }
+                    })
+                });
+                let label_app = head_app.clone();
+                parts.push(reactive_distinct(status, move |scope, state| {
+                    let (class, key) = match state {
+                        crate::components::WriteState::Unconfirmed => (
+                            "message-send-status is-unconfirmed",
+                            "write_state.unconfirmed.label",
+                        ),
+                        crate::components::WriteState::Queued => (
+                            "message-send-status is-queued-offline",
+                            "write_state.queued.label",
+                        ),
+                        _ => (
+                            "message-send-status is-pending",
+                            "write_state.submitted.label",
+                        ),
+                    };
+                    paragraph(class, label_app.translated(scope, key))
+                }));
             }
             if message.edited {
                 parts.push(paragraph(

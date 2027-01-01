@@ -46,7 +46,6 @@ pub(super) fn plaintext(
     let _poll_draft = controller.poll_draft;
     let _poll_cards = controller.poll_cards;
     let messages = controller.messages;
-    let is_online = controller.is_online;
     let status_msg = controller.status_msg;
     let _sidecar_send_pending = controller.sidecar_send_pending;
     let composer_scope = if !mentions_enabled {
@@ -187,25 +186,6 @@ pub(super) fn plaintext(
                 })
             });
 
-            // Continue into the ordinary submit path while
-            // offline: EventSubmitter persists the stable SDK
-            // Event in Garth before its first network attempt.
-            // Queue status and replay both come from that one
-            // durable source.
-            let offline_now = !is_online.get() || !navigator_online();
-            if offline_now {
-                if is_online.get_untracked() {
-                    {
-                        let next_value = false;
-                        is_online.revise(|value| *value = next_value);
-                    };
-                }
-                {
-                    let next_value = crate::i18n::tr("chat.outbox.queued_offline");
-                    status_msg.revise(|value| *value = next_value);
-                };
-            }
-
             let base = base.clone();
             let realm = realm.clone();
             let api_token = token.get();
@@ -295,7 +275,6 @@ pub(super) fn secure(
     let _poll_draft = controller.poll_draft;
     let _poll_cards = controller.poll_cards;
     let messages = controller.messages;
-    let _is_online = controller.is_online;
     let status_msg = controller.status_msg;
     let sidecar_send_pending = controller.sidecar_send_pending;
     let composer_scope = if !mentions_enabled {
@@ -606,7 +585,6 @@ pub(super) fn poll(
     let poll_draft = controller.poll_draft;
     let poll_cards = controller.poll_cards;
     let messages = controller.messages;
-    let _is_online = controller.is_online;
     let status_msg = controller.status_msg;
     let _sidecar_send_pending = controller.sidecar_send_pending;
     let _composer_scope = if !mentions_enabled {

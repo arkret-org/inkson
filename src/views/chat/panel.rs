@@ -639,37 +639,6 @@ fn shell(
             format!("{} is typing…", names.join(", "))
         }
     });
-    let outbox_context = context.clone();
-    let outbox = reactive_distinct(
-        scope.bond(move || {
-            (
-                controller.is_online.get(),
-                controller.queued_outbound_local_operation_ids.get().len(),
-            )
-        }),
-        move |scope, (online, count)| {
-            if online && count == 0 {
-                return empty();
-            };
-            Box::new(
-                view()
-                    .class("chat-outbox-banner")
-                    .role(glory::render::Role::Status)
-                    .fill((
-                        paragraph("chat-outbox-icon", "⏸"),
-                        plain(outbox_context.translated(
-                            scope,
-                            if online {
-                                "chat.outbox.flushing"
-                            } else {
-                                "chat.outbox.offline_banner"
-                            },
-                        )),
-                        paragraph("chat-outbox-count", count.to_string()),
-                    )),
-            )
-        },
-    );
     let pinned = scope.bond(move || {
         let messages = all_messages.get();
         controller
@@ -900,7 +869,6 @@ fn shell(
         head,
         roster_status,
         call_picker,
-        outbox,
         pins,
         warning,
         boundary,

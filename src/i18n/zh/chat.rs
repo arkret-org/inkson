@@ -123,15 +123,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.message.revised", "已修订");
     dict.set("chat.message.private_sidecar.label", "私密 Sidecar");
     dict.set(
-        "chat.outbox.queued_offline",
-        "离线 - 已排队,重新联网后自动发送。",
-    );
-    dict.set(
-        "chat.outbox.offline_banner",
-        "你已离线。消息已排队,重新联网后将自动发送。",
-    );
-    dict.set("chat.outbox.flushing", "正在发送排队的消息…");
-    dict.set(
         "chat.send.not_ready.authorization",
         "暂时还不能发送 - 当前治理 Station 尚未让你的授权生效。该状态会自行恢复，请稍候重试。",
     );
