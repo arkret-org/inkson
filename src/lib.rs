@@ -75,6 +75,8 @@ mod signing_stamp;
 pub(crate) mod station_connection;
 #[cfg(any(feature = "desktop", target_arch = "wasm32"))]
 mod updates;
+#[cfg(all(windows, feature = "desktop"))]
+pub use updates::windows::run_helper as run_update_helper;
 #[cfg(target_arch = "wasm32")]
 mod web_lock;
 // The former `offline` / `offline_queue` modules (P3B.5

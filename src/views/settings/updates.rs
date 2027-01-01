@@ -55,6 +55,8 @@ fn panel(scope: &Scope, context: Rc<InksonContext>) -> View {
                     let interval = context.clone();
                     let parallel = context.clone();
                     let auto = context.clone();
+                    #[cfg(windows)]
+                    let install = context.clone();
                     let options = [
                         ("0", "manual"),
                         ("6", "six"),
@@ -107,12 +109,24 @@ fn panel(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 true,
                                 move |v| auto.updates.change(|p| p.automatic_download = v),
                             ),
+                            #[cfg(windows)]
+                            switch_toggle(
+                                scope,
+                                context.clone(),
+                                "update-on-exit",
+                                "settings.update.on_exit",
+                                p.install_on_exit,
+                                true,
+                                move |v| install.updates.change(|p| p.install_on_exit = v),
+                            ),
                             paragraph(
                                 "muted",
                                 context.translated(
                                     scope,
                                     if cfg!(target_arch = "wasm32") {
                                         "settings.update.android_hint"
+                                    } else if cfg!(windows) {
+                                        "settings.update.windows_hint"
                                     } else {
                                         "settings.update.hint"
                                     },
@@ -139,6 +153,8 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
         Downloading => "downloading",
         Ready => "ready",
         Opening => "opening",
+        #[cfg(windows)]
+        Restart => "restarting",
         CheckFailed => "check_failed",
         DownloadFailed => "download_failed",
         OpenFailed => "open_failed",
@@ -191,7 +207,11 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
             scope,
             context.clone(),
             &format!("update-{key}"),
-            &format!("settings.update.{key}"),
+            &if cfg!(windows) && key == "open" {
+                "settings.update.restart".to_owned()
+            } else {
+                format!("settings.update.{key}")
+            },
             &format!("btn {style}"),
             true,
             move || owner.updates.send(cmd),
@@ -205,7 +225,7 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
         Downloading => actions.push(button("cancel", "secondary", Command::Cancel)),
         _ => {}
     }
-    if !matches!(state.phase, Downloading | Checking | Opening) {
+    if !matches!(state.phase, Downloading | Checking | Opening) && key != "restarting" {
         actions.push(button("check", "secondary", Command::Check));
     }
     if !actions.is_empty() {

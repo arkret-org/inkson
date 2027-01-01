@@ -8,6 +8,8 @@ mod android;
 #[cfg(target_arch = "wasm32")]
 use android as platform;
 mod release;
+#[cfg(windows)]
+pub(crate) mod windows;
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,13 +26,17 @@ use crate::presentation::InksonContext;
 pub(crate) struct Preferences {
     pub hours: u16,
     pub automatic_download: bool,
+    #[cfg(windows)]
+    pub install_on_exit: bool,
     pub parallel: u8,
 }
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             hours: 24,
-            automatic_download: false,
+            automatic_download: cfg!(all(windows, not(debug_assertions))),
+            #[cfg(windows)]
+            install_on_exit: false,
             parallel: 4,
         }
     }
@@ -62,6 +68,8 @@ pub(crate) enum Phase {
     CheckFailed,
     DownloadFailed,
     OpenFailed,
+    #[cfg(windows)]
+    Restart,
     #[cfg(target_arch = "wasm32")]
     Permission,
 }
@@ -170,6 +178,29 @@ pub(crate) fn schedule(scope: &Scope, context: Rc<InksonContext>) {
     if !android::bundled() {
         return;
     }
+    #[cfg(windows)]
+    {
+        windows::cleanup();
+        if windows::failed() {
+            crate::components::feedback::toast_error(
+                "settings.update.install_failed",
+                vec![],
+                None,
+            );
+        }
+        let prefs = context.updates.prefs;
+        let status = context.updates.status;
+        scope.effect(move || {
+            let state = status.get();
+            if matches!(state.phase, Phase::Restart) {
+                return;
+            }
+            let auto = prefs.get().install_on_exit
+                && matches!(state.phase, Phase::Ready)
+                && !state.package.as_ref().is_some_and(windows::retry_blocked);
+            windows::pending(state.package.filter(|_| auto), false);
+        });
+    }
     let u = &context.updates;
     let Some(rx) = u.receiver.borrow_mut().take() else {
         return;
@@ -220,6 +251,14 @@ pub(crate) fn schedule(scope: &Scope, context: Rc<InksonContext>) {
             tokio::select! {
                 Ok(()) = state.changed() => {
                     let next = state.borrow_and_update().clone();
+                    #[cfg(windows)]
+                    let next = if matches!(next.phase, Phase::Restart)
+                        && !next.package.clone().is_some_and(windows::request_restart)
+                    {
+                        Status { phase: Phase::OpenFailed, ..next }
+                    } else {
+                        next
+                    };
                     let prior = status.get_untracked();
                     match (&prior.phase, &next.phase) {
                         (Phase::Checking, Phase::Available) => {
@@ -307,6 +346,12 @@ async fn worker(
                 state.phase = Opening;
                 tx.send_replace(state.clone());
                 state.phase = platform::open(package).await;
+                #[cfg(windows)]
+                if matches!(state.phase, Restart) {
+                    tx.send_replace(state.clone());
+                    state.phase = OpenFailed;
+                    continue;
+                }
             }
             _ => continue,
         }

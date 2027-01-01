@@ -100,7 +100,7 @@ async fn verify(path: &Path, p: &Package) -> Result<()> {
     Ok(())
 }
 
-fn installer(p: &Package) -> PathBuf {
+pub(super) fn installer(p: &Package) -> PathBuf {
     crate::state::app_data_dir().join("updates").join(&p.name)
 }
 
@@ -156,6 +156,21 @@ pub(super) async fn cached(p: &Package) -> bool {
     verify(&installer(p), p).await.is_ok()
 }
 
+#[cfg(windows)]
+pub(super) async fn open(p: &Package) -> super::Phase {
+    if !cached(p).await {
+        return super::Phase::DownloadFailed;
+    }
+    if !std::env::current_exe().is_ok_and(|path| {
+        path.file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("inkson.exe"))
+    }) {
+        return super::Phase::OpenFailed;
+    }
+    super::Phase::Restart
+}
+
+#[cfg(not(windows))]
 pub(super) async fn open(p: &Package) -> super::Phase {
     use super::Phase::*;
     let path = installer(p);

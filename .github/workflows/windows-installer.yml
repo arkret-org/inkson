@@ -1,0 +1,43 @@
+name: Windows installer smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-installer.yml'
+      - '.ci/prepare-inno.ps1'
+      - '.ci/windows-update.ps1'
+      - '.ci/package-release.py'
+      - 'windows/**'
+      - 'src/updates/windows.rs'
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare the pinned Inno Setup compiler
+        shell: pwsh
+        run: ./.ci/prepare-inno.ps1
+      - name: Build an isolated installer fixture with the release packager
+        shell: python
+        run: |
+          import os, runpy, shutil, tomllib
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          stage = root / "stage"
+          (stage / "assets").mkdir(parents=True)
+          shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32/where.exe", stage / "inkson.exe")
+          for name in ["assets/notification.wav", "LICENSE", "NOTICE"]:
+              shutil.copyfile(name, stage / name)
+          package = runpy.run_path(".ci/package-release.py")
+          version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf8"))["package"]["version"]
+          package["installer"]("windows", stage, root, version, "x86_64-pc-windows-msvc")
+      - name: Check portable, current-user and Program Files upgrades
+        shell: pwsh
+        run: ./.ci/windows-update.ps1 -InstallerOnly -Source "$env:RUNNER_TEMP/stage" -Setup "$env:RUNNER_TEMP/stage-setup.exe"

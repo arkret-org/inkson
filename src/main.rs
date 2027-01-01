@@ -5,6 +5,10 @@
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "desktop"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    if inkson::run_update_helper()? {
+        return Ok(());
+    }
     // The media and HTTP stacks can enable both ring and AWS-LC. Pick the
     // process default before any background WebSocket opens a TLS connection.
     if rustls::crypto::CryptoProvider::get_default().is_none() {

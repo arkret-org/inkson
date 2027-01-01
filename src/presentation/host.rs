@@ -214,6 +214,8 @@ pub fn run_native() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     shell.run()?;
+    #[cfg(windows)]
+    crate::updates::windows::after_close();
     if let Ok(stats) = images.stats() {
         tracing::debug!(
             entries = stats.entries,

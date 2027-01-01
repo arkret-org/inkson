@@ -74,9 +74,12 @@ def installer(platform, stage, output, version, target):
         run("cmp", str(stage / "inkson"), str(extracted / "usr/bin/inkson"))
         run("diff", "-r", str(stage / "assets"), str(extracted / "usr/share/inkson/assets"))
     else:
-        compiler = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
+        compiler = shutil.which("ISCC.exe") or Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
         package = Path(f"{destination}-setup.exe")
+        with (stage / "inkson.exe").open("rb") as stream:
+            app_hash = hashlib.file_digest(stream, "sha256").hexdigest()
         subprocess.run([compiler, f"/DAppVersion={version}", f"/DStage={stage}",
+                        f"/DAppHash={app_hash}",
                         f"/O{output}", f"/F{package.stem}", "windows/installer.iss"], check=True)
     checksum(package)
 
@@ -180,6 +183,8 @@ def main():
                 if path.is_file():
                     copy(path, stage / path.name)
         if args.installer:
+            if os.environ.get("GITHUB_REF_TYPE") == "tag" and tag != f"v{version}":
+                raise ValueError("Release tag must match the Inkson package version")
             installer(args.desktop_platform, stage, output, version, args.target)
         repositories = {}
         local_roots = {root, *(Path(package['manifest_path']).parent for package in metadata['packages'] if package.get('source') is None)}

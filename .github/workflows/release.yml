@@ -12,6 +12,10 @@ on:
       - ".ci/install-wasm-bindgen.py"
       - "android/**"
       - "windows/**"
+      - ".ci/windows-update.ps1"
+      - ".ci/prepare-inno.ps1"
+      - "src/updates.rs"
+      - "src/updates/**"
       - ".cargo/config.toml"
       - "xtask/**"
       - "scripts/build_android.py"
@@ -167,13 +171,11 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           bash .ci/android-web-smoke.sh release-assets/*.apk
-      - name: Ensure Inno Setup is available
+      - name: Prepare Windows installer compiler
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup --yes --no-progress
-          }
+          ./.ci/prepare-inno.ps1
       - name: Build desktop application and assets
         if: matrix.platform == 'linux' || matrix.platform == 'windows'
         run: cargo xtask build desktop --release --target ${{ matrix.target }}
@@ -218,21 +220,10 @@ jobs:
           done
           codesign --verify --strict --all-architectures "$app"
           python scripts/desktop-platform-smoke.py --binary "$app/Contents/MacOS/inkson"
-      - name: Check Windows installation and removal
+      - name: Verify Windows in-place updates and removal
         if: matrix.platform == 'windows'
         shell: pwsh
-        run: |
-          $setup = Get-ChildItem release-assets/*-setup.exe
-          $dir = Join-Path $env:RUNNER_TEMP 'Inkson-test'
-          $result = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"" -Wait -PassThru
-          if ($result.ExitCode -ne 0) { throw "Installation failed" }
-          $target = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).target_directory
-          $source = Join-Path $target '${{ matrix.target }}/release'
-          foreach ($file in @('inkson.exe', 'assets/notification.wav')) {
-            if ((Get-FileHash "$dir/$file").Hash -ne (Get-FileHash "$source/$file").Hash) { throw "Mismatch: $file" }
-          }
-          $result = Start-Process "$dir/unins000.exe" -ArgumentList '/VERYSILENT', '/NORESTART' -Wait -PassThru
-          if ($result.ExitCode -ne 0 -or (Test-Path "$dir/inkson.exe")) { throw "Removal failed" }
+        run: ./.ci/windows-update.ps1 -Target '${{ matrix.target }}'
       - name: Upload release assets
         uses: actions/upload-artifact@v7
         with:

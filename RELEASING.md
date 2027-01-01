@@ -10,7 +10,7 @@ for native runtime and signing diagnostics.
 | Android 11+ with a current System WebView | Universal APK | APK signature, alignment and mobile Chromium startup from extracted assets |
 | macOS Apple silicon and Intel | PKG installing inkson.app in /Applications | Ad hoc app signature, PKG payload and window startup |
 | Linux amd64 and arm64 | DEB with launcher and icon | Architecture, executable, assets, installation, library resolution and removal |
-| Windows x64 | Per-user Inno Setup EXE | Silent install, file hashes and uninstall |
+| Windows x64 | Inno Setup EXE for one or all users | In-place user, machine and portable upgrade, file hashes and uninstall |
 
 Installer and archive names follow `inkson-<ref-or-version>-<os>-<arch>`,
 with `-setup` for the Windows installer and `-preview` for Android previews.
@@ -29,7 +29,9 @@ to resolve its dependencies.
 
 **Settings → About → Desktop updates** checks the public GitHub latest
 release at startup and then every 24 hours by default. Users can choose
-six hours, daily, weekly or manual checks. Automatic download is opt-in.
+six hours, daily, weekly or manual checks. Windows release builds default to
+automatic downloads. Saved choices take precedence. Other builds default to
+manual downloads.
 The parallelism setting (1, 2, 4 or 8, default 4) applies to the next download.
 Preferences live in the device's Inkson data directory in `updates.json`.
 No Station credentials are sent to GitHub.
@@ -44,9 +46,25 @@ corruption and rely on the integrity of the GitHub release.
 Downloads use a temporary file in `updates/` and fall back to one stream
 when the host ignores the first range. Only verified installers appear
 under their final names. A later check can reuse a matching local file.
-**Open installer** verifies it again and hands it to the OS. The installer
-may ask users to close Inkson. Portable builds also offer the platform
-installer and do not overwrite the portable directory.
+
+On Windows x64, **Restart and install** closes the app normally. A copy of
+the running client waits for process exit, rechecks and locks the installer,
+then runs Setup silently in the original directory. It reopens Inkson under
+the original user even if elevation is declined. **Install verified updates
+when Inkson exits** is opt-in and leaves the app closed. A failed version
+requires manual retry. Windows can still request administrator approval.
+
+Setup supports both installation scopes. The updater matches the executable
+directory against the 64-bit machine and user uninstall records. Unregistered
+portable copies use the same self-extracting installer without shortcuts or
+uninstall registration. A protected portable directory requests elevation.
+Keep the executable named `inkson.exe` and the adjacent `assets` directory.
+The separate ZIP remains an initial portable distribution, never an in-app
+update payload. Release CI pins Inno Setup 6.7.4 by SHA-256 and tests the
+Rust installer path against all three layouts, including Program Files.
+
+On macOS and Linux, **Open installer** verifies the PKG or DEB and hands
+it to the OS installer for confirmation.
 
 ## Local builds
 
@@ -57,7 +75,7 @@ alongside inkson. Run the following from inkson on the matching desktop host.
 Set TARGET to the host triple reported by `rustc -vV` and PLATFORM to
 `macos`, `linux` or `windows`. Linux needs dpkg-dev and the development
 libraries listed in the Release workflow. Windows needs Inno Setup 6 in its
-default system location. macOS needs the Xcode command line tools.
+default system location or ISCC.exe on PATH. macOS needs the Xcode command line tools.
 
 For the universal macOS installer, install both Rust targets with
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Run the

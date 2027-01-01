@@ -46,6 +46,20 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.update.permission",
         "请在系统设置中允许 Inkson 安装应用，返回后再次打开安装包。",
     );
+    dict.set(
+        "settings.update.on_exit",
+        "退出 Inkson 时自动安装已校验的更新",
+    );
+    dict.set("settings.update.restart", "重启并安装");
+    dict.set("settings.update.restarting", "正在重启以安装更新…");
+    dict.set(
+        "settings.update.install_failed",
+        "更新未完成，请重新检查更新并手动重试。",
+    );
+    dict.set(
+        "settings.update.windows_hint",
+        "更新将保留当前安装目录。为所有用户安装时，系统可能要求管理员授权。",
+    );
     dict.set("settings.update.title", "桌面更新");
     dict.set("settings.update.package_size", "{name}（{size} MiB）");
     dict.set(
