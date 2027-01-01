@@ -62,12 +62,12 @@ pub(crate) fn blob_source(
         async move {
             let active = account
                 .as_ref()
-                .ok_or("The media account is unavailable.")?;
+                .ok_or_else(|| crate::i18n::tr("content.media.account_unavailable"))?;
             if !authenticated
                 || !context.session_matches(generation, &account)
                 || context.blob_urls.epoch() != epoch
             {
-                return Err("The media session ended.".into());
+                return Err(crate::i18n::tr("content.media.session_ended"));
             }
             let key = (
                 generation,
@@ -86,7 +86,7 @@ pub(crate) fn blob_source(
                 .await?;
             if !context.session_matches(generation, &account) || context.blob_urls.epoch() != epoch
             {
-                return Err("The media session ended.".into());
+                return Err(crate::i18n::tr("content.media.session_ended"));
             }
             let url = image.url.clone();
             *registered.borrow_mut() = Some(image);

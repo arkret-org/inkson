@@ -1,17 +1,19 @@
 //! Unread projection accounting used by notification audio.
 use serde_json::Value;
 
+use crate::navigation_notifications::NotificationReads;
 use crate::state::{ClientLocalState, StoredNotification};
 
 #[cfg(test)]
 fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
     let index = std::cell::OnceCell::new();
     let mut evaluator = Default::default();
+    let mut reads = NotificationReads::new(snapshot);
     snapshot
         .notification_projection
         .iter()
         .filter(|item| {
-            notification_unread(item, snapshot)
+            reads.unread(item)
                 && alert_sound(
                     item,
                     snapshot,
@@ -27,6 +29,10 @@ fn unread_notification_count(snapshot: &ClientLocalState) -> usize {
 #[derive(Default)]
 pub(crate) struct AlertHistory {
     generation: Option<u64>,
+    projection: std::sync::Weak<Vec<StoredNotification>>,
+    enabled: bool,
+    #[cfg(test)]
+    rebuilds: usize,
     evaluator: chime::NotificationEvaluator,
     seen: std::collections::HashSet<String>,
 }
@@ -51,6 +57,20 @@ impl AlertHistory {
         enabled: bool,
     ) -> chime::NotificationSound {
         use chime::NotificationSound;
+        let projection = state.notification_projection.revision();
+        if self.generation == Some(generation)
+            && self.enabled == enabled
+            && self.projection.ptr_eq(&projection)
+        {
+            return NotificationSound::None;
+        }
+        self.enabled = enabled;
+        self.projection = projection;
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
+        }
+        let mut reads = NotificationReads::new(state);
         let notify = self.generation.replace(generation) == Some(generation) && enabled;
         if !notify {
             self.evaluator = Default::default();
@@ -65,7 +85,7 @@ impl AlertHistory {
             if notify
                 && !self.seen.contains(&id)
                 && sound != NotificationSound::Critical
-                && notification_unread(item, state)
+                && reads.unread(item)
             {
                 let next = alert_sound(item, state, store, now, &mut self.evaluator, &index);
                 if next != NotificationSound::None {
@@ -286,32 +306,24 @@ fn alert_sound<'a>(
 }
 
 pub(crate) fn notification_unread(value: &StoredNotification, snapshot: &ClientLocalState) -> bool {
-    if notification_suppressed(value, snapshot) {
-        return false;
-    }
-    let state = snapshot
-        .notification_client_state
-        .get(&value.notification_id());
-    let (read, archived) = notification_wire_state(value);
-    !read
-        && !archived
-        && !state.is_some_and(|state| state.read || state.archived)
-        && !notification_value_read_by_cursor(value, snapshot)
+    NotificationReads::new(snapshot).unread(value)
 }
 
-fn notification_value_read_by_cursor(
-    value: &StoredNotification,
-    local_state: &ClientLocalState,
-) -> bool {
-    let Some(source_event_id) = value.source_event_id() else {
-        return false;
-    };
-    let realm_id = value.realm_id().unwrap_or_default();
-    if realm_id.trim().is_empty() || source_event_id.trim().is_empty() {
-        return false;
+impl NotificationReads<'_> {
+    pub(crate) fn unread(&mut self, value: &StoredNotification) -> bool {
+        if notification_suppressed(value, self.state) {
+            return false;
+        }
+        let state = self
+            .state
+            .notification_client_state
+            .get(&value.notification_id());
+        let (read, archived) = notification_wire_state(value);
+        !read
+            && !archived
+            && !state.is_some_and(|state| state.read || state.archived)
+            && !self.read_by_cursor(value)
     }
-    let scope = crate::navigation_notifications::event_read_scope(value, local_state);
-    cursor_covers(local_state, realm_id, source_event_id, &scope)
 }
 
 pub(crate) fn cursor_covers(
@@ -320,27 +332,7 @@ pub(crate) fn cursor_covers(
     source_event_id: &str,
     scope: &arkret_sdk::ReadCursorScope,
 ) -> bool {
-    local_state.read_cursors.values().any(|marker| {
-        if marker.body.realm_id != realm_id || &marker.body.read_scope != scope {
-            return false;
-        }
-        if marker.body.position.event_id.as_str() == source_event_id {
-            return true;
-        }
-        let positions = &local_state.verified_message_commits;
-        let source = positions
-            .iter()
-            .find(|item| item.accepted_ref.event_id.as_str() == source_event_id);
-        let cursor = positions
-            .iter()
-            .find(|item| item.accepted_ref.event_id == marker.body.position.event_id);
-        source.zip(cursor).is_some_and(|(source, cursor)| {
-            source.accepted_ref.stream_ref == cursor.accepted_ref.stream_ref
-                && source.strand_id == cursor.strand_id
-                && source.track_name == cursor.track_name
-                && source.accepted_ref.stream_position <= cursor.accepted_ref.stream_position
-        })
-    })
+    NotificationReads::new(local_state).covers(realm_id, source_event_id, scope)
 }
 
 fn notification_wire_state(value: &StoredNotification) -> (bool, bool) {
@@ -496,7 +488,18 @@ mod tests {
         assert_eq!(history.observe(&state(2), None, 1, true), Silent);
         assert_eq!(history.observe(&state(3), None, 1, false), Silent);
         assert_eq!(history.observe(&state(3), None, 1, true), Silent);
-        assert_eq!(history.observe(&state(4), None, 2, true), Silent);
+        let mut current = state(4);
+        assert_eq!(history.observe(&current, None, 2, true), Silent);
+        let before = history.rebuilds;
+        for _ in 0..100 {
+            assert_eq!(history.observe(&current, None, 2, true), Silent);
+        }
+        assert_eq!(history.rebuilds, before);
+        let removed = current.notification_projection.pop().unwrap();
+        assert_eq!(history.observe(&current, None, 2, true), Silent);
+        current.notification_projection.push(removed);
+        assert_eq!(history.observe(&current, None, 2, true), Audible);
+        assert_eq!(history.rebuilds, before + 2);
     }
 
     #[test]

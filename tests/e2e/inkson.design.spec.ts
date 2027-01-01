@@ -1,4 +1,5 @@
 import { selectRealmChat } from "./strandsHarness";
+import { buildMockProblem } from "./mockArkretApi";
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { registerStrandsBeforeEach, openKanban, dismissBlockingRecoveryModal, dismissHistoryRecoveryModal } from "./strandsHarness";
@@ -130,13 +131,19 @@ test("attachment failures expose retry while preserving the message draft", asyn
   await expect(zone).toBeHidden();
   await transfer.dispose();
 
-  let uploads = 0;
-  await page.route(/\/_arkret\/self\/blob\/upload(?:\?.*)?$/, async route => {
-    uploads += 1;
-    await route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({
-      type: "https://arkret.org/problems/blob_quota_exceeded", title: "Blob quota exceeded", status: 403,
-      detail: "The test account storage quota is exhausted.",
-    }) });
+  const uploadKeys: string[] = [];
+  await page.route(/\/_arkret\/self\/blobs\/upload(?:\?.*)?$/, async route => {
+    const key = route.request().headers()["idempotency-key"];
+    expect(key).toMatch(/^inkson-attachment-\S+$/);
+    uploadKeys.push(key);
+    if (uploadKeys.length === 1) {
+      await route.abort("connectionreset");
+      return;
+    }
+    const problem = buildMockProblem(
+      "quota_exceeded", "The test account storage quota is exhausted.", "blob_quota_exceeded",
+    );
+    await route.fulfill({ status: problem.status, contentType: "application/problem+json", body: JSON.stringify(problem) });
   });
   await shell.locator(".attachment-menu-button").click();
   const chooser = page.waitForEvent("filechooser");
@@ -145,7 +152,7 @@ test("attachment failures expose retry while preserving the message draft", asyn
   writeFileSync(attachmentPath, "Retain exact attachment input");
   await (await chooser).setFiles(attachmentPath);
   try {
-    await expect.poll(() => uploads).toBe(1);
+    await expect.poll(() => uploadKeys.length).toBe(1);
   } catch (error) {
     writeFileSync(testInfo.outputPath("attachment-diagnostics.json"), JSON.stringify({
       diagnostics, status: await shell.locator(".compose-upload-progress").allTextContents(),
@@ -156,7 +163,17 @@ test("attachment failures expose retry while preserving the message draft", asyn
   await expect(retry).toBeVisible();
   await expect(retry).toBeEnabled();
   await retry.click();
-  await expect.poll(() => uploads).toBe(2);
+  await expect.poll(() => uploadKeys.length).toBe(2);
+  expect(uploadKeys[1]).toBe(uploadKeys[0]);
   await expect(retry).toBeVisible();
+  const remove = shell.locator(".remove-compose-attachment");
+  await remove.click();
+  await expect(remove).toHaveCount(0);
+  await shell.locator(".attachment-menu-button").click();
+  const nextChooser = page.waitForEvent("filechooser");
+  await shell.locator("button.attachment-file-picker").click();
+  await (await nextChooser).setFiles(attachmentPath);
+  await expect.poll(() => uploadKeys.length).toBe(3);
+  expect(uploadKeys[2]).not.toBe(uploadKeys[0]);
   await expect(input).toHaveValue("Keep this draft when the attachment service is unavailable");
 });

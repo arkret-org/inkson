@@ -12,8 +12,10 @@
 //! defect is text that never enters the i18n system at all.
 //!
 //! Fully migrated modules must stay clean. Other UI files have individual
-//! limits so cleanup in one file never finances new literals in another.
+//! literal inventories so a deletion never finances a different display string.
+//! Re-run with INKSON_PRUNE_UI_TEXT=1 after a cleanup to retire stale entries.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -164,11 +166,12 @@ struct NativeFrame {
 }
 /// Class/identity arguments have the same role as the old non-prose attributes.
 /// Display arguments, including names/placeholders and button labels, remain checked.
-fn native_nonprose_literals(source: &str) -> std::collections::BTreeSet<(usize, String)> {
-    let mut ignored = std::collections::BTreeSet::new();
+type LiteralContexts = BTreeMap<(usize, String), VecDeque<Option<String>>>;
+
+fn native_literal_contexts(source: &str) -> LiteralContexts {
+    let mut contexts = LiteralContexts::new();
     let chars = source.chars().collect::<Vec<_>>();
     let mut frames = Vec::<NativeFrame>::new();
-    let mut token = String::new();
     let (mut index, mut line) = (0, 1);
     while index < chars.len() {
         let ch = chars[index];
@@ -193,6 +196,9 @@ fn native_nonprose_literals(source: &str) -> std::collections::BTreeSet<(usize, 
                 if ch == '\\'
                     && let Some(next) = chars.get(index + 1)
                 {
+                    if *next == '\n' {
+                        line += 1;
+                    }
                     literal.push(*next);
                     index += 2;
                     continue;
@@ -218,13 +224,24 @@ fn native_nonprose_literals(source: &str) -> std::collections::BTreeSet<(usize, 
                             | "source"
                             | "expect",
                         0
-                    ) | ("heading", 1)
+                    ) | ("heading" | "ui_icon_with_class", 1)
+                ) || matches!(
+                    (frame.callee.as_str(), frame.argument),
+                    ("session_shell::action", 0) | ("native::button", 1)
                 )
             });
-            if structural {
-                ignored.insert((start_line, literal));
-            }
-            token.clear();
+            // Occurrences on one line can have identical text in a CSS
+            // attribute and a label. Keep the role of each occurrence.
+            let context = (!structural).then(|| {
+                nearest.map_or_else(
+                    || "literal".to_owned(),
+                    |frame| format!("{}[{}]", frame.callee, frame.argument),
+                )
+            });
+            contexts
+                .entry((start_line, literal))
+                .or_default()
+                .push_back(context);
             index += 1;
             continue;
         }
@@ -254,13 +271,11 @@ fn native_nonprose_literals(source: &str) -> std::collections::BTreeSet<(usize, 
                     close: if ch == '[' { ']' } else { '}' },
                     ..Default::default()
                 });
-                token.clear();
             }
             ')' | ']' | '}' => {
                 if frames.last().is_some_and(|frame| frame.close == ch) {
                     frames.pop();
                 }
-                token.clear();
             }
             ',' => {
                 if let Some(frame) = frames.last_mut()
@@ -268,20 +283,16 @@ fn native_nonprose_literals(source: &str) -> std::collections::BTreeSet<(usize, 
                 {
                     frame.argument += 1;
                 }
-                token.clear();
             }
-            ch if ch.is_alphanumeric() || ch == '_' || ch == ':' => token.push(ch),
-            ch if ch.is_whitespace() => {}
-            _ => token.clear(),
+            _ => {}
         }
         index += 1;
     }
-    ignored
+    contexts
 }
-fn bare_prose_in_file(path: &Path) -> Vec<(usize, String)> {
-    let source = fs::read_to_string(path)
-        .unwrap_or_else(|error| panic!("read source {}: {error}", path.display()));
-    let structural = native_nonprose_literals(&source);
+
+fn bare_prose(source: &str) -> Vec<(usize, String, String)> {
+    let mut contexts = native_literal_contexts(source);
     let mut findings = Vec::new();
     let mut tracing_depth = 0_isize;
     for (index, line) in source.lines().enumerate() {
@@ -300,16 +311,28 @@ fn bare_prose_in_file(path: &Path) -> Vec<(usize, String)> {
             continue;
         }
         for literal in string_literals(line) {
-            if structural.contains(&(index + 1, literal.clone()))
-                || is_i18n_key(&literal)
-                || !looks_like_prose(&literal)
-            {
+            let context = contexts
+                .get_mut(&(index + 1, literal.clone()))
+                .and_then(VecDeque::pop_front)
+                .unwrap_or_else(|| Some("literal".to_owned()));
+            let Some(context) = context else {
+                continue;
+            };
+            if is_i18n_key(&literal) || !looks_like_prose(&literal) {
                 continue;
             }
-            findings.push((index + 1, literal));
+            findings.push((index + 1, context, literal));
         }
     }
     findings
+}
+
+// Keep both gates scoped to shipped UI. Test fixtures contain English
+// assertions about the localized output, including the setup clock notices.
+fn test_source(relative: &str) -> bool {
+    relative
+        .split('/')
+        .any(|part| part == "tests" || part == "tests.rs" || part.ends_with("_tests.rs"))
 }
 
 #[test]
@@ -324,7 +347,13 @@ fn migrated_ui_modules_carry_no_bare_english_text() {
             "MIGRATED_ROOTS entry no longer exists: {root} — update the list \
              instead of dropping coverage"
         );
-        let files = rust_files_under(&root_path);
+        let files = rust_files_under(&root_path)
+            .into_iter()
+            .filter(|file| {
+                let relative = file.strip_prefix(&src).unwrap().to_string_lossy();
+                !test_source(&relative.replace('\\', "/"))
+            })
+            .collect::<Vec<_>>();
         assert!(
             !files.is_empty(),
             "no Rust source files under {}",
@@ -336,7 +365,7 @@ fn migrated_ui_modules_carry_no_bare_english_text() {
                 .unwrap_or(&file)
                 .display()
                 .to_string();
-            for (line, literal) in bare_prose_in_file(&file) {
+            for (line, _, literal) in bare_prose(&fs::read_to_string(&file).unwrap()) {
                 violations.push(format!("  src/{relative}:{line}  \"{literal}\""));
             }
         }
@@ -384,20 +413,26 @@ fn realm_creation_has_no_private_sovereign_deployment_controls() {
     }
 }
 
-fn ui_text_counts() -> String {
+fn literal_inventory(relative: &str, source: &str) -> Vec<String> {
+    bare_prose(source)
+        .into_iter()
+        .map(|(_, role, literal)| {
+            let normalized = literal.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("{relative}\t{role}\t{normalized:?}")
+        })
+        .collect()
+}
+
+fn ui_text_inventory() -> Vec<String> {
     let src = crate_src_dir();
-    let mut counts = Vec::new();
+    let mut inventory = Vec::new();
     for file in rust_files_under(&src) {
         let relative = file
             .strip_prefix(&src)
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        if relative.starts_with("i18n/")
-            || relative
-                .split('/')
-                .any(|part| part == "tests" || part == "tests.rs" || part.ends_with("_tests.rs"))
-        {
+        if relative.starts_with("i18n/") || test_source(&relative) {
             continue;
         }
         let source = fs::read_to_string(&file).unwrap();
@@ -408,28 +443,84 @@ fn ui_text_counts() -> String {
         {
             continue;
         }
-        let count = bare_prose_in_file(&file).len();
-        if count != 0 {
-            counts.push(format!("{relative} {count}"));
-        }
+        inventory.extend(literal_inventory(&relative, &source));
     }
-    counts.sort();
-    counts.join("\n")
+    inventory.sort();
+    inventory
+}
+
+fn inventory_delta(expected: &[String], actual: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut delta = BTreeMap::<&str, isize>::new();
+    for item in expected {
+        *delta.entry(item).or_default() -= 1;
+    }
+    for item in actual {
+        *delta.entry(item).or_default() += 1;
+    }
+    let mut added = vec![];
+    let mut removed = vec![];
+    for (item, count) in delta {
+        let list = if count > 0 { &mut added } else { &mut removed };
+        list.extend(std::iter::repeat_n(item.to_owned(), count.unsigned_abs()));
+    }
+    (added, removed)
 }
 
 #[test]
 fn ui_text_backlog_cannot_grow() {
-    let baseline = include_str!("support/ui_text_counts.txt")
-        .trim()
-        .replace("\r\n", "\n");
-    let actual = ui_text_counts();
-    let changed: Vec<_> = actual
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/ui_text_literals.txt");
+    let baseline = fs::read_to_string(&path)
+        .expect("existing UI text exceptions")
         .lines()
-        .filter(|line| !baseline.lines().any(|old| old == *line))
-        .collect();
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let actual = ui_text_inventory();
+    let (added, removed) = inventory_delta(&baseline, &actual);
+    if !removed.is_empty() {
+        eprintln!("Removed UI text exceptions:\n{}", removed.join("\n"));
+    }
     assert!(
-        actual == baseline,
-        "Review changed UI text counts {changed:?}. Translate new literals and lower counts after cleanup."
+        added.is_empty(),
+        "Translate new UI literals.\nAdded:\n{}",
+        added.join("\n")
+    );
+    // Explicit maintenance can only remove exceptions. Never authorize a new
+    // literal, including a same-count replacement, when refreshing the file.
+    if !removed.is_empty() && std::env::var("INKSON_PRUNE_UI_TEXT").as_deref() == Ok("1") {
+        let contents = actual
+            .into_iter()
+            .map(|item| format!("{item}\n"))
+            .collect::<String>();
+        fs::write(path, contents).expect("shrink obsolete UI text exceptions");
+    }
+}
+
+#[test]
+fn inventory_tracks_replacements_duplicates_roles_and_deletions() {
+    let scan = |source| literal_inventory("view.rs", source);
+    let old = scan(r#"button("Original wording")"#);
+    let new = scan(r#"button("Different wording")"#);
+    assert_eq!(old.len(), 1);
+    assert_eq!(inventory_delta(&old, &new), (new.clone(), old.clone()));
+    let twice = scan(r#"button("Original wording"); button("Original wording")"#);
+    assert_eq!(inventory_delta(&old, &twice), (old.clone(), vec![]));
+    assert_eq!(inventory_delta(&old, &[]), (vec![], old.clone()));
+    assert_ne!(scan(r#"label("Original wording")"#), old);
+    assert_eq!(
+        scan(r#"node.class("Original wording"); button("Original  wording")"#),
+        old
+    );
+    assert_eq!(
+        scan(r#"button("Original wording"); node.class("Original wording")"#),
+        old
+    );
+    assert_eq!(
+        scan(r#"native::button("Original wording", "btn secondary", true, handler)"#),
+        scan(r#"native::button("Original wording", "btn tertiary", true, handler)"#)
+    );
+    assert_eq!(
+        scan(r#"native::button("Original wording", "btn secondary", true, handler)"#).len(),
+        1
     );
 }
 
@@ -453,13 +544,14 @@ fn has_translation_path(source: &str) -> bool {
 #[test]
 fn native_ui_scan_checks_display_text_and_preserves_structural_arguments() {
     let source = "node.parent.expect(\"Sapid form proxy parent\"); stack(\"event error-banner\",vec![paragraph(\"muted body\",\"English display text\"),sapid::button().class(\"btn secondary\").label(\"Untranslated action label\")])";
-    let structural = native_nonprose_literals(source);
-    assert!(structural.contains(&(1, "event error-banner".into())));
-    assert!(structural.contains(&(1, "muted body".into())));
-    assert!(structural.contains(&(1, "btn secondary".into())));
-    assert!(structural.contains(&(1, "Sapid form proxy parent".into())));
-    assert!(!structural.contains(&(1, "English display text".into())));
-    assert!(!structural.contains(&(1, "Untranslated action label".into())));
+    let actual = bare_prose(source)
+        .into_iter()
+        .map(|(_, _, value)| value)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        ["English display text", "Untranslated action label"]
+    );
     assert!(is_native_ui_source(
         "pub fn page()->View { paragraph(\"\",\"bare prose\") }"
     ));

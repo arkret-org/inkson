@@ -1,6 +1,10 @@
 use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
+    dict.set(
+        "realm_admin.profile_changed",
+        "资料已更新，请重新打开资料页，确认最新内容后再保存。",
+    );
     dict.set("realm_admin.no_members_loaded", "还没有成员。");
     dict.set("realm_admin.members_no_match", "没有匹配的成员。");
     dict.set(

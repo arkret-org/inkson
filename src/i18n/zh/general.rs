@@ -148,6 +148,11 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("content.forwarded.snapshot", "转发快照");
     dict.set("content.forwarded.by", "由 {actor} 转发的快照");
     dict.set("content.forwarded.claim", "标注来源（未经验证）：{label}");
+    dict.set(
+        "content.media.account_unavailable",
+        "无法使用此媒体所属的账号。",
+    );
+    dict.set("content.media.session_ended", "媒体会话已结束。");
     dict.set("content.attachment.load_image", "加载图片：{name}");
     dict.set("content.attachment.waiting_material", "等待恢复密钥同步…");
     dict.set(

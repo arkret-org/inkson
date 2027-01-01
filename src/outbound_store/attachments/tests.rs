@@ -172,6 +172,115 @@ async fn native_attachment_input_and_descriptor_are_protected_and_endpoint_bound
 }
 
 #[tokio::test]
+async fn native_upload_reopens_after_lost_receipt_and_distinguishes_equal_bytes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = async {
+        let mut keys = Vec::new();
+        for attempt in 0..3 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            loop {
+                assert!(socket.read_buf(&mut bytes).await.unwrap() > 0);
+                assert!(bytes.len() < 65536);
+                let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+                let header = |name: &str| {
+                    headers
+                        .lines()
+                        .filter_map(|s| s.split_once(':'))
+                        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                        .map(|(_, value)| value.trim().to_owned())
+                };
+                let length: usize = header("content-length").unwrap().parse().unwrap();
+                if bytes.len() < end + 4 + length {
+                    continue;
+                }
+                assert!(headers.starts_with("POST /_arkret/self/blobs/upload "));
+                assert!(
+                    bytes[end + 4..]
+                        .windows(INPUT.len())
+                        .any(|part| part == INPUT)
+                );
+                keys.push(header("idempotency-key").expect("upload requires exact intent key"));
+                break;
+            }
+            if attempt == 0 {
+                continue;
+            }
+            let body = serde_json::json!({
+                "blob_ref": arkret_sdk::BlobRef::from_bytes(INPUT),
+                "size_bytes": INPUT.len()
+            })
+            .to_string();
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        }
+        keys
+    };
+    let upload = async {
+        let mut expected = Vec::new();
+        for attempts in [2, 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("outbound.json");
+            let chunks = crate::state::current_index::AttachmentChunkStore::for_test(
+                dir.path().join("parts.db"),
+            )
+            .await
+            .unwrap();
+            let store = InksonOutboundStore::for_test_path(path.clone());
+            let original = object(arkret_sdk::DigestSuite::Sha256);
+            let staged = stage(&store, &chunks, &original).await;
+            let prepared = staged.prepare(&chunks, None).await.unwrap();
+            store
+                .freeze_prepared_attachment(&original.id, prepared)
+                .await
+                .unwrap();
+            drop(store);
+            for attempt in 0..attempts {
+                let reopened = InksonOutboundStore::for_test_path(path.clone());
+                let frozen = reopened
+                    .attachment_object(&original.id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let clients = crate::transport::EndpointClients::new(
+                    crate::transport::TransportClient::new(
+                        &url,
+                        crate::transport::RequestContext::new("test-session"),
+                    )
+                    .unwrap(),
+                );
+                let result = clients
+                    .blob()
+                    .upload_attachment_object(&frozen, chunks.clone())
+                    .await;
+                if attempt + 1 == attempts {
+                    result.unwrap();
+                } else {
+                    assert!(result.is_err());
+                }
+                expected.push(
+                    garth::attachments::attachment_upload_idempotency_key(&original.id).unwrap(),
+                );
+            }
+        }
+        expected
+    };
+    let (actual, expected) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(server, upload)
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual[0], actual[1]);
+    assert_ne!(actual[0], actual[2]);
+}
+
+#[tokio::test]
 async fn restart_and_unknown_upload_reuse_the_exact_frozen_object() {
     for suite in [
         arkret_sdk::DigestSuite::Sha256,

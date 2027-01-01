@@ -138,7 +138,7 @@ impl BlobUrls {
         };
         let result = flight.await;
         if epoch != self.epoch() {
-            return Err("The media session ended.".into());
+            return Err(crate::i18n::tr("content.media.session_ended"));
         }
         let url = result?;
         let mut live = self.live.borrow_mut();

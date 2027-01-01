@@ -77,9 +77,7 @@ impl AdminPage {
             && self.metadata_loaded_subject.get_untracked().as_ref() != Some(&metadata_subject)
         {
             self.status_msg.revise(|message| {
-                *message =
-                    "Profile changed. Reopen Profile and review the current values before saving."
-                        .into();
+                *message = crate::i18n::tr("realm_admin.profile_changed");
             });
             return;
         }

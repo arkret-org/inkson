@@ -202,7 +202,7 @@ impl<'a> BlobEndpoints<'a> {
             .filter(|value| !value.is_empty())
             .map(|value| {
                 arkret_sdk::RealmId::new(value.to_owned()).map_err(|err| {
-                    anyhow::anyhow!("invalid realm_id for /blob/upload `{value}`: {err}")
+                    anyhow::anyhow!("invalid realm_id for /blobs/upload `{value}`: {err}")
                 })
             })
             .transpose()?;
@@ -211,7 +211,7 @@ impl<'a> BlobEndpoints<'a> {
             .filter(|value| !value.is_empty())
             .map(|value| {
                 arkret_sdk::Hash::new(value.to_owned()).map_err(|err| {
-                    anyhow::anyhow!("invalid content_digest for /blob/upload `{value}`: {err}")
+                    anyhow::anyhow!("invalid content_digest for /blobs/upload `{value}`: {err}")
                 })
             })
             .transpose()?;
@@ -372,17 +372,4 @@ fn attachment_upload_options(
 ) -> anyhow::Result<arkret_sdk::http_client::ClientRequestOptions> {
     let key = garth::attachments::attachment_upload_idempotency_key(intent)?;
     Ok(arkret_sdk::http_client::ClientRequestOptions::new().idempotency_key(key))
-}
-
-#[test]
-fn attachment_retry_preserves_identity_across_transports() {
-    let key = |id| {
-        attachment_upload_options(id)
-            .unwrap()
-            .idempotency_key
-            .unwrap()
-    };
-    assert_eq!(key("upload-a"), key("upload-a"));
-    assert_ne!(key("upload-a"), key("upload-b"));
-    assert!(attachment_upload_options("").is_err());
 }

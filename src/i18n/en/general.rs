@@ -235,6 +235,11 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "content.forwarded.claim",
         "Claimed source (unverified): {label}",
     );
+    dict.set(
+        "content.media.account_unavailable",
+        "The media account is unavailable.",
+    );
+    dict.set("content.media.session_ended", "The media session ended.");
     dict.set("content.attachment.load_image", "Load image: {name}");
     dict.set(
         "content.attachment.waiting_material",

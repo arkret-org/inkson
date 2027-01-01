@@ -1,6 +1,10 @@
 use super::BuiltinTranslationDict;
 
 pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
+    dict.set(
+        "realm_admin.profile_changed",
+        "Profile changed. Reopen Profile and review the current values before saving.",
+    );
     dict.set("realm_admin.no_members_loaded", "No members yet.");
     dict.set(
         "realm_admin.members_no_match",

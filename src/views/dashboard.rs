@@ -868,6 +868,7 @@ pub fn page(scope: &Scope, context: Rc<InksonContext>, _route: Route) -> View {
 fn dashboard_notification_summaries(
     snapshot: &ClientLocalState,
 ) -> Vec<DashboardNotificationSummary> {
+    let mut reads = crate::navigation_notifications::NotificationReads::new(snapshot);
     let mut notifications = snapshot
         .notification_projection
         .iter()
@@ -901,7 +902,7 @@ fn dashboard_notification_summaries(
                 kind,
                 kind_label_key: dashboard_notification_kind_key(&value.notification_kind()),
                 timestamp: arkret_sdk::canonical::format_timestamp_canonical(value.created_at()),
-                read: !crate::notification_sound::notification_unread(value, snapshot),
+                read: !reads.unread(value),
                 is_ghost: crate::state::projection::notifications::notification_is_ghost_authored(
                     value,
                     Some(snapshot),

@@ -358,16 +358,27 @@ fn current_device_authorization_rejects_active_status_without_trust_evidence() {
 }
 
 #[test]
-fn current_device_authorization_accepts_verified_status_even_when_sdk_status_is_active() {
-    let device = "ak:device:01964137-0000-7000-8000-000000000001";
-    let viewer = serde_json::json!({
-        "devices": [verified_device_row(device)]
-    });
-
-    assert_eq!(
-        current_device_authorization_from_account_viewer(&viewer, device),
-        Some(true)
-    );
+fn current_device_authorization_follows_requested_device_in_either_order() {
+    let verified = "ak:device:01964137-0000-7000-8000-000000000001";
+    let unresolved = "ak:device:01964137-0000-7000-8000-000000000002";
+    let mut rows = [
+        verified_device_row(verified),
+        serde_json::json!({
+            "device_id": unresolved, "status": "active", "verification_state": "unresolved"
+        }),
+    ];
+    for _ in 0..2 {
+        let viewer = serde_json::json!({"devices": rows});
+        assert_eq!(
+            current_device_authorization_from_account_viewer(&viewer, verified),
+            Some(true)
+        );
+        assert_eq!(
+            current_device_authorization_from_account_viewer(&viewer, unresolved),
+            Some(false)
+        );
+        rows.reverse();
+    }
 }
 
 #[test]

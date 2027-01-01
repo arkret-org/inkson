@@ -40,6 +40,12 @@ impl<T: PartialEq> PartialEq for Shared<T> {
 }
 impl<T: Eq> Eq for Shared<T> {}
 impl<T> Shared<T> {
+    /// A non-owning revision token. Arc::make_mut invalidates a weak token
+    /// even when this is the only strong owner.
+    pub(crate) fn revision(&self) -> std::sync::Weak<T> {
+        Arc::downgrade(&self.0)
+    }
+
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
