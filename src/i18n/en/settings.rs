@@ -27,6 +27,11 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "No stable release is available on GitHub yet.",
     );
     dict.set("settings.update.title", "Desktop updates");
+    dict.set("settings.update.package_size", "{name} · {size} MiB");
+    dict.set(
+        "settings.update.download_progress",
+        "{percent}% · {received} / {size} MiB",
+    );
     dict.set("settings.update.interval", "Check for updates");
     dict.set("settings.update.manual", "Manually");
     dict.set("settings.update.six", "Every 6 hours");

@@ -1207,7 +1207,6 @@ views/chat/message_actions.rs	mount_finite_menu[0]	"chat-message-actions chat-me
 views/chat/message_actions.rs	mount_finite_menu[0]	"sapid-menu sapid-layer message-context-menu"
 views/chat/message_row.rs	block[0]	"chat-reply-quote chat-reply-indicator"
 views/chat/message_row.rs	block[0]	"composer compact-composer chat-edit-composer"
-views/chat/message_row.rs	block[0]	"message-status-icon is-pending message-send-status"
 views/chat/message_row.rs	block[0]	"msg-content event-body"
 views/chat/message_row.rs	block[0]	"msg-content muted message-blocked-row"
 views/chat/message_row.rs	block[0]	"poll-card message-event-poll"

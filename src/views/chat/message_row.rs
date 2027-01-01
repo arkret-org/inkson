@@ -559,21 +559,19 @@ fn row_surface(
                 });
                 let label_app = head_app.clone();
                 parts.push(reactive_distinct(status, move |scope, state| {
-                    let (class, key) = match state {
-                        crate::components::WriteState::Unconfirmed => (
-                            "message-send-status is-unconfirmed",
-                            "write_state.unconfirmed.label",
-                        ),
-                        crate::components::WriteState::Queued => (
-                            "message-send-status is-queued-offline",
-                            "write_state.queued.label",
-                        ),
-                        _ => (
-                            "message-send-status is-pending",
-                            "write_state.submitted.label",
-                        ),
+                    let (status_class, key) = match state {
+                        crate::components::WriteState::Unconfirmed => {
+                            ("is-unconfirmed", "write_state.unconfirmed.label")
+                        }
+                        crate::components::WriteState::Queued => {
+                            ("is-queued-offline", "write_state.queued.label")
+                        }
+                        _ => ("is-pending", "write_state.submitted.label"),
                     };
-                    paragraph(class, label_app.translated(scope, key))
+                    paragraph(
+                        format!("message-send-status {status_class}"),
+                        label_app.translated(scope, key),
+                    )
                 }));
             }
             if message.edited {

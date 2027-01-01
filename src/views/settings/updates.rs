@@ -110,9 +110,16 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
     )];
     if let Some(package) = state.package.filter(|_| !matches!(state.phase, Checking)) {
         let size = package.size as f64;
+        let total = format!("{:.1}", size / 1048576.);
+        let package_size = total.clone();
         rows.push(paragraph(
             "muted",
-            format!("{} · {:.1} MiB", package.name, size / 1048576.),
+            context.translated_args(scope, "settings.update.package_size", move || {
+                vec![
+                    ("name", package.name.clone()),
+                    ("size", package_size.clone()),
+                ]
+            }),
         ));
         if matches!(state.phase, Downloading) {
             let bytes = context.updates.bytes;
@@ -120,13 +127,12 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
             rows.push(Box::new(sapid::progress(percent)));
             rows.push(paragraph(
                 "muted",
-                scope.bond(move || {
-                    format!(
-                        "{:.0}% · {:.1} / {:.1} MiB",
-                        percent.get(),
-                        bytes.get() as f64 / 1048576.,
-                        size / 1048576.
-                    )
+                context.translated_args(scope, "settings.update.download_progress", move || {
+                    vec![
+                        ("percent", format!("{:.0}", percent.get())),
+                        ("received", format!("{:.1}", bytes.get() as f64 / 1048576.)),
+                        ("size", total.clone()),
+                    ]
                 }),
             ));
         }
@@ -140,28 +146,28 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
             ],
         ));
     }
-    let button = |key: &str, class: &str, cmd: Command| {
+    let button = |key: &str, style: &str, cmd: Command| {
         let owner = context.clone();
         action(
             scope,
             context.clone(),
             &format!("update-{key}"),
             &format!("settings.update.{key}"),
-            class,
+            &format!("btn {style}"),
             true,
             move || owner.updates.send(cmd),
         )
     };
     let mut actions = Vec::new();
     match state.phase {
-        Available => actions.push(button("download", "btn primary", Command::Download)),
-        DownloadFailed => actions.push(button("retry", "btn primary", Command::Download)),
-        Ready | OpenFailed => actions.push(button("open", "btn primary", Command::Open)),
-        Downloading => actions.push(button("cancel", "btn secondary", Command::Cancel)),
+        Available => actions.push(button("download", "primary", Command::Download)),
+        DownloadFailed => actions.push(button("retry", "primary", Command::Download)),
+        Ready | OpenFailed => actions.push(button("open", "primary", Command::Open)),
+        Downloading => actions.push(button("cancel", "secondary", Command::Cancel)),
         _ => {}
     }
     if !matches!(state.phase, Downloading | Checking | Opening) {
-        actions.push(button("check", "btn secondary", Command::Check));
+        actions.push(button("check", "secondary", Command::Check));
     }
     if !actions.is_empty() {
         rows.push(line("settings-update-actions", actions));

@@ -34,6 +34,11 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.section.theme", "外观与语言");
     dict.set("settings.update.unpublished", "GitHub 暂无可用的稳定版。");
     dict.set("settings.update.title", "桌面更新");
+    dict.set("settings.update.package_size", "{name}（{size} MiB）");
+    dict.set(
+        "settings.update.download_progress",
+        "已下载 {percent}% · {received} / {size} MiB",
+    );
     dict.set("settings.update.interval", "检查更新");
     dict.set("settings.update.manual", "仅手动");
     dict.set("settings.update.six", "每 6 小时");
