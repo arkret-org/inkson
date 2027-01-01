@@ -538,7 +538,16 @@ pub(super) async fn account_frame(
             continue;
         }
         let realm_id = arkret_sdk::RealmId::new(realm.clone()).map_err(protocol)?;
-        if frame.kind == arkret_sdk::sync::AccountSubscribeFrameKind::Delta
+        let session = client.session()?;
+        let mut live = recovery.live.take().filter(|result| {
+            result.snapshot.session() == session
+                && result
+                    .snapshot
+                    .value()
+                    .is_ok_and(|cut| cut.realm_id == realm_id)
+        });
+        if live.is_none()
+            && frame.kind == arkret_sdk::sync::AccountSubscribeFrameKind::Delta
             && crate::runtime::boxed_future_from(|| {
                 admit_account_delta(&client, &realm_id, entry, recovery, &mut accepted)
             })
@@ -550,12 +559,16 @@ pub(super) async fn account_frame(
             .prefixes
             .retain(|stream, _| stream.realm_id() != Some(&realm_id));
         let historical_only = entry.current.is_none();
-        let response = if historical_only {
+        let response = if let Some(publication) = &live {
+            live_read::observe("snapshot-reused");
+            Some(publication.snapshot.clone())
+        } else if historical_only {
             None
         } else {
             let stream_ref = StreamRef::Realm {
                 realm_id: realm_id.clone(),
             };
+            live_read::observe("account-snapshot");
             match client.snapshot_head(&stream_ref).await {
                 Ok(response) => Some(response),
                 Err(error) => {
@@ -573,7 +586,6 @@ pub(super) async fn account_frame(
                 }
             }
         };
-        let session = client.session()?;
         let mut current_replica = recovery
             .current_by_realm
             .get(&realm_id)
@@ -595,6 +607,16 @@ pub(super) async fn account_frame(
         let mut claimed = claimed_rows_by_stream(&realm_id, entry)?;
         for window in entry.streams.iter().flatten() {
             let rows = claimed.remove(&window.stream_ref).unwrap_or_default();
+            if let Some(publication) = live.take()
+                && publication.matches(&rows, &recovery.originals)?
+            {
+                accepted
+                    .own_replicas
+                    .insert(window.stream_ref.clone(), publication.replica);
+                live_read::observe("tail-reused");
+                accepted.own_pages.extend(publication.pages);
+                continue;
+            }
             admit_window(
                 &client,
                 response.as_ref(),
@@ -767,6 +789,9 @@ pub(super) async fn account_frame(
         }
     }
     client.check_session()?;
+    if accepted.degraded_streams.is_empty() && frame.sidecar_windows.is_none() {
+        recovery.originals.remember(&accepted.own_pages);
+    }
     accepted.own_client = Some(client);
     Ok(accepted)
 }

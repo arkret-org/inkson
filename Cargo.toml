@@ -93,7 +93,7 @@ spec-conformance = []
 # Test-only wasm escape hatch for Playwright/cotest fixtures that must inject a
 # real session grant and grant-binding seed before IndexedDB is ready. Production
 # builds must not enable this feature.
-wasm-localstorage-secrets-test = ["joint-loopback-discovery"]
+wasm-localstorage-secrets-test = ["joint-loopback-discovery", "web-sys/console"]
 # Explicitly opt joint clients into Station-scoped SDK loopback discovery.
 # Native observers do not need (and must not enable) browser secret injection.
 joint-loopback-discovery = []

@@ -17,9 +17,52 @@ impl EventSubmitter {
     pub(crate) async fn current_stream_head_for(
         &self,
         scope_ref: &arkret_sdk::ScopeRef,
+        state_store: &crate::runtime::input::StateStoreHandle,
     ) -> anyhow::Result<arkret_wire::StreamCommitId> {
         let stream_ref = arkret_wire::StreamRef::from_scope(scope_ref.authority_scope(), None)?;
         let client = crate::transport::own_station_results::client_for_http(&self.http).await?;
+        // Signal binds an observed accepted commit. Use a complete durable cut
+        // only when independent history agrees, under the same account and
+        // publication generation. Station still checks both authorization cuts.
+        if let arkret_sdk::StreamRef::Realm { realm_id } = &stream_ref {
+            let account = client.session()?.account_id();
+            let local = || {
+                state_store.read(|store| {
+                    let id = realm_id.as_str();
+                    if store.active_authority().as_ref() != Some(account)
+                        || store.current_reset_required()
+                        || store.realm_projection_is_invalid(id)
+                        || store.account_scope_read_denied(id)
+                        || store.stream_frozen(&stream_ref)
+                    {
+                        return None;
+                    }
+                    Some((
+                        store.current_generation(),
+                        store.verified_commit_stream_cursor(&stream_ref).ok()??,
+                        store.realm_list_read_fence(id),
+                    ))
+                })
+            };
+            if let Some(basis) = local()
+                && basis.0 > 0
+                && let Ok(index) = crate::state::CurrentIndex::open_committed(
+                    account,
+                    state_store.read(|store| store.current_index_location()),
+                    || {
+                        anyhow::ensure!(local().as_ref() == Some(&basis), "Signal basis changed");
+                        Ok(basis.0)
+                    },
+                )
+                .await
+                && let Ok(Some(heads)) = index.read_complete_cut_heads(realm_id).await
+                && heads.contains(&basis.1)
+                && local().as_ref() == Some(&basis)
+            {
+                client.check_session()?;
+                return Ok(basis.1.commit_id);
+            }
+        }
         let response = client.snapshot_head(&stream_ref).await?;
         let mut replica =
             garth::own_station_results::OwnStationReplica::for_stream(stream_ref.clone());
@@ -74,7 +117,9 @@ impl EventSubmitter {
         arkret_sdk::http_client::SignalSendTransportObservation,
     )> {
         state_store.read(|store| store.require_blocklist_signal_freshness(payload))?;
-        let stream_head_ref = self.current_stream_head_for(&scope_ref).await?;
+        let stream_head_ref = self
+            .current_stream_head_for(&scope_ref, state_store)
+            .await?;
         let header = crate::signal::SignalHeader::new(
             scope_ref,
             arkret_sdk::ActorId::account(authority.clone()),
@@ -581,7 +626,9 @@ impl EventSubmitter {
             };
             anyhow::ensure!(valid, "Call signal does not use the matching MLS scope");
         }
-        let stream_head_ref = self.current_stream_head_for(&scope_ref).await?;
+        let stream_head_ref = self
+            .current_stream_head_for(&scope_ref, state_store)
+            .await?;
         let header = crate::signal::SignalHeader::new(
             scope_ref.clone(),
             arkret_sdk::ActorId::account(authority.clone()),
