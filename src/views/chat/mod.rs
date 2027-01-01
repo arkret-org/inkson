@@ -135,6 +135,22 @@ fn trace_private_send_stage(_stage: &'static str) {
     tracing::warn!(target: "sidecar", stage = _stage, "joint Sidecar preparation stage");
 }
 
+fn presence_refresh_delay(
+    heartbeat_tick: u64,
+    prior_failures: u32,
+    ttl: jiff::SignedDuration,
+    elapsed: std::time::Duration,
+) -> std::time::Duration {
+    // Expiry runs from sent_at. Use the start of submission as a conservative bound.
+    // Repeat once after recovery because Signal subscribers have no catch-up.
+    let tick = if prior_failures > 0 {
+        0
+    } else {
+        heartbeat_tick
+    };
+    std::time::Duration::from_secs(presence_heartbeat_delay_secs(tick, ttl)).saturating_sub(elapsed)
+}
+
 fn presence_retry_delay_secs(failures: u32, ttl: jiff::SignedDuration) -> u64 {
     let delay = PRESENCE_STARTUP_RETRY_SECS << failures.saturating_sub(1).min(4);
     delay.min(presence_heartbeat_delay_secs(1, ttl))

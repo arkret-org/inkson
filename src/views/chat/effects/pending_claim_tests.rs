@@ -31,8 +31,10 @@ fn completed_or_superseded_read_never_releases_the_current_key() {
     drop(completed);
     assert_eq!(key.get_untracked(), "same-key");
     let stale = PendingStringClaim::new(key);
+    assert!(stale.is_current());
     key.revise(|value| *value = "different-key".into());
     key.revise(|value| *value = "same-key".into());
+    assert!(!stale.is_current());
     drop(stale);
     assert_eq!(
         key.get_untracked(),

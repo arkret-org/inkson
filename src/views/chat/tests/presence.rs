@@ -184,6 +184,25 @@ fn presence_rejects_expired_missing_expiry_and_legacy_projection_fields() {
 }
 
 #[test]
+fn presence_refresh_accounts_for_send_latency_and_recovery() {
+    use std::time::Duration;
+    let ttl = jiff::SignedDuration::from_secs(20);
+    let elapsed = Duration::from_millis(750);
+    assert_eq!(
+        presence_refresh_delay(1, 0, ttl, elapsed),
+        Duration::from_millis(14250)
+    );
+    assert_eq!(
+        presence_refresh_delay(1, 3, ttl, elapsed),
+        Duration::from_millis(1250)
+    );
+    assert_eq!(
+        presence_refresh_delay(1, 0, ttl, Duration::from_secs(16)),
+        Duration::ZERO
+    );
+}
+
+#[test]
 fn presence_failure_backoff_stays_within_the_station_refresh_window() {
     let ttl = crate::signal::session_outer_ttl(None).unwrap();
     assert_eq!(

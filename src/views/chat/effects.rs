@@ -617,6 +617,7 @@ async move {
                 let authority = authority_for_presence.clone();
                 let device = device.clone();
                 let heartbeat_tick = presence_heartbeat_tick.get();
+                let generation = context.session_generation.get();
                 let visibility = state_store_for_presence.read(|store| store.presence_visibility());
                 // Manual presence preference (profiles-presence.md §3.6):
                 // while active it pins the broadcast state on every device
@@ -642,6 +643,10 @@ async move {
                     || api_token.trim().is_empty()
                     || !visibility.allows_presence_send()
                 {
+                    if !presence_announce_key_seen.get_untracked().is_empty() {
+                        presence_announce_key_seen.revise(String::clear);
+                        presence_failures.revise(|n| *n = 0);
+                    }
                     return;
                 }
                 let Some(session_ttl) =
@@ -657,7 +662,7 @@ async move {
                     return;
                 };
                 let announce_key = format!(
-                    "{realm}|{actor}|{}|{state}|{}|{heartbeat_tick}|{session_ttl:?}",
+                    "{generation}|{realm}|{actor}|{}|{state}|{}|{heartbeat_tick}|{session_ttl:?}",
                     visibility.as_wire(),
                     status_message.as_deref().unwrap_or("")
                 );
@@ -685,6 +690,10 @@ async move {
                 spawn_effect(&effect_owner, {
                     let mut claim = PendingStringClaim::new(presence_announce_key_seen);
                     async move {
+                        if !claim.is_current() {
+                            return;
+                        }
+                        let started = web_time::Instant::now();
                         let result = crate::transport::auth::with_event_submitter(
                             &base,
                             api_token,
@@ -708,7 +717,11 @@ async move {
                             },
                         )
                         .await;
-                        if claim.version != presence_announce_key_seen.try_version().ok() {
+                        if !claim.is_current() {
+                            return;
+                        }
+                        if result.as_ref().is_err_and(|err| err.is_auth_expired()) {
+                            claim.complete();
                             return;
                         }
                         // A failed attempt established no live presence. Schedule a
@@ -716,19 +729,23 @@ async move {
                         let failures = presence_failures.get_untracked();
                         let delay = if result.is_ok_and(|receipt| receipt.accepted) {
                             presence_failures.revise(|n| *n = 0);
-                            presence_heartbeat_delay_secs(
-                                if failures > 0 { 0 } else { heartbeat_tick },
+                            presence_refresh_delay(
+                                heartbeat_tick,
+                                failures,
                                 session_ttl,
+                                started.elapsed(),
                             )
                         } else {
                             let count = failures.saturating_add(1);
                             presence_failures.revise(|n| *n = count);
                             tracing::warn!(count, "Presence announcement not accepted");
-                            presence_retry_delay_secs(count, session_ttl)
+                            std::time::Duration::from_secs(presence_retry_delay_secs(
+                                count,
+                                session_ttl,
+                            ))
                         };
-                        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay))
-                            .await;
-                        if claim.version != presence_announce_key_seen.try_version().ok() {
+                        crate::runtime_helpers::sleep_for(delay).await;
+                        if !claim.is_current() {
                             return;
                         }
                         let next_tick = (presence_heartbeat_tick.get_untracked()).wrapping_add(1);
@@ -1338,6 +1355,9 @@ struct PendingStringClaim {
     completed: bool,
 }
 impl PendingStringClaim {
+    fn is_current(&self) -> bool {
+        self.version.is_some() && self.seen.try_version().ok() == self.version
+    }
     fn new(seen: Cage<String>) -> Self {
         Self {
             seen,
@@ -1351,8 +1371,7 @@ impl PendingStringClaim {
 }
 impl Drop for PendingStringClaim {
     fn drop(&mut self) {
-        if !self.completed && self.version.is_some() && self.seen.try_version().ok() == self.version
-        {
+        if !self.completed && self.is_current() {
             let _ = self.seen.try_revise(String::clear);
         }
     }
