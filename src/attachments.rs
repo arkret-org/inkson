@@ -18,6 +18,29 @@ pub(crate) struct DraftAttachment {
     pub scope: ScopeRef,
     pub content: arkret_sdk::ContentBlock,
     pub pending: bool,
+    /// Only the live composer remembers a terminal rejection. A new session
+    /// must consult the durable intent and its current authorization again.
+    pub rejected_in_session: Option<u64>,
+}
+
+impl DraftAttachment {
+    pub(crate) fn record_upload_failure(&mut self, error: &anyhow::Error, generation: u64) {
+        let terminal = crate::api_error::api_error_status_and_envelope(error).is_some_and(
+            |(status, problem)| {
+                problem.status == status.as_u16()
+                    && problem.recovery_class == arkret_wire::RecoveryClass::FailTerminalNoRetry
+                    && problem.validate().is_ok()
+            },
+        );
+        self.rejected_in_session = terminal.then_some(generation);
+    }
+
+    pub(crate) fn needs_manual_retry(&self, id: &str, scope: &ScopeRef, generation: u64) -> bool {
+        self.id == id
+            && self.pending
+            && &self.scope == scope
+            && self.rejected_in_session == Some(generation)
+    }
 }
 
 /// Holder-local intent stored inside the existing authenticated outbound vault.

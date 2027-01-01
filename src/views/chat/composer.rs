@@ -315,7 +315,7 @@ fn attachment_file_control(
                     upload_app.base_url.get_untracked(),
                     context.get_untracked().token.get_untracked(),
                     preview.get_untracked().upload_scope,
-                    files,
+                    commands::AttachmentUpload::Files(files),
                 );
             }),
     )
@@ -402,7 +402,7 @@ pub(super) fn chat_composer(
                     upload_app.base_url.get_untracked(),
                     context.token.get_untracked(),
                     preview.upload_scope,
-                    Vec::new(),
+                    commands::AttachmentUpload::Restore,
                 );
             }
         }
@@ -712,7 +712,7 @@ pub(super) fn chat_composer(
                             app.base_url.get_untracked(),
                             context.token.get_untracked(),
                             target,
-                            files,
+                            commands::AttachmentUpload::Files(files),
                         ),
                         Err(error) => controller
                             .compose_upload_status
@@ -936,7 +936,7 @@ pub(super) fn chat_composer(
                         retry_app.base_url.get_untracked(),
                         context.get_untracked().token.get_untracked(),
                         preview.get_untracked().upload_scope,
-                        Vec::new(),
+                        commands::AttachmentUpload::Retry,
                     )
                 }),
         ) as View

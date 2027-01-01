@@ -311,6 +311,74 @@ fn composer_switch_keeps_draft_reply_edit_and_late_results_on_original_chat() {
 }
 
 #[test]
+fn attachment_rejection_applies_only_to_the_pending_scope_and_session() {
+    let app = glory::ui::App::memory();
+    let dir = tempfile::tempdir().unwrap();
+    let context = super::controller_context_tests::context(app.scope(), dir.path());
+    let composer = composer_state(&context, target("a")).unwrap();
+    let scope = |byte| arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [byte; 32],
+        )),
+    };
+    let generation = composer.session_generation;
+    let mut draft = crate::attachments::DraftAttachment {
+        id: "retained".into(),
+        scope: scope(1),
+        content: arkret_sdk::ContentBlock::new(arkret_sdk::ContentBlockKind::File, "note.txt"),
+        pending: true,
+        rejected_in_session: None,
+    };
+    assert!(!draft.needs_manual_retry("retained", &scope(1), generation));
+    let response = |status, code| {
+        anyhow::Error::new(arkret_sdk::http_client::Error::Api {
+            status,
+            error: Box::new(arkret_sdk::Problem::from_code(code, "fixture")),
+            retry_after: None,
+        })
+    };
+    for retryable in [
+        anyhow::Error::new(arkret_sdk::http_client::Error::Http("lost response".into())),
+        response(503, "temporarily_unavailable"),
+        response(503, "blob_quota_exceeded"),
+    ] {
+        draft.record_upload_failure(&response(403, "blob_quota_exceeded"), generation);
+        assert!(draft.needs_manual_retry("retained", &scope(1), generation));
+        draft.record_upload_failure(&retryable, generation);
+        assert!(!draft.needs_manual_retry("retained", &scope(1), generation));
+    }
+    draft.record_upload_failure(&response(403, "blob_quota_exceeded"), generation);
+    assert!(draft.needs_manual_retry("retained", &scope(1), generation));
+    assert!(!draft.needs_manual_retry("retained", &scope(2), generation));
+    assert!(!draft.needs_manual_retry("other", &scope(1), generation));
+    draft.pending = false;
+    assert!(!draft.needs_manual_retry("retained", &scope(1), generation));
+    draft.pending = true;
+    composer.attachments.revise(|drafts| drafts.push(draft));
+    composer
+        .compose_upload_failed
+        .revise(|failed| *failed = true);
+    composer
+        .compose_upload_status
+        .revise(|status| *status = "rejected".into());
+    composer
+        .attachment_target_key
+        .revise(|key| *key = "seen".into());
+    let same = composer_state(&context, target("a")).unwrap();
+    assert_eq!(same.attachment_target_key.get_untracked(), "seen");
+    context.chat_state.retire_session();
+    context.session_generation.revise(|value| *value += 1);
+    let next = composer_state(&context, target("a")).unwrap();
+    assert!(next.attachment_target_key.get_untracked().is_empty());
+    assert!(!next.compose_upload_failed.get_untracked());
+    assert!(next.compose_upload_status.get_untracked().is_empty());
+    let retained = next.attachments.get_untracked();
+    assert!(retained[0].pending);
+    assert!(!retained[0].needs_manual_retry("retained", &scope(1), next.session_generation));
+}
+
+#[test]
 fn watch_reads_follow_the_cell_instead_of_every_publication() {
     let mut queue = WatchRefreshQueue::<u8>::default();
     assert!(queue.needs_read(Some(&7), None, false));

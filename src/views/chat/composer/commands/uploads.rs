@@ -1,5 +1,11 @@
 use super::*;
 
+pub(in super::super) enum AttachmentUpload {
+    Files(Vec<super::super::files::AttachmentFile>),
+    Restore,
+    Retry,
+}
+
 /// Prepare and recover exact attachment objects in the account's private vault.
 pub(in super::super) fn upload_dropped_attachments(
     owner: glory::ui::WeakScope,
@@ -7,8 +13,13 @@ pub(in super::super) fn upload_dropped_attachments(
     base_url: String,
     api_token: String,
     scope: Option<arkret_sdk::ScopeRef>,
-    files: Vec<super::super::files::AttachmentFile>,
+    request: AttachmentUpload,
 ) {
+    let (files, retry) = match request {
+        AttachmentUpload::Files(files) => (files, false),
+        AttachmentUpload::Restore => (Vec::new(), false),
+        AttachmentUpload::Retry => (Vec::new(), true),
+    };
     let status = controller.compose_upload_status;
     let failed = controller.compose_upload_failed;
     let Some(scope) = scope else {
@@ -185,6 +196,8 @@ pub(in super::super) fn upload_dropped_attachments(
                 anyhow::ensure!(active(), "attachment target changed");
                 vault.freeze_attachment_input(&object.id, digest).await?;
             }
+            let mut skipped = false;
+            let mut first_rejection = None;
             for mut object in vault
                 .attachment_objects(&account.device_id, &scope, &strand)
                 .await?
@@ -193,10 +206,37 @@ pub(in super::super) fn upload_dropped_attachments(
                     continue;
                 }
                 anyhow::ensure!(active(), "attachment session or target changed");
-                let chunks = crate::state::current_index::AttachmentChunkStore::open(store.read(|s|s.current_index_location()), &account.authority, &account.device_id, &object.id).await?;
-                if !attachments.get_untracked().iter().any(|a|a.id == object.id) {
-                    attachments.revise(|value| value.push(crate::attachments::DraftAttachment {id: object.id.clone(), scope: scope.clone(),
-                        content: object.prepared.as_ref().map(|p|p.content.clone()).unwrap_or_else(||arkret_sdk::ContentBlock::new(arkret_sdk::ContentBlockKind::File, object.filename.clone())), pending: !object.uploaded}));
+                // Only a user retry replays a rejected intent. Other pending
+                // objects in the same scope must still make progress.
+                if !object.uploaded && !retry && attachments.get_untracked().iter().any(|draft| {
+                    draft.needs_manual_retry(&object.id, &scope, generation)
+                }) {
+                    skipped = true;
+                    continue;
+                }
+                let chunks = crate::attachments::with_target_fence(
+                    crate::state::current_index::AttachmentChunkStore::open(
+                        store.read(|store| store.current_index_location()),
+                        &account.authority,
+                        &account.device_id,
+                        &object.id,
+                    ),
+                    active,
+                ).await?;
+                if !attachments.get_untracked().iter().any(|draft| draft.id == object.id) {
+                    let content = object.prepared.as_ref().map(|p| p.content.clone()).unwrap_or_else(|| {
+                        arkret_sdk::ContentBlock::new(
+                            arkret_sdk::ContentBlockKind::File,
+                            object.filename.clone(),
+                        )
+                    });
+                    attachments.revise(|drafts| drafts.push(crate::attachments::DraftAttachment {
+                        id: object.id.clone(),
+                        scope: scope.clone(),
+                        content,
+                        pending: !object.uploaded,
+                        rejected_in_session: None,
+                    }));
                 }
                 if object.prepared.is_none() {
                     let prepared = object.prepare(&chunks,Some(&api)).await?;
@@ -215,19 +255,41 @@ pub(in super::super) fn upload_dropped_attachments(
                         _ => anyhow::bail!("attachment classification or Genesis changed; remove it and select the file again"),
                     }
                     anyhow::ensure!(active(), "attachment target changed");
-                    crate::attachments::with_target_fence(clients.blob().upload_attachment_object(&object, chunks), active).await?;
+                    if let Err(error) = crate::attachments::with_target_fence(
+                        clients.blob().upload_attachment_object(&object, chunks),
+                        active,
+                    ).await {
+                        // A lost response remains recoverable. A terminal rejection
+                        // must not be replayed by a readiness refresh in this session.
+                        if active() && attachments.revise(|drafts| {
+                            let Some(draft) = drafts.iter_mut().find(|draft| draft.id == object.id) else {
+                                return false;
+                            };
+                            draft.record_upload_failure(&error, generation);
+                            draft.needs_manual_retry(&object.id, &scope, generation)
+                        }) {
+                            first_rejection.get_or_insert(error);
+                            continue;
+                        }
+                        return Err(error);
+                    }
                     vault.mark_attachment_uploaded(&object.id).await?;
                 }
                 fence.check_session_identity()?;
                 anyhow::ensure!(active(), "attachment session or target changed");
-                let prepared_content=object.prepared.clone().ok_or_else(||anyhow::anyhow!("missing attachment descriptor"))?.content;
-                attachments.revise(|values| {if let Some(draft)=values.iter_mut().find(|a|a.id == object.id){
-                    draft.pending = false;
-                    draft.content = prepared_content;
-                }});
-
+                let prepared = object.prepared.ok_or_else(|| anyhow::anyhow!("missing attachment descriptor"))?;
+                attachments.revise(|drafts| {
+                    if let Some(draft) = drafts.iter_mut().find(|draft| draft.id == object.id) {
+                        draft.pending = false;
+                        draft.rejected_in_session = None;
+                        draft.content = prepared.content;
+                    }
+                });
             }
-            Ok::<_, anyhow::Error>(())
+            if let Some(error) = first_rejection {
+                return Err(error);
+            }
+            Ok::<_, anyhow::Error>(skipped)
         }
         .await;
         if owner.upgrade().is_none()
@@ -257,7 +319,10 @@ pub(in super::super) fn upload_dropped_attachments(
             return;
         }
         match result {
-            Ok(()) => {
+            Ok(true) => {
+                failed.revise(|value| *value = true);
+            }
+            Ok(false) => {
                 let count = attachments.get_untracked().len();
                 let next_value = if count == 0 {
                     String::new()
@@ -310,11 +375,26 @@ pub(in super::super) fn discard_draft_attachment(controller: ChatController, id:
             chunks.clear("ciphertext").await?;
             if session.session_generation.get_untracked() == generation {
                 attachments.revise(|value| value.retain(|a| a.id != id));
+                if revision.get_untracked() == next {
+                    let pending = attachments
+                        .get_untracked()
+                        .iter()
+                        .any(|draft| draft.pending);
+                    controller
+                        .compose_upload_failed
+                        .revise(|failed| *failed = pending);
+                    if !pending {
+                        status.revise(String::clear);
+                    }
+                }
             }
             Ok::<_, anyhow::Error>(())
         }
         .await;
-        if let Err(e) = result {
+        if let Err(e) = result
+            && session.session_generation.get_untracked() == generation
+            && revision.get_untracked() == next
+        {
             {
                 let next_value = format!("Attachment removal: {e:#}");
                 status.revise(|value| *value = next_value);

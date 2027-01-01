@@ -136,7 +136,7 @@ test("attachment failures expose retry while preserving the message draft", asyn
     const key = route.request().headers()["idempotency-key"];
     expect(key).toMatch(/^inkson-attachment-\S+$/);
     uploadKeys.push(key);
-    if (uploadKeys.length === 1) {
+    if (uploadKeys.length === 1 || uploadKeys.length === 3) {
       await route.abort("connectionreset");
       return;
     }
@@ -176,4 +176,19 @@ test("attachment failures expose retry while preserving the message draft", asyn
   await expect.poll(() => uploadKeys.length).toBe(3);
   expect(uploadKeys[2]).not.toBe(uploadKeys[0]);
   await expect(input).toHaveValue("Keep this draft when the attachment service is unavailable");
+  await expect(retry).toBeVisible();
+
+  // Reopen the same route with a lost response. Session hydration can change
+  // readiness more than once, but must not replay a definite quota rejection.
+  await page.reload();
+  await dismissHistoryRecoveryModal(page);
+  await dismissBlockingRecoveryModal(page);
+  await expect(shell.locator(".discussion-title-row h1")).toHaveText("Team discussion");
+  await expect(retry).toBeEnabled();
+  await expect(remove).toHaveCount(1);
+  expect(uploadKeys.slice(3)).toEqual([uploadKeys[2]]);
+  await retry.click();
+  await expect.poll(() => uploadKeys.length).toBe(5);
+  await expect(retry).toBeVisible();
+  expect(uploadKeys.slice(3)).toEqual([uploadKeys[2], uploadKeys[2]]);
 });

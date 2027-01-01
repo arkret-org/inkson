@@ -538,4 +538,4 @@ use sidecar_routing::require_current_private_targets;
 pub(super) use sidecar_routing::route_to_owned_sidecar;
 
 mod uploads;
-pub(super) use uploads::{discard_draft_attachment, upload_dropped_attachments};
+pub(super) use uploads::{AttachmentUpload, discard_draft_attachment, upload_dropped_attachments};

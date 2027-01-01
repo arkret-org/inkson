@@ -707,6 +707,9 @@ fn composer_state(
     {
         if state.session_generation != generation {
             state.session_generation = generation;
+            state.attachment_target_key.revise(String::clear);
+            state.compose_upload_failed.revise(|failed| *failed = false);
+            state.compose_upload_status.revise(String::clear);
             context.chat_state.drafts.revise(|drafts| {
                 drafts.insert(target.clone(), state);
             });

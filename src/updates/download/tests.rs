@@ -23,7 +23,11 @@ async fn fixture(mode: &'static str) -> (Client, Package) {
         digest: Some(hex::encode(Sha256::digest(CONTENT.as_bytes()))),
     };
     tokio::spawn(async move {
-        let count = if mode == "parallel" { 4 } else { 1 };
+        let count = if matches!(mode, "parallel" | "stall") {
+            4
+        } else {
+            1
+        };
         let barrier = Arc::new(Barrier::new(count));
         for _ in 0..count {
             let (mut sock, _) = listener.accept().await.unwrap();
@@ -57,10 +61,15 @@ async fn fixture(mode: &'static str) -> (Client, Package) {
                 sock.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {range}/{total}\r\n\r\n",body.len()).as_bytes()).await.unwrap();
                 // No body can complete until every range has been requested.
                 barrier.wait().await;
+                let mut bytes = body.as_bytes();
                 if mode == "stall" {
+                    // Keep every range alive with a partially written response.
+                    // Closing the listener after the first range would fail fast.
+                    sock.write_all(&bytes[..1]).await.unwrap();
+                    bytes = &bytes[1..];
                     tokio::time::sleep(Duration::from_secs(5)).await;
                 }
-                let _ = sock.write_all(body.as_bytes()).await;
+                let _ = sock.write_all(bytes).await;
             });
         }
     });
@@ -97,13 +106,17 @@ async fn invalid_range_bad_digest_and_cancellation_never_publish() {
             p.digest = Some("0".repeat(64));
         }
         let dir = tempfile::tempdir().unwrap();
+        let received = std::sync::atomic::AtomicU64::new(0);
         let result = tokio::time::timeout(
             Duration::from_secs(1),
-            download(&client, &p, dir.path(), 4, |_| {}),
+            download(&client, &p, dir.path(), 4, |n| {
+                received.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            }),
         )
         .await;
         if mode == "stall" {
             assert!(result.is_err());
+            assert_eq!(received.load(std::sync::atomic::Ordering::Relaxed), 4);
         } else {
             assert!(result.unwrap().is_err());
         }

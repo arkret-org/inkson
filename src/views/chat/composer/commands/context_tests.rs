@@ -174,6 +174,7 @@ fn attachment_upload_keeps_caption_edits_and_rejects_target_or_session_changes()
                 "retained.png",
             ),
             pending: true,
+            rejected_in_session: None,
         });
     });
     assert!(target.mark_interrupted(&context, controller));
@@ -490,7 +491,7 @@ fn upload_command_harness(scope: &Scope, control: UploadControl) {
             Some(arkret_sdk::ScopeRef::Realm {
                 realm_id: arkret_sdk::RealmId::new(realm).unwrap(),
             }),
-            vec![file.clone()],
+            AttachmentUpload::Files(vec![file.clone()]),
         )
     });
     *control.handles.borrow_mut() =
