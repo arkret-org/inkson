@@ -135,6 +135,11 @@ fn trace_private_send_stage(_stage: &'static str) {
     tracing::warn!(target: "sidecar", stage = _stage, "joint Sidecar preparation stage");
 }
 
+fn presence_retry_delay_secs(failures: u32, ttl: jiff::SignedDuration) -> u64 {
+    let delay = PRESENCE_STARTUP_RETRY_SECS << failures.saturating_sub(1).min(4);
+    delay.min(presence_heartbeat_delay_secs(1, ttl))
+}
+
 fn presence_heartbeat_delay_secs(heartbeat_tick: u64, ttl: jiff::SignedDuration) -> u64 {
     if heartbeat_tick == 0 {
         PRESENCE_STARTUP_RETRY_SECS

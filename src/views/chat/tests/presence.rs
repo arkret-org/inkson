@@ -184,6 +184,19 @@ fn presence_rejects_expired_missing_expiry_and_legacy_projection_fields() {
 }
 
 #[test]
+fn presence_failure_backoff_stays_within_the_station_refresh_window() {
+    let ttl = crate::signal::session_outer_ttl(None).unwrap();
+    assert_eq!(
+        [1, 2, 3, 4, 5, u32::MAX].map(|n| presence_retry_delay_secs(n, ttl)),
+        [2, 4, 8, 16, 32, 32]
+    );
+    assert_eq!(
+        presence_retry_delay_secs(5, jiff::SignedDuration::from_secs(20)),
+        15
+    );
+}
+
+#[test]
 fn presence_retries_once_after_mount_then_uses_the_normal_refresh_cadence() {
     let ttl = crate::signal::session_outer_ttl(None).unwrap();
     assert_eq!(presence_heartbeat_delay_secs(0, ttl), 2);

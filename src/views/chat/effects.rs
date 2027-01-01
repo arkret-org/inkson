@@ -603,6 +603,7 @@ async move {
         let realm = selected_realm_id.clone();
         let actor = principal_id.clone();
         let authority_for_presence = authority.clone();
+        let presence_failures = scope.cage(0_u32);
         let device = device_id.clone();
         let state_store_for_presence = context.state_store.clone();
         {
@@ -684,7 +685,7 @@ async move {
                 spawn_effect(&effect_owner, {
                     let mut claim = PendingStringClaim::new(presence_announce_key_seen);
                     async move {
-                        let _ = crate::transport::auth::with_event_submitter(
+                        let result = crate::transport::auth::with_event_submitter(
                             &base,
                             api_token,
                             |sub| async move {
@@ -707,14 +708,29 @@ async move {
                             },
                         )
                         .await;
-                        // The Signal rail is intentionally cursorless and has no
-                        // catch-up. Repeat the first presence announcement quickly so
-                        // a subscriber reconnect racing this page mount does not stay
-                        // offline until the Station's steady-state refresh.
-                        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(
-                            presence_heartbeat_delay_secs(heartbeat_tick, session_ttl),
-                        ))
-                        .await;
+                        if claim.version != presence_announce_key_seen.try_version().ok() {
+                            return;
+                        }
+                        // A failed attempt established no live presence. Schedule a
+                        // fresh authorization and seal, never replay an old envelope.
+                        let failures = presence_failures.get_untracked();
+                        let delay = if result.is_ok_and(|receipt| receipt.accepted) {
+                            presence_failures.revise(|n| *n = 0);
+                            presence_heartbeat_delay_secs(
+                                if failures > 0 { 0 } else { heartbeat_tick },
+                                session_ttl,
+                            )
+                        } else {
+                            let count = failures.saturating_add(1);
+                            presence_failures.revise(|n| *n = count);
+                            tracing::warn!(count, "Presence announcement not accepted");
+                            presence_retry_delay_secs(count, session_ttl)
+                        };
+                        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(delay))
+                            .await;
+                        if claim.version != presence_announce_key_seen.try_version().ok() {
+                            return;
+                        }
                         let next_tick = (presence_heartbeat_tick.get_untracked()).wrapping_add(1);
                         {
                             let next_value = next_tick;
