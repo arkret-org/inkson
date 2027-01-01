@@ -55,7 +55,6 @@ impl ChatController {
         set!(strand_watch_queued, false);
         set!(strand_watch_refresh, WatchRefreshQueue::default());
         set!(watch_level_menu_open, false);
-        set!(is_online, navigator_online());
         set!(initial_sync_requested, false);
         set!(initial_sync_finished, false);
         set!(typing_next_expires_at_ms, None);

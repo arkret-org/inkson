@@ -25,6 +25,29 @@ Linux CI targets Ubuntu 24.04 with GTK4 4.12+, WebKitGTK 6.0, D-Bus, libxdo and
 a working system secret service. Install the DEB with `sudo apt install ./<file>.deb`
 to resolve its dependencies.
 
+## Desktop updates
+
+**Settings → About → Desktop updates** checks the public GitHub latest
+release at startup and then every 24 hours by default. Users can choose
+six hours, daily, weekly or manual checks. Automatic download is opt-in.
+The parallelism setting (1, 2, 4 or 8, default 4) applies to the next download.
+Preferences live in the device's Inkson data directory in `updates.json`.
+No Station credentials are sent to GitHub.
+
+Publish a stable `v<major>.<minor>.<patch>` tag matching the Cargo package
+version. The updater selects the exact installer names above, including
+the leading `v` in the tag. Keep each installer under 1 GiB and upload
+its corresponding `.sha256` file. The client uses the GitHub asset SHA-256
+digest when present, otherwise the checksum file. These checks detect
+corruption and rely on the integrity of the GitHub release.
+
+Downloads use a temporary file in `updates/` and fall back to one stream
+when the host ignores the first range. Only verified installers appear
+under their final names. A later check can reuse a matching local file.
+**Open installer** verifies it again and hands it to the OS. The installer
+may ask users to close Inkson. Portable builds also offer the platform
+installer and do not overwrite the portable directory.
+
 ## Local builds
 
 Use Python 3.11+, stable Rust, PowerShell 7 and

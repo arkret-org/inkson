@@ -35,6 +35,8 @@ pub(crate) enum NavigationPanel {
 }
 
 pub struct InksonContext {
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    pub(crate) updates: crate::desktop_updates::Updates,
     pub active_account: Cage<Option<ActiveAccountContext>>,
     pub principal_id: Cage<Option<arkret_sdk::DidCoreId>>,
     pub device_id: Cage<String>,
@@ -218,6 +220,8 @@ impl InksonContext {
             crate::app::SecureStoreBootstrap::Ready
         });
         let context = Rc::new(Self {
+            #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+            updates: crate::desktop_updates::Updates::new(scope),
             active_account: scope.cage(active_account),
             principal_id: scope.cage(principal),
             device_id: scope.cage(device),

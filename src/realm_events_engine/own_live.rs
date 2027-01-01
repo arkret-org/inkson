@@ -21,6 +21,7 @@ type HintOriginals = BTreeMap<(StreamRef, u64), [u8; 32]>;
 
 #[derive(Default)]
 struct HintAdmission {
+    pages: Vec<OwnStationScanPage>,
     originals: HintOriginals,
     generation: Option<u64>,
 }
@@ -33,9 +34,7 @@ struct InstalledLiveCut {
 }
 
 fn content_hint_digest(view: &CommittedEventView) -> garth::Result<Option<[u8; 32]>> {
-    if !matches!(view, CommittedEventView::Full(full) if matches!(full.event.kind,
-        arkret_sdk::EventKind::MessageCreate | arkret_sdk::EventKind::MessageRevise))
-    {
+    if !live_read::content_message(view) {
         return Ok(None);
     }
     Ok(Some(arkret_sdk::canonical::sha256_bytes(
@@ -633,6 +632,24 @@ async fn drain_hints<F: Fn() -> bool>(
         return Ok(());
     }
     *coverage = None;
+    // Anchored hints always require a fresh scan. Only the result after
+    // anchor matching and publication can be handed to the Account rail.
+    let mut pending = if hints.positions.len() == 1 {
+        hints
+            .positions
+            .first_key_value()
+            .map(|((stream, position), id)| {
+                projector.state_store.read(|store| {
+                    store.live_read.begin(arkret_sdk::CommitStreamHead {
+                        stream_ref: stream.clone(),
+                        stream_position: *position,
+                        commit_id: id.clone(),
+                    })
+                })
+            })
+    } else {
+        None
+    };
     let list_fence = projector
         .state_store
         .read(|store| store.realm_list_read_fence(realm.as_str()));
@@ -678,6 +695,17 @@ async fn drain_hints<F: Fn() -> bool>(
         )
         .await?;
         installed_generation = admitted.generation;
+        if let (Some(pending), Some(generation)) = (&mut pending, installed_generation)
+            && is_active()
+        {
+            pending.publish(|| live_read::Publication {
+                generation,
+                list_fence: list_fence.clone(),
+                snapshot: snapshot.clone(),
+                replica: current.clone(),
+                pages: admitted.pages,
+            });
+        }
         for (key, digest) in admitted.originals {
             originals.insert(key, digest);
             if originals.len() > MAX_COVERED_HINTS {
@@ -895,6 +923,7 @@ async fn drain_from_snapshot<F: Fn() -> bool>(
         }
     }
     Ok(HintAdmission {
+        pages,
         originals,
         generation: Some(installed.generation),
     })

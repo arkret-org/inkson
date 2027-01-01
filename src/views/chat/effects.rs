@@ -151,7 +151,6 @@ pub(super) fn chat_effects(scope: &Scope, input: ChatEffects<'_>) {
     let shared_pins = controller.shared_pins;
     let private_saved_targets = controller.private_saved_targets;
     let private_saved_account_data = controller.private_saved_account_data;
-    let is_online = controller.is_online;
     let latest_read_cursor = controller.latest_read_cursor;
     let typing_actors = controller.typing_actors;
     let typing_next_expires_at_ms = controller.typing_next_expires_at_ms;
@@ -392,21 +391,16 @@ async move {
         };
     }
 
-    let authority_for_connectivity = authority.clone();
-    let realm_for_connectivity = selected_realm_id.clone();
+    let queue_authority = authority.clone();
+    let queue_realm = selected_realm_id.clone();
     // Subscribe before the first read. A Realm or Strand change and an
     // outbound commit can race a read; neither may publish the old selection.
     {
         let state_store = state_store.clone();
-        let network = context.network_available;
         let mut changes = crate::outbound_store::subscribe_outbound_changes();
         let (selection, mut selected) =
             tokio::sync::watch::channel(selected_channel.get_untracked());
         scope.effect(move || {
-            let online = network.get();
-            if is_online.get_untracked() != online {
-                event_sink.emit(ChatProjectionEvent::Connectivity(online));
-            }
             selection.send_replace(selected_channel.get());
         });
         let _ = scope.spawn(async move {
@@ -415,7 +409,7 @@ async move {
                 let strand = selected.borrow_and_update().clone();
                 changes.borrow_and_update();
                 let pending = crate::event_submit::pending_chat_outbound_local_operation_ids(
-                    &authority_for_connectivity, &realm_for_connectivity, &strand, &queue_state,
+                    &queue_authority, &queue_realm, &strand, &queue_state,
                 ).await;
                 let retry = pending.is_err();
                 if let Ok(next) = pending

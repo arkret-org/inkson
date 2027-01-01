@@ -1206,18 +1206,6 @@ impl InksonAccountProjector {
             let http = self.transport.http().http();
             // Verification performs independent reads. A live Realm publisher can
             // advance the shared pointer while those reads await their responses.
-            let mut generation = self
-                .ctx
-                .state_store
-                .read(LocalStateStore::current_generation);
-            let mut recovery = self
-                .recovery_history
-                .lock()
-                .await
-                .take()
-                .filter(|(saved_generation, _)| *saved_generation == generation)
-                .map(|(_, history)| history)
-                .unwrap_or_default();
             let private = self.selected_private_stream();
             let batch_plan = garth::plan_verified_batch(
                 batch,
@@ -1228,6 +1216,17 @@ impl InksonAccountProjector {
             if batch_plan.invalidate_sidecar {
                 self.invalidate_sidecar_access().await?;
             }
+            let live =
+                crate::realm_events_engine::LiveRead::join(&self.ctx.state_store, &batch.frames)
+                    .await;
+            let mut generation = self
+                .ctx
+                .state_store
+                .read(LocalStateStore::current_generation);
+            let recovery = self.recovery_history.lock().await.take();
+            let mut recovery = crate::realm_events_engine::AccountRecoveryHistory::resume(
+                recovery, generation, live,
+            );
             // No frame or cursor has been installed yet. A live publisher can win
             // while the independent reads are in flight. Reverify this same batch
             // without its generation-bound history, keeping the subscription open.

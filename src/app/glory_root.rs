@@ -30,6 +30,7 @@ pub(crate) fn native_root(
     bootstrap_with_context(scope, |context| {
         context.native_renderer.replace(Some(renderer));
         context.install_native_images(images);
+        crate::desktop_updates::schedule(scope, context.clone());
     })
 }
 

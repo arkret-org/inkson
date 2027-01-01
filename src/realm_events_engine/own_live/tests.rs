@@ -2890,3 +2890,24 @@ async fn actual_live_prefix_keeps_withheld_commit_chain_and_rejects_fork_or_late
         server.join().unwrap();
     }
 }
+
+#[test]
+fn live_read_is_exact_single_use_and_cancels_without_retaining_a_result() {
+    let slot = live_read::LiveRead::default();
+    let row = withheld(0, None);
+    let head = arkret_sdk::CommitStreamHead {
+        stream_ref: row.commit().stream_ref.clone(),
+        stream_position: 0,
+        commit_id: row.commit().commit_id.clone(),
+    };
+    let mut pending = slot.begin(head.clone());
+    let mut fork = head.clone();
+    fork.commit_id = arkret_sdk::StreamCommitId::from_digest([7; 32]);
+    assert!(slot.request(&fork).is_none());
+    let reply = slot.request(&head).unwrap();
+    assert!(slot.request(&head).is_none());
+    drop(reply);
+    pending.publish(|| panic!("cancelled Account must not clone the cut"));
+    drop(slot.begin(head.clone()));
+    assert!(slot.request(&head).is_none());
+}

@@ -204,7 +204,6 @@ pub(super) enum ChatProjectionEvent {
         targets: std::collections::BTreeSet<String>,
         entries: std::collections::BTreeMap<String, serde_json::Value>,
     },
-    Connectivity(bool),
     Typing {
         actors: Vec<String>,
         expires_at_ms: Option<i64>,
@@ -275,10 +274,6 @@ impl ChatProjectionSink {
                         .private_saved_account_data
                         .revise(|value| *value = next_value);
                 };
-            }
-            ChatProjectionEvent::Connectivity(online) => {
-                let next_value = online;
-                self.0.is_online.revise(|value| *value = next_value);
             }
             ChatProjectionEvent::Typing {
                 actors,
@@ -420,7 +415,6 @@ pub(super) struct ChatController {
     /// Holder-local because a queued send has no accepted Message id: the
     /// Message is named by the create Event, and nothing has accepted it yet.
     pub queued_outbound_local_operation_ids: Cage<std::collections::BTreeSet<String>>,
-    pub is_online: Cage<bool>,
     pub reply_to_message: Cage<Option<String>>,
     pub editing_message: Cage<Option<String>>,
     pub edit_draft: Cage<String>,
@@ -1057,7 +1051,6 @@ pub(super) fn chat_controller_for_initial_target(
         status_msg: composer.status_msg,
         queued_outbound_local_operation_ids: scope
             .cage((std::collections::BTreeSet::<String>::new)()),
-        is_online: scope.cage((navigator_online)()),
         reply_to_message: composer.reply_to_message,
         editing_message: composer.editing_message,
         edit_draft: composer.edit_draft,

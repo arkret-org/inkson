@@ -338,11 +338,6 @@ impl CurrentIndex {
     /// Public coordinates of one complete durable cut, read under the same
     /// publication lease as its completeness check. A current cut is not
     /// evidence that the corresponding history has been installed.
-    #[cfg(any(
-        not(target_arch = "wasm32"),
-        test,
-        all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test")
-    ))]
     pub(crate) async fn read_complete_cut_heads(
         &self,
         realm: &arkret_sdk::RealmId,

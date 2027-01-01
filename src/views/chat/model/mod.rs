@@ -29,8 +29,6 @@ pub(crate) use participants::*;
 pub(crate) use strands::*;
 pub(crate) use types::*;
 
-pub(crate) use crate::components::platform_io::navigator_online;
-
 #[cfg(test)]
 mod tests;
 

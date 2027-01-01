@@ -37,8 +37,8 @@ base64 = "0.23"
 chacha20poly1305 = { version = "0.11", default-features = false }
 chime = { version = "0.3.0", path = "../chime" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "js"] }
-glory = { version = "=0.13.0", default-features = false, features = ["css", "markdown"] }
-sapid = { version = "=0.13.0", default-features = false, features = ["code", "editor", "files", "json", "dates", "markdown"] }
+glory = { version = "=0.15.0", default-features = false, features = ["css", "markdown"] }
+sapid = { version = "=0.15.1", default-features = false, features = ["code", "editor", "files", "json", "dates", "markdown"] }
 ed25519-dalek = "3.0.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"
@@ -84,7 +84,7 @@ app = []
 desktop = [
     "app",
     "glory/apace-shell", "glory/apace-assets", "glory/apace-accesskit",
-    "dep:wry", "dep:tao", "dep:wry-gtk4", "dep:tao-gtk4",
+    "dep:semver", "dep:wry", "dep:tao", "dep:wry-gtk4", "dep:tao-gtk4",
     "dep:wingy-win32", "dep:embed-resource", "dep:tracing-subscriber",
 ]
 web = ["app", "glory/web"]
@@ -93,7 +93,7 @@ spec-conformance = []
 # Test-only wasm escape hatch for Playwright/cotest fixtures that must inject a
 # real session grant and grant-binding seed before IndexedDB is ready. Production
 # builds must not enable this feature.
-wasm-localstorage-secrets-test = ["joint-loopback-discovery"]
+wasm-localstorage-secrets-test = ["joint-loopback-discovery", "web-sys/console"]
 # Explicitly opt joint clients into Station-scoped SDK loopback discovery.
 # Native observers do not need (and must not enable) browser secret injection.
 joint-loopback-discovery = []
@@ -217,6 +217,7 @@ tao = { version = "=0.38.0", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 opener = "0.9.0"
+semver = { version = "1", optional = true }
 arboard = { version = "3.6.1", default-features = false }
 mime_guess = { version = "2" }
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }

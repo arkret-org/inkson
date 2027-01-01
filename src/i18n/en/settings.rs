@@ -22,6 +22,71 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.section.blocklist", "Block list");
     dict.set("settings.section.capabilities", "Granted permissions");
     dict.set("settings.section.theme", "Appearance & language");
+    dict.set(
+        "settings.update.unpublished",
+        "No stable release is available on GitHub yet.",
+    );
+    dict.set("settings.update.title", "Desktop updates");
+    dict.set("settings.update.interval", "Check for updates");
+    dict.set("settings.update.manual", "Manually");
+    dict.set("settings.update.six", "Every 6 hours");
+    dict.set("settings.update.daily", "Daily");
+    dict.set("settings.update.weekly", "Weekly");
+    dict.set("settings.update.parallel", "Parallel download segments");
+    dict.set(
+        "settings.update.auto",
+        "Download new versions automatically",
+    );
+    dict.set("settings.update.hint", "Checks GitHub for stable Inkson releases. Downloads use one connection if the server cannot serve ranges. You choose when to install.");
+    dict.set("settings.update.idle", "No checks yet");
+    dict.set(
+        "settings.update.checking",
+        "Checking for the latest stable release…",
+    );
+    dict.set("settings.update.current", "Inkson is up to date");
+    dict.set("settings.update.available", "Update available");
+    dict.set(
+        "settings.update.downloading",
+        "Downloading and verifying the installer…",
+    );
+    dict.set(
+        "settings.update.ready",
+        "SHA-256 verified. Ready to install.",
+    );
+    dict.set(
+        "settings.update.opening",
+        "Verifying again and opening the installer…",
+    );
+    dict.set(
+        "settings.update.check_failed",
+        "Could not retrieve the stable release or a matching installer. Try again later.",
+    );
+    dict.set(
+        "settings.update.download_failed",
+        "Download or verification failed. Check your connection and available space, then retry.",
+    );
+    dict.set(
+        "settings.update.open_failed",
+        "Could not open the installer. Check your system package manager.",
+    );
+    dict.set("settings.update.last", "Last check");
+    dict.set("settings.update.download", "Download update");
+    dict.set("settings.update.retry", "Retry download");
+    dict.set("settings.update.cancel", "Cancel download");
+    dict.set("settings.update.open", "Open installer");
+    dict.set("settings.update.check", "Check now");
+    dict.set(
+        "settings.update.notice",
+        "An Inkson update is available in Settings → About.",
+    );
+    dict.set(
+        "settings.update.downloaded",
+        "Update verified. Open Settings → About to install.",
+    );
+    dict.set(
+        "settings.update.save_failed",
+        "Could not save update preferences.",
+    );
     dict.set("settings.section.about", "About");
     dict.set("settings.about.client_version", "Client version");
     dict.set(

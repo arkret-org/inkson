@@ -460,38 +460,17 @@
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
 }
-.message-status-icon{
-  display: inline-grid;
-  place-items: center;
-  color: var(--danger-ink);
-  line-height: 1;
-}
-.message-status-icon {
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
+.message-send-status {
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-3);
 }
-.message-status-icon.is-pending {
-  border: 2px solid color-mix(in srgb, var(--accent) 72%, var(--border));
-  border-right-color: transparent;
-  color: transparent;
-  animation: message-send-spin 760ms linear infinite;
+.message-send-status.is-failed {
+  color: var(--danger-ink);
 }
-.message-status-icon.is-failed {
-  background: var(--danger);
-  color: var(--text-on-accent);
-}
-.message-status-icon.is-queued-offline {
-  width: auto;
-  height: auto;
-  border-radius: 4px;
-  padding: 1px 4px;
-  font-size: 10px;
-  font-weight: 700;
+.message-send-status.is-queued-offline {
   color: var(--accent-ink);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .message-error-row {
   display: flex;

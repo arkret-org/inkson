@@ -22,6 +22,8 @@
 //! The Station answers a scan with [`arkret_wire::CommittedEventView`] values,
 //! preserving withheld disclosure without inventing a replacement Event.
 
+mod live_read;
+pub(crate) use live_read::LiveRead;
 mod own_live;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use own_live::private_cut;
@@ -489,6 +491,8 @@ pub struct VerifiedAccountFrame {
 /// Independent history windows are read again on each retry.
 #[derive(Default)]
 pub(crate) struct AccountRecoveryHistory {
+    live: Option<live_read::Publication>,
+    originals: live_read::Originals,
     current_by_realm: BTreeMap<
         arkret_sdk::RealmId,
         (

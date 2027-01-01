@@ -261,6 +261,7 @@ pub struct LocalStateStore {
     mls_receive_overlay: Arc<Mutex<MlsReceiveOverlay>>,
     #[cfg(test)]
     pub(crate) test_checkpoint_secret: String,
+    pub(crate) live_read: std::sync::Arc<crate::realm_events_engine::LiveRead>,
     // Reuse only the authenticated prefix admitted by this live account session.
     // Never serialize these capabilities or recreate them from stored cursor bytes.
     pub(crate) sidecar_history_wakeup: tokio::sync::watch::Sender<()>,
@@ -347,6 +348,7 @@ impl Clone for LocalStateStore {
             mls_receive_overlay: Arc::clone(&self.mls_receive_overlay),
             #[cfg(test)]
             test_checkpoint_secret: self.test_checkpoint_secret.clone(),
+            live_read: self.live_read.clone(),
             sidecar_history_wakeup: self.sidecar_history_wakeup.clone(),
             sidecar_replicas: self.sidecar_replicas.clone(),
             e2ee_cache_clears: Arc::clone(&self.e2ee_cache_clears),
@@ -419,6 +421,7 @@ impl Default for LocalStateStore {
             mls_receive_overlay: Arc::new(Mutex::new(MlsReceiveOverlay::default())),
             #[cfg(test)]
             test_checkpoint_secret: String::new(),
+            live_read: Default::default(),
             sidecar_history_wakeup: tokio::sync::watch::channel(()).0,
             sidecar_replicas: Default::default(),
             e2ee_cache_clears: Arc::new(Mutex::new(Default::default())),

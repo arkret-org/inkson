@@ -141,15 +141,6 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.message.revised", "revised");
     dict.set("chat.message.private_sidecar.label", "Private Sidecar");
     dict.set(
-        "chat.outbox.queued_offline",
-        "Offline - queued, will send when you reconnect.",
-    );
-    dict.set(
-        "chat.outbox.offline_banner",
-        "You're offline. Messages are queued and will send on reconnect.",
-    );
-    dict.set("chat.outbox.flushing", "Sending queued messages...");
-    dict.set(
         "chat.send.not_ready.authorization",
         "Not sendable yet - the current governance Station has not made your authorization effective. This clears on its own; try again shortly.",
     );

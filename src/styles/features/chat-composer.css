@@ -1,5 +1,5 @@
-/* The chat composer: `.composer`, mention picker and chips, attachment menu,
- * drop zone, outbox banner.
+/* The chat composer: `.composer`, mention picker and chips, attachment menu
+ * and drop zone.
  */
 .composer {
   background: var(--surface-solid);
@@ -192,21 +192,6 @@
   color: var(--accent-ink);
 }
 
-.chat-outbox-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  margin: 4px 0;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  font-size: 12px;
-}
-.chat-outbox-banner .chat-outbox-count {
-  margin-left: auto;
-  font-weight: 800;
-}
 @keyframes message-send-spin {
   to {
     transform: rotate(360deg);
