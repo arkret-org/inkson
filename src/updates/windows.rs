@@ -102,24 +102,50 @@ pub(super) fn pending(package: Option<Package>, restart: bool) {
     }
 }
 
-// Called on the desktop event thread after the download is reverified.
+// The user may switch to another application during SHA-256 verification.
+// Only the UI thread's own visible, unowned top-level window may be closed.
 #[allow(
     unsafe_code,
-    reason = "Post a normal close only to our own foreground window"
+    reason = "Enumerate only windows owned by the calling desktop event thread"
 )]
 pub(super) fn request_restart(p: Package) -> bool {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+        EnumThreadWindows, GW_OWNER, GetWindow, GetWindowTextLengthW, IsWindowVisible,
+        PostMessageW, WM_CLOSE,
     };
-    // SAFETY: pid is valid for the call and WM_CLOSE has no pointer parameters.
+
+    unsafe extern "system" fn collect(window: HWND, data: LPARAM) -> i32 {
+        // SAFETY: EnumThreadWindows invokes this synchronously with the pointer
+        // to the local vector below, and supplies a window on this thread.
+        unsafe {
+            // Wingy also owns a visible, untitled event dispatch window.
+            if IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowTextLengthW(window) > 0
+            {
+                (*(data as *mut Vec<HWND>)).push(window);
+            }
+        }
+        1
+    }
+
+    let mut windows = Vec::<HWND>::new();
+    // SAFETY: the vector outlives enumeration. WM_CLOSE has no pointer payload.
     unsafe {
-        let window = GetForegroundWindow();
-        let mut pid = 0;
-        if window.is_null()
-            || GetWindowThreadProcessId(window, &mut pid) == 0
-            || pid != std::process::id()
-            || PostMessageW(window, WM_CLOSE, 0, 0) == 0
+        if EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(collect),
+            std::ptr::from_mut(&mut windows) as LPARAM,
+        ) == 0
         {
+            return false;
+        }
+        let [window] = windows.as_slice() else {
+            return false;
+        };
+        if PostMessageW(*window, WM_CLOSE, 0, 0) == 0 {
             return false;
         }
     }
