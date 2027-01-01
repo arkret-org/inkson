@@ -24,7 +24,7 @@ mod model;
 mod profile_helpers;
 pub mod realm_picker;
 mod sections;
-#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
 mod updates;
 pub(crate) mod widgets;
 
@@ -652,7 +652,7 @@ pub(crate) fn page_with_header(
             "settings-content-stack",
             vec![
                 about::page(scope, &context),
-                #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+                #[cfg(any(feature = "desktop", target_arch = "wasm32"))]
                 updates::page(scope, context.clone()),
                 server_information(scope, &context),
             ],

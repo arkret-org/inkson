@@ -5,45 +5,6 @@ use tokio::sync::Barrier;
 
 use super::*;
 
-#[test]
-fn stable_version_and_platform_match_release_workflow() {
-    for (os, arch, suffix) in [
-        ("windows", "x86_64", "windows-x64-setup.exe"),
-        ("linux", "aarch64", "linux-arm64.deb"),
-        ("linux", "x86_64", "linux-x64.deb"),
-        ("macos", "aarch64", "macos-universal.pkg"),
-        ("macos", "x86_64", "macos-universal.pkg"),
-    ] {
-        let release = |tag: &str| Release {
-            tag_name: tag.into(),
-            draft: false,
-            prerelease: false,
-            assets: vec![Asset {
-                name: format!("inkson-{tag}-{suffix}"),
-                size: 42,
-                digest: Some(format!("sha256:{}", "0".repeat(64))),
-            }],
-        };
-        assert!(
-            select(release("v0.10.0"), "0.9.9", os, arch)
-                .unwrap()
-                .is_some()
-        );
-        assert!(
-            select(release("v0.10.0"), "0.10.0", os, arch)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            select(release("v0.10.0"), "1.0.0", os, arch)
-                .unwrap()
-                .is_none()
-        );
-        assert!(select(release("v1.0.0-beta"), "0.1.0", os, arch).is_err());
-        assert!(select(release("v1.0.0"), "0.1.0", "windows", "aarch64").is_err());
-    }
-}
-
 const CONTENT: &str = "0123456789abcde";
 async fn fixture(mode: &'static str) -> (Client, Package) {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

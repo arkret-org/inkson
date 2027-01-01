@@ -36,8 +36,6 @@ pub mod config;
 pub mod conformance;
 pub mod content;
 pub(crate) mod current_projection;
-#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
-mod desktop_updates;
 pub mod display_id;
 pub(crate) mod ephemeral;
 pub mod event_builders;
@@ -75,6 +73,8 @@ pub(crate) mod payload;
 pub(crate) mod pcr_authority;
 mod signing_stamp;
 pub(crate) mod station_connection;
+#[cfg(any(feature = "desktop", target_arch = "wasm32"))]
+mod updates;
 #[cfg(target_arch = "wasm32")]
 mod web_lock;
 // The former `offline` / `offline_queue` modules (P3B.5

@@ -2,54 +2,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use futures_util::future::try_join_all;
 use reqwest::{Client, Response, StatusCode, header};
-use semver::Version;
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-const API: &str = "https://api.github.com/repos/arkret-org/inkson/releases/latest";
-const LIMIT: u64 = 1024 * 1024 * 1024;
+use super::Package;
 
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    draft: bool,
-    prerelease: bool,
-    assets: Vec<Asset>,
-}
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-    size: u64,
-    digest: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Package {
-    pub tag: String,
-    pub name: String,
-    pub size: u64,
-    url: String,
-    digest: Option<String>,
-}
-
-#[cfg(test)]
-impl Package {
-    pub(crate) fn sample() -> Self {
-        Self {
-            tag: "v1.0.0".into(),
-            name: "installer".into(),
-            size: 1024,
-            url: String::new(),
-            digest: None,
-        }
-    }
-}
-
-fn client() -> Result<Client> {
+pub(super) fn client() -> Result<Client> {
     Ok(Client::builder()
         .https_only(true)
         .user_agent(concat!("Inkson/", env!("CARGO_PKG_VERSION")))
@@ -59,57 +20,7 @@ fn client() -> Result<Client> {
         .build()?)
 }
 
-fn select(release: Release, current: &str, os: &str, arch: &str) -> Result<Option<Package>> {
-    let tag = release.tag_name;
-    let version = Version::parse(tag.strip_prefix('v').context("tag")?)?;
-    ensure!(
-        !release.draft && !release.prerelease && version.pre.is_empty() && version.build.is_empty()
-    );
-    if !version.cmp_precedence(&Version::parse(current)?).is_gt() {
-        return Ok(None);
-    }
-    let suffix = match (os, arch) {
-        ("windows", "x86_64") => "windows-x64-setup.exe",
-        ("macos", "aarch64" | "x86_64") => "macos-universal.pkg",
-        ("linux", "aarch64") => "linux-arm64.deb",
-        ("linux", "x86_64") => "linux-x64.deb",
-        _ => anyhow::bail!("unsupported platform"),
-    };
-    let name = format!("inkson-{tag}-{suffix}");
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name == name)
-        .context("installer")?;
-    ensure!((1..=LIMIT).contains(&asset.size));
-    let digest = asset
-        .digest
-        .as_deref()
-        .map(|s| s.strip_prefix("sha256:").context("digest"))
-        .transpose()?
-        .map(str::to_owned);
-    if digest.is_none() {
-        ensure!(
-            release
-                .assets
-                .iter()
-                .any(|a| a.name == format!("{name}.sha256"))
-        );
-    }
-    let url = format!(
-        "{}/releases/download/{tag}/{name}",
-        env!("CARGO_PKG_REPOSITORY")
-    );
-    Ok(Some(Package {
-        tag,
-        name,
-        size: asset.size,
-        url,
-        digest,
-    }))
-}
-
-async fn bounded(client: &Client, url: &str, max: usize) -> Result<Vec<u8>> {
+pub(super) async fn bounded(client: &Client, url: &str, max: usize) -> Result<Vec<u8>> {
     let mut response = client
         .get(url)
         .timeout(Duration::from_secs(30))
@@ -122,51 +33,6 @@ async fn bounded(client: &Client, url: &str, max: usize) -> Result<Vec<u8>> {
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
-}
-
-pub(super) enum Check {
-    Unpublished,
-    Current,
-    Available(Package),
-}
-
-pub(super) async fn check() -> Result<Check> {
-    let client = client()?;
-    let bytes = match bounded(&client, API, 2 * 1024 * 1024).await {
-        Err(error)
-            if error
-                .downcast_ref::<reqwest::Error>()
-                .and_then(reqwest::Error::status)
-                == Some(StatusCode::NOT_FOUND) =>
-        {
-            return Ok(Check::Unpublished);
-        }
-        result => result?,
-    };
-    let Some(mut p) = select(
-        serde_json::from_slice(&bytes)?,
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-    )?
-    else {
-        return Ok(Check::Current);
-    };
-    if p.digest.is_none() {
-        let bytes = bounded(&client, &format!("{}.sha256", p.url), 512).await?;
-        let text = std::str::from_utf8(&bytes)?.trim_end();
-        p.digest = Some(
-            text.strip_suffix(&format!("  {}", p.name))
-                .context("checksum filename")?
-                .to_owned(),
-        );
-    }
-    ensure!(
-        p.digest
-            .as_ref()
-            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-    );
-    Ok(Check::Available(p))
 }
 
 async fn request(client: &Client, p: &Package, start: u64, end: u64) -> Result<Response> {
@@ -215,7 +81,7 @@ async fn write(
     Ok(())
 }
 
-pub(super) async fn verify(path: &Path, p: &Package) -> Result<()> {
+async fn verify(path: &Path, p: &Package) -> Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     ensure!(file.metadata().await?.len() == p.size);
     let mut hash = Sha256::new();
@@ -234,7 +100,7 @@ pub(super) async fn verify(path: &Path, p: &Package) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn installer(p: &Package) -> PathBuf {
+fn installer(p: &Package) -> PathBuf {
     crate::state::app_data_dir().join("updates").join(&p.name)
 }
 
@@ -284,6 +150,25 @@ async fn download(
     verify(tmp.path(), p).await?;
     tmp.persist(&path)?;
     Ok(path)
+}
+
+pub(super) async fn cached(p: &Package) -> bool {
+    verify(&installer(p), p).await.is_ok()
+}
+
+pub(super) async fn open(p: &Package) -> super::Phase {
+    use super::Phase::*;
+    let path = installer(p);
+    if verify(&path, p).await.is_err() {
+        DownloadFailed
+    } else if tokio::task::spawn_blocking(move || opener::open(path))
+        .await
+        .is_ok_and(|r| r.is_ok())
+    {
+        Ready
+    } else {
+        OpenFailed
+    }
 }
 
 #[cfg(test)]

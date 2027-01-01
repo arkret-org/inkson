@@ -1,11 +1,19 @@
 //! Device-local updater. Its lifetime is independent of accounts and settings routes.
+#[cfg(not(target_arch = "wasm32"))]
 mod download;
+#[cfg(not(target_arch = "wasm32"))]
+use download as platform;
+#[cfg(target_arch = "wasm32")]
+mod android;
+#[cfg(target_arch = "wasm32")]
+use android as platform;
+mod release;
 
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) use download::Package;
 use glory::prelude::*;
+pub(crate) use release::Package;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
@@ -28,6 +36,18 @@ impl Default for Preferences {
     }
 }
 
+impl Preferences {
+    fn normalized(mut self) -> Self {
+        if !matches!(self.hours, 0 | 6 | 24 | 168) {
+            self.hours = 24;
+        }
+        if !matches!(self.parallel, 1 | 2 | 4 | 8) {
+            self.parallel = 4;
+        }
+        self
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub(crate) enum Phase {
     #[default]
@@ -42,6 +62,8 @@ pub(crate) enum Phase {
     CheckFailed,
     DownloadFailed,
     OpenFailed,
+    #[cfg(target_arch = "wasm32")]
+    Permission,
 }
 
 #[derive(Clone, Default)]
@@ -59,7 +81,18 @@ pub(crate) enum Command {
     Open,
 }
 
+#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy)]
+pub(crate) enum AndroidHost {
+    Hidden,
+    Preview,
+    Release,
+    Failed,
+}
+
 pub(crate) struct Updates {
+    #[cfg(target_arch = "wasm32")]
+    pub host: Cage<AndroidHost>,
     pub prefs: Cage<Preferences>,
     pub status: Cage<Status>,
     pub bytes: Cage<u64>,
@@ -67,25 +100,25 @@ pub(crate) struct Updates {
     receiver: std::cell::RefCell<Option<mpsc::Receiver<Command>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn settings_file() -> std::path::PathBuf {
     crate::state::app_data_dir().join("updates.json")
 }
 
 impl Updates {
     pub fn new(scope: &Scope) -> Self {
-        let mut prefs: Preferences = std::fs::read(settings_file())
+        #[cfg(not(target_arch = "wasm32"))]
+        let prefs: Preferences = std::fs::read(settings_file())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if !matches!(prefs.hours, 0 | 6 | 24 | 168) {
-            prefs.hours = 24
-        }
-        if !matches!(prefs.parallel, 1 | 2 | 4 | 8) {
-            prefs.parallel = 4
-        }
+        #[cfg(target_arch = "wasm32")]
+        let prefs = Preferences::default();
         let (commands, receiver) = mpsc::channel(1);
         Self {
-            prefs: scope.cage(prefs),
+            #[cfg(target_arch = "wasm32")]
+            host: scope.cage(AndroidHost::Hidden),
+            prefs: scope.cage(prefs.normalized()),
             status: scope.cage(Status::default()),
             bytes: scope.cage(0),
             commands,
@@ -95,6 +128,7 @@ impl Updates {
     pub fn change(&self, edit: impl FnOnce(&mut Preferences)) {
         let mut next = self.prefs.get_untracked();
         edit(&mut next);
+        #[cfg(not(target_arch = "wasm32"))]
         let save = || -> anyhow::Result<()> {
             let dir = crate::state::app_data_dir();
             anyhow::ensure!(dir.is_absolute());
@@ -104,6 +138,7 @@ impl Updates {
             tmp.persist(settings_file())?;
             Ok(())
         };
+        #[cfg(not(target_arch = "wasm32"))]
         if save().is_err() {
             crate::components::feedback::toast_error("settings.update.save_failed", vec![], None);
             return;
@@ -125,24 +160,61 @@ impl Updates {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn android_bundled() -> bool {
+    android::bundled()
+}
+
 pub(crate) fn schedule(scope: &Scope, context: Rc<InksonContext>) {
+    #[cfg(target_arch = "wasm32")]
+    if !android::bundled() {
+        return;
+    }
     let u = &context.updates;
     let Some(rx) = u.receiver.borrow_mut().take() else {
         return;
     };
     let (settings, preferences) = watch::channel(u.prefs.get_untracked());
     let prefs = u.prefs;
+    let changes = settings.clone();
     scope.effect(move || {
-        settings.send_replace(prefs.get());
+        changes.send_replace(prefs.get());
     });
     let (tx, mut state) = watch::channel(Status::default());
     let (progress, mut bytes) = watch::channel(0);
     let status = u.status;
     let received = u.bytes;
+    #[cfg(not(target_arch = "wasm32"))]
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
+    #[cfg(not(target_arch = "wasm32"))]
     runtime.spawn(worker(rx, preferences, tx, progress));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let host = u.host;
+        let _ = scope.spawn(async move {
+            let initial = match android::init().await {
+                Ok(Some(p)) => p.normalized(),
+                Ok(None) => {
+                    host.revise(|h| *h = AndroidHost::Preview);
+                    return;
+                }
+                Err(_) => {
+                    host.revise(|h| *h = AndroidHost::Failed);
+                    return;
+                }
+            };
+            prefs.revise(|p| *p = initial);
+            settings.send_replace(initial);
+            host.revise(|h| *h = AndroidHost::Release);
+            let saved = settings.subscribe();
+            tokio::select! {
+                _ = android::persist(saved) => {},
+                _ = worker(rx, preferences, tx, progress) => {},
+            }
+        });
+    }
     let _ = scope.spawn(async move {
         loop {
             tokio::select! {
@@ -176,18 +248,18 @@ async fn worker(
     use Phase::*;
     let mut state = Status::default();
     let mut last = None;
-    let mut timer = tokio::time::interval(Duration::from_secs(60));
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut delay = Duration::ZERO;
     loop {
         let command = tokio::select! {
             cmd = rx.recv() => match cmd {
                 Some(cmd) => cmd,
                 None => return,
             },
-            _ = timer.tick() => {
+            _ = crate::runtime_helpers::sleep_for(delay) => {
+                delay = Duration::from_secs(60);
                 let hours = prefs.borrow().hours;
                 let interval = Duration::from_secs(u64::from(hours) * 3600);
-                if hours == 0 || last.is_some_and(|t: std::time::Instant| t.elapsed() < interval) {
+                if hours == 0 || last.is_some_and(|t: web_time::Instant| t.elapsed() < interval) {
                     continue;
                 }
                 Command::Check
@@ -195,12 +267,12 @@ async fn worker(
         };
         match command {
             Command::Check => {
-                last = Some(std::time::Instant::now());
+                last = Some(web_time::Instant::now());
                 state.phase = Checking;
                 tx.send_replace(state.clone());
                 let previous = state.package.take();
                 let result = tokio::select! {
-                    result = download::check() => result,
+                    result = release::check() => result,
                     _ = tx.closed() => return,
                 };
                 state.checked =
@@ -208,11 +280,9 @@ async fn worker(
                         .unwrap_or_default()
                         .replace('T', " ");
                 state.phase = match result {
-                    Ok(download::Check::Available(package)) => {
+                    Ok(release::Check::Available(package)) => {
                         let same = previous.as_ref().is_some_and(|old| old.tag == package.tag);
-                        let cached = download::verify(&download::installer(&package), &package)
-                            .await
-                            .is_ok();
+                        let cached = platform::cached(&package).await;
                         state.package = Some(package);
                         if cached {
                             Ready
@@ -222,31 +292,21 @@ async fn worker(
                             Available
                         }
                     }
-                    Ok(download::Check::Current) => Current,
-                    Ok(download::Check::Unpublished) => Unpublished,
+                    Ok(release::Check::Current) => Current,
+                    Ok(release::Check::Unpublished) => Unpublished,
                     Err(_) => CheckFailed,
                 };
             }
             Command::Download if matches!(state.phase, Available | DownloadFailed) => {
                 state.phase = Downloading
             }
-            Command::Open if matches!(state.phase, Ready | OpenFailed) => {
+            Command::Open if state.phase.can_open() => {
                 let Some(package) = state.package.as_ref() else {
                     continue;
                 };
                 state.phase = Opening;
                 tx.send_replace(state.clone());
-                let path = download::installer(package);
-                state.phase = if download::verify(&path, package).await.is_err() {
-                    DownloadFailed
-                } else if tokio::task::spawn_blocking(move || opener::open(path))
-                    .await
-                    .is_ok_and(|r| r.is_ok())
-                {
-                    Ready
-                } else {
-                    OpenFailed
-                };
+                state.phase = platform::open(package).await;
             }
             _ => continue,
         }
@@ -258,7 +318,7 @@ async fn worker(
             tx.send_replace(state.clone());
             let parallel = prefs.borrow().parallel;
             let count = std::sync::atomic::AtomicU64::new(0);
-            let fetch = download::fetch(package, parallel, |n| {
+            let fetch = platform::fetch(package, parallel, |n| {
                 let total = count.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n;
                 if total == package.size || total - *progress.borrow() >= 256 * 1024 {
                     progress.send_replace(total);
@@ -269,7 +329,11 @@ async fn worker(
                 tokio::select! {
                     result = &mut fetch => break if result.is_ok() { Ready } else { DownloadFailed },
                     cmd = rx.recv() => match cmd {
-                        Some(Command::Cancel) => break Available,
+                        Some(Command::Cancel) => {
+                            #[cfg(target_arch="wasm32")]
+                            android::cancel().await;
+                            break Available
+                        },
                         None => return,
                         _ => {}
                     },
@@ -278,5 +342,16 @@ async fn worker(
             };
         }
         tx.send_replace(state.clone());
+    }
+}
+
+impl Phase {
+    pub(crate) fn can_open(&self) -> bool {
+        match self {
+            Self::Ready | Self::OpenFailed => true,
+            #[cfg(target_arch = "wasm32")]
+            Self::Permission => true,
+            _ => false,
+        }
     }
 }

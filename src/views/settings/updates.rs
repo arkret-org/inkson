@@ -3,10 +3,30 @@ use std::rc::Rc;
 use glory::prelude::*;
 
 use super::widgets::{action, choice, heading, line, paragraph, reactive, stack, switch_toggle};
-use crate::desktop_updates::{Command, Phase, Status};
 use crate::presentation::{InksonContext, View};
+use crate::updates::{Command, Phase, Status};
 
-pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
+pub(super) fn page(_scope: &Scope, context: Rc<InksonContext>) -> View {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use crate::updates::AndroidHost;
+        reactive(context.updates.host, move |scope, host| match host {
+            AndroidHost::Hidden => super::widgets::empty(),
+            AndroidHost::Preview => paragraph(
+                "muted",
+                context.translated(scope, "settings.update.preview"),
+            ),
+            AndroidHost::Failed => paragraph(
+                "muted",
+                context.translated(scope, "settings.update.check_failed"),
+            ),
+            AndroidHost::Release => panel(scope, context.clone()),
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    panel(_scope, context)
+}
+fn panel(scope: &Scope, context: Rc<InksonContext>) -> View {
     let prefs = context.updates.prefs;
     let status = context.updates.status;
     let panel = context.clone();
@@ -17,7 +37,14 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
             heading(
                 2,
                 "settings-content-title",
-                context.translated(scope, "settings.update.title"),
+                context.translated(
+                    scope,
+                    if cfg!(target_arch = "wasm32") {
+                        "settings.update.android"
+                    } else {
+                        "settings.update.title"
+                    },
+                ),
             ),
             reactive(status, move |scope, state| {
                 summary(scope, panel.clone(), state)
@@ -80,7 +107,17 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
                                 true,
                                 move |v| auto.updates.change(|p| p.automatic_download = v),
                             ),
-                            paragraph("muted", context.translated(scope, "settings.update.hint")),
+                            paragraph(
+                                "muted",
+                                context.translated(
+                                    scope,
+                                    if cfg!(target_arch = "wasm32") {
+                                        "settings.update.android_hint"
+                                    } else {
+                                        "settings.update.hint"
+                                    },
+                                ),
+                            ),
                         ],
                     )
                 },
@@ -92,6 +129,8 @@ pub(super) fn page(scope: &Scope, context: Rc<InksonContext>) -> View {
 fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
     use Phase::*;
     let key = match state.phase {
+        #[cfg(target_arch = "wasm32")]
+        Permission => "permission",
         Idle => "idle",
         Checking => "checking",
         Current => "current",
@@ -162,7 +201,7 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
     match state.phase {
         Available => actions.push(button("download", "primary", Command::Download)),
         DownloadFailed => actions.push(button("retry", "primary", Command::Download)),
-        Ready | OpenFailed => actions.push(button("open", "primary", Command::Open)),
+        ref phase if phase.can_open() => actions.push(button("open", "primary", Command::Open)),
         Downloading => actions.push(button("cancel", "secondary", Command::Cancel)),
         _ => {}
     }
@@ -176,7 +215,7 @@ fn summary(scope: &Scope, context: Rc<InksonContext>, state: Status) -> View {
 }
 
 #[test]
-fn desktop_updates_apace_actions_follow_download_state() {
+fn updates_apace_actions_follow_download_state() {
     use glory::render::Event;
     use glory::ui::{App, group};
 
@@ -223,7 +262,7 @@ fn desktop_updates_apace_actions_follow_download_state() {
     assert!(matches!(press("update-check"), Command::Check));
     let show = |phase| {
         context.updates.status.revise(|state| {
-            state.package = Some(crate::desktop_updates::Package::sample());
+            state.package = Some(crate::updates::Package::sample());
             state.phase = phase;
         });
         app.flush().unwrap();

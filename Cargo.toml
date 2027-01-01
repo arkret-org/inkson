@@ -84,7 +84,7 @@ app = []
 desktop = [
     "app",
     "glory/apace-shell", "glory/apace-assets", "glory/apace-accesskit",
-    "dep:semver", "dep:wry", "dep:tao", "dep:wry-gtk4", "dep:tao-gtk4",
+    "dep:wry", "dep:tao", "dep:wry-gtk4", "dep:tao-gtk4",
     "dep:wingy-win32", "dep:embed-resource", "dep:tracing-subscriber",
 ]
 web = ["app", "glory/web"]
@@ -186,6 +186,7 @@ ed25519-dalek = { workspace = true, features = ["pem", "pkcs8", "zeroize"] }
 futures-util = { workspace = true }
 getrandom = { workspace = true, features = ["sys_rng", "wasm_js"] }
 hex = "0.4.3"
+semver = "1"
 imbl = { version = "7.0.2", features = ["serde"] }
 hkdf = { workspace = true }
 hmac = { workspace = true }
@@ -217,7 +218,6 @@ tao = { version = "=0.38.0", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 opener = "0.9.0"
-semver = { version = "1", optional = true }
 arboard = { version = "3.6.1", default-features = false }
 mime_guess = { version = "2" }
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }

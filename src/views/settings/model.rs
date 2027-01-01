@@ -35,6 +35,11 @@ pub(super) fn visible_nav_groups(query: &str) -> Vec<SettingsNavGroup> {
                 .copied()
                 .filter(|section| {
                     let mut text = format!("{} {}", section.label(), section.slug());
+                    #[cfg(target_arch = "wasm32")]
+                    if *section == SettingsSection::About && crate::updates::android_bundled() {
+                        text.push(' ');
+                        text.push_str(&crate::i18n::tr("settings.update.android"));
+                    }
                     for key in section.search_label_keys() {
                         text.push(' ');
                         text.push_str(&crate::i18n::tr(key));

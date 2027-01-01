@@ -26,6 +26,10 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "settings.update.unpublished",
         "No stable release is available on GitHub yet.",
     );
+    dict.set("settings.update.android", "Android updates");
+    dict.set("settings.update.android_hint", "GitHub stable releases only. Downloads may use mobile data. Android asks you to confirm installation.");
+    dict.set("settings.update.preview", "This preview has a separate package and signing key. Install the official APK separately to receive updates.");
+    dict.set("settings.update.permission", "Allow Inkson to install apps in Android settings, then return and open the installer again.");
     dict.set("settings.update.title", "Desktop updates");
     dict.set("settings.update.package_size", "{name} · {size} MiB");
     dict.set(
