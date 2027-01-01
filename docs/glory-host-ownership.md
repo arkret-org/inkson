@@ -117,7 +117,7 @@ Message action resolves the human or agent recipient with the existing account
 and generation fences. Narrow layouts show either the list or its detail.
 Back returns to the list, and each pane scrolls independently.
 
-`Cargo.toml` pins Glory and Sapid to the crates.io `0.13.0` releases.
+`Cargo.toml` pins Glory `0.15.0` and Sapid `0.15.1` to their crates.io releases.
 Build provenance and Sapid CSS come from the versions locked in `Cargo.lock`.
 
 Card descriptions and syntheses use Sapid MarkdownEditor. The accepted Markdown

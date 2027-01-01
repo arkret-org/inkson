@@ -206,7 +206,7 @@ The Connect action probes server discovery first. Authenticated sync, directory,
 
 ## Product Shell
 
-Inkson uses Glory and Sapid 0.13.0 for the web and desktop shells. Sign-in
+Inkson uses Glory 0.15.0 and Sapid 0.15.1 for the web and desktop shells. Sign-in
 uses Station discovery and the Account Authority's authorization flow. The
 authenticated shell includes Realm conversations, Kanban boards, calendars,
 device management and push registration.
