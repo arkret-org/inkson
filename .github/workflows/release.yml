@@ -128,6 +128,11 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
           python .ci/install-wasm-bindgen.py
+      - name: Verify APK range downloads
+        if: matrix.platform == 'android'
+        run: |
+          javac --release 11 -d "$RUNNER_TEMP/update-test" android/ApkTransfer.java android/tests/ApkTransferTest.java
+          java -cp "$RUNNER_TEMP/update-test" org.arkret.inkson.ApkTransferTest
       - name: Compile bundled Android frontend
         if: matrix.platform == 'android'
         run: cargo xtask build web --release --out-dir "$RUNNER_TEMP/android-web"

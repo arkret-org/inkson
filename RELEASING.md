@@ -100,8 +100,8 @@ The app uses WebView storage. Native Keystore,
 push, camera/microphone permissions and external browser sign-in callbacks
 are outside this build. Test against a compatible HTTPS station before distribution.
 
-Use Linux or macOS, JDK 17+, ANDROID_HOME, Android SDK Platform 36 and
-Build Tools 36.0.0. Put the JDK tools on PATH.
+Use JDK 17+, ANDROID_HOME, Android SDK Platform 36 and Build Tools
+36.0.0 or 36.1.0. Put the JDK tools on PATH.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -110,6 +110,28 @@ python3 scripts/build_web.py --release --out-dir target/android-web
 python3 scripts/build_android.py --web-dir target/android-web
 adb install release-assets/*-android-universal-preview.apk
 ```
+
+### In-app updates
+
+In the signed, directly distributed APK, **Settings → About → Android updates**
+uses the desktop release check, schedule, preferences and progress UI. The
+Android package name is `inkson-<version>-android-universal.apk` without
+the tag's leading `v`. Publish it under the matching stable `v<version>` tag.
+Automatic downloads default to off and may consume mobile data when enabled.
+The transfer runs while the host Activity is alive. Closing the Activity
+cancels unfinished work. Rechecking can reuse a verified cached APK.
+
+The local WebView sends fixed commands to its own Android host. The host
+downloads to private cache, verifies SHA-256, package ID, version name,
+increasing version code and the same APK signing certificates. Keep the
+release signing key stable. **Open installer** rechecks the file and opens
+Android's per-source permission screen if necessary. After granting permission,
+return and press **Open installer** again to confirm with the system installer.
+The read-only content grant is limited to the verified APK. Preview packages
+omit the install permission and provider. Ordinary browsers and the remote
+login WebView have no update bridge.
+
+### Signing
 
 Preview APKs use `org.arkret.inkson.preview` and a new disposable key per
 build. Uninstalling a previous preview to change keys erases its local data.

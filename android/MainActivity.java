@@ -17,6 +17,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private WebView login;
     private Button cancel;
+    private Updates updates;
 
     private static boolean local(Uri uri) {
         return "https".equals(uri.getScheme()) && HOST.equals(uri.getAuthority());
@@ -95,6 +96,7 @@ public final class MainActivity extends Activity {
         cancel.setVisibility(Button.GONE);
         cancel.setOnClickListener(view -> closeLogin());
         layout.addView(cancel);
+        updates = new Updates(this);
         web = browser();
         layout.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(layout);
@@ -115,6 +117,7 @@ public final class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 if (!local(uri)) return request.isForMainFrame() ? missing() : null;
                 String path = uri.getPath();
+                if ("/inkson-update".equals(path)) return updates.handle(request);
                 if (path == null || !path.startsWith("/") || path.contains("..") || path.contains("\\")) {
                     return missing();
                 }
@@ -135,6 +138,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         closeLogin();
+        updates.close();
         layout.removeView(web);
         web.destroy();
         super.onDestroy();

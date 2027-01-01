@@ -33,6 +33,19 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.section.capabilities", "已授予的权限");
     dict.set("settings.section.theme", "外观与语言");
     dict.set("settings.update.unpublished", "GitHub 暂无可用的稳定版。");
+    dict.set("settings.update.android", "Android 更新");
+    dict.set(
+        "settings.update.android_hint",
+        "仅检查 GitHub 稳定版。下载可能使用移动数据，安装时需要在系统中确认。",
+    );
+    dict.set(
+        "settings.update.preview",
+        "预览版使用独立包名和签名，无法覆盖升级。安装正式版 APK 后可使用应用内更新。",
+    );
+    dict.set(
+        "settings.update.permission",
+        "请在系统设置中允许 Inkson 安装应用，返回后再次打开安装包。",
+    );
     dict.set("settings.update.title", "桌面更新");
     dict.set("settings.update.interval", "检查更新");
     dict.set("settings.update.manual", "仅手动");

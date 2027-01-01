@@ -30,7 +30,7 @@ pub(crate) fn native_root(
     bootstrap_with_context(scope, |context| {
         context.native_renderer.replace(Some(renderer));
         context.install_native_images(images);
-        crate::desktop_updates::schedule(scope, context.clone());
+        crate::updates::schedule(scope, context.clone());
     })
 }
 
@@ -109,6 +109,8 @@ fn bootstrap_with_context(scope: &Scope, configure: impl FnOnce(&Rc<InksonContex
         },
     );
     configure(&context);
+    #[cfg(target_arch = "wasm32")]
+    crate::updates::schedule(scope, context.clone());
     context
         .session_boot_state
         .revise(|state| *state = boot_state);
