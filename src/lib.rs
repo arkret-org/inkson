@@ -36,6 +36,8 @@ pub mod config;
 pub mod conformance;
 pub mod content;
 pub(crate) mod current_projection;
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+mod desktop_updates;
 pub mod display_id;
 pub(crate) mod ephemeral;
 pub mod event_builders;

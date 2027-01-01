@@ -32,6 +32,53 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("settings.section.blocklist", "屏蔽名单");
     dict.set("settings.section.capabilities", "已授予的权限");
     dict.set("settings.section.theme", "外观与语言");
+    dict.set("settings.update.unpublished", "GitHub 暂无可用的稳定版。");
+    dict.set("settings.update.title", "桌面更新");
+    dict.set("settings.update.interval", "检查更新");
+    dict.set("settings.update.manual", "仅手动");
+    dict.set("settings.update.six", "每 6 小时");
+    dict.set("settings.update.daily", "每天");
+    dict.set("settings.update.weekly", "每周");
+    dict.set("settings.update.parallel", "并行下载分段数");
+    dict.set("settings.update.auto", "发现新版本时自动下载");
+    dict.set(
+        "settings.update.hint",
+        "从 GitHub 检查 Inkson 稳定版。服务器不支持分段时使用单连接。安装前需你确认。",
+    );
+    dict.set("settings.update.idle", "尚未检查更新");
+    dict.set("settings.update.checking", "正在检查最新稳定版…");
+    dict.set("settings.update.current", "已是最新版本");
+    dict.set("settings.update.available", "有新版本可用");
+    dict.set("settings.update.downloading", "正在下载并校验安装包…");
+    dict.set("settings.update.ready", "已通过 SHA-256 校验，可以安装");
+    dict.set("settings.update.opening", "正在重新校验并打开安装包…");
+    dict.set(
+        "settings.update.check_failed",
+        "无法获取稳定版或对应平台的安装包，请稍后重试。",
+    );
+    dict.set(
+        "settings.update.download_failed",
+        "下载或校验失败。请检查网络和可用空间后重试。",
+    );
+    dict.set(
+        "settings.update.open_failed",
+        "无法打开安装包，请检查系统安装工具。",
+    );
+    dict.set("settings.update.last", "上次检查");
+    dict.set("settings.update.download", "下载更新");
+    dict.set("settings.update.retry", "重新下载");
+    dict.set("settings.update.cancel", "取消下载");
+    dict.set("settings.update.open", "打开安装包");
+    dict.set("settings.update.check", "立即检查");
+    dict.set(
+        "settings.update.notice",
+        "Inkson 有新版本，请前往「设置 → 关于」查看。",
+    );
+    dict.set(
+        "settings.update.downloaded",
+        "更新已校验，请前往「设置 → 关于」安装。",
+    );
+    dict.set("settings.update.save_failed", "无法保存更新设置。");
     dict.set("settings.section.about", "关于");
     dict.set("settings.about.client_version", "客户端版本");
     dict.set("settings.about.spec_version", "Arkret 规范版本");

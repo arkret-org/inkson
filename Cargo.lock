@@ -4195,6 +4195,7 @@ dependencies = [
  "rustls",
  "sapid",
  "send_wrapper",
+ "semver",
  "sentry",
  "serde",
  "serde_json",

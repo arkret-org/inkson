@@ -150,6 +150,8 @@ impl SettingsSection {
             ],
             Self::About => &[
                 "settings.section.server",
+                #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+                "settings.update.title",
                 "settings.about.client_version",
                 "settings.about.spec_version",
                 "settings.about.release_date",
