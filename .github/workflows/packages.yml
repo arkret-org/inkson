@@ -15,7 +15,11 @@ jobs:
   native:
     name: Build ${{ matrix.package_name }}
     runs-on: >-
-      ${{ matrix.os == 'macos-latest' &&
+      ${{ matrix.os == 'windows-latest' &&
+          github.ref == 'refs/heads/main' &&
+          github.event_name == 'workflow_dispatch' &&
+          vars.WINDOWS_AMD64_RUNNER ||
+          matrix.os == 'macos-latest' &&
           github.ref == 'refs/heads/main' &&
           github.event_name == 'workflow_dispatch' &&
           vars.MACOS_ARM64_RUNNER || matrix.os }}
