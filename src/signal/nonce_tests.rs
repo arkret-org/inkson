@@ -162,6 +162,25 @@ fn nonce_reservations_are_unique_across_real_processes() {
     assert_eq!(values, (1..=64).collect::<Vec<_>>());
 }
 
+#[test]
+fn call_signal_rejects_invalid_parent_before_child_checkpoint_lookup() {
+    let mut store = crate::state::LocalStateStore::with_path(directory().join("client.json"));
+    let parent = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&event(81)),
+    };
+    // Membership alone does not establish the parent's accepted schema cut.
+    store.install_read_receipt_current_for_test(parent.clone(), None);
+    let authority = store.active_authority().unwrap();
+    let scope =
+        arkret_sdk::ScopeRef::call(parent, arkret_wire::CallId::from_event_id(&event(82))).unwrap();
+    let secure = crate::secure_key_store::MemorySecureKeyStore::default();
+    let device = &crate::test_support::committed_event::endpoint_anchor().device_id;
+    let error = restore_signal_mls_session(&store, &secure, &scope, &authority, device, 0)
+        .err()
+        .expect("a child cannot bypass the invalid parent");
+    assert!(error.to_string().contains("invalid Realm projection"));
+}
+
 #[tokio::test]
 async fn signal_seal_commits_checkpoint_and_restart_and_stale_snapshot_do_not_reuse_nonce() {
     let path = directory().join("client.json");

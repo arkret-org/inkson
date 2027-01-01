@@ -810,7 +810,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                         .await
                     }
                     .await;
-                    if active_call_id.get() == call && stage.get() != CallStage::Ended {
+                    if media_controls.owns_call(&call, epoch) && last_error.is_alive() {
                         match result {
                             Ok(()) => {}
                             Err(err) => {
@@ -952,8 +952,12 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                                 .await
                                 {
                                     shared.borrow_mut().close();
-                                    last_error.revise(|value| *value = error);
-                                    stage.revise(|value| *value = CallStage::Ended);
+                                    if media_controls.owns_call(&call, epoch)
+                                        && last_error.is_alive()
+                                    {
+                                        last_error.revise(|value| *value = error);
+                                        stage.revise(|value| *value = CallStage::Ended);
+                                    }
                                     return;
                                 }
                                 if let Err(err) = install_and_capture(&shared, &session)
@@ -1606,7 +1610,7 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             .await
                         }
                         .await;
-                        if active_call_id.get() == call && stage.get() != CallStage::Ended {
+                        if media_controls.owns_call(&call, epoch) && last_error.is_alive() {
                             match result {
                                 Ok(()) => {}
                                 Err(err) => {
@@ -1722,8 +1726,10 @@ pub fn call_panel(scope: &Scope, context: Rc<InksonContext>, props: CallPanelPro
                             .await
                             {
                                 shared.borrow_mut().close();
-                                last_error.revise(|value| *value = error);
-                                stage.revise(|value| *value = CallStage::Ended);
+                                if media_controls.owns_call(&call, epoch) && last_error.is_alive() {
+                                    last_error.revise(|value| *value = error);
+                                    stage.revise(|value| *value = CallStage::Ended);
+                                }
                                 return;
                             }
                             let connect_result = { shared.borrow_mut().connect_sfu(&session) };

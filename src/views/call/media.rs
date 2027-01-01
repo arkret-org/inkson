@@ -454,6 +454,14 @@ pub(super) struct MediaControls {
 }
 
 impl MediaControls {
+    pub(super) fn owns_call(&self, call: &str, epoch: u64) -> bool {
+        session_cache_epoch() == epoch
+            && self.active_call.is_alive()
+            && self.stage.is_alive()
+            && self.active_call.get() == call
+            && self.stage.get() != CallStage::Ended
+    }
+
     fn enforce(&self, transport: &SharedTransport, effect: LeaseEffect) -> bool {
         if let LeaseEffect::Stop(tracks) = &effect {
             if tracks.audio {
@@ -1259,6 +1267,19 @@ impl MediaLeg {
     }
 }
 
+fn initial_lease_poll_allowed(
+    expected_call: &str,
+    active_call: &str,
+    stage: CallStage,
+    elapsed: std::time::Duration,
+) -> bool {
+    // signal.md: a new leg may just miss a 25-30s renewal. Allow one full
+    // interval plus delivery time. This never extends an issued lease.
+    expected_call == active_call
+        && stage != CallStage::Ended
+        && elapsed < std::time::Duration::from_secs(35)
+}
+
 /// Require an unexpired leg lease before capture or connection. Weak ownership
 /// prevents the watchdog from keeping an abandoned transport alive.
 pub(super) async fn bind_media_lease(
@@ -1273,10 +1294,40 @@ pub(super) async fn bind_media_lease(
     let call = join.call_id.clone();
     let requested = join.desired_media;
     let store = store.clone();
-    for _ in 0..120 {
-        if !leg.live() {
-            return Err("Session changed before media admission".into());
-        }
+    let context = crate::presentation::require_current_context().map_err(|e| e.to_string())?;
+    let Some(account) = context.active_account.get_untracked().filter(|active| {
+        leg.live()
+            && active.authority == join.account_id
+            && active.device_id.as_str() == join.device_id
+    }) else {
+        return Err("Session changed before media admission".into());
+    };
+    let generation = context.session_generation.get_untracked();
+    let pending = Rc::downgrade(transport);
+    let holder = leg.clone();
+    let epoch = holder.0.borrow().session_epoch();
+    let selected = call.clone();
+    context
+        .spawn(crate::views::holder_refresh::maintain_for_call(
+            context.clone(),
+            account,
+            generation,
+            move || {
+                pending.strong_count() != 0 && holder.live() && controls.owns_call(&selected, epoch)
+            },
+        ))
+        .map_err(|error| error.to_string())?;
+    let started = web_time::Instant::now();
+    while leg.live()
+        && controls.active_call.is_alive()
+        && controls.stage.is_alive()
+        && initial_lease_poll_allowed(
+            &call,
+            &controls.active_call.get(),
+            controls.stage.get(),
+            started.elapsed(),
+        )
+    {
         if let Some(grant) = store.read(|s| leg.current(s, &realm, &call)) {
             if !leg
                 .0
@@ -1287,8 +1338,6 @@ pub(super) async fn bind_media_lease(
             }
             let weak = Rc::downgrade(transport);
             let leg = leg.clone();
-            let context =
-                crate::presentation::require_current_context().map_err(|e| e.to_string())?;
             context
                 .spawn(async move {
                     loop {

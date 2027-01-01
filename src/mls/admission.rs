@@ -191,11 +191,11 @@ pub(crate) fn build_admission_events_with_binding(
     claim_receipt: &arkret_sdk::PeerKeyPackageClaimReceipt,
     pinned_binding: Option<&arkret_sdk::MlsGovernanceBindingPayload>,
 ) -> Result<RealmMlsAdmissionEvents, String> {
-    let scope_key = effective_scope
-        .effective_scope_key()
-        .map_err(|e| e.to_string())?;
+    let parent = effective_scope.authority_scope();
+    parent.validate_chat().map_err(|e| e.to_string())?;
+    let realm_id = parent.require_realm_id().map_err(|e| e.to_string())?;
     let (actor_id, requester) =
-        admission_actor_and_requester(state_store, scope_key, actor_id, device_id)?;
+        admission_actor_and_requester(state_store, realm_id.as_str(), actor_id, device_id)?;
     validate_claim_receipt_for_admission(
         state_store,
         effective_scope,

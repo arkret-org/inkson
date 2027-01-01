@@ -1,5 +1,11 @@
 //! Own-Station roster keys plus independent original signatures and RFC MLS.
 
+/// A Call retains its live checkpoint and authorized segment keys only.
+/// Chat epoch roots belong to the Realm's separate recovery inventory.
+pub(crate) fn retains_chat_root(scope: &arkret_sdk::ScopeRef) -> bool {
+    matches!(scope, arkret_sdk::ScopeRef::Realm { .. })
+}
+
 pub(crate) async fn install_welcome_roster_from_service(
     api: &crate::transport::TransportClient,
     state: &crate::runtime::input::StateStoreHandle,
@@ -12,15 +18,18 @@ pub(crate) async fn install_welcome_roster_from_service(
 
     let session = crate::transport::auth::AuthoringSessionFence::capture()
         .map_err(|error| error.to_string())?;
-    state.read(|store| {
-        if store.active_authority().as_ref() != Some(authority)
-            || store.current_reset_required()
-            || store.roster_history_frozen(scope, None)
-        {
-            return Err("MLS roster account current is unavailable".to_owned());
-        }
-        Ok(())
-    })?;
+    let check_current = || {
+        state.read(|store| {
+            if store.active_authority().as_ref() != Some(authority)
+                || store.current_reset_required()
+                || store.roster_history_frozen(scope, None)
+            {
+                return Err("MLS roster account current is unavailable".to_owned());
+            }
+            Ok(())
+        })
+    };
+    check_current()?;
     let http = api.sdk_http_client().map_err(|e| e.to_string())?;
     let source = crate::transport::own_station_results::client_for_http(&http)
         .await
@@ -46,10 +55,13 @@ pub(crate) async fn install_welcome_roster_from_service(
         },
     )
     .await?;
-    // An excluded endpoint must persist the removal, without deriving a key
-    // for the epoch it can no longer read.
-    if !group.is_active() {
-        return Ok(());
+    // Removed endpoints and temporary Call groups skip chat root retention.
+    // The account and reset fences still apply after the roster reads.
+    if !group.is_active() || !retains_chat_root(scope) {
+        session
+            .check_session_identity()
+            .map_err(|error| error.to_string())?;
+        return check_current();
     }
     let context = crate::mls::content_roots::resolve_root_context(
         &api.sdk_http_client().map_err(|error| error.to_string())?,
@@ -79,10 +91,21 @@ pub(crate) async fn install_welcome_roster_from_service(
     session
         .check_session_identity()
         .map_err(|error| error.to_string())?;
-    if !state.read(|store| {
-        store.active_authority().as_ref() == Some(authority) && !store.current_reset_required()
-    }) {
-        return Err("MLS roster account changed during root retention".into());
-    }
-    Ok(())
+    check_current()
+}
+
+#[test]
+fn call_epoch_is_never_a_parent_chat_root() {
+    let event =
+        |seed| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [seed; 32]);
+    let parent = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&event(63)),
+    };
+    let call = arkret_sdk::ScopeRef::call(
+        parent.clone(),
+        arkret_wire::CallId::from_event_id(&event(64)),
+    )
+    .unwrap();
+    assert!(retains_chat_root(&parent));
+    assert!(!retains_chat_root(&call));
 }

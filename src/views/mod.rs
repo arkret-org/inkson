@@ -50,6 +50,7 @@ pub mod directory;
 /// coverage will improve once the durable projection lands.
 pub mod global_search;
 pub mod helpers;
+mod holder_refresh;
 pub mod kanban;
 pub mod login;
 pub(crate) mod member_display;

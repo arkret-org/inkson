@@ -65,11 +65,18 @@ fn restore_for_commit(
     state_store: &crate::state::LocalStateStore,
     secure_store: &dyn SecureKeyStore,
     effective_scope: &arkret_sdk::ScopeRef,
-    realm_id: &str,
     authority: &AccountId,
     device_id: &DeviceId,
 ) -> Result<(arkret_sdk::ArkretMlsGroup, String), MlsRuntimeError> {
-    super::validate_realm_projection(state_store, realm_id)?;
+    // A Call checkpoint is keyed by CallId, but its projection belongs to the parent.
+    let parent = effective_scope.authority_scope();
+    parent
+        .validate_chat()
+        .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
+    let realm_id = parent
+        .require_realm_id()
+        .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
+    super::validate_realm_projection(state_store, realm_id.as_str())?;
     let snapshot = state_store
         .mls_checkpoint_for_scope(effective_scope)
         .ok_or(MlsRuntimeError::MissingWelcome)?;
@@ -104,16 +111,8 @@ pub(crate) fn build_sidecar_access_commit(
             "Sidecar access rotation requires its native scope".into(),
         ));
     }
-    let (mut group, secret) = restore_for_commit(
-        state_store,
-        secure_store,
-        scope,
-        scope
-            .effective_scope_key()
-            .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?,
-        authority,
-        device_id,
-    )?;
+    let (mut group, secret) =
+        restore_for_commit(state_store, secure_store, scope, authority, device_id)?;
     let base = state_store
         .mls_group_state_ref_for_scope(scope, &group.group_id(), group.epoch())
         .map_err(MlsRuntimeError::Commit)?;
@@ -206,7 +205,6 @@ pub fn force_epoch_rotation_commit_for_effective_scope(
         state_store,
         secure_store,
         &effective_scope,
-        realm_id,
         authority,
         device_id,
     )?;
@@ -247,14 +245,8 @@ pub(crate) fn force_epoch_rotation_commit_with_binding(
     let realm_id = scope
         .effective_scope_key()
         .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
-    let (mut group, secret) = restore_for_commit(
-        state_store,
-        secure_store,
-        scope,
-        realm_id,
-        authority,
-        device_id,
-    )?;
+    let (mut group, secret) =
+        restore_for_commit(state_store, secure_store, scope, authority, device_id)?;
     let base = state_store
         .mls_group_state_ref_for_scope(scope, group.group_id().as_str(), group.epoch())
         .map_err(MlsRuntimeError::Commit)?;
@@ -304,7 +296,6 @@ pub(crate) fn build_mls_remove_actors_commit_for_scope(
         state_store,
         secure_store,
         effective_scope,
-        &realm_id,
         authority,
         device_id,
     )?;
@@ -358,7 +349,6 @@ pub(crate) fn build_add_member_commit_with_binding(
         state_store,
         secure_store,
         effective_scope,
-        &realm_id,
         authority,
         device_id,
     )?;
@@ -483,7 +473,6 @@ pub fn build_idle_self_update_commit(
         state_store,
         secure_store,
         &effective_scope,
-        realm_id,
         authority,
         device_id,
     )?;
@@ -545,7 +534,7 @@ pub(crate) fn build_endpoint_reconciliation_commit_with_binding(
         .effective_scope_key()
         .map_err(|e| MlsRuntimeError::Commit(e.to_string()))?;
     let (mut group, secret) =
-        restore_for_commit(state_store, secure_store, scope, realm, authority, device)?;
+        restore_for_commit(state_store, secure_store, scope, authority, device)?;
     let base = state_store
         .mls_group_state_ref_for_scope(scope, &group.group_id(), group.epoch())
         .map_err(MlsRuntimeError::Commit)?;
@@ -600,4 +589,26 @@ pub(crate) fn build_endpoint_reconciliation_commit_with_binding(
         envelope,
         staged_checkpoint: staged_checkpoint(&group, realm, &secret)?,
     })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn call_commit_rejects_invalid_parent_before_child_checkpoint_lookup() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = crate::state::LocalStateStore::with_path(directory.path().join("client.json"));
+    let event =
+        |seed| arkret_sdk::EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [seed; 32]);
+    let parent = arkret_sdk::ScopeRef::Realm {
+        realm_id: arkret_sdk::RealmId::from_event_id(&event(81)),
+    };
+    store.install_read_receipt_current_for_test(parent.clone(), None);
+    let authority = store.active_authority().unwrap();
+    let scope =
+        arkret_sdk::ScopeRef::call(parent, arkret_wire::CallId::from_event_id(&event(82))).unwrap();
+    let secure = crate::secure_key_store::MemorySecureKeyStore::default();
+    let device = &crate::test_support::committed_event::endpoint_anchor().device_id;
+    assert!(matches!(
+        restore_for_commit(&store, &secure, &scope, &authority, device),
+        Err(MlsRuntimeError::Identity(message)) if message.contains("invalid Realm projection")
+    ));
 }

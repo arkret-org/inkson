@@ -828,11 +828,13 @@ impl MediaTransport for WebRtcTransport {
         let init = RtcIceCandidateInit::new(candidate);
         init.set_sdp_mid(sdp_mid);
         if let Some(index) = sdp_m_line_index {
-            init.set_sdp_m_line_index(Some(index as u16));
+            init.set_sdp_m_line_index(Some(
+                u16::try_from(index).map_err(|_| RtcClientError::ParticipantBindingInvalid)?,
+            ));
         }
-        if let Ok(ice) = RtcIceCandidate::new(&init) {
-            let _ = pc.add_ice_candidate_with_opt_rtc_ice_candidate(Some(&ice));
-        }
+        let ice =
+            RtcIceCandidate::new(&init).map_err(|_| RtcClientError::ParticipantBindingInvalid)?;
+        add_remote_candidate(&pc, &ice);
         Ok(())
     }
 
@@ -896,6 +898,8 @@ extern "C" {
     ) -> Result<(), JsValue>;
     #[wasm_bindgen(js_name = applyRemoteAnswer)]
     fn apply_remote_answer(pc: &RtcPeerConnection, sdp: &str) -> js_sys::Promise;
+    #[wasm_bindgen(js_name = addRemoteCandidate)]
+    fn add_remote_candidate(pc: &RtcPeerConnection, ice: &RtcIceCandidate);
     #[wasm_bindgen(js_name = localDescription, catch)]
     fn local_description(
         pc: &RtcPeerConnection,

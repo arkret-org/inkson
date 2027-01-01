@@ -1,10 +1,9 @@
-mod holder_refresh;
-
 use std::rc::Rc;
 
 use glory::{Cage, Scope};
 use serde_json::{Value, json};
 
+use super::holder_refresh;
 use crate::i18n::tr;
 use crate::models::IndexSearchView;
 use crate::presentation::{InksonContext, View};

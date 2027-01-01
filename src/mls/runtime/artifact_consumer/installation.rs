@@ -107,7 +107,10 @@ pub(crate) async fn install_accepted_transition(
             return Err(format!("MLS install received a {} Event", other.as_str()));
         }
     };
-    if group.is_active() {
+    if group.scope() != &transition.effective_scope {
+        return Err("Installed MLS transition belongs to another scope".to_owned());
+    }
+    if group.is_active() && crate::mls::roster_install::retains_chat_root(group.scope()) {
         let genesis = if item.event.kind == arkret_sdk::EventKind::MlsGenesis {
             item.event.event_id.clone()
         } else {

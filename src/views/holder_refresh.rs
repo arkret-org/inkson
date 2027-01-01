@@ -1,14 +1,18 @@
-//! The open search surface observes its own device independently of any query.
-//! No search text, Realm selection, index entries or matches leave the device.
-use arkret_canonical::Timestamp;
+//! Refresh only the existing local holder's short-lived directory observation.
+//! The request never includes search text, selected Realms, or Call metadata.
+use std::rc::Rc;
 
-use super::*;
+use arkret_canonical::Timestamp;
+use glory::{Cage, Scope};
+
 use crate::config::ActiveAccountContext;
 use crate::identity::device_directory as directory;
-use crate::state::PersistedDeviceAuthoringAuthority as Evidence;
+use crate::presentation::InksonContext;
+use crate::state::{LocalStateStore, PersistedDeviceAuthoringAuthority as Evidence};
 
 #[derive(Clone, PartialEq)]
-struct ExpiredObservation {
+struct Observation {
+    lead: jiff::SignedDuration,
     grant: arkret_sdk::SessionGrantRef,
     prior: Evidence,
 }
@@ -19,7 +23,16 @@ fn expired(
     store: &LocalStateStore,
     account: &ActiveAccountContext,
     now: Timestamp,
-) -> Option<ExpiredObservation> {
+) -> Option<Observation> {
+    due(store, account, now, jiff::SignedDuration::ZERO)
+}
+
+fn due(
+    store: &LocalStateStore,
+    account: &ActiveAccountContext,
+    now: Timestamp,
+    lead: jiff::SignedDuration,
+) -> Option<Observation> {
     if store.active_authority().as_ref() != Some(&account.authority)
         || store.current_reset_required()
         || store.local_device_refresh_pending()
@@ -31,7 +44,7 @@ fn expired(
         let grant = state.session_grant.as_ref()?;
         let prior = state.device_authoring_authority.as_ref()?;
         let projection = &prior.device_projection;
-        (projection.expires_at <= now
+        (projection.expires_at - now <= lead
             && grant.account_id == account.authority
             && grant.device_id == account.device_id
             && grant.audience_id == account.authority.station_id
@@ -45,7 +58,8 @@ fn expired(
                 account.device_id.as_str(),
             )
             .is_none_or(|generation| generation == prior.authoring_generation))
-        .then(|| ExpiredObservation {
+        .then(|| Observation {
+            lead,
             grant: grant.grant_ref.clone(),
             prior: prior.clone(),
         })
@@ -73,7 +87,7 @@ async fn refresh(
     ctx: Rc<InksonContext>,
     account: ActiveAccountContext,
     generation: u64,
-    observation: ExpiredObservation,
+    observation: Observation,
 ) -> anyhow::Result<()> {
     let original = Some(account.clone());
     let fence = crate::transport::auth::AuthoringSessionFence::capture()?;
@@ -88,10 +102,10 @@ async fn refresh(
     };
     anyhow::ensure!(
         current()
-            && ctx
-                .state_store
-                .read(|store| expired(store, &account, Timestamp::now()).as_ref()
-                    == Some(&observation)),
+            && ctx.state_store.read(|store| {
+                due(store, &account, Timestamp::now(), observation.lead).as_ref()
+                    == Some(&observation)
+            }),
         "device changed"
     );
     let http = crate::transport::auth::authed_api_ready(
@@ -122,7 +136,7 @@ async fn refresh(
     anyhow::ensure!(current(), "device changed");
     ctx.state_store.write(|store| {
         let now = Timestamp::now();
-        if expired(store, &account, now).as_ref() == Some(&observation)
+        if due(store, &account, now, observation.lead).as_ref() == Some(&observation)
             && same_device(&observation.prior, &next, now)
             && directory::restore_persisted_device_authoring_authority(
                 epoch,
@@ -132,9 +146,76 @@ async fn refresh(
             )
         {
             store.set_device_authoring_authority(Some(next));
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+            tracing::warn!(stage = "attestation_updated", "Local device observation");
         }
     });
     Ok(())
+}
+
+/// Run independently of the media watchdog. A slow query must never delay a
+/// track shutdown or allow an expired attestation to authorize new media.
+pub(super) async fn maintain_for_call(
+    ctx: Rc<InksonContext>,
+    account: ActiveAccountContext,
+    generation: u64,
+    live: impl Fn() -> bool,
+) {
+    let original = Some(account.clone());
+    let lead = jiff::SignedDuration::from_secs(10);
+    let mut attempted = None;
+    while live() && ctx.session_matches(generation, &original) {
+        let observation = ctx
+            .state_store
+            .read(|store| due(store, &account, Timestamp::now(), lead));
+        if let Some(observation) = observation
+            && attempted.as_ref() != Some(&observation)
+        {
+            attempted = Some(observation.clone());
+            #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+            tracing::warn!(stage = "attestation_due", "Call media admission");
+            refresh_with_retries(&ctx, &account, generation, &observation, &live).await;
+        }
+        crate::runtime_helpers::sleep_for(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+async fn refresh_with_retries(
+    ctx: &Rc<InksonContext>,
+    account: &ActiveAccountContext,
+    generation: u64,
+    observation: &Observation,
+    live: impl Fn() -> bool,
+) {
+    for attempt in 0..=3 {
+        if !live() {
+            return;
+        }
+        let Err(error) = refresh(
+            ctx.clone(),
+            account.clone(),
+            generation,
+            observation.clone(),
+        )
+        .await
+        else {
+            return;
+        };
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-localstorage-secrets-test"))]
+        tracing::warn!(
+            stage = "attestation_refresh_failed",
+            "Local device observation"
+        );
+        let Some(hint) = crate::transport::auth::read_retry_hint(&error) else {
+            return;
+        };
+        let backoff = std::time::Duration::from_secs(1 << attempt);
+        let delay = backoff.max(hint.unwrap_or_default());
+        if attempt == 3 || delay.as_millis() > i32::MAX as u128 {
+            return;
+        }
+        crate::runtime_helpers::sleep_for(delay).await;
+    }
 }
 
 pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, clock: Cage<u64>) {
@@ -170,27 +251,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, clock: Cage<u64
         let Some(scope) = owner.upgrade() else { return };
         let ctx = context.clone();
         if let Err(error) = scope.spawn(async move {
-            for attempt in 0..=3 {
-                let Err(error) = refresh(
-                    ctx.clone(),
-                    account.clone(),
-                    generation,
-                    observation.clone(),
-                )
-                .await
-                else {
-                    return;
-                };
-                let Some(hint) = crate::transport::auth::read_retry_hint(&error) else {
-                    return;
-                };
-                let backoff = std::time::Duration::from_secs(1 << attempt);
-                let delay = backoff.max(hint.unwrap_or_default());
-                if attempt == 3 || delay.as_millis() > i32::MAX as u128 {
-                    return;
-                }
-                crate::runtime_helpers::sleep_for(delay).await;
-            }
+            refresh_with_retries(&ctx, &account, generation, &observation, || true).await;
         }) {
             scope.report_error(error);
         }
@@ -199,7 +260,7 @@ pub(super) fn install(scope: &Scope, context: Rc<InksonContext>, clock: Cage<u64
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use super::*;
+    use super::{due, expired, same_device};
     use crate::state::current_index::search::tests::authorized_store;
 
     #[tokio::test(flavor = "current_thread")]
@@ -209,7 +270,19 @@ mod tests {
         let prior = snapshot.device_authoring_authority.clone().unwrap();
         let end = prior.device_projection.expires_at;
         assert!(expired(&store, &account, end - jiff::SignedDuration::from_millis(1)).is_none());
+        let lead = jiff::SignedDuration::from_secs(10);
+        assert!(
+            due(
+                &store,
+                &account,
+                end - lead - jiff::SignedDuration::from_millis(1),
+                lead
+            )
+            .is_none()
+        );
+        let early = due(&store, &account, end - lead, lead).unwrap();
         let old = expired(&store, &account, end).unwrap();
+        assert!(early.prior == old.prior);
         assert!(
             store
                 .search_session_valid_until(&account.authority, &account.device_id, end)
@@ -240,6 +313,7 @@ mod tests {
         assert!(expired(&store, &account, end).is_none());
         store.save(snapshot.clone());
         store.set_local_device_refresh_pending(true);
+        assert!(due(&store, &account, end - lead, lead).is_none());
         assert!(expired(&store, &account, end).is_none());
         let mut revoked = snapshot;
         revoked.session_grant.as_mut().unwrap().grant_expires_at = Some(end);

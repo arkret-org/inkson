@@ -720,8 +720,9 @@ pub fn restore_signal_mls_session(
     device_id: &arkret_sdk::DeviceId,
     expected_epoch: u64,
 ) -> anyhow::Result<SignalMlsSession> {
-    let realm_id = scope_ref.effective_scope_key()?;
-    if scope_ref.realm_id().is_some() && state_store.realm_projection_is_invalid(realm_id) {
+    scope_ref.authority_scope().validate_chat()?;
+    let realm_id = scope_ref.require_realm_id()?;
+    if state_store.realm_projection_is_invalid(realm_id.as_str()) {
         anyhow::bail!("invalid Realm projection cannot authorize Signal delivery");
     }
     let snapshot = state_store

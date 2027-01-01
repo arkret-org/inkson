@@ -1,4 +1,22 @@
 #[test]
+fn first_lease_can_arrive_on_the_next_refresh_only_for_the_pending_call() {
+    use std::time::Duration;
+
+    use super::{CallStage, initial_lease_poll_allowed};
+
+    let poll = |selected, stage, seconds| {
+        initial_lease_poll_allowed("first", selected, stage, Duration::from_secs(seconds))
+    };
+    for seconds in [0, 12, 25, 30, 31] {
+        assert!(poll("first", CallStage::OutgoingRinging, seconds));
+        assert!(poll("first", CallStage::Connecting, seconds));
+        assert!(!poll("first", CallStage::Ended, seconds));
+        assert!(!poll("second", CallStage::Connecting, seconds));
+    }
+    assert!(!poll("first", CallStage::Connecting, 35));
+}
+
+#[test]
 fn verified_refresh_only_updates_watchers_of_its_own_leg() {
     let first = arkret_wire::StreamCommitId::from_digest([1; 32]);
     let second = arkret_wire::StreamCommitId::from_digest([2; 32]);
