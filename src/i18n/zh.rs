@@ -359,7 +359,7 @@ fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.realms_manage", "管理 Realm");
     dict.set("route.principal_control", "身份控制");
     dict.set("route.realm", "Realm");
-    dict.set("route.chat", "讨论");
+    dict.set("route.chat", "聊天");
     dict.set("route.direct", "私聊");
     dict.set("route.contacts_manage", "管理联系人");
     dict.set("route.contacts", "联系人");

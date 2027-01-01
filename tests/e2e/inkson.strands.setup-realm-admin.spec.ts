@@ -310,21 +310,25 @@ test("setup, onboarding, and Board entry works", async ({ page }) => {
   await byClass(page, "realm-setup-done")
     .getByRole("link", { name: "Open Realm", exact: true })
     .click();
-  await expect(byClass(page, "kanban-panel")).toBeVisible();
-  await expect(byClass(page, "sidebar")).toContainText("Setup Strand Space");
+  await expect(byClass(page, "realm-start")).toBeVisible();
+  await expect(page.locator(".realm-sidebar-name").filter({ hasText: "Setup Strand Space" })).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator(".shell.app")).toBeVisible({
     timeout: 120_000,
   });
   // The reload re-runs account-health detection; dismiss any account-health
-  // modal that re-appears so it doesn't block the Board.
+  // modal that re-appears so it doesn't block the Realm guide.
   await dismissRecoveryMissingModal(page);
   await dismissMlsBackupModal(page);
-  await expect(byClass(page, "sidebar")).toContainText("Setup Strand Space");
-  await expect(byClass(page, "kanban-panel")).toBeVisible();
+  await expect(page.locator(".realm-sidebar-name").filter({ hasText: "Setup Strand Space" })).toBeVisible();
+  await expect(byClass(page, "realm-start")).toBeVisible();
+  await byClass(page, "realm-start-board").click();
+  await expect(page.getByRole("dialog", { name: "New Board", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.locator(".rail-account").click();
-  await expect(byClass(page, "who")).toHaveText(
-    "inkson",
+  await expect(byClass(page, "who")).not.toBeEmpty();
+  expect((await readLocalConfig(page)).active_account.authority.principal_id).toBe(
+    CURRENT_PRINCIPAL_CORE_ID,
   );
 });
 

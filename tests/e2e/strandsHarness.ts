@@ -746,15 +746,11 @@ export function registerStrandsBeforeEach(apiOptions: Parameters<typeof mockArkr
       preseedRecoveryMaterial:
         testInfo.title.startsWith("invite preview disclosed") ||
         testInfo.title.startsWith("configured recovery session") ||
-        testInfo.title.startsWith("setup, onboarding, and Board entry") ||
         testInfo.title.startsWith(
           "agent deactivation submits controller-signed",
         ) ||
         testInfo.title.startsWith(
           "account settings split account/server info",
-        ) ||
-        testInfo.title.startsWith(
-          "kanban hides list creation until a board exists",
         ) ||
         testInfo.title.startsWith(
           "kanban submits canonical card-create events",

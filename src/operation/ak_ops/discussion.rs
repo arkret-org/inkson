@@ -51,19 +51,3 @@ pub fn discussion_strand_create(
     }
     strand_create_operation(realm_id, actor, strand)
 }
-
-/// Build the metadata-free discussion Strand used as a newly-created Realm's
-/// default entry point. Omitting plaintext metadata keeps this valid when the
-/// Realm's metadata encryption floor is already `e2ee_required`.
-pub fn initial_default_discussion_strand_create(
-    realm_id: &str,
-    actor: &str,
-) -> anyhow::Result<TypedOperationBuilder> {
-    let typed_realm_id = arkret_sdk::RealmId::new(trim_realm_id(realm_id))
-        .map_err(|e| anyhow::anyhow!("invalid realm_id: {e:?}"))?;
-    let actor_id = crate::mls_api_helpers::local_account_actor_id(actor)
-        .map_err(|e| anyhow::anyhow!("invalid actor DID: {e:?}"))?;
-    let strand = arkret_sdk::StrandCreateObject::new(typed_realm_id, actor_id)
-        .with_track("discussion", arkret_sdk::StrandTrack::discussion_primary());
-    strand_create_operation(realm_id, actor, strand)
-}

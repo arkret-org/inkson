@@ -490,40 +490,6 @@ test("fresh Sidecar rejection preserves its bound draft without publishing to th
 });
 
 test("kanban hides list creation until a board exists", async ({ page }) => {
-  let boardAccepted = false;
-  await page.route(
-    (url) => /^\/_arkret\/self\/realms\/[^/]+\/spaces$/.test(url.pathname),
-    async (route) => {
-      if (boardAccepted) return route.fallback();
-      const realmId = decodeURIComponent(
-        new URL(route.request().url()).pathname.split("/")[4],
-      );
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          realm_id: realmId, total_count: 0, spaces: [], has_more: false,
-        }),
-      });
-    },
-  );
-  await page.route(
-    (url) => /^\/_arkret\/self\/realms\/[^/]+\/strands$/.test(url.pathname),
-    async (route) => {
-      if (boardAccepted) return route.fallback();
-      const realmId = decodeURIComponent(
-        new URL(route.request().url()).pathname.split("/")[4],
-      );
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          realm_id: realmId, total_count: 0, strands: [], has_more: false,
-        }),
-      });
-    },
-  );
-
   await gotoAndDismissRecovery(page, `/kanban/${DEMO_REALM}`);
   await expect(byClass(page, "kanban-panel")).toBeVisible();
   await expect(byClass(page, "board-projection-toggle")).toHaveCount(0);
@@ -534,9 +500,7 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await expect(byClass(page, "add-column-button")).toHaveCount(0);
   await expect(page.locator(".board-toolbar-add-list")).toHaveCount(0);
   await expect(byClass(page, "view-renderer-switcher")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Switch board or chat" })).not.toContainText(
-    "BOARD",
-  );
+  await expect(page.getByRole("button", { name: "Switch board or chat" })).toHaveCount(0);
 
   await expect(page.locator(".realm-header:visible .board-selector-actions")).toHaveCount(0);
   await openNewBoard(page);
@@ -567,13 +531,12 @@ test("kanban hides list creation until a board exists", async ({ page }) => {
   await inputByClass(page, "new-board-title-input").fill("Design board");
   await byClass(page, "create-board-space-button").click();
   await expect(page.locator(".board-toolbar-add-list")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Switch board or chat" })).toContainText("Design board");
+  await expect(page.getByRole("button", { name: "Switch board or chat" })).toHaveCount(0);
   await expect(page.locator(".pending-board-title")).toHaveText("Design board");
   expect(await page.locator(".kanban-board-grid").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(page.getByRole("button", { name: "Retry creation" })).toHaveCount(0);
   expect(new URL(page.url()).pathname).not.toContain("/board/");
 
-  boardAccepted = true;
   acceptBoardCreate?.();
   await expect(page).toHaveURL(/\/board\/ak:space:[^/]+$/);
   await expect(page.getByRole("button", { name: "Switch board or chat" })).toContainText("Design board");

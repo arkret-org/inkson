@@ -24,6 +24,7 @@ mod bootstrap;
 pub(crate) use bootstrap::*;
 mod theme;
 pub(crate) use theme::*;
+mod realm_home;
 mod realm_surface;
 mod web_leader;
 pub(crate) use realm_surface::*;

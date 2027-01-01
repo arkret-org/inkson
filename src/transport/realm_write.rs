@@ -110,8 +110,8 @@ pub async fn create_realm(
         alias,
     )?;
     // Genesis Realm bootstrap has no prior snapshot head. All follow-up
-    // facets use the staged authority root, before the explicit creator join,
-    // default discussion and optional inline Genesis.
+    // facets use the staged authority root before the explicit creator join
+    // and optional inline MLS genesis. Chats and Boards are user-created.
     let idempotency_key =
         arkret_sdk::LocalOperationId::new_v7_at(crate::clock::now_unix_ms()).into_string();
     let committed = submitter

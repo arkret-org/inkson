@@ -38,14 +38,17 @@ test("Kanban local controls and card sections follow the language without changi
     await expect(byClass(page, "kanban-panel")).toBeVisible();
     await dismissBlockingRecoveryModal(page);
     const zh = language === "zh";
-    await expect(page.locator(".board-select .sapid-select")).toHaveAttribute("aria-label", zh ? "切换看板" : "Switch board");
-    await page.locator(".board-select .sapid-select").click();
-    await expect(page.locator(".board-select .sapid-select-listbox")).toBeVisible();
-    await expect(page.locator(".board-select .sapid-select-listbox")).toContainText("Persisted demo board");
-    await page.locator(".board-select .sapid-select").click();
+    const switcher = page.getByRole("button", { name: zh ? "切换看板或聊天" : "Switch board or chat", exact: true });
+    await switcher.click();
+    await expect(page.locator(".realm-content-menu:visible")).toContainText("Persisted demo board");
+    await page.keyboard.press("Escape");
     await expect(byClass(page, "kanban-card").first().locator(".board-card-title")).toHaveText(original ?? "");
     expect(await byClass(page, "kanban-card").first().locator(".board-card-labels .badge").allTextContents()).toEqual(originalLabels);
-    await page.locator(".board-new-item").click();
+    const row = page.locator(".sidebar-row").filter({ hasText: "Arkret Demo Realm" }).first();
+    await row.hover();
+    await row.getByRole("button", { name: zh ? "Realm 操作" : "Realm actions", exact: true }).click();
+    await page.locator(".realm-row-actions-panel:visible")
+      .getByRole("button", { name: zh ? "新建看板" : "New Board", exact: true }).click();
     const boardTitle = inputByClass(page, "new-board-title-input");
     await expect(boardTitle).toHaveAccessibleName(zh ? "看板标题" : "Board title");
     const draft = await boardTitle.inputValue();

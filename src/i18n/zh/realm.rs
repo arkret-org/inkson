@@ -5,6 +5,17 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm.content_actions", "「{title}」的操作");
     dict.set("realm.move_up_personal", "在我的列表中上移");
     dict.set("realm.move_down_personal", "在我的列表中下移");
+    dict.set("realm.start.title", "开始使用这个 Realm");
+    dict.set("realm.start.chat", "创建聊天");
+    dict.set("realm.start.chat_hint", "围绕一个话题或项目展开交流。");
+    dict.set("realm.start.board", "创建看板");
+    dict.set("realm.start.board_hint", "用列表整理任务，跟踪工作进度。");
+    dict.set("realm.start.invite", "邀请成员");
+    dict.set(
+        "realm.start.invite_hint",
+        "邀请其他人加入这个 Realm，一起协作。",
+    );
+    dict.set("realm.start.load_failed", "无法加载聊天和看板。");
     dict.set("realm.navigation.switch_content", "切换看板或聊天");
     dict.set("realm.navigation.choose_content", "选择看板或聊天");
     dict.set("realm.navigation.previous_page", "上一页");

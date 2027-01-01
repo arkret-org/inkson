@@ -78,49 +78,12 @@ impl EventSubmitter {
         if mls_creator_device.is_some() {
             self.ensure_encrypted_entry_recovery().await?;
         }
-        let mut events = self.author_event_unit(steps).await?;
+        let events = self.author_event_unit(steps).await?;
         let realm_id = events
             .first()
             .ok_or_else(|| anyhow::anyhow!("Realm bootstrap unit is empty"))?
             .require_realm_id()?
             .clone();
-        let actor = events[0]
-            .actor_id
-            .require_signing_principal_id()?
-            .to_string();
-        let discussion = crate::operation::ak_ops::initial_default_discussion_strand_create(
-            realm_id.as_str(),
-            &actor,
-        )?
-        .build_sdk_event("inkson")?;
-        let mut strand = discussion
-            .intent()
-            .clone()
-            .author_with_digest_suite(events[0].digest_suite())?;
-        self.sign_authored_event(
-            discussion.intent(),
-            &mut strand,
-            self.event_proof_context(events[0].digest_suite()).await?,
-        )?;
-        let id = arkret_sdk::StrandId::from_event_id(strand.event_id());
-        events.push(strand);
-        use arkret_sdk::EventPayloadExt as _;
-        let mut settings = events[2].as_realm_settings_update()?;
-        settings.settings.default_strand_id = Some(id);
-        let select = crate::operation::TypedOperationBuilder::new::<
-            arkret_sdk::event_spec::RealmSettingsUpdate,
-        >(realm_id.as_str(), &actor, settings)
-        .build_sdk_event("inkson")?;
-        let mut default = select
-            .intent()
-            .clone()
-            .author_with_digest_suite(events[0].digest_suite())?;
-        self.sign_authored_event(
-            select.intent(),
-            &mut default,
-            self.event_proof_context(events[0].digest_suite()).await?,
-        )?;
-        events[2] = default;
         let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: serde_json::from_value(serde_json::json!(local_operation_id))?,

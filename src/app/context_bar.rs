@@ -75,10 +75,8 @@ pub(super) fn context_bar(
         let model = scope.bond(move || {
             app.state_revision.get();
             app.locale.get();
-            let result = inventory.and_then(|state| state.data.try_get().ok().flatten());
-            let failed = result.as_ref().is_some_and(|result| result.is_err());
-            let loading = result.is_none() && app.active_account.get().is_some();
-            let contents = result
+            let contents = inventory
+                .and_then(|state| state.data.try_get().ok().flatten())
                 .and_then(|result| result.ok())
                 .map(|contents| displayed_contents(&app, &realm, contents))
                 .unwrap_or_default();
@@ -110,12 +108,8 @@ pub(super) fn context_bar(
                 Route::ChatThread { strand_id, .. } => Some(strand_id.clone()),
                 Route::Chat { .. } => app.state_store.read(|store| {
                     store
-                        .load()
-                        .realm_tree_projections
-                        .get(&realm)
-                        .and_then(|value| value.get("default_strand_id"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned)
+                        .realm_default_strand_id(&realm)
+                        .map(|id| id.to_string())
                 }),
                 _ if board_route && pending.is_none() => choices
                     .iter()
@@ -128,13 +122,7 @@ pub(super) fn context_bar(
                 .and_then(|id| choices.iter().find(|item| item.id == *id));
             let title = pending
                 .or_else(|| current.map(|item| item.title.clone()))
-                .unwrap_or_else(|| {
-                    app.tr(if loading {
-                        "common.loading"
-                    } else {
-                        "realm.navigation.choose_content"
-                    })
-                });
+                .unwrap_or_else(|| app.tr("realm.navigation.choose_content"));
             let icon = current.map(|item| item.icon).or({
                 if board_route {
                     Some("board")
@@ -144,7 +132,7 @@ pub(super) fn context_bar(
                     None
                 }
             });
-            (choices, selected, title, icon, failed, loading)
+            (choices, selected, title, icon)
         });
         let app = context.clone();
         let realm = realm_id.clone();
@@ -154,7 +142,10 @@ pub(super) fn context_bar(
         let page = scope.cage(0usize);
         reactive_distinct(
             scope.bond(move || (model.get(), page.get())),
-            move |scope, ((choices, selected, title, icon, failed, loading), requested_page)| {
+            move |scope, ((choices, selected, title, icon), requested_page)| {
+                if choices.is_empty() {
+                    return empty();
+                }
                 let mut trigger = Vec::new();
                 if let Some(icon) = icon {
                     trigger.push(crate::components::ui_icon(icon));
@@ -168,19 +159,6 @@ pub(super) fn context_bar(
                     "chevron-down",
                     "ui-icon realm-content-chevron",
                 ));
-                if choices.is_empty() && !failed {
-                    return stack(
-                        "realm-context-bar realm-content-switcher",
-                        vec![Box::new(
-                            sapid::button()
-                                .unstyled()
-                                .class("realm-content-placeholder")
-                                .name(app.translated(scope, "realm.navigation.switch_content"))
-                                .enabled(false)
-                                .fill(trigger),
-                        )],
-                    );
-                }
                 let mut placement =
                     sapid::AnchorPlacement::new(sapid::AnchorSide::Bottom, sapid::AnchorAlign::End)
                         .gap(4.0);
@@ -199,7 +177,6 @@ pub(super) fn context_bar(
                         .label(app.translated(scope, "realm.navigation.switch_content"))
                         .width(260.0)
                         .position(placement)
-                        .enabled(!loading && (!choices.is_empty() || failed))
                         .open(menu)
                         .on_open_change(move |open| {
                             if open {
@@ -262,16 +239,6 @@ pub(super) fn context_bar(
                             .label(app.translated(scope, "realm.navigation.next_page"))
                             .close_on_select(false)
                             .on_activate(move || page.revise(|value| *value = page_index + 1)),
-                    );
-                }
-                if failed && let Some(state) = inventory {
-                    switcher = switcher.item(
-                        sapid::menu_item("retry")
-                            .class("realm-content-option")
-                            .label(app.translated(scope, "common.retry"))
-                            .on_activate(move || {
-                                state.refresh.revise(|value| *value = value.wrapping_add(1))
-                            }),
                     );
                 }
                 stack(

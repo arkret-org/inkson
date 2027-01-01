@@ -16,10 +16,26 @@ pub(super) fn contents(scope: &Scope, app: Rc<InksonContext>, realm: String) -> 
                 state.data.try_get().ok().flatten().map(|result| {
                     result.map(|contents| displayed_contents(&app, &realm, contents))
                 });
-            (value, app.route.get())
+            let route = app.route.get();
+            let active = match &route {
+                Route::Chat { realm_id, .. } if *realm_id == realm => app
+                    .state_store
+                    .read(|store| store.realm_default_strand_id(&realm))
+                    .map(|id| (NavigationKind::Chats, id.to_string())),
+                Route::ChatThread {
+                    realm_id,
+                    strand_id,
+                } if *realm_id == realm => Some((NavigationKind::Chats, strand_id.clone())),
+                Route::KanbanBoard { realm_id, board_id }
+                | Route::KanbanBoardTask {
+                    realm_id, board_id, ..
+                } if *realm_id == realm => Some((NavigationKind::Boards, board_id.clone())),
+                _ => None,
+            };
+            (value, active)
         }
     });
-    reactive_distinct(source, move |scope, (value, route)| {
+    reactive_distinct(source, move |scope, (value, selected)| {
         let Some(value) = value else { return empty() };
         let contents = match value {
             Ok(contents) => contents,
@@ -56,12 +72,9 @@ pub(super) fn contents(scope: &Scope, app: Rc<InksonContext>, realm: String) -> 
                         strand_id: entry.id.clone(),
                     }
                 };
-                let active = match &route {
-                    Route::KanbanBoard { board_id, .. }
-                    | Route::KanbanBoardTask { board_id, .. } => board && *board_id == entry.id,
-                    Route::ChatThread { strand_id, .. } => !board && *strand_id == entry.id,
-                    _ => false,
-                };
+                let active = selected
+                    .as_ref()
+                    .is_some_and(|(selected_kind, id)| *selected_kind == kind && *id == entry.id);
                 let nav = app.clone();
                 let selected_realm = realm.clone();
                 let menu = content_menu(

@@ -75,6 +75,35 @@ impl LocalStateStore {
         })
     }
 
+    /// A current settings row, including an explicit null, supersedes the
+    /// Realm list projection. Expanded, unselected Realms use the list.
+    pub(crate) fn realm_default_strand_id(&self, realm_id: &str) -> Option<arkret_sdk::StrandId> {
+        use crate::current_projection::{default_strand_id, realm_settings};
+
+        if self.account_scope_read_denied(realm_id) {
+            return None;
+        }
+        if let Some(generation) = self.display_cut_generation(realm_id) {
+            let current = self.current_view.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(settings) = current
+                .as_ref()
+                .filter(|view| {
+                    view.generation == generation && view.account_key == self.cached_account_key
+                })
+                .and_then(|view| view.view.entries_for(realm_id))
+                .and_then(realm_settings)
+            {
+                return default_strand_id(settings);
+            }
+        }
+        self.with_unoverlaid_account_fields(|state| {
+            state
+                .realm_tree_projections
+                .get(realm_id)
+                .and_then(default_strand_id)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn install_current_product_view(
         &mut self,

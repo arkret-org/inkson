@@ -151,9 +151,9 @@
   .topbar-realm-actions { gap: 6px; max-width: 58cqw; }
   .topbar-realm-actions .realm-context-bar { flex: 1 1 150px; width: clamp(112px, 34cqw, 180px); max-width: none; }
 }
-.realm-content-switcher .sapid-menu-trigger,
-.realm-content-switcher .realm-content-placeholder {
+.realm-content-switcher .sapid-menu-trigger {
   display: flex;
+  gap: 8px;
   box-sizing: border-box;
   align-items: center;
   width: 100%;
@@ -168,9 +168,6 @@
   text-align: start;
   cursor: pointer;
 }
-.realm-content-switcher .realm-content-placeholder { cursor: default; opacity: .65; }
-.realm-content-switcher .sapid-menu-trigger,
-.realm-content-switcher .realm-content-placeholder { gap: 8px; }
 .realm-content-switcher .ui-icon { width: 16px; height: 16px; flex: none; }
 .realm-content-switcher .realm-content-chevron { width: 14px; margin-inline-start: auto; color: var(--text-2); }
 .realm-content-selected-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

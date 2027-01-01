@@ -128,12 +128,16 @@ pub(super) fn snapshot(
         .find(|channel| channel.strand_id == selected_channel_value)
         .cloned();
     let selected_channel_name = if embedded {
-        crate::views::metadata::discussion_title("")
+        crate::i18n::tr("kanban.ui.discussion")
+    } else if let Some(channel) = &selected_channel_info {
+        let default_id = if direct_mode {
+            None
+        } else {
+            store.realm_default_strand_id(&selected_realm_id)
+        };
+        crate::views::metadata::chat_title(&channel.name, &channel.strand_id, default_id.as_ref())
     } else {
-        selected_channel_info
-            .as_ref()
-            .map(|channel| crate::views::metadata::discussion_title(&channel.name))
-            .unwrap_or_else(|| crate::i18n::tr("chat.empty.title"))
+        crate::i18n::tr("chat.empty.title")
     };
     // Unknown scope current keeps the secure path blocked until verification.
 

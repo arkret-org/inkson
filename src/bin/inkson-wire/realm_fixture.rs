@@ -1341,7 +1341,8 @@ struct SubmitInput {
     #[serde(default)]
     agent_previous: Option<StreamCommit>,
     fixture: Option<Fixture>,
-    request: arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
+    request: arkret_models_kernel::authority_commit::SelfAuthoritySubmitHttpBody,
+    idempotency_key: Option<UuidV7>,
     #[serde(default = "default_seed")]
     seed_b64url: String,
     #[serde(default = "default_device")]
@@ -1351,7 +1352,7 @@ struct SubmitInput {
 pub(super) fn submit(input: Value) -> Result<Value> {
     use arkret_models_kernel::authority_commit::*;
     let input: SubmitInput = serde_json::from_value(input)?;
-    input.request.validate()?;
+    let request = input.request.into_submission(input.idempotency_key)?;
     let configuration = BuildInput {
         salt: 9,
         title: String::new(),
@@ -1368,7 +1369,7 @@ pub(super) fn submit(input: Value) -> Result<Value> {
     };
     let mut builder = Builder::new(&configuration)?;
     if let Some(previous) = input.agent_previous {
-        let SelfAuthoritySubmitRequestBody::Event(submission) = input.request else {
+        let SelfAuthoritySubmitRequestBody::Event(submission) = request else {
             bail!("Agent lifecycle requires one signed Event");
         };
         let event = submission.event;
@@ -1432,7 +1433,7 @@ pub(super) fn submit(input: Value) -> Result<Value> {
         }
         builder.ids = fixture.ids;
     }
-    let submissions = match &input.request {
+    let submissions = match &request {
         SelfAuthoritySubmitRequestBody::Event(submission) => vec![submission.clone()],
         SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(unit) => unit.events.clone(),
         _ => bail!("fixture does not implement this registered atomic unit"),
@@ -1462,7 +1463,7 @@ pub(super) fn submit(input: Value) -> Result<Value> {
         }
         commits.push(builder.events.last().unwrap().commit.clone());
     }
-    let outcome = match &input.request {
+    let outcome = match &request {
         SelfAuthoritySubmitRequestBody::Event(_) => {
             SelfAuthoritySubmitResponseBody::Ordinary(AuthoritySubmitResponseBody::Accepted {
                 status: if duplicate {
@@ -1488,7 +1489,7 @@ pub(super) fn submit(input: Value) -> Result<Value> {
         }
         _ => unreachable!(),
     };
-    outcome.validate_for_request(&input.request)?;
+    outcome.validate_for_request(&request)?;
     Ok(json!({ "fixture": builder.finish()?, "outcome": outcome }))
 }
 

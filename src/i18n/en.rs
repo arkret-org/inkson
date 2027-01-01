@@ -352,7 +352,7 @@ fn route_label_strings(dict: &mut BuiltinTranslationDict) {
     dict.set("route.realms_manage", "Manage Realms");
     dict.set("route.principal_control", "Principal Control");
     dict.set("route.realm", "Realm");
-    dict.set("route.chat", "Discussion");
+    dict.set("route.chat", "Chat");
     dict.set("route.direct", "Direct");
     dict.set("route.contacts_manage", "Manage Contacts");
     dict.set("route.contacts", "Contacts");

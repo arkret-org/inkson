@@ -60,6 +60,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.create_matching_card", "创建关联卡片");
     dict.set("chat.move", "移动聊天");
     dict.set("chat.chats", "聊天");
+    dict.set("chat.default_title", "默认聊天");
     dict.set("chat.no_chats", "暂无聊天");
     dict.set("chat.new_chat", "新建聊天");
     dict.set("chat.label.title", "标题");
@@ -171,12 +172,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "chat.send.failed.refused",
         "本条消息被会话规则拒绝，未发送。",
     );
-    dict.set("chat.empty.title", "暂无可用讨论 track");
+    dict.set("chat.empty.title", "尚未选择聊天");
     dict.set(
         "chat.empty.description",
-        "该 Space 应该提供默认 Strand 的讨论 track。",
+        "选择一个聊天，或在此 Realm 中创建聊天。",
     );
-    dict.set("chat.empty.create_button", "创建 Strand");
+    dict.set("chat.empty.create_button", "创建聊天");
     dict.set("chat.composer.sending", "发送中…");
     dict.set("chat.composer.opening", "打开中…");
     dict.set(

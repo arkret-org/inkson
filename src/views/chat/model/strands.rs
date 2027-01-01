@@ -1,12 +1,5 @@
 use super::*;
 
-pub(crate) fn default_discussion_strand_id(realm_body: &Value) -> Option<String> {
-    let strand_id = realm_body.get("default_strand_id")?.as_str()?;
-    arkret_sdk::StrandId::new(strand_id.to_owned())
-        .ok()
-        .map(|id| id.to_string())
-}
-
 pub(crate) fn discussion_channel_for_strand(strand_id: &str) -> Option<ChannelEntity> {
     let trimmed_strand_id = strand_id.trim();
     if trimmed_strand_id.is_empty() {

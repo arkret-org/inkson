@@ -72,6 +72,7 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("chat.create_matching_card", "Create matching Card");
     dict.set("chat.move", "Move Chat");
     dict.set("chat.chats", "Chats");
+    dict.set("chat.default_title", "Default chat");
     dict.set("chat.no_chats", "No chats yet");
     dict.set("chat.new_chat", "New Chat");
     dict.set("chat.label.title", "Title");
@@ -192,12 +193,12 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
         "chat.send.failed.refused",
         "This message was refused by the conversation's rules and was not sent.",
     );
-    dict.set("chat.empty.title", "No discussion track available");
+    dict.set("chat.empty.title", "No chat selected");
     dict.set(
         "chat.empty.description",
-        "This Space should expose a default Strand discussion track.",
+        "Choose a chat or create one in this Realm.",
     );
-    dict.set("chat.empty.create_button", "Create Strand");
+    dict.set("chat.empty.create_button", "Create a chat");
     dict.set("chat.composer.sending", "Sending…");
     dict.set("chat.composer.opening", "Opening…");
     dict.set(

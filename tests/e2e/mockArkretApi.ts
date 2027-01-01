@@ -1092,7 +1092,8 @@ export async function mockArkretApi(
   options: MockArkretApiOptions = {},
 ) {
   installMockResponseGate(page);
-  const deviceProjectionExpiresAt = new Date(Date.now() + (options.deviceProjectionValidityMs ?? 600_000)).toISOString();
+  const projectionDeadline = options.deviceProjectionValidityMs === undefined
+    ? Infinity : Date.now() + options.deviceProjectionValidityMs;
   const deviceAuthorizationExpiresAt = options.deviceAuthorizationValidityMs === undefined
     ? null : new Date(Date.now() + options.deviceAuthorizationValidityMs).toISOString();
   const accountPrincipalId =
@@ -2036,6 +2037,7 @@ export async function mockArkretApi(
         }
         const outcome = inksonWire<{status: string; commit: Record<string, any>}>("mock-realm-submit", {
           fixture: null, request: body, agent_previous: agentHead,
+          idempotency_key: route.request().headers()["idempotency-key"],
           seed_b64url: options.currentDeviceSigningSeedB64url ?? "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
           device_id: currentDeviceId,
         });
@@ -2068,6 +2070,7 @@ export async function mockArkretApi(
       }>("mock-realm-submit", {
         fixture: requestedRealm ? nativeFixtures.get(String(requestedRealm)) ?? null : null,
         request: body,
+        idempotency_key: route.request().headers()["idempotency-key"],
         seed_b64url: options.currentDeviceSigningSeedB64url ?? "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
         device_id: currentDeviceId,
       });
@@ -2187,7 +2190,7 @@ export async function mockArkretApi(
             title: object.title ?? spaceId,
             state: object.state,
             rank: object.rank,
-            parent_space_id: parent.value.parent_space_id,
+            parent_space_id: parent.value.parent_space_id ?? undefined,
           });
         }
       }
@@ -2213,8 +2216,8 @@ export async function mockArkretApi(
           (row: Record<string, any>) => row.selector.kind === "strand"
             && row.selector.strand_id === strandId,
         );
-        if (!current || current.value?.id !== strandId
-          || current.value.realm_id !== realmId
+        // The selector supplies the Strand ID, and the accepted stream supplies its Realm.
+        if (!current?.value || Object.hasOwn(current.value, "id") || Object.hasOwn(current.value, "realm_id")
           || !hasAcceptedCurrentRevision(current)) {
           throw new Error("Strand display projection requires its exact current object");
         }
@@ -3262,7 +3265,13 @@ export async function mockArkretApi(
             device_ids.map((device_id) => ({ account_id, device_id, reason_code: "device_result_unavailable" }))),
         });
       }
-      const attestedAt = new Date(Date.now() - 1000).toISOString();
+      // Each lookup returns a fresh observation with a lifetime of at most 30s.
+      const attestedAt = new Date().toISOString();
+      const deviceProjectionExpiresAt = new Date(Math.min(
+        Date.parse(attestedAt) + 30_000,
+        projectionDeadline,
+        deviceAuthorizationExpiresAt ? Date.parse(deviceAuthorizationExpiresAt) : Infinity,
+      )).toISOString();
       return json(route, {
         endpoint_auth_bundles: [entry],
         device_keys: requestedDeviceKeys.map(({ account_id, device_ids }) => ({
@@ -3280,7 +3289,6 @@ export async function mockArkretApi(
                   hpke_key: original.payload.hpke_key,
                   device_authorize_event_id: original.event_id,
                   authorized_device_generation: generationRef,
-                  device_status: "active",
                   authorization_window: {
                     not_before: original.payload.not_before,
                     expires_at: deviceAuthorizationExpiresAt,

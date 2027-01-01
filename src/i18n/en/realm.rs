@@ -5,6 +5,23 @@ pub(super) fn populate(dict: &mut BuiltinTranslationDict) {
     dict.set("realm.content_actions", "Actions for {title}");
     dict.set("realm.move_up_personal", "Move up in my list");
     dict.set("realm.move_down_personal", "Move down in my list");
+    dict.set("realm.start.title", "Get started in this Realm");
+    dict.set("realm.start.chat", "Create a chat");
+    dict.set(
+        "realm.start.chat_hint",
+        "Start a conversation about a topic or project.",
+    );
+    dict.set("realm.start.board", "Create a board");
+    dict.set(
+        "realm.start.board_hint",
+        "Organize tasks into lists and track progress.",
+    );
+    dict.set("realm.start.invite", "Invite members");
+    dict.set(
+        "realm.start.invite_hint",
+        "Bring people into this Realm to work together.",
+    );
+    dict.set("realm.start.load_failed", "Couldn’t load chats and boards.");
     dict.set("realm.navigation.switch_content", "Switch board or chat");
     dict.set("realm.navigation.choose_content", "Choose a board or chat");
     dict.set("realm.navigation.previous_page", "Previous page");

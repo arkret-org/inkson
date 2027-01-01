@@ -58,6 +58,62 @@ fn deterministic_current_value_is_displayable() {
 }
 
 #[test]
+fn default_chat_title_follows_realm_settings_and_preserves_authored_names() {
+    use crate::i18n::{UiLocale, with_test_locale};
+    use crate::views::metadata::chat_title;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = LocalStateStore::with_path(directory.path().join("state.json"));
+    store
+        .switch_active_account(&fixture::AccountFixture::new("did:web:reader.example").build())
+        .unwrap();
+    let strand = |seed| {
+        arkret_sdk::StrandId::from_event_id(&arkret_sdk::EventId::from_digest(
+            arkret_sdk::DigestSuite::Sha256,
+            [seed; 32],
+        ))
+    };
+    let (first, second) = (strand(1), strand(2));
+    store.save_realm_tree_projection(CHANNEL_REALM, json!({"default_strand_id": first}));
+    let default = store.realm_default_strand_id(CHANNEL_REALM);
+    assert_eq!(default.as_ref(), Some(&first));
+    for (locale, label, generic) in [
+        (UiLocale::En, "Default chat", "Chat"),
+        (UiLocale::Zh, "默认聊天", "聊天"),
+    ] {
+        with_test_locale(locale, || {
+            assert_eq!(chat_title(" ", first.as_str(), default.as_ref()), label);
+            assert_eq!(chat_title("", second.as_str(), default.as_ref()), generic);
+            assert_eq!(chat_title("", first.as_str(), None), generic);
+            assert_eq!(
+                chat_title("Planning", first.as_str(), default.as_ref()),
+                "Planning"
+            );
+        });
+    }
+
+    for (position, target) in [(8, Some(&second)), (9, None)] {
+        let mut settings = fixture::realm_settings();
+        settings["default_strand_id"] = json!(target);
+        let row = arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::RealmSettings,
+            revision: arkret_wire::CurrentRevision {
+                commit_id: arkret_sdk::StreamCommitId::from_digest([position as u8; 32]),
+                stream_position: position,
+            },
+            value: settings,
+        };
+        store
+            .install_current_product_view(view(CHANNEL_REALM, vec![row]))
+            .unwrap();
+        assert_eq!(
+            store.realm_default_strand_id(CHANNEL_REALM).as_ref(),
+            target
+        );
+    }
+}
+
+#[test]
 fn channel_restore_is_isolated_to_selected_realm() {
     let other = "ak:realm:AY789mrKRCQEVlbVgiTgLdjVO5oCMJiUCrF-D-JlRNxI";
     for (realm, title) in [(CHANNEL_REALM, "Selected"), (other, "Other")] {

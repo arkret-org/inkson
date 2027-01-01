@@ -32,6 +32,14 @@ fn entry_for<'a>(
     entries.iter().find(|entry| selector_of(entry) == selector)
 }
 
+pub(crate) fn realm_settings(entries: &[CurrentState]) -> Option<&Value> {
+    entry_for(entries, &CurrentSelector::RealmSettings).map(value_of)
+}
+
+pub(crate) fn default_strand_id(realm: &Value) -> Option<arkret_sdk::StrandId> {
+    arkret_sdk::StrandId::new(realm.get("default_strand_id")?.as_str()?).ok()
+}
+
 /// Grant IDs supporting a local hint. An empty set represents the verified
 /// Realm owner. Missing material leaves the preview unknown.
 pub(crate) fn local_authorization_preview(

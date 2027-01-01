@@ -3,7 +3,9 @@ use std::rc::Rc;
 
 use glory::prelude::*;
 
-use crate::presentation::realm_navigation::{displayed_contents, move_navigation, shared};
+use crate::presentation::realm_navigation::{
+    displayed_chats, displayed_contents, move_navigation, shared,
+};
 use crate::presentation::widgets::{empty, line, paragraph, reactive_distinct, resource, stack};
 use crate::presentation::{InksonContext, View};
 
@@ -24,13 +26,9 @@ pub(super) fn page(scope: &Scope, app: Rc<InksonContext>, realm: String) -> View
             return Vec::new();
         };
         if shared_order.get() {
-            let mut entries = owner.state_store.read(|store| {
-                shared::ordered_chats(store, &target_realm, &contents.chat_current, contents.chats)
-            });
-            for entry in &mut entries {
-                entry.title = crate::views::metadata::discussion_title(&entry.title);
-            }
-            entries
+            owner.state_store.read(|store| {
+                displayed_chats(store, &target_realm, &contents.chat_current, contents.chats)
+            })
         } else {
             displayed_contents(&owner, &target_realm, contents).chats
         }

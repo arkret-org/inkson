@@ -5,12 +5,18 @@ use serde_json::Value;
 use crate::identity::metadata::open_metadata;
 use crate::state::LocalStateStore;
 
-/// A missing or unavailable title is a display placeholder, never an object ID.
-pub(crate) fn discussion_title(title: &str) -> String {
-    if title.trim().is_empty() {
-        crate::i18n::tr("kanban.ui.discussion")
-    } else {
+/// Only the Realm's designated chat gets the default label when untitled.
+pub(crate) fn chat_title(
+    title: &str,
+    strand_id: &str,
+    default_id: Option<&arkret_sdk::StrandId>,
+) -> String {
+    if !title.trim().is_empty() {
         title.to_owned()
+    } else if default_id.is_some_and(|id| id.as_str() == strand_id) {
+        crate::i18n::tr("chat.default_title")
+    } else {
+        crate::i18n::tr("route.chat")
     }
 }
 

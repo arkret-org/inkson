@@ -28,7 +28,7 @@ export function remainingOperationMock(context: Context) {
   const candidates = new Map<string, any>();
   const acceptedPrivateEvents = new Map<string, { bytes: string; outcome: any }>();
   const entries = new Map<string, any>();
-  const revisions = new Map<string, number>();
+  const revisions = new Map<string, string>();
   const markers = new Map<string, any>();
   const participation = new Map<string, Map<string, any>>();
   const verify = (event: any) => context.native("mock-operation-verify", {
@@ -40,8 +40,8 @@ export function remainingOperationMock(context: Context) {
     if (event.kind !== "ak.account_data.set" || canonical(event.actor_id) !== canonical(context.actor)
       || event.scope_ref.realm_id !== context.principalRealmId) throw new Error("private fixture owner mismatch");
     const key = event.payload.key;
-    const revision = event.payload.expected_server_revision + 1;
-    if (revision <= (revisions.get(key) ?? 0)) throw new Error("private fixture revision regressed");
+    const revision = (BigInt(event.payload.expected_server_revision) + 1n).toString();
+    if (BigInt(revision) <= BigInt(revisions.get(key) ?? "0")) throw new Error("private fixture revision regressed");
     const outcome = { account_data_key: key, revision,
       content: event.payload.encrypted_payload, updated_at: event.payload.updated_at ?? event.created_at };
     revisions.set(key, revision);
@@ -54,12 +54,12 @@ export function remainingOperationMock(context: Context) {
     const result = new Map(entries);
     const station = context.stationAccountData();
     if (station) result.set("ak.account.invite_delivery", { account_data_key: "ak.account.invite_delivery",
-      revision: 1, content: station, updated_at: station.updated_at });
+      revision: "1", content: station, updated_at: station.updated_at });
     return result;
   };
   const revisionProblem = (route: Route, code: string, key: string, current?: any) =>
     context.problem(route, code, code === "not_found" ? "account data is not set" : "account data revision changed", {
-      account_data_key: key, current_revision: current?.revision ?? revisions.get(key) ?? 0,
+      account_data_key: key, current_revision: current?.revision ?? revisions.get(key) ?? "0",
       ...(current ? { current_entry: current } : {}),
     });
 
@@ -136,12 +136,11 @@ export function remainingOperationMock(context: Context) {
         return respond(prior.outcome);
       }
       if (event.payload.source_pending_event_id !== undefined) return fail("failed_precondition", "fixture has no pending-intent consumption ledger");
-      const revision = current?.revision ?? revisions.get(key) ?? 0;
+      const revision = current?.revision ?? revisions.get(key) ?? "0";
       if (event.payload.expected_server_revision !== revision) {
         await revisionProblem(route, "cas_conflict", key, current); return true;
       }
-      const next = revision + 1;
-      if (!Number.isSafeInteger(next)) return fail("failed_precondition", "fixture revision exceeds safe range");
+      const next = (BigInt(revision) + 1n).toString();
       revisions.set(key, next);
       const updatedAt = event.payload.updated_at ?? event.created_at;
       const outcome = { event_kind: event.kind, accepted_event_id: event.event_id, revision: next, updated_at: updatedAt };

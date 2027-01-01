@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { byClass, gotoAndDismissRecovery, openKanban, openSettings, registerStrandsBeforeEach, selectRealmChat, submittedEvent } from './strandsHarness';
 
 test.describe('Realm content navigation', () => {
@@ -85,19 +85,18 @@ test.describe('Realm content navigation', () => {
   });
 });
 
-test.describe('Metadata-free default discussion', () => {
-  registerStrandsBeforeEach({ includeDemoRealms: false, seedDefaultActiveAgent: false, preseedRecoveryMaterial: true });
+test.describe('Empty Realm', () => {
+  registerStrandsBeforeEach({ includeDemoRealms: false, seedDefaultActiveAgent: false });
 
-  test('new Realm bootstraps one discussion with readable localized names and no plaintext metadata', async ({ page }, info) => {
-    test.setTimeout(300_000);
-    const creates = new Map<string, any>();
+  async function createEmptyRealm(page: Page) {
+    const events: Record<string, any>[] = [];
     page.on('request', request => {
       if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/_arkret/self/events') return;
-      const event = submittedEvent(request.postDataJSON());
-      if (event?.kind === 'ak.strand.create') creates.set(event.event_id, event);
+      const body = request.postDataJSON();
+      for (const item of body.events ?? [body]) events.push(submittedEvent(item));
     });
     await gotoAndDismissRecovery(page, '/setup/realms');
-    await page.locator('.realm-title-input input').fill('Fresh Realm discussion');
+    await page.locator('.realm-title-input input').fill('Fresh Realm');
     await byClass(page, 'new-realm-next-button').click();
     await byClass(page, 'realm-mls-activation-input').click();
     await page.getByRole('option', { name: 'Not now', exact: true }).click();
@@ -106,31 +105,58 @@ test.describe('Metadata-free default discussion', () => {
     const done = byClass(page, 'realm-setup-done');
     await expect(done).toBeVisible();
     await done.getByRole('link', { name: 'Open Realm', exact: true }).click();
-    const group = page.locator('.sidebar-realm-group').filter({ has: page.getByText('Fresh Realm discussion', { exact: true }) });
-    const chat = group.locator('.sidebar-chat-link');
-    await expect(chat).toHaveCount(1);
-    await expect(chat).toHaveText('Discussion');
-    await chat.click();
-    await expect(page.locator('.discussion-title')).toHaveText('Discussion');
-    await expect(page.locator('.realm-header').getByRole('button', { name: 'Switch board or chat', exact: true })).toHaveText('Discussion');
-    await page.screenshot({ path: info.outputPath('default-discussion-en.png') });
-    expect(creates.size).toBe(1);
-    const created = [...creates.values()][0];
-    expect(typeof created.event_id).toBe('string');
-    expect(created.payload.object.metadata).toBeUndefined();
-    await gotoAndDismissRecovery(page, `/realms/${created.payload.object.realm_id}/settings/chats`);
-    await byClass(page, 'navigation-order-default').click();
-    await expect(page.locator('.realm-chat-management .realm-order-name')).toHaveText('Discussion');
+    const guide = page.locator('.realm-start');
+    await expect(guide).toBeVisible();
+    await expect(page.locator('.realm-content-switcher, .kanban-panel, .sidebar-chat-link, .sidebar-board-link')).toHaveCount(0);
+    await expect(guide.locator('.realm-start-label')).toHaveText(['Create a chat', 'Create a board', 'Invite members']);
+    const settings = events.find(event => event.kind === 'ak.realm.settings.update');
+    expect(settings?.payload.settings.default_strand_id).toBeNull();
+    expect(events.filter(event => ['ak.strand.create', 'ak.space.create'].includes(event.kind))).toHaveLength(0);
+    return { guide, events, path: new URL(page.url()).pathname };
+  }
 
+  test('the guide opens invitations and follows the active language on mobile', async ({ page }, info) => {
+    const { guide } = await createEmptyRealm(page);
+    await page.screenshot({ path: info.outputPath('realm-guide.png') });
+    await guide.getByRole('button', { name: 'Invite members', exact: true }).click();
+    await expect(page.locator('.invite-target-input')).toBeVisible();
+    await page.locator('.invite-modal-close').click();
+    await expect(guide).toBeVisible();
     await openSettings(page);
     await page.locator('.settings-nav-list a[href="/settings/theme"]').click();
     await byClass(page, 'settings-language-choice').filter({ hasText: '中文' }).click();
-    await page.locator('.rail-realms').click();
-    await expect(chat).toHaveText('讨论');
-    await chat.click();
-    await expect(page.locator('.discussion-title')).toHaveText('讨论');
-    await expect(page.locator('.realm-header').getByRole('button', { name: '切换看板或聊天', exact: true })).toHaveText('讨论');
-    await page.screenshot({ path: info.outputPath('default-discussion-zh.png') });
+    await expect(page.locator('html')).toHaveAttribute('lang', 'zh');
+    await page.goBack();
+    await page.goBack();
+    await expect(guide).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 810 });
+    await expect(guide.locator('.realm-start-label')).toHaveText(['创建聊天', '创建看板', '邀请成员']);
+    await expect(guide.locator('.realm-start-invite')).toBeInViewport();
+    await expect(page.locator('.realm-content-switcher')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('realm-guide-mobile-zh.png') });
     expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
   });
+
+  for (const kind of ['chat', 'board'] as const) {
+    test(`creating the first ${kind} replaces the guide and enables the switcher`, async ({ page }) => {
+      const { guide, events, path } = await createEmptyRealm(page);
+      const board = kind === 'board';
+      await guide.getByRole('button', { name: `Create a ${kind}`, exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: board ? 'New Board' : 'New Chat', exact: true });
+      await expect(dialog).toBeVisible();
+      const title = board ? 'Design board' : 'Planning';
+      await dialog.getByRole('textbox', { name: board ? 'Board title' : 'Title', exact: true }).fill(title);
+      await dialog.locator(board ? '.create-board-space-button' : '.create-channel-button').click();
+      await expect(dialog).toBeHidden();
+      const switcher = page.getByRole('button', { name: 'Switch board or chat', exact: true });
+      await expect(switcher).toBeVisible();
+      await expect(page.locator(`.sidebar-${kind}-link`)).toHaveText(title);
+      expect(events.some(event => event.kind === (board ? 'ak.strand.create' : 'ak.space.create'))).toBe(false);
+      await gotoAndDismissRecovery(page, path);
+      await expect(board ? page.locator('.kanban-panel') : page.locator('.realm-home-chat')).toBeVisible();
+      await expect(guide).toHaveCount(0);
+      await expect(switcher).toBeVisible();
+      expect((await page.pageErrors()).map(error => error.message)).toEqual([]);
+    });
+  }
 });

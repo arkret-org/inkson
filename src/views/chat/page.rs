@@ -59,31 +59,7 @@ fn probe_default_strand(
                         let realm = realm.clone();
                         async move {
                             let mut realm_default_strand_id = context.state_store.read(|store| {
-                                store
-                                    .realm_tree_projection(&realm)
-                                    .as_ref()
-                                    .and_then(default_discussion_strand_id)
-                                    .and_then(|id| arkret_sdk::StrandId::new(id).ok())
-                                    .or_else(|| {
-                                        store
-                                            .realm_current_state_entries(&realm)
-                                            .iter()
-                                            .find_map(|row| match row {
-                                                arkret_wire::CurrentState::Value {
-                                                    selector:
-                                                        arkret_wire::CurrentSelector::RealmSettings,
-                                                    value,
-                                                    ..
-                                                } => value
-                                                    .get("default_strand_id")
-                                                    .and_then(Value::as_str)
-                                                    .and_then(|id| {
-                                                        arkret_sdk::StrandId::new(id.to_owned())
-                                                            .ok()
-                                                    }),
-                                                _ => None,
-                                            })
-                                    })
+                                store.realm_default_strand_id(&realm)
                             });
                             if realm_default_strand_id.is_none()
                                 && let Ok(realm_id) = arkret_sdk::RealmId::new(realm.clone())
@@ -95,35 +71,27 @@ fn probe_default_strand(
                                         .realm_state_snapshot_by_ref(&stream_ref, &head.snapshot_id)
                                         .await
                                 {
-                                    realm_default_strand_id = snapshot
-                                        .current_state_entries
-                                        .iter()
-                                        .find_map(|row| match row {
-                                            arkret_wire::CurrentState::Value {
-                                                selector:
-                                                    arkret_wire::CurrentSelector::RealmSettings,
-                                                value,
-                                                ..
-                                            } => value
-                                                .get("default_strand_id")
-                                                .and_then(Value::as_str)
-                                                .and_then(|id| {
-                                                    arkret_sdk::StrandId::new(id.to_owned()).ok()
-                                                }),
-                                            _ => None,
-                                        });
+                                    if let Some(settings) = crate::current_projection::realm_settings(
+                                        &snapshot.current_state_entries,
+                                    ) {
+                                        realm_default_strand_id = crate::current_projection::default_strand_id(settings);
+                                        if realm_default_strand_id.is_none() {
+                                            return Ok(None);
+                                        }
+                                    }
                                 }
                             }
                             let strands =
                                 crate::transport::realm_read::list_realm_strands(&http, &realm)
                                     .await?;
-                            Ok((realm_default_strand_id, strands))
+                            Ok(Some((realm_default_strand_id, strands)))
                         }
                     },
                 ).await;
                 if !needed() { return; }
                 let hint = match result {
-                    Ok((realm_default_strand_id, strands)) => {
+                    Ok(None) => return,
+                    Ok(Some((realm_default_strand_id, strands))) => {
                         if let Some(default) = strands.iter().find(|strand| {
                             Some(&strand.strand_id) == realm_default_strand_id.as_ref()
                         }) {
@@ -161,11 +129,9 @@ fn probe_default_strand(
 
 fn default_strand_missing(context: &crate::presentation::InksonContext, realm: &str) -> bool {
     context.state_store.read(|store| {
-        store
-            .realm_tree_projection(realm)
-            .as_ref()
-            .and_then(default_discussion_strand_id)
-            .is_none()
+        // A complete Realm with no default is a normal destination for New Chat.
+        store.display_cut_generation(realm).is_none()
+            && store.realm_default_strand_id(realm).is_none()
     })
 }
 
@@ -209,10 +175,8 @@ pub fn page(scope: &Scope, context: Rc<crate::presentation::InksonContext>, rout
             .or_else(|| {
                 current.state_store.read(|store| {
                     store
-                        .load()
-                        .realm_tree_projections
-                        .get(&selected_realm)
-                        .and_then(default_discussion_strand_id)
+                        .realm_default_strand_id(&selected_realm)
+                        .map(|id| id.to_string())
                 })
             })
             .unwrap_or_default();

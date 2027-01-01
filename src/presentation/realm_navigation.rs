@@ -423,6 +423,20 @@ impl RealmNavigation {
     }
 }
 
+pub(crate) fn displayed_chats(
+    store: &crate::state::LocalStateStore,
+    realm: &str,
+    current: &BTreeMap<String, arkret_sdk::CurrentState>,
+    entries: Vec<NavigationEntry>,
+) -> Vec<NavigationEntry> {
+    let mut chats = shared::ordered_chats(store, realm, current, entries);
+    let default_id = store.realm_default_strand_id(realm);
+    for chat in &mut chats {
+        chat.title = crate::views::metadata::chat_title(&chat.title, &chat.id, default_id.as_ref());
+    }
+    chats
+}
+
 pub(crate) fn displayed_contents(
     app: &InksonContext,
     realm: &str,
@@ -456,17 +470,13 @@ pub(crate) fn displayed_contents(
                 entry.title = app.tr("realm.content_board_fallback");
             }
         }
-        for entry in &mut contents.chats {
-            entry.title = crate::views::metadata::discussion_title(&entry.title);
-        }
         contents.boards = ordered_entries(
             store,
             realm,
             crate::account_data::NavigationKind::Boards,
             contents.boards,
         );
-        contents.chats =
-            shared::ordered_chats(store, realm, &contents.chat_current, contents.chats);
+        contents.chats = displayed_chats(store, realm, &contents.chat_current, contents.chats);
         contents.chats = ordered_entries(
             store,
             realm,
