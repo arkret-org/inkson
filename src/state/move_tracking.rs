@@ -162,6 +162,37 @@ impl LocalStateStore {
             })
     }
 
+    pub(crate) fn pending_removal_reconciliation(&self, realm: &str, group: &str) -> bool {
+        self.cached
+            .move_submissions
+            .get(&format!("mls-removal:{realm}:{group}"))
+            .is_some_and(|record| {
+                record.realm_id == realm
+                    && record.kind == "mls_member_remove"
+                    && record.state == MoveSubmissionState::PendingMlsBinding
+            })
+    }
+
+    /// Resolve the background worker's exact marker. Admin-initiated changes
+    /// have independent identities and may not be visible in this cut yet.
+    pub(crate) fn resolve_removal_reconciliation(&mut self, realm: &str, group: &str) -> bool {
+        self.ensure_cached_loaded();
+        if !self.pending_removal_reconciliation(realm, group) {
+            return false;
+        }
+        let Some(record) = self
+            .cached
+            .move_submissions
+            .get_mut(&format!("mls-removal:{realm}:{group}"))
+        else {
+            return false;
+        };
+        record.state = MoveSubmissionState::Effective;
+        record.reason = None;
+        let _ = self.flush();
+        true
+    }
+
     /// Resolve locally tracked membership transitions once the server reports
     /// no remaining Realm MLS Remove obligations.  Membership Event
     /// lifecycle and MLS epoch lifecycle are distinct, so the Event becoming

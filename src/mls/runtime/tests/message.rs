@@ -2906,3 +2906,145 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
         .unwrap();
     assert_eq!(recovered.epoch(), 2);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn installed_winning_epoch_reconciles_only_the_exact_background_removal() {
+    use crate::state::MoveSubmissionState::PendingMlsBinding;
+    use crate::sync_engine::installed_removal::finish_installed_removal;
+
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let mut state = temp_state_store("installed-removal");
+    let secure = MemorySecureKeyStore::new();
+    let actor = "did:web:alice.example";
+    let authority = fixture::authority(actor);
+    let device = fixture::device_id("ak:device:01904100-0000-7000-8000-000000000001");
+    state
+        .switch_active_account(
+            &fixture::AccountFixture::new(actor)
+                .device(device.as_str())
+                .build(),
+        )
+        .unwrap();
+    let realm = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: realm.parse().unwrap(),
+    };
+    let group = scope.canonical_mls_group_id().unwrap();
+    super::seed_human_creator_authorization(actor, device.as_str());
+    seed_complete_rfc9420_projection(&mut state, realm, actor);
+    ensure_creator_mls_checkpoint(&mut state, &secure, realm, &authority, &device).unwrap();
+    super::seed_current_group_state_ref(&mut state, realm);
+    let mut prior = state.current_mls_group_for_scope(&scope).unwrap();
+    prior.current_key_access_revision = 1;
+    let binding = crate::mls::governance_proof::binding_for_current_transition(&prior).unwrap();
+    let staged =
+        force_epoch_rotation_commit_with_binding(&state, &secure, &binding, &authority, &device)
+            .unwrap();
+
+    let accepted = fixture::accepted_mls_commit_with_binding(
+        fixture::account_actor(actor),
+        &staged.envelope,
+        binding,
+        80,
+        staged.public_material,
+    );
+    let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
+    let mut restored =
+        crate::mls::persistence::restore_envelope(&staged.staged_checkpoint, &secret, 0).unwrap();
+    let previous = restored.verified_leaf_bindings().unwrap();
+    restored
+        .install_recovered_own_commit(&accepted, &prior.current_mls_commit_event_ref)
+        .unwrap();
+    crate::mls::governance_proof::install_post_transition_leaf_bindings(
+        &mut restored,
+        &previous,
+        &[],
+    )
+    .unwrap();
+    let checkpoint = garth::mls::checkpoint::encrypt_state(
+        realm,
+        &restored.group_id(),
+        restored.epoch(),
+        &serde_json::to_vec(&restored.export_state_record().unwrap()).unwrap(),
+        &secret,
+        &[82; 16],
+    )
+    .unwrap();
+
+    // Model the order of delivery, not the outcome of our own submission.
+    // A public winning Commit alone cannot settle an out-of-date private group.
+    let marker = format!("mls-removal:{realm}:{group}");
+    state.record_move_submission(
+        &marker,
+        realm,
+        "mls_member_remove",
+        PendingMlsBinding,
+        None,
+        None,
+    );
+    let admin = state.record_move_submission(
+        "mls-binding:kick",
+        realm,
+        "mls_member_remove",
+        PendingMlsBinding,
+        None,
+        None,
+    );
+    fixture::install_accepted_mls_group_at_epoch(&mut state, &scope, 1, 1);
+    let mut rows = state.realm_current_state_entries(realm);
+    for arkret_wire::CurrentState::Value {
+        selector, value, ..
+    } in &mut rows
+    {
+        if matches!(selector, arkret_wire::CurrentSelector::MlsGroup { .. }) {
+            value["current_mls_commit_event_id"] = json!(accepted.event.event_id);
+        }
+    }
+    fixture::install_current_entries(&mut state, realm, rows);
+    let current = state.current_mls_group_for_scope(&scope).unwrap();
+    let check = |store: &mut crate::state::LocalStateStore| {
+        finish_installed_removal(store, &secure, &authority, &device, &current)
+    };
+    assert!(!check(&mut state));
+    state
+        .save_mls_checkpoint_for_scope(&scope, checkpoint)
+        .unwrap();
+    state
+        .record_mls_group_state_ref_for_scope(
+            &scope,
+            &restored.group_id(),
+            1,
+            accepted.event.event_id.clone(),
+        )
+        .unwrap();
+    fixture::install_complete_joined_members(
+        &mut state,
+        realm,
+        vec![
+            fixture::account_actor(actor),
+            fixture::account_actor("did:web:bob.example"),
+        ],
+    );
+    assert!(!check(&mut state), "roster mismatch");
+    fixture::install_complete_joined_members(
+        &mut state,
+        realm,
+        vec![fixture::account_actor(actor)],
+    );
+    let lock = crate::mls::admission::mls_admission_authoring_lock(realm);
+    let guard = lock.try_lock().unwrap();
+    assert!(!check(&mut state), "do not race another author");
+    drop(guard);
+    assert!(!finish_installed_removal(
+        &mut state, &secure, &authority, &device, &prior
+    ));
+    assert!(state.pending_removal_reconciliation(realm, group.as_str()));
+    assert!(check(&mut state));
+    assert!(
+        !check(&mut state),
+        "idempotent on the next maintenance tick"
+    );
+    assert!(!state.pending_removal_reconciliation(realm, group.as_str()));
+    assert!(state.all_move_submissions().contains(&admin));
+}

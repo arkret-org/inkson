@@ -1514,6 +1514,8 @@ use membership::{
     run_realm_membership_removal_pass,
 };
 
+pub(crate) mod installed_removal;
+
 mod local_device;
 use local_device::{
     finish_removal_scope_round, refresh_local_device_authoring_authority, removal_schedule_lock,
