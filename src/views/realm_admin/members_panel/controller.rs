@@ -527,12 +527,13 @@ impl RealmMembersController {
         target: &str,
         membership: arkret_wire::MembershipState,
         outcome: &crate::models::EventSubmissionProgress,
+        watch: Option<std::sync::Arc<crate::state::RemovalObservation>>,
     ) -> &'static str {
         self.state_store.write(|store| {
             if !store.realm_projection_is_mls_encrypted(realm) {
                 return "";
             }
-            store.record_pending_member_removal(realm, target, membership, outcome);
+            store.record_pending_member_removal(realm, target, membership, outcome, watch);
             "; epoch_update_required"
         })
     }
@@ -582,6 +583,9 @@ impl RealmMembersController {
             actor_id,
         } = context;
         let removal_target = target_id.clone();
+        let watch = self
+            .state_store
+            .read(|store| store.observe_member_removal(&realm_id, &target_id));
         let request_realm = realm_id.clone();
         let outcome =
             crate::transport::auth::with_event_submitter(&base_url, api_token, |sub| async move {
@@ -619,6 +623,7 @@ impl RealmMembersController {
                         arkret_wire::MembershipState::Leave
                     },
                     &resp,
+                    watch,
                 );
                 let past = if ban { "banned" } else { "kicked" };
                 revise_if_mounted(self.status_msg, |value| {
@@ -718,6 +723,9 @@ impl RealmMembersController {
             actor_id,
         } = context;
         let removal_target = target_id.clone();
+        let watch = self
+            .state_store
+            .read(|store| store.observe_member_removal(&realm_id, &target_id));
         let request_realm = realm_id.clone();
         match crate::transport::auth::with_event_submitter(&base_url, api_token, |sub| async move {
             crate::transport::realm_write::transition_member_state(
@@ -739,6 +747,7 @@ impl RealmMembersController {
                     &removal_target,
                     arkret_wire::MembershipState::Leave,
                     &resp,
+                    watch,
                 );
                 self.sync_cursor.revise(|value| {
                     *value = String::new();

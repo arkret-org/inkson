@@ -287,6 +287,7 @@ impl LocalStateStore {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_path(path: impl Into<PathBuf>) -> Self {
         Self {
+            removal_observers: Default::default(),
             call_leases: Default::default(),
             cached: ClientLocalState::default(),
             account_checkpoints: Mutex::new(imbl::OrdMap::new()),

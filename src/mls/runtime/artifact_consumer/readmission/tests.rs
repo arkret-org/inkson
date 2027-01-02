@@ -2,10 +2,21 @@ use arkret_sdk::{ArkretMlsIdentity, EventId, MlsGovernanceBindingPayload};
 use arkret_wire::{CurrentSelector, CurrentState, MembershipState};
 
 use super::*;
+use crate::state::RemovalReceipt;
 use crate::test_support as fixture;
 
 #[tokio::test]
 async fn readmission_requires_actual_exclusion_and_an_add_for_the_current_join() {
+    readmission(false).await;
+}
+
+#[tokio::test]
+async fn readmission_survives_verified_remove_and_add_before_http_receipt() {
+    readmission(true).await;
+}
+
+async fn readmission(delayed: bool) {
+    let _session = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     use arkret_models_kernel::governance::membership_invite::{
         MembershipPayload, MembershipPayloadState,
     };
@@ -47,12 +58,16 @@ async fn readmission_requires_actual_exclusion_and_an_add_for_the_current_join()
         accepted.event.event_id.to_string(),
         accepted.commit,
     );
-    store.record_pending_member_removal(
-        realm,
-        &serde_json::to_string(&bob).unwrap(),
-        MembershipState::Leave,
-        &outcome,
-    );
+    let target = serde_json::to_string(&bob).unwrap();
+    let watch = if delayed {
+        store
+            .switch_active_account(&fixture::AccountFixture::new("did:web:alice.example").build())
+            .unwrap();
+        Some(store.observe_member_removal(realm, &target).unwrap())
+    } else {
+        store.record_pending_member_removal(realm, &target, MembershipState::Leave, &outcome, None);
+        None
+    };
     let creator = ArkretMlsIdentity::new_test_human_device(
         alice.clone(),
         fixture::device_id("ak:device:01904100-0000-7000-8000-0000000000a1"),
@@ -61,11 +76,7 @@ async fn readmission_requires_actual_exclusion_and_an_add_for_the_current_join()
     let mut group = creator.create_group(&scope).unwrap();
     let mut base = EventId::from_digest(arkret_sdk::DigestSuite::Sha256, [28; 32]);
     let join = StreamCommitId::from_digest([82; 32]);
-    let mut missing = store
-        .pending_removal_receipts(realm)
-        .next()
-        .unwrap()
-        .clone();
+    let mut missing = None;
     for epoch in 1..=3 {
         let binding = MlsGovernanceBindingPayload::new(
             scope.clone(),
@@ -217,24 +228,26 @@ async fn readmission_requires_actual_exclusion_and_an_add_for_the_current_join()
                 matched(&row).as_ref(),
                 "submitted and recovered claims agree"
             );
-            step.advance(&mut missing, &transition, &base);
-            assert!(
-                missing.history.is_none(),
-                "an Add alone cannot prove removal"
-            );
-            let mut gap = store
-                .pending_removal_receipts(realm)
-                .next()
-                .unwrap()
-                .clone();
-            step.advance(&mut gap, &transition, &item.event.event_id);
-            assert!(gap.history.is_none(), "a fork cannot inherit exclusion");
+            step.advance(&bob, &mut missing, &transition, &base);
+            assert!(missing.is_none(), "an Add alone cannot prove removal");
+            let mut gap = match &watch {
+                Some(watch) => watch.history.lock().unwrap().clone(),
+                None => store
+                    .pending_removal_receipts(realm)
+                    .next()
+                    .unwrap()
+                    .history
+                    .clone(),
+            };
+            assert!(gap.is_some());
+            step.advance(&bob, &mut gap, &transition, &item.event.event_id);
+            assert!(gap.is_none(), "a fork cannot inherit exclusion");
         }
         persist_installed_group(&state, &transition, &group, "test-secret", Some(step))
             .await
             .unwrap();
         store = shared.lock().unwrap().clone();
-        if epoch == 2 {
+        if epoch == 2 && !delayed {
             store = LocalStateStore::with_path(&path);
             // Replay loads the durable account and must preserve the evidence.
             assert!(!store.apply_move_submission_result(&outcome));
@@ -249,6 +262,36 @@ async fn readmission_requires_actual_exclusion_and_an_add_for_the_current_join()
             assert_eq!(history.admission, None);
         }
         base = item.event.event_id;
+    }
+    if let Some(watch) = watch {
+        assert!(
+            !store.realm_has_pending_mls_binding(realm),
+            "no marker before HTTP confirmation"
+        );
+        assert!(
+            store
+                .observed_removal_history(&watch, realm, &alice, removed_at)
+                .is_none()
+        );
+        assert!(
+            store
+                .observed_removal_history(&watch, realm, &bob, removed_at + 3)
+                .is_none(),
+            "receipt must precede exclusion"
+        );
+        assert!(
+            store
+                .observed_removal_history(&watch, realm, &bob, removed_at + 5)
+                .is_none()
+        );
+        store.record_pending_member_removal(
+            realm,
+            &target,
+            MembershipState::Leave,
+            &outcome,
+            Some(watch),
+        );
+        assert!(store.observed_removals(realm).is_empty());
     }
     let receipt = store.pending_removal_receipts(realm).next().unwrap();
     let persisted: RemovalReceipt =

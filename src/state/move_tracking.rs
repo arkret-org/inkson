@@ -70,6 +70,7 @@ impl LocalStateStore {
         target: &str,
         membership: arkret_wire::MembershipState,
         outcome: &crate::models::EventSubmissionProgress,
+        watch: Option<Arc<RemovalObservation>>,
     ) {
         let receipt = outcome.commit.as_ref().and_then(|commit| {
             if outcome.status != garth::SendQueueStatus::Committed
@@ -80,9 +81,10 @@ impl LocalStateStore {
             {
                 return None;
             }
+            let target = serde_json::from_str(target).ok()?;
+            let history = watch.as_ref().and_then(|watch| self.observed_removal_history(watch, realm, &target, commit.stream_position));
             Some(RemovalReceipt {
-                history: None,
-                target: serde_json::from_str(target).ok()?,
+                history, target,
                 membership,
                 revision: arkret_wire::CurrentRevision {
                     commit_id: commit.commit_id.clone(),

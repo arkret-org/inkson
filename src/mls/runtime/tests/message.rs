@@ -3128,6 +3128,7 @@ fn check_manual_removal_receipts(
             &serde_json::to_string(actor).unwrap(),
             *membership,
             &outcome,
+            None,
         );
         assert!(
             !state.apply_move_submission_result(&outcome),
@@ -3206,6 +3207,7 @@ fn check_manual_removal_receipts(
         &serde_json::to_string(&removals[0].1).unwrap(),
         MembershipState::Leave,
         &mismatch,
+        None,
     );
     assert!(!check(state));
     assert!(!settled(state, 1));

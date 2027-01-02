@@ -7,7 +7,7 @@ use arkret_sdk::{ActorId, EndpointId, MlsEndpointIdentity, MlsVerifiedLeafBindin
 use arkret_wire::StreamCommitId;
 
 use super::*;
-use crate::state::{LocalStateStore, RemovalHistory, RemovalReceipt};
+use crate::state::{LocalStateStore, RemovalHistory};
 
 pub(super) enum Evidence<'a> {
     Submitted(&'a [MlsLeafAuthorityHint]),
@@ -36,6 +36,7 @@ impl Step {
                 .pending_removal_receipts(realm_id.as_str())
                 .next()
                 .is_some()
+                || !store.observed_removals(realm_id.as_str()).is_empty()
         }) {
             return None;
         }
@@ -78,6 +79,17 @@ impl Step {
                         && step.after.contains(&r.target)
                 })
                 .map(|r| r.target.clone())
+                .chain(
+                    store
+                        .observed_removals(realm.as_str())
+                        .into_iter()
+                        .filter_map(|watch| {
+                            (!step.before.contains(&watch.target)
+                                && step.after.contains(&watch.target)
+                                && watch.history.lock().ok()?.is_some())
+                            .then(|| watch.target.clone())
+                        }),
+                )
                 .collect::<BTreeSet<_>>()
         });
         if targets.is_empty() {
@@ -149,27 +161,36 @@ impl Step {
             return;
         };
         store.update_pending_removal_receipts(realm_id.as_str(), |receipt| {
-            self.advance(receipt, transition, &self.base)
+            if transition.item.commit.stream_position > receipt.revision.stream_position {
+                self.advance(
+                    &receipt.target,
+                    &mut receipt.history,
+                    transition,
+                    &self.base,
+                )
+            }
         });
+        for watch in store.observed_removals(realm_id.as_str()) {
+            if let Ok(mut history) = watch.history.lock() {
+                self.advance(&watch.target, &mut history, transition, &self.base)
+            }
+        }
     }
 
     fn advance(
         &self,
-        receipt: &mut RemovalReceipt,
+        actor: &ActorId,
+        observed: &mut Option<RemovalHistory>,
         transition: &AcceptedMlsTransition,
         base: &arkret_sdk::EventId,
     ) {
         let position = transition.item.commit.stream_position;
-        if position <= receipt.revision.stream_position {
-            return;
-        }
-        let actor = &receipt.target;
         let before = self.before.contains(actor);
         let after = self.after.contains(actor);
         let (excluded_at, admission) = if before && !after {
             (position, None)
         } else {
-            let Some(history) = receipt.history.take().filter(|h| {
+            let Some(history) = observed.take().filter(|h| {
                 h.event == *base
                     && h.epoch == transition.previous_epoch
                     && h.position < position
@@ -187,7 +208,7 @@ impl Step {
             };
             (history.excluded_at, admission)
         };
-        receipt.history = Some(RemovalHistory {
+        *observed = Some(RemovalHistory {
             excluded_at,
             admission,
             epoch: transition.next_epoch,
