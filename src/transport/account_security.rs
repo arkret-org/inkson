@@ -100,15 +100,29 @@ async fn reserve_erasure(key: &str) -> anyhow::Result<impl Drop> {
     use std::collections::BTreeSet;
     use std::sync::Mutex;
     static ACTIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-    struct Reservation(String);
+    struct Reservation {
+        key: String,
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        file: Option<std::fs::File>,
+        #[cfg(all(
+            test,
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        directory: tempfile::TempDir,
+    }
     impl Drop for Reservation {
         fn drop(&mut self) {
             ACTIVE
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&self.0);
+                .remove(&self.key);
         }
     }
+    #[cfg(all(
+        test,
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    let directory = tempfile::tempdir()?;
     anyhow::ensure!(
         ACTIVE
             .lock()
@@ -116,7 +130,51 @@ async fn reserve_erasure(key: &str) -> anyhow::Result<impl Drop> {
             .insert(key.to_owned()),
         "account erasure already in progress"
     );
-    Ok(Reservation(key.to_owned()))
+    let reservation = Reservation {
+        key: key.to_owned(),
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        file: None,
+        #[cfg(all(
+            test,
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        directory,
+    };
+    // Desktop processes share the platform key store even with distinct
+    // state files. Keep the same lock inode across releases and crashes.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    let reservation = {
+        let mut guard = reservation;
+        #[cfg(not(test))]
+        let root = crate::state::app_data_dir();
+        #[cfg(test)]
+        let root = guard.directory.path().to_owned();
+        guard.file = Some(lock_erasure_file(&root, key)?);
+        guard
+    };
+    Ok(reservation)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn lock_erasure_file(root: &std::path::Path, key: &str) -> anyhow::Result<std::fs::File> {
+    let digest = key
+        .strip_prefix(ACCOUNT_ERASURE_SLOT_PREFIX)
+        .ok_or_else(|| anyhow::anyhow!("invalid erasure slot key"))?;
+    std::fs::create_dir_all(root)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join(format!("erasure-{digest}.lock")))?;
+    fs2::FileExt::try_lock_exclusive(&file).map_err(|err| {
+        if err.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
+            anyhow::anyhow!("account erasure already in progress")
+        } else {
+            err.into()
+        }
+    })?;
+    Ok(file)
 }
 
 // Private secure-store representation only. Keep the signing seed out of
@@ -270,7 +328,10 @@ fn is_erasure_not_found(
         "request_id".to_owned(),
         serde_json::Value::String(request_id.to_string()),
     )]);
-    error.code() == "not_found"
+    *status == 404
+        && error.status == *status
+        && error.validate().is_ok()
+        && error.code() == "not_found"
         && select(operation, mode, *status, error, &req, 0)
             == Some(Recovery::Manual("fail_terminal_no_retry"))
 }
@@ -383,6 +444,11 @@ pub async fn initiate_account_erasure(
     };
     match client.request_account_erasure(&request).await {
         Ok(accepted) => {
+            anyhow::ensure!(
+                accepted.application.account_id == slot.account_id
+                    && accepted.application.request_id == slot.request_id,
+                "erasure creation returned a different application"
+            );
             slot.application = Some(accepted.application);
             slot.erasure_status_ticket = Some(accepted.read_grant);
             slot.lifecycle = AccountErasureSlotLifecycle::Active;
@@ -642,12 +708,13 @@ mod tests {
     #[tokio::test]
     async fn erasure_create_disconnect_restart_recovers_ticket_and_refreshes_expired_once() {
         for mode in ["session_grant", "account_handoff"] {
-            check_erasure_holder(mode).await;
+            check_erasure_holder(mode, false).await;
+            check_erasure_holder(mode, true).await;
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    async fn check_erasure_holder(mode: &str) {
+    async fn check_erasure_holder(mode: &str, wrong_account: bool) {
         use ed25519_dalek::Verifier as _;
         use tokio::io::AsyncWriteExt as _;
 
@@ -737,6 +804,25 @@ mod tests {
             let create_req: AccountRequestErasureRequestBody =
                 serde_json::from_slice(&body1).unwrap();
             assert_eq!(create_req.request_id, req_id_for_server);
+            if wrong_account {
+                let other = arkret_sdk::AccountId::new(
+                    arkret_sdk::DidCoreId::new("ak:did_core:web:other.example").unwrap(),
+                    arkret_sdk::DidCoreId::new("ak:did_core:web:home.example").unwrap(),
+                );
+                let body = serde_json::json!({
+                    "application": {
+                        "account_id": other, "request_id": req_id_for_server,
+                        "recorded_at": "2026-01-01T00:00:00.000Z",
+                        "retention_expires_at": "2029-01-30T00:00:00.000Z"
+                    },
+                    "read_grant": {
+                        "erasure_status_token": "X".repeat(43),
+                        "expires_at": "2028-01-01T00:05:00.000Z"
+                    }
+                })
+                .to_string();
+                sock1.write_all(format!("HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+            }
             drop(sock1);
 
             let application = serde_json::json!({
@@ -897,7 +983,13 @@ mod tests {
             Some(fixed_req_id.clone()),
         )
         .await;
-        assert!(create_err.is_err());
+        let error = create_err.unwrap_err();
+        if wrong_account {
+            assert!(
+                error.to_string().contains("different application"),
+                "{error}"
+            );
+        }
 
         let persisted = load_account_erasure_slot(&secure, &account_id)
             .await
@@ -991,6 +1083,29 @@ mod tests {
             "U".repeat(43)
         );
         server.await.unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn erasure_lock_excludes_another_process() {
+        const CHILD: &str = "INKSON_TEST_ERASURE_LOCK_DIR";
+        let key = format!("{ACCOUNT_ERASURE_SLOT_PREFIX}test");
+        if let Some(root) = std::env::var_os(CHILD) {
+            let err = lock_erasure_file(std::path::Path::new(&root), &key).unwrap_err();
+            assert!(err.to_string().contains("already in progress"));
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let lock = lock_erasure_file(root.path(), &key).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("erasure_lock_excludes_another_process")
+            .env(CHILD, root.path())
+            .output()
+            .unwrap();
+        assert!(child.status.success());
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        drop(lock);
+        lock_erasure_file(root.path(), &key).unwrap();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1125,6 +1240,18 @@ mod tests {
             lifecycle: AccountErasureSlotLifecycle::PendingCreate,
         };
         assert!(StoredErasure::decode(&serde_json::to_vec(&initial).unwrap()).is_err());
+        let mut malformed = arkret_wire::Problem::from_code("not_found", "not found");
+        malformed.status = 500;
+        assert!(!is_erasure_not_found(
+            ServiceOperationId::GateAccountErasureRequestCommandRecoverV1,
+            "none",
+            &initial.request_id,
+            &garth::Error::Api {
+                status: 404,
+                error: Box::new(malformed),
+                retry_after: None
+            }
+        ));
         let mut missing = StoredErasure {
             slot: initial.clone(),
             holder: None,
