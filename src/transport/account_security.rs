@@ -16,8 +16,11 @@ use arkret_wire::recovery::{Recovery, select};
 use ed25519_dalek::{Signer as _, SigningKey};
 use garth::account_erasure::{VerifiedErasureStatus, read_account_erasure_status};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
-use crate::secure_key_store::{SecureKeyStore, UserLocalStore, account_id_storage_digest};
+use crate::secure_key_store::{
+    PendingLocalStore, SecureKeyStore, UserLocalStore, account_id_storage_digest,
+};
 
 /// Build a validated `SessionRevokeRequestBody` targeting either one
 /// `SessionGrantId`, one `DeviceId`, or all sessions.
@@ -82,6 +85,30 @@ fn erasure_slot_storage_key(account_id: &arkret_sdk::AccountId) -> anyhow::Resul
     Ok(format!("{ACCOUNT_ERASURE_SLOT_PREFIX}{digest}"))
 }
 
+// Private secure-store representation only. Keep the signing seed out of
+// the public slot and its Debug output. Session teardown can
+// remove or rotate the live grant binding immediately after acceptance.
+#[derive(Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
+struct ErasureHolder([u8; 32]);
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredErasure {
+    slot: DurableAccountErasureSlot,
+    holder: ErasureHolder,
+}
+
+impl StoredErasure {
+    fn decode(bytes: &[u8]) -> anyhow::Result<(DurableAccountErasureSlot, Option<SigningKey>)> {
+        if let Ok(record) = serde_json::from_slice::<Self>(bytes) {
+            Ok((record.slot, Some(SigningKey::from_bytes(&record.holder.0))))
+        } else {
+            // Legacy and terminal slots contain only the public fields.
+            Ok((serde_json::from_slice(bytes)?, None))
+        }
+    }
+}
+
 pub async fn load_account_erasure_slot(
     secure_store: &dyn SecureKeyStore,
     account_id: &arkret_sdk::AccountId,
@@ -93,7 +120,7 @@ pub async fn load_account_erasure_slot(
     if bytes.is_empty() {
         return Ok(None);
     }
-    let slot: DurableAccountErasureSlot = serde_json::from_slice(&bytes)?;
+    let (slot, _) = StoredErasure::decode(&bytes)?;
     anyhow::ensure!(
         &slot.account_id == account_id,
         "durable account erasure slot account mismatch"
@@ -105,32 +132,55 @@ async fn cas_save_erasure_slot(
     secure_store: &dyn SecureKeyStore,
     account_id: &arkret_sdk::AccountId,
     expected: Option<&[u8]>,
-    next: Option<&DurableAccountErasureSlot>,
-) -> anyhow::Result<Vec<u8>> {
+    next: Option<(&DurableAccountErasureSlot, Option<&SigningKey>)>,
+) -> anyhow::Result<Zeroizing<Vec<u8>>> {
     let key = erasure_slot_storage_key(account_id)?;
-    match next {
-        Some(slot) => {
+    let encoded = match next {
+        Some((slot, holder)) => {
             anyhow::ensure!(
                 &slot.account_id == account_id,
                 "cannot save durable erasure slot under another account"
             );
-            let encoded = serde_json::to_vec(slot)?;
-            anyhow::ensure!(
-                secure_store
-                    .compare_exchange_secret_bytes_durable(&key, expected, &encoded)
-                    .await?,
-                "concurrent account_erasure durable slot update"
-            );
-            Ok(encoded)
+            Zeroizing::new(match holder {
+                Some(key) => serde_json::to_vec(&StoredErasure {
+                    slot: slot.clone(),
+                    holder: ErasureHolder(key.to_bytes()),
+                })?,
+                None => serde_json::to_vec(slot)?,
+            })
         }
-        None => {
-            secure_store.delete_secret_durable(&key).await?;
-            Ok(Vec::new())
-        }
-    }
+        None => Zeroizing::new(Vec::new()),
+    };
+    anyhow::ensure!(
+        secure_store
+            .compare_exchange_secret_bytes_durable(&key, expected, &encoded)
+            .await?,
+        "concurrent account_erasure durable slot update"
+    );
+    Ok(encoded)
 }
 
-fn load_durable_erasure_signing_key(
+fn load_erasure_grant_holder(
+    secure_store: &dyn SecureKeyStore,
+    account_id: &arkret_sdk::AccountId,
+    device_id: &arkret_sdk::DeviceId,
+    auth_mode: &str,
+) -> anyhow::Result<SigningKey> {
+    let material = match auth_mode {
+        "session_grant" => UserLocalStore::new(account_id.clone(), device_id.clone())?
+            .load_grant_binding_seed(secure_store)?,
+        "account_handoff" => {
+            PendingLocalStore::new(device_id.clone()).load_grant_binding_seed(secure_store)?
+        }
+        _ => anyhow::bail!("unsupported account erasure authorization mode"),
+    }
+    .ok_or_else(|| anyhow::anyhow!("missing account erasure grant binding"))?;
+    Ok(SigningKey::from_bytes(&material.seed))
+}
+
+// Older requests used the identity signer when present. Preserve that
+// historical selection for recovery only, never for a new create.
+fn load_legacy_erasure_signing_key(
     secure_store: &dyn SecureKeyStore,
     account_id: &arkret_sdk::AccountId,
     signing_device_id: &arkret_sdk::DeviceId,
@@ -146,7 +196,7 @@ fn load_durable_erasure_signing_key(
 }
 
 /// Sign an `ak.account_erasure_recover_proof.v1` request body using the durable
-/// accepted device key (`0803` §2.2).
+/// original holder key (account-lifecycle §8.1).
 pub fn sign_account_erasure_recover_proof(
     signing_key: &SigningKey,
     target_service_id: arkret_sdk::DidCoreId,
@@ -219,13 +269,11 @@ pub async fn initiate_account_erasure(
     auth_mode: &str,
     preferred_request_id: Option<arkret_sdk::RequestId>,
 ) -> anyhow::Result<DurableAccountErasureSlot> {
-    let signing_key =
-        load_durable_erasure_signing_key(secure_store, account_id, signing_device_id)?;
     let key = erasure_slot_storage_key(account_id)?;
     let previous = secure_store.read_secret_bytes_durable(&key).await?;
-    let (mut slot, prev_bytes) = match previous.as_deref().filter(|b| !b.is_empty()) {
+    let (mut slot, prev_bytes, signing_key) = match previous.as_deref().filter(|b| !b.is_empty()) {
         Some(raw) => {
-            let existing: DurableAccountErasureSlot = serde_json::from_slice(raw)?;
+            let (existing, saved_holder) = StoredErasure::decode(raw)?;
             anyhow::ensure!(
                 &existing.account_id == account_id,
                 "durable erasure slot belongs to another account"
@@ -241,9 +289,21 @@ pub async fn initiate_account_erasure(
             {
                 return Ok(existing);
             }
-            (existing, Some(raw.to_vec()))
+            let holder =
+                load_erasure_grant_holder(secure_store, account_id, signing_device_id, auth_mode)?;
+            anyhow::ensure!(
+                existing.signing_device_id == *signing_device_id
+                    && existing.target_service_id == *target_service_id
+                    && existing.gate_base_url == gate_base_url
+                    && saved_holder
+                        .is_some_and(|key| key.verifying_key() == holder.verifying_key()),
+                "account erasure retry requires the original holder and service; recover the existing request"
+            );
+            (existing, Zeroizing::new(raw.to_vec()), holder)
         }
         None => {
+            let holder =
+                load_erasure_grant_holder(secure_store, account_id, signing_device_id, auth_mode)?;
             let request_id = preferred_request_id
                 .unwrap_or_else(|| arkret_sdk::RequestId::new_v7_at(crate::clock::now_unix_ms()));
             let fresh = DurableAccountErasureSlot {
@@ -256,12 +316,19 @@ pub async fn initiate_account_erasure(
                 application: None,
                 lifecycle: AccountErasureSlotLifecycle::PendingCreate,
             };
-            let saved = cas_save_erasure_slot(secure_store, account_id, None, Some(&fresh)).await?;
-            (fresh, Some(saved))
+            let saved = cas_save_erasure_slot(
+                secure_store,
+                account_id,
+                previous.as_deref(),
+                Some((&fresh, Some(&holder))),
+            )
+            .await?;
+            (fresh, saved, holder)
         }
     };
 
-    let client = build_gate_dpop_client(&slot.gate_base_url, signing_key, Some(grant_token))?;
+    let client =
+        build_gate_dpop_client(&slot.gate_base_url, signing_key.clone(), Some(grant_token))?;
     let request = AccountRequestErasureRequestBody {
         request_id: slot.request_id.clone(),
     };
@@ -270,8 +337,13 @@ pub async fn initiate_account_erasure(
             slot.application = Some(accepted.application);
             slot.erasure_status_ticket = Some(accepted.read_grant);
             slot.lifecycle = AccountErasureSlotLifecycle::Active;
-            cas_save_erasure_slot(secure_store, account_id, prev_bytes.as_deref(), Some(&slot))
-                .await?;
+            cas_save_erasure_slot(
+                secure_store,
+                account_id,
+                Some(&prev_bytes),
+                Some((&slot, Some(&signing_key))),
+            )
+            .await?;
             Ok(slot)
         }
         Err(err) => {
@@ -283,13 +355,9 @@ pub async fn initiate_account_erasure(
                 if *status == 401 && error.diagnostic_code() == "reauthentication_required" {
                     // Zero server intent was recorded on 401 reauthentication_required (0803
                     // §2.2.1).
-                    let _ = cas_save_erasure_slot(
-                        secure_store,
-                        account_id,
-                        prev_bytes.as_deref(),
-                        None,
-                    )
-                    .await;
+                    let _ =
+                        cas_save_erasure_slot(secure_store, account_id, Some(&prev_bytes), None)
+                            .await;
                 } else {
                     let _ = select(
                         ServiceOperationId::GateAccountErasureRequestCommandCreateV1,
@@ -308,7 +376,7 @@ pub async fn initiate_account_erasure(
 
 /// Recover (when the `202` response or transient grant was lost across
 /// disconnect/restart) and poll `ak.gate.account.erasure_request.resource.get.v1`
-/// using ONLY the durable slot and durable accepted device key (`0803`).
+/// using ONLY the durable slot and durable original holder key (account-lifecycle §8.1).
 ///
 /// - Verifies the entire cut using caller-retained authenticated service histories.
 /// - Refreshes an expired read ticket at most once per poll via `recover.v1`.
@@ -328,7 +396,7 @@ pub async fn poll_or_recover_account_erasure(
         .await?
         .filter(|b| !b.is_empty())
         .ok_or_else(|| anyhow::anyhow!("no durable account erasure slot for account"))?;
-    let mut slot: DurableAccountErasureSlot = serde_json::from_slice(&raw)?;
+    let (mut slot, saved_holder) = StoredErasure::decode(&raw)?;
     anyhow::ensure!(
         &slot.account_id == account_id,
         "durable erasure slot account mismatch"
@@ -337,10 +405,12 @@ pub async fn poll_or_recover_account_erasure(
         return Ok(AccountErasurePollOutcome::OutcomeUnconfirmed(slot));
     }
 
-    let signing_key =
-        load_durable_erasure_signing_key(secure_store, account_id, &slot.signing_device_id)?;
+    let signing_key = match saved_holder.clone() {
+        Some(key) => key,
+        None => load_legacy_erasure_signing_key(secure_store, account_id, &slot.signing_device_id)?,
+    };
     let client = build_gate_dpop_client(&slot.gate_base_url, signing_key.clone(), None)?;
-    let mut current_raw = raw.to_vec();
+    let mut current_raw = Zeroizing::new(raw.to_vec());
 
     let mut recovered_once = slot.erasure_status_ticket.is_none() || slot.application.is_none();
     if recovered_once {
@@ -367,8 +437,13 @@ pub async fn poll_or_recover_account_erasure(
             {
                 slot.lifecycle = AccountErasureSlotLifecycle::OutcomeUnconfirmed;
                 slot.erasure_status_ticket = None;
-                cas_save_erasure_slot(secure_store, account_id, Some(&current_raw), Some(&slot))
-                    .await?;
+                cas_save_erasure_slot(
+                    secure_store,
+                    account_id,
+                    Some(&current_raw),
+                    Some((&slot, None)),
+                )
+                .await?;
                 return Ok(AccountErasurePollOutcome::OutcomeUnconfirmed(slot));
             }
             Err(err) => return Err(err.into()),
@@ -385,9 +460,13 @@ pub async fn poll_or_recover_account_erasure(
         slot.application = Some(recovered.application.clone());
         slot.erasure_status_ticket = Some(recovered.read_grant.clone());
         slot.lifecycle = AccountErasureSlotLifecycle::Active;
-        current_raw =
-            cas_save_erasure_slot(secure_store, account_id, Some(&current_raw), Some(&slot))
-                .await?;
+        current_raw = cas_save_erasure_slot(
+            secure_store,
+            account_id,
+            Some(&current_raw),
+            Some((&slot, saved_holder.as_ref())),
+        )
+        .await?;
     }
 
     let mut accepted = AccountRequestErasureResponseBody {
@@ -432,9 +511,13 @@ pub async fn poll_or_recover_account_erasure(
     .await;
     if slot.erasure_status_ticket.as_ref() != Some(&accepted.read_grant) {
         slot.erasure_status_ticket = Some(accepted.read_grant);
-        current_raw =
-            cas_save_erasure_slot(secure_store, account_id, Some(&current_raw), Some(&slot))
-                .await?;
+        current_raw = cas_save_erasure_slot(
+            secure_store,
+            account_id,
+            Some(&current_raw),
+            Some((&slot, saved_holder.as_ref())),
+        )
+        .await?;
     }
     match result {
         Ok(status) => Ok(AccountErasurePollOutcome::Status {
@@ -457,8 +540,13 @@ pub async fn poll_or_recover_account_erasure(
             if unconfirmed {
                 slot.lifecycle = AccountErasureSlotLifecycle::OutcomeUnconfirmed;
                 slot.erasure_status_ticket = None;
-                cas_save_erasure_slot(secure_store, account_id, Some(&current_raw), Some(&slot))
-                    .await?;
+                cas_save_erasure_slot(
+                    secure_store,
+                    account_id,
+                    Some(&current_raw),
+                    Some((&slot, None)),
+                )
+                .await?;
                 return Ok(AccountErasurePollOutcome::OutcomeUnconfirmed(slot));
             }
             Err(err.into())
@@ -521,6 +609,13 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn erasure_create_disconnect_restart_recovers_ticket_and_refreshes_expired_once() {
+        for mode in ["session_grant", "account_handoff"] {
+            check_erasure_holder(mode).await;
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn check_erasure_holder(mode: &str) {
         use ed25519_dalek::Verifier as _;
         use tokio::io::AsyncWriteExt as _;
 
@@ -532,10 +627,51 @@ mod tests {
         let device_id =
             arkret_sdk::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000001").unwrap();
         let target_service_id = arkret_sdk::DidCoreId::new("ak:did_core:web:auth.example").unwrap();
-        let seed = [33u8; 32];
-        let expected_vk = SigningKey::from_bytes(&seed).verifying_key();
         let user = UserLocalStore::new(account_id.clone(), device_id.clone()).unwrap();
-        user.save_signing_seed(&secure, &seed).unwrap();
+        user.save_signing_seed(&secure, &[32u8; 32]).unwrap();
+
+        // An identity signing key alone must never authorize a new erasure.
+        assert!(
+            initiate_account_erasure(
+                &secure,
+                &account_id,
+                &device_id,
+                "http://localhost/_arkret/gate/account",
+                &target_service_id,
+                "token",
+                mode,
+                None
+            )
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("missing account erasure grant binding")
+        );
+        assert!(
+            load_account_erasure_slot(&secure, &account_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let session_seed = [33u8; 32];
+        user.save_grant_binding_seed_b64url_durable(
+            &secure,
+            &arkret_sdk::canonical::base64url_encode(session_seed),
+        )
+        .await
+        .unwrap();
+        let pending = PendingLocalStore::new(device_id.clone());
+        let handoff_seed = pending
+            .ensure_grant_binding_seed_durable(&secure)
+            .await
+            .unwrap();
+        let expected_vk = SigningKey::from_bytes(if mode == "session_grant" {
+            &session_seed
+        } else {
+            &handoff_seed.seed
+        })
+        .verifying_key();
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let gate_base_url = format!(
@@ -549,12 +685,23 @@ mod tests {
         let acct_for_server = account_id.clone();
 
         let server = tokio::spawn(async move {
-            // 1. create.v1 arrives with transient handoff grant, then server drops socket
-            //    (disconnect!).
+            // 1. create.v1 arrives with transient grant, then server drops socket (disconnect!).
             let (mut sock1, _) = listener.accept().await.unwrap();
             let (line1, headers1, body1) = read_raw_http_request(&mut sock1).await;
             assert!(line1.starts_with("POST /_arkret/gate/account/erasure-requests "));
-            assert!(headers1.contains("authorization: DPoP transient-handoff-grant-token"));
+            assert!(headers1.contains("authorization: DPoP transient-grant-token"));
+            let jwt = headers1
+                .lines()
+                .find_map(|line| line.strip_prefix("dpop: "))
+                .unwrap();
+            let (signed, signature) = jwt.rsplit_once('.').unwrap();
+            let signature = arkret_sdk::canonical::base64url_decode(signature).unwrap();
+            expected_vk
+                .verify(
+                    signed.as_bytes(),
+                    &ed25519_dalek::Signature::from_slice(&signature).unwrap(),
+                )
+                .unwrap();
             let create_req: AccountRequestErasureRequestBody =
                 serde_json::from_slice(&body1).unwrap();
             assert_eq!(create_req.request_id, req_id_for_server);
@@ -568,7 +715,7 @@ mod tests {
             });
 
             // 2. Client restarts WITHOUT transient grant -> calls recover.v1 signed by durable
-            //    device key.
+            //    original grant holder.
             let (mut sock2, _) = listener.accept().await.unwrap();
             let (line2, headers2, body2) = read_raw_http_request(&mut sock2).await;
             assert!(line2.starts_with("POST /_arkret/gate/account/erasure-requests/recover "));
@@ -713,8 +860,8 @@ mod tests {
             &device_id,
             &gate_base_url,
             &target_service_id,
-            "transient-handoff-grant-token",
-            "account_handoff",
+            "transient-grant-token",
+            mode,
             Some(fixed_req_id.clone()),
         )
         .await;
@@ -730,6 +877,32 @@ mod tests {
             AccountErasureSlotLifecycle::PendingCreate
         );
         assert!(persisted.erasure_status_ticket.is_none());
+
+        // A replacement session must not take over an uncertain request.
+        if mode == "session_grant" {
+            user.save_grant_binding_seed_b64url_durable(
+                &secure,
+                &arkret_sdk::canonical::base64url_encode([34u8; 32]),
+            )
+            .await
+            .unwrap();
+            let retry = initiate_account_erasure(
+                &secure,
+                &account_id,
+                &device_id,
+                &gate_base_url,
+                &target_service_id,
+                "new-token",
+                mode,
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert!(retry.to_string().contains("original holder"));
+            user.delete_grant_binding_seed_durable(&secure)
+                .await
+                .unwrap();
+        }
 
         // Step 2: Simulate client restart WITHOUT transient grant; recover.v1 -> get.v1 succeeds!
         let first_poll = poll_or_recover_account_erasure(&secure, &account_id, &BTreeMap::new())
@@ -802,7 +975,7 @@ mod tests {
             application: None,
             lifecycle: AccountErasureSlotLifecycle::PendingCreate,
         };
-        cas_save_erasure_slot(&secure, &account_id, None, Some(&initial))
+        cas_save_erasure_slot(&secure, &account_id, None, Some((&initial, None)))
             .await
             .unwrap();
 
