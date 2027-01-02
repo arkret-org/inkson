@@ -521,6 +521,22 @@ impl RealmMembersController {
         "; epoch_update_required"
     }
 
+    fn note_pending_removal(
+        &self,
+        realm: &str,
+        target: &str,
+        membership: arkret_wire::MembershipState,
+        outcome: &crate::models::EventSubmissionProgress,
+    ) -> &'static str {
+        self.state_store.write(|store| {
+            if !store.realm_projection_is_mls_encrypted(realm) {
+                return "";
+            }
+            store.record_pending_member_removal(realm, target, membership, outcome);
+            "; epoch_update_required"
+        })
+    }
+
     async fn leave_realm(self, context: RealmWriteContext, api_token: String) {
         let RealmWriteContext {
             base_url,
@@ -565,6 +581,7 @@ impl RealmMembersController {
             realm_id,
             actor_id,
         } = context;
+        let removal_target = target_id.clone();
         let request_realm = realm_id.clone();
         let outcome =
             crate::transport::auth::with_event_submitter(&base_url, api_token, |sub| async move {
@@ -593,16 +610,15 @@ impl RealmMembersController {
         let verb = if ban { "ban" } else { "kick" };
         match outcome {
             Ok(resp) => {
-                // Kick and ban historically recorded the binding under a
-                // derived key with no event id; keep that shape so an existing
-                // pending row is still matched by its key.
-                let suffix = self.note_pending_mls_binding(
+                let suffix = self.note_pending_removal(
                     &realm_id,
-                    format!("mls-binding:{}", resp.event_id),
-                    None,
-                    "mls_member_remove",
-                    "epoch_update_required: membership frontier changed; MLS Remove commit \
-                     required",
+                    &removal_target,
+                    if ban {
+                        arkret_wire::MembershipState::Ban
+                    } else {
+                        arkret_wire::MembershipState::Leave
+                    },
+                    &resp,
                 );
                 let past = if ban { "banned" } else { "kicked" };
                 revise_if_mounted(self.status_msg, |value| {
@@ -701,6 +717,7 @@ impl RealmMembersController {
             realm_id,
             actor_id,
         } = context;
+        let removal_target = target_id.clone();
         let request_realm = realm_id.clone();
         match crate::transport::auth::with_event_submitter(&base_url, api_token, |sub| async move {
             crate::transport::realm_write::transition_member_state(
@@ -717,12 +734,11 @@ impl RealmMembersController {
         .await
         {
             Ok(resp) => {
-                let suffix = self.note_pending_mls_binding(
+                let suffix = self.note_pending_removal(
                     &realm_id,
-                    format!("mls-binding:{}", resp.event_id),
-                    None,
-                    "mls_member_remove",
-                    "epoch_update_required: membership frontier changed; MLS Remove commit                      required",
+                    &removal_target,
+                    arkret_wire::MembershipState::Leave,
+                    &resp,
                 );
                 self.sync_cursor.revise(|value| {
                     *value = String::new();

@@ -163,6 +163,9 @@ impl InksonAccountProjector {
                 )
             })
             .await;
+            // The same proof is required after a normal frame and when
+            // another device installs a winning epoch during stream silence.
+            crate::runtime::boxed_future_from(|| self.recheck_installed_removal()).await;
             // This remains an opportunistic durability pass, driven by new
             // durable Realm work or an explicit pending reconciliation.
             crate::runtime::boxed_future_from(|| {

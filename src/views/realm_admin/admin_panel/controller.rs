@@ -325,7 +325,8 @@ impl RealmAdminController {
                     if roster_aligned {
                         self.state_store.write(|store| {
                             store.resolve_member_add_mls_bindings(&realm_id);
-                            store.resolve_member_remove_mls_bindings(&realm_id);
+                            // Removal also requires the accepted target revision in
+                            // the installed cut. The sync worker checks it independently.
                         });
                     }
                     revise_if_mounted(self.status_msg, |value| {

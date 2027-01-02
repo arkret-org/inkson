@@ -1,6 +1,6 @@
 //! A competing device can finish a removal after our last Account frame.
-//! Retire only the local reconciliation marker, never an outbound candidate
-//! or an independently tracked kick, ban or admission.
+//! Retire local reconciliation markers and covered removal receipts only.
+//! Outbound candidates and admissions retain their independent lifecycle.
 
 use super::*;
 use crate::mls::send_gate::{MlsSendGate, MlsSendGateInput, resolve_restorable_mls_send_gate};
@@ -47,16 +47,28 @@ impl InksonAccountProjector {
             return;
         }
         let secure = crate::secure_key_store::default_secure_key_store("inkson");
+        // Match the existing schedule-before-store lock order. Neither
+        // guard spans an await or the UI notification below.
+        let Some(mut schedule) = removal_schedule_lock(&self.removal_schedule) else {
+            return;
+        };
         let changed = ctx.state_store.write(|store| {
-            read.matches(store)
+            let changed = read.matches(store)
+                && current.effective_scope == scope
                 && finish_installed_removal(
                     store,
                     secure.as_ref(),
                     &ctx.account.authority,
                     &ctx.account.device_id,
                     &current,
-                )
+                );
+            if changed && !store.has_pending_member_removal(realm.as_str()) {
+                schedule.pending.remove(&realm);
+                schedule.scopes.remove(&realm);
+            }
+            changed
         });
+        drop(schedule);
         if changed {
             ctx.realm_live_epoch
                 .update(|epoch| *epoch = epoch.wrapping_add(1));

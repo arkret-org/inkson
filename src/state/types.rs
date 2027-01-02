@@ -478,6 +478,15 @@ impl MoveSubmissionState {
     }
 }
 
+/// Immutable coordinates of an accepted membership removal. Only a verified
+/// product cut covering this transition can settle its separate local MLS gate.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RemovalReceipt {
+    pub target: arkret_sdk::ActorId,
+    pub membership: arkret_wire::MembershipState,
+    pub revision: arkret_wire::CurrentRevision,
+}
+
 /// Local submission tracking keyed by a local operation or reconciliation id.
 /// The optional signed Event id correlates non-authoritative sync diagnostics.
 /// `kind` is a local UI classifier, not a protocol execution category.
@@ -500,6 +509,8 @@ pub struct MoveSubmissionRecord {
     /// correlate a rejected Move to the exact predecessor it raced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_stream_head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) removal_receipt: Option<RemovalReceipt>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

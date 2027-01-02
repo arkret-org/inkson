@@ -982,8 +982,13 @@ fn pending_mls_binding_retries_on_empty_account_poll_until_resolved() {
     let mut store = temp_store("mls-remove-empty-poll-retry");
 
     assert!(scope_rotate_realm_ids(&response, &store).is_empty());
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: realm_id.parse().unwrap(),
+    };
+    let group = scope.canonical_mls_group_id().unwrap();
+    crate::test_support::install_accepted_mls_group(&mut store, &scope);
     store.record_move_submission(
-        "ak:event:AeoKZ3s6w5QgkoSbU4vsBE4Rqrgcl-BmQy4Nb6pqIjVf",
+        format!("mls-removal:{realm_id}:{group}"),
         realm_id,
         "mls_member_remove",
         crate::state::MoveSubmissionState::PendingMlsBinding,
@@ -995,7 +1000,7 @@ fn pending_mls_binding_retries_on_empty_account_poll_until_resolved() {
         scope_rotate_realm_ids(&response, &store),
         vec![realm_id.to_owned()]
     );
-    assert_eq!(store.resolve_member_remove_mls_bindings(realm_id), 1);
+    assert!(store.resolve_removal_reconciliation(realm_id, group.as_str()));
     assert!(scope_rotate_realm_ids(&response, &store).is_empty());
 }
 

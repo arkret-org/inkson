@@ -96,7 +96,7 @@ fn move_submission_pending_mls_binding_drives_toast() {
         None,
     );
     assert!(store.realm_has_pending_mls_binding(realm));
-    assert_eq!(store.resolve_member_remove_mls_bindings(realm), 0);
+    assert!(!store.resolve_removal_reconciliation(realm, "unrelated-group"));
     let membership_event = "ak:event:AV624IkuHj3HmxAYE6uyYmBa4Est3gGGdnOsjn71z5L2";
     let binding_tracking_id = format!("mls-binding:{membership_event}");
     store.record_move_submission(
@@ -107,7 +107,7 @@ fn move_submission_pending_mls_binding_drives_toast() {
         Some("epoch_update_required".to_owned()),
         None,
     );
-    assert_eq!(store.resolve_member_remove_mls_bindings(realm), 1);
+    assert!(!store.resolve_removal_reconciliation(realm, "unrelated-group"));
     assert!(store.realm_has_pending_mls_binding(realm));
     assert_eq!(
         store
@@ -115,7 +115,10 @@ fn move_submission_pending_mls_binding_drives_toast() {
             .into_iter()
             .find(|record| record.move_id == binding_tracking_id)
             .map(|record| (record.state, record.reason)),
-        Some((MoveSubmissionState::Effective, None))
+        Some((
+            MoveSubmissionState::PendingMlsBinding,
+            Some("epoch_update_required".into())
+        ))
     );
 }
 
@@ -134,7 +137,7 @@ fn add_binding_requires_explicit_mls_reconciliation_resolution() {
     );
 
     assert!(store.realm_has_pending_mls_binding(realm));
-    assert_eq!(store.resolve_member_remove_mls_bindings(realm), 0);
+    assert!(!store.resolve_removal_reconciliation(realm, "unrelated-group"));
     assert!(store.realm_has_pending_mls_binding(realm));
     assert_eq!(store.resolve_member_add_mls_bindings(realm), 1);
     assert!(!store.realm_has_pending_mls_binding(realm));
