@@ -125,6 +125,7 @@ pub(crate) fn current_key_access_revision(
 /// accepted `ak.agent.key.authorize` reference.
 #[derive(Clone, Debug)]
 pub(crate) struct MlsLeafAuthorityHint {
+    pub(crate) target_membership_commit_id: Option<arkret_wire::StreamCommitId>,
     pub(crate) actor_id: arkret_sdk::ActorId,
     pub(crate) signature_key: arkret_sdk::Base64UrlString,
     pub(crate) endpoint: arkret_sdk::MlsEndpointIdentity,
@@ -153,6 +154,7 @@ pub(crate) fn leaf_authority_hint_from_claim(
         arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(signature_key))
             .map_err(|error| format!("invalid claimed MLS leaf key: {error}"))?;
     Ok(MlsLeafAuthorityHint {
+        target_membership_commit_id: claim.claim_attestation.target_membership_commit_id.clone(),
         actor_id: claim.actor_id.clone(),
         signature_key,
         endpoint,

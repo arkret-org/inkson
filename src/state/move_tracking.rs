@@ -81,6 +81,7 @@ impl LocalStateStore {
                 return None;
             }
             Some(RemovalReceipt {
+                history: None,
                 target: serde_json::from_str(target).ok()?,
                 membership,
                 revision: arkret_wire::CurrentRevision {
@@ -217,6 +218,31 @@ impl LocalStateStore {
             })
     }
 
+    pub(crate) fn pending_removal_receipts<'a>(
+        &'a self,
+        realm: &'a str,
+    ) -> impl Iterator<Item = &'a RemovalReceipt> {
+        self.cached
+            .move_submissions
+            .values()
+            .filter(move |row| row.pending_removal_in(realm))
+            .filter_map(|row| row.removal_receipt.as_ref())
+    }
+
+    pub(crate) fn update_pending_removal_receipts(
+        &mut self,
+        realm: &str,
+        update: impl Fn(&mut RemovalReceipt),
+    ) {
+        self.cached.move_submissions.for_each_mut(|_, row| {
+            if row.pending_removal_in(realm)
+                && let Some(receipt) = row.removal_receipt.as_mut()
+            {
+                update(receipt);
+            }
+        });
+    }
+
     pub(crate) fn has_pending_member_removal(&self, realm: &str) -> bool {
         self.cached
             .move_submissions
@@ -249,7 +275,7 @@ impl LocalStateStore {
             .filter(|&(key, record)| {
                 key == &record.move_id
                     && record.pending_removal_in(realm)
-                    && (key == &marker || record.removal_covered_by(&view))
+                    && (key == &marker || record.removal_covered_by(&view, self))
             })
             .map(|(key, _)| key.clone())
             .collect();
@@ -301,7 +327,11 @@ impl MoveSubmissionRecord {
             && self.state == MoveSubmissionState::PendingMlsBinding
     }
 
-    fn removal_covered_by(&self, view: &crate::current_projection::RealmCurrentView) -> bool {
+    fn removal_covered_by(
+        &self,
+        view: &crate::current_projection::RealmCurrentView,
+        store: &LocalStateStore,
+    ) -> bool {
         let (Some(receipt), Some(event), Some(head)) = (
             &self.removal_receipt,
             &self.event_id,
@@ -320,8 +350,8 @@ impl MoveSubmissionRecord {
         {
             return false;
         }
-        // Matching rosters can both be stale. Require the target's exact
-        // accepted row or a subsequent non-joined removal in the same cut.
+        // Matching rosters can both be stale. A later Join requires the
+        // verified exclusion and Add lineage through this exact current.
         view.entries.iter().any(|entry| {
             let arkret_wire::CurrentState::Value {
                 selector: arkret_wire::CurrentSelector::MemberState { actor_id },
@@ -338,6 +368,31 @@ impl MoveSubmissionRecord {
             else {
                 return false;
             };
+            if row.membership == arkret_wire::MembershipState::Join {
+                let Some(history) = &receipt.history else {
+                    return false;
+                };
+                let Some((join, added_at)) = &history.admission else {
+                    return false;
+                };
+                let Ok(realm_id) = arkret_sdk::RealmId::new(&view.realm_id) else {
+                    return false;
+                };
+                let scope = arkret_sdk::ScopeRef::Realm { realm_id };
+                return revision.commit_id == *join
+                    && receipt.revision.stream_position < revision.stream_position
+                    && revision.stream_position < *added_at
+                    && receipt.revision.stream_position < history.excluded_at
+                    && history.excluded_at < *added_at
+                    && *added_at <= history.position
+                    && history.position <= head
+                    && store
+                        .current_mls_group_for_scope(&scope)
+                        .is_some_and(|current| {
+                            current.epoch == history.epoch
+                                && current.current_mls_commit_event_ref == history.event
+                        });
+            }
             matches!(
                 row.membership,
                 arkret_wire::MembershipState::Leave | arkret_wire::MembershipState::Ban

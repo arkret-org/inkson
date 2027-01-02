@@ -478,6 +478,17 @@ impl MoveSubmissionState {
     }
 }
 
+/// Compact evidence from the verified, contiguous private recovery tail.
+/// A gap, a replaced group or a later removal cannot inherit an earlier Add.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RemovalHistory {
+    pub excluded_at: u64,
+    pub admission: Option<(arkret_wire::StreamCommitId, u64)>,
+    pub epoch: u64,
+    pub event: arkret_sdk::EventId,
+    pub position: u64,
+}
+
 /// Immutable coordinates of an accepted membership removal. Only a verified
 /// product cut covering this transition can settle its separate local MLS gate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -485,6 +496,8 @@ pub(crate) struct RemovalReceipt {
     pub target: arkret_sdk::ActorId,
     pub membership: arkret_wire::MembershipState,
     pub revision: arkret_wire::CurrentRevision,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<RemovalHistory>,
 }
 
 /// Local submission tracking keyed by a local operation or reconciliation id.

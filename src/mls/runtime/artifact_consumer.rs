@@ -218,8 +218,14 @@ async fn persist_installed_group(
     transition: &AcceptedMlsTransition,
     group: &arkret_sdk::ArkretMlsGroup,
     snapshot_secret: &str,
-    accepted_event_id: arkret_sdk::EventId,
+    step: Option<readmission::Step>,
 ) -> Result<MlsInstallOutcome, String> {
+    let accepted_event_id = transition.event().event_id.clone();
+    let record = |store: &mut crate::state::LocalStateStore| {
+        if let Some(step) = &step {
+            step.record(store, transition);
+        }
+    };
     let envelope = sealed_checkpoint(
         state,
         &accepted_event_id,
@@ -229,6 +235,7 @@ async fn persist_installed_group(
     )?;
     garth::mls::checkpoint_port::install_checkpoint(
         crate::mls::checkpoint_port::CheckpointPort {
+            record: Some(&record),
             single_use_welcome: false,
             state,
             guard: |_: &crate::state::LocalStateStore| Ok(()),
@@ -314,6 +321,7 @@ async fn record_joined_welcome_guarded(
 ) -> Result<(), String> {
     garth::mls::checkpoint_port::install_checkpoint(
         crate::mls::checkpoint_port::CheckpointPort {
+            record: None,
             state,
             guard,
             single_use_welcome,
@@ -555,6 +563,7 @@ pub(crate) use tests::{call_rotation_base, call_rotation_sync, recovery_realm_id
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
+mod readmission;
 mod recovery;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) use recovery::refreeze_recovery_base;

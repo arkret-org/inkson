@@ -344,7 +344,19 @@ impl LocalStateStore {
         envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
         accepted_event_id: &arkret_sdk::EventId,
     ) -> Result<LocalStatePersistBarrier, String> {
+        self.install_recovered_mls_transition(effective_scope, envelope, accepted_event_id, |_| {})
+    }
+
+    /// Recovery evidence and the exact epoch it describes survive together.
+    pub(crate) fn install_recovered_mls_transition(
+        &mut self,
+        effective_scope: &arkret_sdk::ScopeRef,
+        envelope: garth::mls::checkpoint::MlsLocalCheckpointEnvelope,
+        accepted_event_id: &arkret_sdk::EventId,
+        record: impl FnOnce(&mut Self),
+    ) -> Result<LocalStatePersistBarrier, String> {
         self.stage_accepted_mls_transition(effective_scope, envelope, accepted_event_id)?;
+        record(self);
         self.begin_durable_flush()
             .map_err(|error| error.to_string())
     }
