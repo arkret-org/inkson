@@ -162,13 +162,17 @@ pub(super) fn finish_removal_scope_round(
                 .is_some_and(|stamp| round.empty.get(group.as_str()) == Some(&stamp))
         });
     if complete {
-        store.resolve_member_remove_mls_bindings(realm.as_str());
+        // A completed discovery round is not proof that a newer HTTP
+        // removal has reached this cut. Only the installed-gate pass can
+        // settle a pending removal, even when this list is empty.
+        if store.has_pending_member_removal(realm.as_str()) {
+            return;
+        }
         scheduling.pending.remove(realm);
         scheduling.scopes.remove(realm);
     } else {
         // Discovery may be incomplete while an Add or a private epoch catches
         // up. Keep the scheduled retry without inventing a member Remove.
-        // Existing membership gates are cleared only by the exact stamps above.
         tracing::debug!(%realm, "MLS scope inventory remains pending; existing membership gates unchanged");
     }
 }

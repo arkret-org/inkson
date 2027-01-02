@@ -49,7 +49,7 @@ fn incomplete_scope_inventory_preserves_existing_member_removal_gate() {
 }
 
 #[test]
-fn removal_round_requires_every_exact_covered_stamp_before_clearing_real_gate() {
+fn removal_round_cannot_clear_a_gate_even_with_exact_coverage_stamps() {
     let realm = arkret_sdk::RealmId::new(REALM).unwrap();
     let scope = arkret_sdk::ScopeRef::Realm {
         realm_id: realm.clone(),
@@ -108,8 +108,8 @@ fn removal_round_requires_every_exact_covered_stamp_before_clearing_real_gate() 
     assert!(schedule.has_pending());
     crate::test_support::install_accepted_mls_group_at_epoch(&mut store, &scope, 1, 7);
     finish_removal_scope_round(&mut store, &realm, &scopes, &mut schedule, true);
-    assert!(!store.realm_has_pending_mls_binding(REALM));
-    assert!(!schedule.has_pending());
+    assert!(store.realm_has_pending_mls_binding(REALM));
+    assert!(schedule.has_pending());
 }
 
 #[test]

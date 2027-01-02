@@ -150,6 +150,8 @@ fn only_an_outstanding_write_for_the_current_generation_is_pending() {
 }
 
 mod move_tracking;
+mod removal_observation;
+pub(crate) use removal_observation::RemovalObservation;
 
 // Storage / path / at-rest-crypto utility free functions moved out
 // of this file into `storage_util` (move only). The glob re-export keeps the
@@ -202,6 +204,7 @@ pub struct LocalStateStore {
     /// the root index is the small localStorage/root-file blob itself — read
     /// through [`Self::read_root`] and updated atomically through
     /// [`Self::mutate_root`] so every clone observes one shared source of truth.
+    removal_observers: removal_observation::RemovalObservers,
     pub(crate) call_leases: Arc<Mutex<garth::call_media_lease::MediaLeases>>,
     cached: ClientLocalState,
     account_checkpoints: Mutex<imbl::OrdMap<String, Arc<account_store::CachedCheckpoint>>>,
@@ -327,6 +330,7 @@ impl Clone for LocalStateStore {
     )]
     fn clone(&self) -> Self {
         Self {
+            removal_observers: self.removal_observers.clone(),
             call_leases: self.call_leases.clone(),
             cached: self.cached.clone(),
             account_checkpoints: Mutex::new(self.account_checkpoints.lock().unwrap().clone()),
@@ -400,6 +404,7 @@ impl LocalStatePersistBarrier {
 impl Default for LocalStateStore {
     fn default() -> Self {
         Self {
+            removal_observers: Default::default(),
             call_leases: Default::default(),
             cached: ClientLocalState::default(),
             account_checkpoints: Mutex::new(imbl::OrdMap::new()),

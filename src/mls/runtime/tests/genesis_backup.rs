@@ -131,6 +131,7 @@ fn sidecar_add_keeps_exact_binding_and_stages_private_state_until_acceptance() {
     )
     .unwrap();
     let hint = crate::mls::governance_proof::MlsLeafAuthorityHint {
+        target_membership_commit_id: None,
         actor_id: member_actor.clone(),
         signature_key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
             &leaf.signature_key,
@@ -371,6 +372,7 @@ fn sidecar_withdrawal_keeps_the_other_agent_and_recovers_the_pending_commit() {
         )
         .unwrap();
         let hint = crate::mls::governance_proof::MlsLeafAuthorityHint {
+            target_membership_commit_id: None,
             actor_id: identity.actor_id.clone(),
             signature_key: arkret_sdk::Base64UrlString::new(arkret_sdk::base64url_encode(
                 &leaf.signature_key,

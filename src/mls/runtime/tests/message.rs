@@ -2906,3 +2906,309 @@ fn ordinary_recovery_refreezes_received_private_base_after_proof() {
         .unwrap();
     assert_eq!(recovered.epoch(), 2);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn installed_winning_epoch_reconciles_only_covered_background_and_manual_removals() {
+    use crate::state::MoveSubmissionState::PendingMlsBinding;
+    use crate::sync_engine::installed_removal::finish_installed_removal;
+
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
+    let mut state = temp_state_store("installed-removal");
+    let secure = MemorySecureKeyStore::new();
+    let actor = "did:web:alice.example";
+    let authority = fixture::authority(actor);
+    let device = fixture::device_id("ak:device:01904100-0000-7000-8000-000000000001");
+    state
+        .switch_active_account(
+            &fixture::AccountFixture::new(actor)
+                .device(device.as_str())
+                .build(),
+        )
+        .unwrap();
+    let seed: arkret_sdk::RealmId = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19"
+        .parse()
+        .unwrap();
+    let realm_id = fixture::committed_event::verified_realm_fixture_as(
+        seed.clone(),
+        Vec::new(),
+        "alice.example",
+        "ak:device:0196419b-0000-7000-8000-000000000001",
+    )
+    .0
+    .current_assertion
+    .realm_id;
+    let realm = realm_id.as_str();
+    let scope = arkret_sdk::ScopeRef::Realm {
+        realm_id: realm.parse().unwrap(),
+    };
+    let group = scope.canonical_mls_group_id().unwrap();
+    super::seed_human_creator_authorization(actor, device.as_str());
+    seed_complete_rfc9420_projection(&mut state, realm, actor);
+    ensure_creator_mls_checkpoint(&mut state, &secure, realm, &authority, &device).unwrap();
+    super::seed_current_group_state_ref(&mut state, realm);
+    let mut prior = state.current_mls_group_for_scope(&scope).unwrap();
+    prior.current_key_access_revision = 1;
+    let binding = crate::mls::governance_proof::binding_for_current_transition(&prior).unwrap();
+    let staged =
+        force_epoch_rotation_commit_with_binding(&state, &secure, &binding, &authority, &device)
+            .unwrap();
+
+    let accepted = fixture::accepted_mls_commit_with_binding(
+        fixture::account_actor(actor),
+        &staged.envelope,
+        binding,
+        80,
+        staged.public_material,
+    );
+    let secret = load_device_checkpoint_secret(&secure, &authority, &device).unwrap();
+    let mut restored =
+        crate::mls::persistence::restore_envelope(&staged.staged_checkpoint, &secret, 0).unwrap();
+    let previous = restored.verified_leaf_bindings().unwrap();
+    restored
+        .install_recovered_own_commit(&accepted, &prior.current_mls_commit_event_ref)
+        .unwrap();
+    crate::mls::governance_proof::install_post_transition_leaf_bindings(
+        &mut restored,
+        &previous,
+        &[],
+    )
+    .unwrap();
+    let checkpoint = garth::mls::checkpoint::encrypt_state(
+        realm,
+        &restored.group_id(),
+        restored.epoch(),
+        &serde_json::to_vec(&restored.export_state_record().unwrap()).unwrap(),
+        &secret,
+        &[82; 16],
+    )
+    .unwrap();
+
+    // Model the order of delivery, not the outcome of our own submission.
+    // A public winning Commit alone cannot settle an out-of-date private group.
+    let marker = format!("mls-removal:{realm}:{group}");
+    state.record_move_submission(
+        &marker,
+        realm,
+        "mls_member_remove",
+        PendingMlsBinding,
+        None,
+        None,
+    );
+    let admin = state.record_move_submission(
+        "mls-binding:kick",
+        realm,
+        "mls_member_remove",
+        PendingMlsBinding,
+        None,
+        None,
+    );
+    fixture::install_accepted_mls_group_at_epoch(&mut state, &scope, 1, 1);
+    let mut rows = state.realm_current_state_entries(realm);
+    for arkret_wire::CurrentState::Value {
+        selector, value, ..
+    } in &mut rows
+    {
+        if matches!(selector, arkret_wire::CurrentSelector::MlsGroup { .. }) {
+            value["current_mls_commit_event_id"] = json!(accepted.event.event_id);
+        }
+    }
+    fixture::install_current_entries(&mut state, realm, rows);
+    let current = state.current_mls_group_for_scope(&scope).unwrap();
+    let check = |store: &mut crate::state::LocalStateStore| {
+        finish_installed_removal(store, &secure, &authority, &device, &current)
+    };
+    assert!(!check(&mut state));
+    state
+        .save_mls_checkpoint_for_scope(&scope, checkpoint)
+        .unwrap();
+    state
+        .record_mls_group_state_ref_for_scope(
+            &scope,
+            &restored.group_id(),
+            1,
+            accepted.event.event_id.clone(),
+        )
+        .unwrap();
+    fixture::install_complete_joined_members(
+        &mut state,
+        realm,
+        vec![
+            fixture::account_actor(actor),
+            fixture::account_actor("did:web:bob.example"),
+        ],
+    );
+    assert!(!check(&mut state), "roster mismatch");
+    fixture::install_complete_joined_members(
+        &mut state,
+        realm,
+        vec![fixture::account_actor(actor)],
+    );
+    let lock = crate::mls::admission::mls_admission_authoring_lock(realm);
+    let guard = lock.try_lock().unwrap();
+    assert!(!check(&mut state), "do not race another author");
+    drop(guard);
+    assert!(!finish_installed_removal(
+        &mut state, &secure, &authority, &device, &prior
+    ));
+    assert!(state.pending_removal_reconciliation(realm, group.as_str()));
+    assert!(check(&mut state));
+    assert!(
+        !check(&mut state),
+        "idempotent on the next maintenance tick"
+    );
+    assert!(!state.pending_removal_reconciliation(realm, group.as_str()));
+    assert!(state.all_move_submissions().contains(&admin));
+
+    // No new background marker exists when our own Remove succeeded.
+    // The same installed-epoch check must now settle only the manual
+    // receipts that have reached the selected Realm's complete cut.
+    check_manual_removal_receipts(&mut state, seed, realm_id, check);
+    assert!(
+        state.all_move_submissions().contains(&admin),
+        "unproven legacy marker"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_manual_removal_receipts(
+    state: &mut crate::state::LocalStateStore,
+    seed: arkret_sdk::RealmId,
+    realm: arkret_sdk::RealmId,
+    check: impl Fn(&mut crate::state::LocalStateStore) -> bool,
+) {
+    use arkret_models_kernel::governance::membership_invite::{
+        MembershipPayload, MembershipPayloadState,
+    };
+    use arkret_wire::{CurrentRevision, CurrentSelector, CurrentState, MembershipState};
+    let removals = [
+        (
+            "admin_kick",
+            fixture::account_actor("did:web:bob.example"),
+            MembershipState::Leave,
+        ),
+        (
+            "admin_ban",
+            fixture::account_actor("did:web:carol.example"),
+            MembershipState::Ban,
+        ),
+        (
+            "controller_remove_agent",
+            fixture::account_actor("did:web:agent.example"),
+            MembershipState::Leave,
+        ),
+    ];
+    let signed = fixture::committed_event::verified_realm_items(
+        seed,
+        removals
+            .iter()
+            .map(|(reason, target, membership)| {
+                let op = if *membership == MembershipState::Ban {
+                    MembershipPayloadState::Ban
+                } else {
+                    MembershipPayloadState::Leave
+                };
+                let payload = MembershipPayload::transition(op, target.clone(), *reason)
+                    .with_realm_id(realm.clone());
+                (
+                    arkret_sdk::EventKind::MemberState.as_str().to_owned(),
+                    json!(payload),
+                )
+            })
+            .collect(),
+    );
+    let mut rows = Vec::new();
+    for ((_, actor, membership), accepted) in removals.iter().zip(&signed) {
+        let outcome = crate::models::EventSubmissionProgress::committed(
+            accepted.event.event_id.to_string(),
+            accepted.commit.clone(),
+        );
+        state.record_pending_member_removal(
+            realm.as_str(),
+            &serde_json::to_string(actor).unwrap(),
+            *membership,
+            &outcome,
+            None,
+        );
+        assert!(
+            !state.apply_move_submission_result(&outcome),
+            "an ordinary event acknowledgment cannot settle MLS"
+        );
+        rows.push(CurrentState::Value {
+            selector: CurrentSelector::MemberState {
+                actor_id: actor.clone(),
+            },
+            revision: CurrentRevision {
+                commit_id: accepted.commit.commit_id.clone(),
+                stream_position: accepted.commit.stream_position,
+            },
+            value: json!({"membership":membership}),
+        });
+    }
+    let base = state.current_product_view().unwrap();
+    let install = |state: &mut crate::state::LocalStateStore, head, extra: &[CurrentState]| {
+        let mut view = base.clone();
+        view.entries.extend_from_slice(extra);
+        view.realm_stream_position = Some(head);
+        state.install_current_product_view(view).unwrap();
+    };
+    let settled = |state: &crate::state::LocalStateStore, index: usize| {
+        let id = format!("mls-binding:{}", signed[index].event.event_id);
+        state.all_move_submissions().iter().any(|row| {
+            row.move_id == id && row.state == crate::state::MoveSubmissionState::Effective
+        })
+    };
+    assert!(
+        !check(state),
+        "old matching rosters without a verified head"
+    );
+    let first = signed[0].commit.stream_position;
+    let last = signed[2].commit.stream_position;
+    install(state, first - 1, &rows[..1]);
+    assert!(!check(state), "head behind the removal");
+    install(state, last, &[]);
+    assert!(!check(state), "head alone does not identify the target");
+    let mut wrong = rows[0].clone();
+    let CurrentState::Value { revision, .. } = &mut wrong;
+    revision.commit_id = signed[1].commit.commit_id.clone();
+    install(state, last, &[wrong]);
+    assert!(!check(state), "same position, different Commit");
+    let mut wrong = rows[0].clone();
+    let CurrentState::Value { value, .. } = &mut wrong;
+    *value = json!({"membership":"ban"});
+    install(state, last, &[wrong]);
+    assert!(!check(state), "wrong action at the accepted revision");
+    let mut wrong = rows[0].clone();
+    let CurrentState::Value { selector, .. } = &mut wrong;
+    *selector = CurrentSelector::MemberState {
+        actor_id: arkret_sdk::ActorId::account(fixture::authority_at_station(
+            "did:web:bob.example",
+            "ak:did_core:web:other.example",
+        )),
+    };
+    install(state, last, &[wrong]);
+    assert!(!check(state), "same principal at another Station");
+    install(state, first, &rows[..1]);
+    assert!(check(state));
+    assert!(settled(state, 0) && !settled(state, 1) && !settled(state, 2));
+    install(state, last, &rows);
+    assert!(check(state));
+    assert!((0..3).all(|i| settled(state, i)));
+    assert!(!check(state), "repeat is idempotent");
+
+    // A valid Commit belonging to a different Event cannot provide a
+    // receipt even if the current target row matches that Commit.
+    let mismatch = crate::models::EventSubmissionProgress::committed(
+        signed[1].event.event_id.to_string(),
+        signed[0].commit.clone(),
+    );
+    state.record_pending_member_removal(
+        realm.as_str(),
+        &serde_json::to_string(&removals[0].1).unwrap(),
+        MembershipState::Leave,
+        &mismatch,
+        None,
+    );
+    assert!(!check(state));
+    assert!(!settled(state, 1));
+}

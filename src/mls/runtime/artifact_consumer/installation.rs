@@ -46,6 +46,7 @@ pub(crate) async fn install_accepted_transition(
         return Ok(MlsInstallOutcome::AlreadyCurrent);
     }
 
+    let mut before = None;
     let group = match &transition.event().kind {
         arkret_sdk::EventKind::MlsGenesis => {
             // Genesis carries no MLS message: the creator already holds the
@@ -93,6 +94,7 @@ pub(crate) async fn install_accepted_transition(
             // The durable own pending Commit pins its historical GroupContext.
             // A moving current may already describe the accepted next epoch or
             // await stream catch-up; neither is the original authoring base.
+            before = readmission::Step::capture(state, &group, base_event_id);
             install_staged_outbound_commit(
                 &mut group,
                 item,
@@ -141,20 +143,21 @@ pub(crate) async fn install_accepted_transition(
         .await
         .map_err(describe)?;
     }
+    let step = readmission::Step::verified(
+        readmission::Evidence::Submitted(authority_hints),
+        state,
+        &transition,
+        before,
+        &group,
+    )
+    .await?;
     session.check_session_identity().map_err(describe)?;
     if !state.read(|store| {
         store.active_authority().as_ref() == Some(authority) && !store.current_reset_required()
     }) {
         return Err("MLS transition account changed during root retention".into());
     }
-    persist_installed_group(
-        state,
-        &transition,
-        &group,
-        &snapshot_secret,
-        transition.event().event_id.clone(),
-    )
-    .await
+    persist_installed_group(state, &transition, &group, &snapshot_secret, step).await
 }
 
 pub(super) fn welcome_install_lock() -> &'static tokio::sync::Mutex<()> {
@@ -199,6 +202,7 @@ pub(crate) async fn install_recovered_outbound_commit(
             .map_err(describe)?;
     let mut group =
         crate::mls::persistence::restore_envelope(&base, &secret, base.epoch).map_err(describe)?;
+    let before = readmission::Step::capture(state, &group, base_ref);
     group
         .install_recovered_own_commit(item, base_ref)
         .map_err(describe)?;
@@ -206,14 +210,20 @@ pub(crate) async fn install_recovered_outbound_commit(
         api, state, &mut group, item, authority,
     )
     .await?;
-    persist_installed_group(
+    let step = readmission::Step::verified(
+        readmission::Evidence::Restarted(api),
         state,
         &transition,
+        before,
         &group,
-        &secret,
-        item.event.event_id.clone(),
     )
-    .await
+    .await?;
+    if !state.read(|store| {
+        store.active_authority().as_ref() == Some(authority) && !store.current_reset_required()
+    }) {
+        return Err("MLS recovery Account changed during readmission".into());
+    }
+    persist_installed_group(state, &transition, &group, &secret, step).await
 }
 
 /// Join this device's endpoint into a group from one accepted Welcome delivery.

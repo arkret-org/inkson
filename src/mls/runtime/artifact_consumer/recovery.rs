@@ -430,6 +430,7 @@ pub(crate) async fn recover_remote_tail(
         if transition.effective_scope != *scope || transition.previous_epoch != group.epoch() {
             return Err("MLS recovery tail is not a continuous epoch lineage".to_owned());
         }
+        let before = readmission::Step::capture(state, &group, &base_ref);
         group
             .install_recovered_remote_commit(item, &base_ref)
             .map_err(describe)?;
@@ -437,6 +438,24 @@ pub(crate) async fn recover_remote_tail(
             api, state, &mut group, item, authority,
         )
         .await?;
+        let step = match readmission::Step::verified(
+            readmission::Evidence::Remote(&tail),
+            state,
+            &transition,
+            before,
+            &group,
+        )
+        .await
+        {
+            Ok(step) => step,
+            Err(_) => {
+                // Keep this scope at its last durable predecessor for retry.
+                // Other scopes must still get their recovery turn.
+                tail.check_session()?;
+                tracing::warn!("MLS readmission evidence unavailable, retaining the recovery base");
+                return Ok(applied);
+            }
+        };
         let envelope =
             sealed_checkpoint(state, &item.event.event_id, &transition, &group, &secret)?;
         let (barrier, written_checkpoint) = state.write(|store| {
@@ -448,8 +467,16 @@ pub(crate) async fn recover_remote_tail(
                 transition.previous_epoch,
                 &expected_checkpoint,
             )?;
-            let barrier =
-                store.install_accepted_mls_transition(scope, envelope, &item.event.event_id)?;
+            let barrier = store.install_recovered_mls_transition(
+                scope,
+                envelope,
+                &item.event.event_id,
+                |store| {
+                    if let Some(step) = &step {
+                        step.record(store, &transition);
+                    }
+                },
+            )?;
             // Capture exactly this write while still holding the same state
             // critical section, never a later receive/send write-back.
             let written = store

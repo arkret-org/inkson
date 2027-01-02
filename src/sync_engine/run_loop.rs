@@ -134,8 +134,14 @@ pub async fn run_sync_engine(
                 let deposits = crate::runtime::boxed_future_from(|| {
                     maintain_root_deposits(&provider, &projector, &device_id)
                 });
-                let recovery =
-                    crate::runtime::boxed_future_from(|| recover_streams(&provider, &projector));
+                let recovery = crate::runtime::boxed_future_from(|| async {
+                    // Neither a slow stream replay nor a busy current index may
+                    // stall the other maintenance path.
+                    tokio::select! {
+                        () = recover_streams(&provider, &projector) => {},
+                        () = recheck_pending_removals(&provider, &projector) => {},
+                    }
+                });
                 let retained =
                     crate::runtime::boxed_future_from(|| prepare_selected_history(&projector));
                 futures_util::pin_mut!(index, senders, deposits, recovery, retained);
@@ -640,6 +646,18 @@ pub(super) fn scope_rotate_realm_ids(
             .map(|record| record.realm_id),
     );
     realm_ids.into_iter().collect()
+}
+
+/// A peer's winning Commit can be installed after the last Account
+/// notification. Revisit the selected Realm even on a quiet subscription.
+async fn recheck_pending_removals(
+    provider: &AccountTransportProvider,
+    projector: &InksonAccountProjector,
+) {
+    while provider.is_active() {
+        projector.recheck_installed_removal().await;
+        crate::runtime_helpers::sleep_for(Duration::from_secs(5)).await;
+    }
 }
 
 /// Replay quarantined streams independently of the Account subscription and cursor.

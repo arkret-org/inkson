@@ -131,7 +131,7 @@ fn accepted_event() -> arkret_sdk::EventId {
     arkret_sdk::EventId::new("ak:event:AXBcp13trH3bPXvj0eHppCpGqJZWL9yqE3cf2Tl43vyk").unwrap()
 }
 
-fn handle(
+pub(super) fn handle(
     mut store: crate::state::LocalStateStore,
 ) -> (
     StateStoreHandle,
@@ -150,7 +150,7 @@ fn handle(
     )
 }
 
-fn temp_path(name: &str) -> std::path::PathBuf {
+pub(super) fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
         "inkson-welcome-consume-{name}-{}-{}",
         std::process::id(),
@@ -175,6 +175,7 @@ async fn cancelled_checkpoint_adapter_retains_the_exact_durable_consume_for_rest
     let path = temp_path("cancelled-adapter").with_extension("json");
     let (state, shared) = handle(crate::state::LocalStateStore::with_path(&path));
     let stage = crate::mls::checkpoint_port::CheckpointPort {
+        record: None,
         single_use_welcome: false,
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),
@@ -264,6 +265,7 @@ async fn full_roster_checkpoint_and_conflict_survive_restart() {
     )
     .unwrap();
     let mut stage = crate::mls::checkpoint_port::CheckpointPort {
+        record: None,
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),
         single_use_welcome: false,
@@ -311,6 +313,7 @@ async fn checkpoint_adapter_rejects_late_completion_after_generation_replacement
     let path = temp_path("replaced-adapter").with_extension("json");
     let (state, _) = handle(crate::state::LocalStateStore::with_path(&path));
     let mut stage = crate::mls::checkpoint_port::CheckpointPort {
+        record: None,
         single_use_welcome: false,
         state: &state,
         guard: |_: &crate::state::LocalStateStore| Ok(()),
