@@ -152,6 +152,8 @@ async fn routed_policy(value: Option<Value>, complete: bool) -> Vec<arkret_sdk::
 
 #[tokio::test]
 async fn read_receipt_route_consumes_private_scoped_current() {
+    // Keep the verified cut stable across awaits while other tests reset the session.
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let observed = routed_policy(Some(json!({"visibility":"private"})), true).await;
     assert_eq!(observed.len(), 1);
     assert_eq!(
