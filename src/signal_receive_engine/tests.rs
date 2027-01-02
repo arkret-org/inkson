@@ -223,6 +223,8 @@ fn authorize_typing(signal: &mut AdmittedSignal) {
 #[tokio::test]
 async fn typing_authority_revocation_and_restart_clear_old_indicators_without_a_frame() {
     use std::sync::Arc;
+    // Keep the verified cut stable across awaits while other tests reset the session.
+    let _scope = crate::secure_key_store::DeviceSeedScopeTestGuard::replace(None);
     let directory = tempfile::tempdir().unwrap();
     let mut local = crate::LocalStateStore::with_path(directory.path().join("typing-revoke.json"));
     local.promote_accepted_context_for_test(&"did:web:bob.example".parse().unwrap());
